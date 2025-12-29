@@ -39,6 +39,14 @@ import ExportModal, { ExportSettings } from './ExportModal';
 const PRO_VOICES_IDS = ['0', '1', '2', '3'];
 const MAINTENANCE_VOICES = ['0', '1', '2', '3'];
 
+// View Modes (Phase D: Platform Aware)
+const VIEW_MODES = {
+    youtube: { label: 'YouTube (16:9)', aspectRatio: 16 / 9 },
+    tiktok: { label: 'TikTok (9:16)', aspectRatio: 9 / 16 },
+    facebook: { label: 'Facebook (1:1)', aspectRatio: 1 / 1 },
+    instagram: { label: 'Instagram (4:5)', aspectRatio: 4 / 5 },
+};
+
 export default function StudioPageClient() {
     const [project, setProject] = useState<Project | null>(null);
     const [projectTitle, setProjectTitle] = useState("");
@@ -57,7 +65,12 @@ export default function StudioPageClient() {
     // Lifted State for Middle Toolbar (Zoom & Layers)
     const [zoomLevel, setZoomLevel] = useState(50);
     const [manualLayerCount, setManualLayerCount] = useState(2);
+
     const [layersState, setLayersState] = useState<TimelineLayer[]>([]); // V2 Layer Metadata Tracker
+
+    // View Mode State (Phase D)
+    const [viewMode, setViewMode] = useState<keyof typeof VIEW_MODES>('youtube');
+
 
     // --- Toolbar Actions ---
     const handleZoomIn = () => setZoomLevel(prev => Math.min(prev + 10, 200));
@@ -993,57 +1006,52 @@ export default function StudioPageClient() {
     }, []);
 
     const handleDeleteLayer = useCallback((layerId: string) => {
+        // Try V2 Layer State First
         const layer = layersState.find(l => l.id === layerId);
-        if (!layer) return;
 
+        // V1 Fallback (Regex for t-video-X)
+        const match = layerId.match(/^t-video-(\d+)$/);
+        const layerIndex = match ? parseInt(match[1]) : (layer?.order ?? -1);
+
+        if (!layer && !match) return;
+
+        // Count items to confirm
         const layerItems = videoTrackItems.filter(i =>
-            // Check by ID or Index fallback
-            (i.layerId === layerId) || (!i.layerId && i.layerIndex === layer.order)
+            (i.layerId === layerId) || (layerIndex !== -1 && i.layerIndex === layerIndex)
         );
 
         if (layerItems.length > 0) {
-            if (!confirm(`Layer "${layer.name}" contains ${layerItems.length} clips. Delete anyway?`)) {
+            if (!confirm(`Layer "${layer?.name || `Layer ${layerIndex}`}" contains ${layerItems.length} clips. Delete anyway?`)) {
                 return;
             }
         }
 
-        // Logic:
         // 1. Remove items
-        // 2. Remove layer
-        // 3. Shift order & items above down
+        setVideoTrackItems(prev => prev.filter(i =>
+            !((i.layerId === layerId) || (layerIndex !== -1 && i.layerIndex === layerIndex))
+        ));
 
-        setLayersState(prev => {
-            const newLayers = prev.filter(l => l.id !== layerId)
-                .sort((a, b) => a.order - b.order)
-                .map((l, i) => ({ ...l, order: i })); // Re-normalize order
-            return newLayers;
-        });
+        // 2. Remove V2 layer if exists
+        if (layer) {
+            setLayersState(prev => prev.filter(l => l.id !== layerId));
+        }
 
-        setVideoTrackItems(prev => {
-            // Remove items of deleted layer
-            const filtered = prev.filter(i =>
-                !((i.layerId === layerId) || (!i.layerId && i.layerIndex === layer.order))
-            );
+        // 3. Handle V1 Manual Count reduction
+        if (manualLayerCount > 1) {
+            setManualLayerCount(prev => prev - 1);
+            // Shift items down if V1
+            if (layerIndex !== -1) {
+                setVideoTrackItems(prev => prev.map(item => {
+                    if (item.layerIndex && item.layerIndex > layerIndex) {
+                        return { ...item, layerIndex: item.layerIndex - 1 };
+                    }
+                    return item;
+                }));
+            }
+        }
+    }, [layersState, videoTrackItems, manualLayerCount]);
 
-            // Shift items?
-            // If item was at layerIndex > deletedLayer.order, decrement layerIndex.
-            // But we should try to link to new layers.
-            // Since we re-normalized layers (0,1,2...), checking strictly by ID is safest if IDs are stable.
-            // But items sticking to `layerId` is best.
-            // Fallback for `layerIndex` shift:
-            return filtered.map(item => {
-                if (item.layerId) return item; // Has ID, will link to layer (which re-normalized)
 
-                // Fallback shift for legacy items without layerId
-                if ((item.layerIndex ?? 0) > layer.order) {
-                    return { ...item, layerIndex: (item.layerIndex ?? 0) - 1 };
-                }
-                return item;
-            });
-        });
-
-        setManualLayerCount(prev => Math.max(1, prev - 1));
-    }, [layersState, videoTrackItems]);
 
     const handleClearLayer = useCallback((layerId: string) => {
         const layer = layersState.find(l => l.id === layerId);
@@ -2137,6 +2145,8 @@ export default function StudioPageClient() {
         return null;
     }
 
+
+
     return (
         <PerformanceProvider>
             <ExportModal
@@ -2225,7 +2235,24 @@ export default function StudioPageClient() {
                             </div>
 
                             {/* Center: Preview Player */}
-                            <div className="flex-1 flex flex-col relative bg-black/20 overflow-hidden">
+                            <div className="flex-1 bg-[#111] flex flex-col items-center justify-center relative border-r border-[#333] overflow-hidden">
+
+                                {/* View Mode Switcher (Phase D) */}
+                                <div className="absolute top-4 left-1/2 -translate-x-1/2 z-20 flex gap-2 p-1 bg-[#1E1E1E]/80 backdrop-blur rounded-lg border border-[#333]">
+                                    {Object.entries(VIEW_MODES).map(([key, mode]) => (
+                                        <button
+                                            key={key}
+                                            onClick={() => setViewMode(key as any)}
+                                            className={`px-3 py-1 text-[10px] font-medium rounded transition-colors ${viewMode === key
+                                                ? 'bg-primary text-white'
+                                                : 'text-gray-400 hover:text-white hover:bg-[#333]'
+                                                }`}
+                                        >
+                                            {mode.label.split(' ')[0]}
+                                        </button>
+                                    ))}
+                                </div>
+
                                 <PreviewPlayer
                                     layers={activeVisualLayers}
                                     activeId={activeVideoId}
@@ -2240,7 +2267,7 @@ export default function StudioPageClient() {
                                     onVolumeChange={handleUpdateVolume}
                                     activeTextItems={activeTextItems}
                                     onTextUpdate={handleTextUpdate}
-                                    aspectRatio={ASPECT_RATIO_PRESETS.find(p => p.id === activePresetId)?.ratio || 16 / 9}
+                                    aspectRatio={VIEW_MODES[viewMode].aspectRatio} // Dynamic Aspect Ratio
                                     // Visual Transform - PREFER SELECTED ITEM
                                     activeTransform={
                                         activeVideoId

@@ -141,7 +141,7 @@ const TimeRuler = ({ duration, zoomLevel, currentTime, onSeek }: { duration: num
     );
 };
 
-const TrackHeader = ({ track, onToggleMute, onToggleHide, onToggleLock, onRename, isActive }: { track: Track, onToggleMute: () => void, onToggleHide: () => void, onToggleLock: () => void, onRename: (name: string) => void, isActive?: boolean }) => {
+const TrackHeader = ({ track, onToggleMute, onToggleHide, onToggleLock, onDelete, onRename, isActive }: { track: Track, onToggleMute: () => void, onToggleHide: () => void, onToggleLock: () => void, onDelete: () => void, onRename: (name: string) => void, isActive?: boolean }) => {
     const [isEditing, setIsEditing] = useState(false);
     const [editName, setEditName] = useState(track.name);
 
@@ -206,6 +206,9 @@ const TrackHeader = ({ track, onToggleMute, onToggleHide, onToggleLock, onRename
                 </button>
                 <button onClick={onToggleLock} className={`p-1 rounded hover:bg-white/10 ${track.isLocked ? 'text-primary' : 'text-gray-400'}`}>
                     {track.isLocked ? <Lock size={14} /> : <Unlock size={14} />}
+                </button>
+                <button onClick={(e) => { e.stopPropagation(); onDelete(); }} className="p-1 rounded hover:bg-red-500/20 text-gray-400 hover:text-red-500" title="Delete Layer">
+                    <Trash2 size={14} />
                 </button>
             </div>
         </div>
@@ -1802,6 +1805,9 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                         onToggleHide={() => handleToggleVisibility(track.id)}
                                         onToggleLock={() => handleToggleLock(track.id)}
                                         onRename={(name) => handleRenameLayer(track.id, name)}
+                                        onDelete={() => {
+                                            if (onDeleteLayer) onDeleteLayer(track.id);
+                                        }}
                                     />
                                 </div>
                             );
