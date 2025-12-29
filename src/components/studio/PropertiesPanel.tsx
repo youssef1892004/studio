@@ -31,6 +31,12 @@ interface PropertiesPanelProps {
             blur?: number; // Added blur
             opacity?: number;
         };
+        crop?: { // Added for Phase C
+            x: number;
+            y: number;
+            width: number;
+            height: number;
+        };
     } | null;
     currentGlobalSpeed: number;
     onUpdateVolume: (val: number) => void;
@@ -43,7 +49,9 @@ interface PropertiesPanelProps {
 
     onUpdateAnimation?: (animationArg: { in?: any; out?: any }) => void;
 
+
     onUpdateAdjustments?: (adjustments: { brightness?: number; contrast?: number; saturation?: number; blur?: number; opacity?: number }) => void;
+    onUpdateCrop?: (crop: { x: number; y: number; width: number; height: number }) => void;
 }
 
 // Helper Accordion Component
@@ -74,14 +82,14 @@ const AccordionItem = ({ title, isOpen, onToggle, children, icon: Icon }: any) =
 const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
     selectedItem, currentGlobalSpeed, onUpdateVolume, onUpdateSpeed, onDelete,
     onUpdateText, onUpdateTransform, onUpdateVisibility,
-    onUpdateAnimation, onUpdateAdjustments
+    onUpdateAnimation, onUpdateAdjustments, onUpdateCrop
 }) => {
 
     // Internal state
     const [animationTab, setAnimationTab] = React.useState<'in' | 'out'>('in');
 
     // Accordion State
-    const [openSections, setOpenSections] = React.useState<string[]>(['content', 'typography', 'transform', 'adjustments']);
+    const [openSections, setOpenSections] = React.useState<string[]>(['content', 'typography', 'transform', 'crop', 'adjustments']);
 
     const toggleSection = (section: string) => {
         setOpenSections(prev =>
@@ -374,6 +382,115 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                                         className="w-full py-1.5 text-xs text-gray-400 bg-[#1E1E1E] border border-[#333] rounded hover:text-white"
                                     >
                                         Reset Position
+                                    </button>
+                                </div>
+                            </AccordionItem>
+                        )}
+
+                        {/* Crop Group (Phase C) */}
+                        {onUpdateCrop && (
+                            <AccordionItem
+                                title="Crop"
+                                isOpen={openSections.includes('crop')}
+                                onToggle={() => toggleSection('crop')}
+                                icon={Maximize2} // Using Maximize2 for Crop
+                            >
+                                <div className="space-y-4">
+                                    <div className="grid grid-cols-2 gap-3">
+                                        {/* Top */}
+                                        <div className="space-y-1">
+                                            <span className="text-[10px] text-gray-500 uppercase">Top</span>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                max="80"
+                                                value={Math.round(selectedItem.crop?.y || 0)}
+                                                onChange={(e) => {
+                                                    const top = Math.min(80, Math.max(0, parseInt(e.target.value) || 0));
+                                                    // y = top
+                                                    // height = 100 - top - bottom
+                                                    const bottom = 100 - (selectedItem.crop?.y || 0) - (selectedItem.crop?.height || 100);
+                                                    onUpdateCrop({
+                                                        ...(selectedItem.crop || { x: 0, width: 100 }),
+                                                        y: top,
+                                                        height: 100 - top - bottom
+                                                    });
+                                                }}
+                                                className="w-full bg-[#252525] border border-[#333] text-xs text-gray-200 rounded p-1.5 focus:border-primary outline-none"
+                                            />
+                                        </div>
+                                        {/* Bottom */}
+                                        <div className="space-y-1">
+                                            <span className="text-[10px] text-gray-500 uppercase">Bottom</span>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                max="80"
+                                                value={Math.round(100 - (selectedItem.crop?.y || 0) - (selectedItem.crop?.height || 100))}
+                                                onChange={(e) => {
+                                                    const bottom = Math.min(80, Math.max(0, parseInt(e.target.value) || 0));
+                                                    // y = top (unchanged)
+                                                    // height = 100 - top - bottom
+                                                    const top = selectedItem.crop?.y || 0;
+                                                    onUpdateCrop({
+                                                        ...(selectedItem.crop || { x: 0, width: 100 }),
+                                                        y: top,
+                                                        height: 100 - top - bottom
+                                                    });
+                                                }}
+                                                className="w-full bg-[#252525] border border-[#333] text-xs text-gray-200 rounded p-1.5 focus:border-primary outline-none"
+                                            />
+                                        </div>
+                                        {/* Left */}
+                                        <div className="space-y-1">
+                                            <span className="text-[10px] text-gray-500 uppercase">Left</span>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                max="80"
+                                                value={Math.round(selectedItem.crop?.x || 0)}
+                                                onChange={(e) => {
+                                                    const left = Math.min(80, Math.max(0, parseInt(e.target.value) || 0));
+                                                    // x = left
+                                                    // width = 100 - left - right
+                                                    const right = 100 - (selectedItem.crop?.x || 0) - (selectedItem.crop?.width || 100);
+                                                    onUpdateCrop({
+                                                        ...(selectedItem.crop || { y: 0, height: 100 }),
+                                                        x: left,
+                                                        width: 100 - left - right
+                                                    });
+                                                }}
+                                                className="w-full bg-[#252525] border border-[#333] text-xs text-gray-200 rounded p-1.5 focus:border-primary outline-none"
+                                            />
+                                        </div>
+                                        {/* Right */}
+                                        <div className="space-y-1">
+                                            <span className="text-[10px] text-gray-500 uppercase">Right</span>
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                max="80"
+                                                value={Math.round(100 - (selectedItem.crop?.x || 0) - (selectedItem.crop?.width || 100))}
+                                                onChange={(e) => {
+                                                    const right = Math.min(80, Math.max(0, parseInt(e.target.value) || 0));
+                                                    // x = left (unchanged)
+                                                    // width = 100 - left - right
+                                                    const left = selectedItem.crop?.x || 0;
+                                                    onUpdateCrop({
+                                                        ...(selectedItem.crop || { y: 0, height: 100 }),
+                                                        x: left,
+                                                        width: 100 - left - right
+                                                    });
+                                                }}
+                                                className="w-full bg-[#252525] border border-[#333] text-xs text-gray-200 rounded p-1.5 focus:border-primary outline-none"
+                                            />
+                                        </div>
+                                    </div>
+                                    <button
+                                        onClick={() => onUpdateCrop({ x: 0, y: 0, width: 100, height: 100 })}
+                                        className="w-full py-1.5 text-xs text-gray-400 bg-[#1E1E1E] border border-[#333] rounded hover:text-white"
+                                    >
+                                        Reset Crop
                                     </button>
                                 </div>
                             </AccordionItem>

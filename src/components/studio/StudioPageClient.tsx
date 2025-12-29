@@ -1976,6 +1976,15 @@ export default function StudioPageClient() {
         ));
     }, [activeVideoId]);
 
+    const handleUpdateCrop = useCallback((newCrop: any) => {
+        if (!activeVideoId) return;
+        setVideoTrackItems(prev => prev.map(item =>
+            item.id === activeVideoId
+                ? { ...item, crop: newCrop }
+                : item
+        ));
+    }, [activeVideoId]);
+
     // Fast Quick Upload Handlers (Phase 6)
     const handleQuickUpload = useCallback(() => {
         fileInputRef.current?.click();
@@ -2286,6 +2295,7 @@ export default function StudioPageClient() {
                                     }}
                                     onUpdateAnimation={handleUpdateAnimation}
                                     onUpdateAdjustments={handleUpdateAdjustments}
+                                    onUpdateCrop={handleUpdateCrop}
                                 />
                             </div>
                         </div>

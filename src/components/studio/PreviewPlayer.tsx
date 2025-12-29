@@ -78,15 +78,35 @@ const MediaLayer: React.FC<{
         }
     }, [item, currentTime, isPlaying, playbackRate]);
 
-    const style: React.CSSProperties = {
+    // Crop & Scale Logic (Phase C)
+    const crop = item.crop || { x: 0, y: 0, width: 100, height: 100 };
+    const scaleX = 100 / (crop.width || 100);
+    const scaleY = 100 / (crop.height || 100);
+
+    const wrapperStyle: React.CSSProperties = {
         width: '100%',
         height: '100%',
+        overflow: 'hidden',
+        position: 'relative',
+    };
+
+    const mediaStyle: React.CSSProperties = {
+        width: `${scaleX * 100}%`,
+        height: `${scaleY * 100}%`,
+        transform: `translate(${-crop.x * scaleX}%, ${-crop.y * scaleY}%)`,
+        transformOrigin: 'top left',
         objectFit: 'contain',
         pointerEvents: 'none',
         userSelect: 'none',
         filter: item.adjustments
-            ? `brightness(${item.adjustments.brightness ?? 1}) contrast(${item.adjustments.contrast ?? 1}) saturate(${item.adjustments.saturation ?? 1})`
-            : undefined
+            ? [
+                `brightness(${item.adjustments.brightness ?? 1})`,
+                `contrast(${item.adjustments.contrast ?? 1})`,
+                `saturate(${item.adjustments.saturation ?? 1})`,
+                `blur(${item.adjustments.blur ?? 0}px)`
+            ].join(' ')
+            : undefined,
+        opacity: item.adjustments?.opacity ?? item.opacity ?? 1,
     };
 
     const src = item.audioUrl || item.url || (item.source);
@@ -94,25 +114,29 @@ const MediaLayer: React.FC<{
 
     if (item.type === 'video' || item.type === 'scene') {
         return (
-            <video
-                ref={videoRef}
-                src={proxySrc}
-                style={style}
-                muted={false}
-                playsInline
-                preload="auto"
-            />
+            <div style={wrapperStyle}>
+                <video
+                    ref={videoRef}
+                    src={proxySrc}
+                    style={mediaStyle}
+                    muted={false}
+                    playsInline
+                    preload="auto"
+                />
+            </div>
         );
     }
 
     if (item.type === 'image') {
         return (
-            <img
-                src={proxySrc}
-                alt="Layer"
-                style={style}
-                draggable={false}
-            />
+            <div style={wrapperStyle}>
+                <img
+                    src={proxySrc}
+                    alt="Layer"
+                    style={mediaStyle}
+                    draggable={false}
+                />
+            </div>
         );
     }
 
