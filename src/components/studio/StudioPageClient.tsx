@@ -39,13 +39,7 @@ import ExportModal, { ExportSettings } from './ExportModal';
 const PRO_VOICES_IDS = ['0', '1', '2', '3'];
 const MAINTENANCE_VOICES = ['0', '1', '2', '3'];
 
-// View Modes (Phase D: Platform Aware)
-const VIEW_MODES = {
-    youtube: { label: 'YouTube (16:9)', aspectRatio: 16 / 9 },
-    tiktok: { label: 'TikTok (9:16)', aspectRatio: 9 / 16 },
-    facebook: { label: 'Facebook (1:1)', aspectRatio: 1 / 1 },
-    instagram: { label: 'Instagram (4:5)', aspectRatio: 4 / 5 },
-};
+// View Modes merged into types.ts ASPECT_RATIO_PRESETS
 
 export default function StudioPageClient() {
     const [project, setProject] = useState<Project | null>(null);
@@ -68,8 +62,7 @@ export default function StudioPageClient() {
 
     const [layersState, setLayersState] = useState<TimelineLayer[]>([]); // V2 Layer Metadata Tracker
 
-    // View Mode State (Phase D)
-    const [viewMode, setViewMode] = useState<keyof typeof VIEW_MODES>('youtube');
+    // View Mode State replaced by activePresetId
 
 
     // --- Toolbar Actions ---
@@ -2237,18 +2230,18 @@ export default function StudioPageClient() {
                             {/* Center: Preview Player */}
                             <div className="flex-1 bg-[#111] flex flex-col items-center justify-center relative border-r border-[#333] overflow-hidden">
 
-                                {/* View Mode Switcher (Phase D) */}
+                                {/* View Mode Switcher (Unified with Presets) */}
                                 <div className="absolute top-4 left-1/2 -translate-x-1/2 z-20 flex gap-2 p-1 bg-[#1E1E1E]/80 backdrop-blur rounded-lg border border-[#333]">
-                                    {Object.entries(VIEW_MODES).map(([key, mode]) => (
+                                    {ASPECT_RATIO_PRESETS.map((preset) => (
                                         <button
-                                            key={key}
-                                            onClick={() => setViewMode(key as any)}
-                                            className={`px-3 py-1 text-[10px] font-medium rounded transition-colors ${viewMode === key
+                                            key={preset.id}
+                                            onClick={() => setActivePresetId(preset.id)}
+                                            className={`px-3 py-1 text-[10px] font-medium rounded transition-colors ${activePresetId === preset.id
                                                 ? 'bg-primary text-white'
                                                 : 'text-gray-400 hover:text-white hover:bg-[#333]'
                                                 }`}
                                         >
-                                            {mode.label.split(' ')[0]}
+                                            {preset.name.split(' ')[0]}
                                         </button>
                                     ))}
                                 </div>
@@ -2267,7 +2260,7 @@ export default function StudioPageClient() {
                                     onVolumeChange={handleUpdateVolume}
                                     activeTextItems={activeTextItems}
                                     onTextUpdate={handleTextUpdate}
-                                    aspectRatio={VIEW_MODES[viewMode].aspectRatio} // Dynamic Aspect Ratio
+                                    aspectRatio={(ASPECT_RATIO_PRESETS.find(p => p.id === activePresetId) || ASPECT_RATIO_PRESETS[0]).ratio} // Unified Aspect Ratio
                                     // Visual Transform - PREFER SELECTED ITEM
                                     activeTransform={
                                         activeVideoId
@@ -2388,6 +2381,7 @@ export default function StudioPageClient() {
                                 onDeleteLayer={handleDeleteLayer}
                                 onClearLayer={handleClearLayer}
                                 onDuplicateLayer={handleDuplicateLayer}
+                                onItemAdded={(id) => setSelectedItemIds([id])}
                             />
                         </div>
                         {/* Hidden Input for Quick Upload */}

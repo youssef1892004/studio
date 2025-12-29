@@ -1,4 +1,5 @@
 import React, { useRef, useState, useEffect } from 'react';
+import { getS3BaseUrl } from '../../../lib/s3-url-action';
 import { createPortal } from 'react-dom';
 import { UploadCloud, File, MoreVertical, Loader2, Image as ImageIcon, Music, Video, Trash2, Edit2, X, Check } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -16,6 +17,13 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
     const [renamingAssetId, setRenamingAssetId] = useState<string | null>(null);
     const [newName, setNewName] = useState('');
     const [assets, setAssets] = useState<any[]>(project?.image_url || []);
+
+    const [s3Base, setS3Base] = useState<string>('');
+
+    // Load S3 Base URL
+    useEffect(() => {
+        getS3BaseUrl().then((url: string) => setS3Base(url));
+    }, []);
 
     // Sync project assets
     useEffect(() => {
@@ -165,24 +173,33 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                                 key={i}
                                 draggable
                                 onDragStart={(e) => {
+                                    const fullUrl = file.url?.startsWith('http')
+                                        ? file.url
+                                        : (s3Base && project?.id ? `${s3Base}/${project.id}/${file.url}` : file.url);
                                     e.dataTransfer.setData('application/json', JSON.stringify({
                                         action: 'add',
-                                        url: file.url,
+                                        url: fullUrl,
                                         name: file.name,
                                         type: file.type
                                     }));
                                     e.dataTransfer.effectAllowed = 'copy';
                                 }}
                                 onClick={() => {
+                                    const fullUrl = file.url?.startsWith('http')
+                                        ? file.url
+                                        : (s3Base && project?.id ? `${s3Base}/${project.id}/${file.url}` : file.url);
+
                                     if (file.type?.startsWith('image/') && onAddAsset) {
                                         const img = new Image();
-                                        img.src = `/api/asset-proxy?url=${encodeURIComponent(file.url)}`;
+                                        img.src = `/api/asset-proxy?url=${encodeURIComponent(fullUrl)}`;
                                         img.onload = () => {
-                                            onAddAsset({ ...file, width: img.naturalWidth, height: img.naturalHeight });
+                                            onAddAsset({ ...file, url: fullUrl, width: img.naturalWidth, height: img.naturalHeight });
                                         };
                                         img.onerror = () => {
-                                            onAddAsset(file);
+                                            onAddAsset({ ...file, url: fullUrl });
                                         };
+                                    } else if (onAddAsset) {
+                                        onAddAsset({ ...file, url: fullUrl });
                                     } else {
                                         setPreviewAsset(file);
                                     }

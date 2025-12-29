@@ -21,6 +21,12 @@ export async function GET(request: NextRequest) {
             return NextResponse.json({ error: 'Server configuration error' }, { status: 500 });
         }
 
+        // Guard: Reject non-http URLs (UUIDs, Raw Keys)
+        if (!fileUrl.startsWith('http://') && !fileUrl.startsWith('https://')) {
+            console.error('[asset-proxy] Rejected non-http url:', fileUrl);
+            return NextResponse.json({ error: 'Invalid asset URL' }, { status: 400 });
+        }
+
         // Extract Key from URL
         // URL format: https://s3.eu-south-1.wasabisys.com/BUCKET_NAME/KEY
         // or https://BUCKET_NAME.s3.eu-south-1.wasabisys.com/KEY
@@ -64,9 +70,12 @@ export async function GET(request: NextRequest) {
             }
         });
 
+        const range = request.headers.get('range'); // Capture Client Range Request
+
         const command = new GetObjectCommand({
             Bucket: S3_BUCKET_NAME,
             Key: key,
+            Range: range || undefined, // Forward to S3
         });
 
         const response = await s3Client.send(command);
@@ -79,11 +88,21 @@ export async function GET(request: NextRequest) {
         // @ts-ignore
         const stream = response.Body.transformToWebStream();
 
+        const headers: Record<string, string> = {
+            'Access-Control-Allow-Origin': '*',
+            'Content-Type': response.ContentType || 'application/octet-stream',
+            'Cache-Control': 'public, max-age=31536000, immutable',
+        };
+
+        // Forward Critical Streaming Headers
+        if (response.ContentRange) headers['Content-Range'] = response.ContentRange;
+        if (response.ContentLength) headers['Content-Length'] = response.ContentLength.toString();
+        if (response.AcceptRanges) headers['Accept-Ranges'] = response.AcceptRanges;
+        if (response.ETag) headers['ETag'] = response.ETag;
+
         return new NextResponse(stream, {
-            headers: {
-                'Content-Type': response.ContentType || 'application/octet-stream',
-                'Cache-Control': 'public, max-age=31536000, immutable',
-            },
+            status: response.ContentRange ? 206 : 200, // Partial or Full
+            headers: headers as any
         });
 
     } catch (error: any) {

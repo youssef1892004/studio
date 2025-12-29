@@ -341,6 +341,7 @@ interface TimelineProps {
     onDeleteLayer?: (layerId: string) => void;
     onClearLayer?: (layerId: string) => void;
     onDuplicateLayer?: (layerId: string) => void;
+    onItemAdded?: (itemId: string) => void;
 }
 
 export interface TimelineHandle {
@@ -391,7 +392,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     selectedItemIds = [], onVideoClick, onPlaybackRateChange, activeTool,
     onSplit, onToolChange, onDelete, onUndo, onRedo, canUndo, canRedo,
     zoomLevel = 50, manualLayerCount = 2, layers, onLayerUpdate, onRequestAddLayer, onLayerReorder,
-    onDeleteLayer, onClearLayer, onDuplicateLayer
+    onDeleteLayer, onClearLayer, onDuplicateLayer, onItemAdded
 }, ref) => {
 
     const [isPlaying, setIsPlaying] = useState(false);
@@ -865,6 +866,9 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
                 onVideoTrackUpdate(prev => [...prev, newItem]);
 
+                // Select the new item immediately so it shows up in Preview (Strict Fallback)
+                if (onItemAdded) onItemAdded(newItem.id);
+
                 if (data.url && (normalizedType === 'video' || normalizedType === 'scene')) {
                     resolveMediaDuration(data.url, 'video')
                         .then(d => {
@@ -893,6 +897,8 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 };
 
                 onVideoTrackUpdate(prev => [...prev, newItem]);
+
+                if (onItemAdded) onItemAdded(newItem.id);
 
                 if (data.url) {
                     resolveMediaDuration(data.url, 'audio')
@@ -2016,7 +2022,9 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                                         // Let's stick to single video fitting nicely, but maybe adding film sprocket holes overlay?
                                                                         <div className="w-full h-full relative overflow-hidden bg-black">
                                                                             <video
-                                                                                src={item.audioUrl || item.content}
+                                                                                src={toProxiedUrl(item.audioUrl || item.content, 'video')}
+                                                                                crossOrigin="anonymous"
+                                                                                muted
                                                                                 className="h-full w-auto max-w-none object-cover opacity-80"
                                                                                 // To simulate filmstrip, we might just center it, 
                                                                                 // or repeat it if we could.
@@ -2038,7 +2046,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                                         <div
                                                                             className="w-full h-full opacity-80"
                                                                             style={{
-                                                                                backgroundImage: `url(${item.audioUrl || (item.content?.startsWith('http') ? item.content : '')})`,
+                                                                                backgroundImage: `url(${toProxiedUrl(item.audioUrl || item.content, 'video')})`,
                                                                                 backgroundRepeat: 'repeat-x',
                                                                                 backgroundSize: 'auto 100%', // Fit height, repeat horizontal
                                                                                 backgroundPosition: 'left center'

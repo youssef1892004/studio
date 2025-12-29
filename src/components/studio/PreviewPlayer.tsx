@@ -214,14 +214,23 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
     };
 
     return (
-        <div className="flex-1 w-full bg-black/20 flex flex-col items-center justify-center relative p-4 min-h-[300px]">
+        <div className="viewer-root flex-1 w-full bg-black/90 flex items-center justify-center p-8 overflow-hidden relative min-h-[400px]">
+            {/* Canvas Container: The Single Source of Truth for Dimensions */}
             <div
                 ref={containerRef}
-                className="w-full max-w-4xl bg-black rounded-lg shadow-2xl overflow-hidden relative flex items-center justify-center border border-border group select-none"
-                style={{ aspectRatio: aspectRatio, maxHeight: '80vh' }}
+                className="viewer-canvas relative shadow-2xl bg-black select-none group border border-white/10"
+                style={{
+                    aspectRatio: aspectRatio,
+                    height: '100%',
+                    maxHeight: '85vh',
+                    width: 'auto',
+                    maxWidth: '100%',
+                    position: 'relative'
+                }}
                 onWheel={handleWheel}
             >
-                <div className="absolute inset-0 overflow-hidden">
+                {/* Safe Area / Content Wrapper */}
+                <div className="absolute inset-0 overflow-hidden w-full h-full">
                     {displayLayers.length > 0 ? (
                         displayLayers.map((layer, index) => {
                             const isActive = activeId && layer.id === activeId;
@@ -502,27 +511,27 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                     }}
                 />
 
-                <div className="absolute bottom-0 left-0 right-0 p-4 bg-gradient-to-t from-black/80 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-auto z-[9999]">
-                    <div className="flex items-center justify-between text-white">
-                        <div className="flex items-center gap-4">
-                            <button onClick={() => onSeek?.(Math.max(0, currentTime - 5))}><SkipBack className="w-5 h-5" /></button>
-                            <button onClick={onPlayPause}>
-                                {isPlaying ? <Pause className="w-6 h-6" /> : <Play className="w-6 h-6" />}
-                            </button>
-                            <button onClick={() => onSeek?.(currentTime + 5)}><SkipForward className="w-5 h-5" /></button>
-                            <span className="text-xs font-mono">{formatTime(currentTime)}</span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <Volume2 className="w-4 h-4" />
-                            <input type="range" min="0" max="1" step="0.1"
-                                value={activeMedia?.volume ?? 1}
-                                onChange={e => onVolumeChange?.(parseFloat(e.target.value))}
-                                className="w-20 h-1 accent-primary"
-                            />
-                            <button onClick={toggleFullscreen}><Maximize className="w-4 h-4" /></button>
-                        </div>
+                {/* Playback Controls (Floating Overlay) */}
+                <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-4 bg-black/60 backdrop-blur-md px-6 py-3 rounded-full border border-white/10 z-[50] transition-opacity duration-300 opacity-0 group-hover:opacity-100 hover:opacity-100">
+                    <button onClick={() => onSeek?.(Math.max(0, currentTime - 5))} className="hover:text-primary transition-colors"><SkipBack className="w-5 h-5 text-white" /></button>
+                    <button onClick={onPlayPause} className="hover:scale-110 transition-transform">
+                        {isPlaying ? <Pause className="w-6 h-6 text-white fill-white" /> : <Play className="w-6 h-6 text-white fill-white" />}
+                    </button>
+                    <button onClick={() => onSeek?.(currentTime + 5)} className="hover:text-primary transition-colors"><SkipForward className="w-5 h-5 text-white" /></button>
+                    <div className="w-px h-4 bg-white/20 mx-2" />
+                    <span className="text-xs font-mono text-white/90 min-w-[40px]">{formatTime(currentTime)}</span>
+
+                    <div className="flex items-center gap-2 ml-2">
+                        <Volume2 className="w-4 h-4 text-gray-400" />
+                        <input type="range" min="0" max="1" step="0.1"
+                            value={activeMedia?.volume ?? 1}
+                            onChange={e => onVolumeChange?.(parseFloat(e.target.value))}
+                            className="w-16 h-1 accent-primary cursor-pointer"
+                        />
                     </div>
+                    <button onClick={toggleFullscreen} className="ml-2 hover:text-primary"><Maximize className="w-4 h-4 text-white" /></button>
                 </div>
+
             </div>
         </div>
     );

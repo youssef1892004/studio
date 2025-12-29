@@ -126,6 +126,15 @@ export const ASPECT_RATIO_PRESETS: AspectRatioPreset[] = [
     ratio: 16 / 9,
     description: '16:9 Landscape',
     icon: 'twitter'
+  },
+  {
+    id: 'facebook',
+    name: 'Facebook / Square',
+    width: 1080,
+    height: 1080,
+    ratio: 1,
+    description: '1:1 Square',
+    icon: 'facebook'
   }
 ];
 
