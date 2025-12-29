@@ -132,6 +132,20 @@ export const ASPECT_RATIO_PRESETS: AspectRatioPreset[] = [
 
 // --- Timeline & Layer Architecture (V2) ---
 
+export interface VideoAdjustments {
+  brightness?: number; // 0.5 to 1.5, default 1
+  contrast?: number;   // 0.5 to 1.5, default 1
+  saturation?: number; // 0 to 2, default 1
+  opacity?: number;    // 0 to 1, default 1
+}
+
+export interface CropRect {
+  x: number; // %
+  y: number; // %
+  width: number; // %
+  height: number; // %
+}
+
 export interface TimelineItem {
   id: string;
   type: 'video' | 'image' | 'text' | 'audio' | 'scene' | 'voice' | 'effect' | 'music';
@@ -164,6 +178,9 @@ export interface TimelineItem {
   isDurationResolved?: boolean; // True if metadata has been confirmed
   durationFallback?: boolean; // True if metadata failed and we used a safe default
 
+  // Phase 1: Video Adjustments
+  adjustments?: VideoAdjustments;
+  crop?: CropRect;
 
   // Text specific
   textStyle?: {

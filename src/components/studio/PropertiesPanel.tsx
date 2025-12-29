@@ -1,11 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { Trash2, Volume2, Gauge, Maximize2, RotateCcw, Eye, EyeOff, Type, Heading1, Heading2, AlignLeft, AlignCenter, AlignRight, Check, Sparkles, MousePointerClick } from 'lucide-react';
+import { Trash2, Volume2, Gauge, Maximize2, RotateCcw, Type, Heading1, Heading2, AlignLeft, AlignCenter, AlignRight, Check, Sparkles, MousePointerClick } from 'lucide-react';
 import { TEXT_PRESETS, TEXT_COLORS } from '@/lib/constants';
+
+const VIDEO_FILTERS = {
+    cinematic: { contrast: 1.2, saturation: 1.1, brightness: 0.95 },
+    vintage: { contrast: 0.9, saturation: 0.7, brightness: 1.05 },
+    bw: { saturation: 0, contrast: 1.2 }
+};
 
 interface PropertiesPanelProps {
     selectedItem: {
         id: string;
-        type: 'video' | 'voice' | 'image' | 'text'; // Simplified type
+        type: 'video' | 'voice' | 'image' | 'text' | 'scene'; // Added 'scene'
         volume?: number;
         playbackRate?: number;
         name?: string;
@@ -18,6 +24,13 @@ interface PropertiesPanelProps {
             in?: any;
             out?: any;
         };
+        adjustments?: {
+            brightness?: number;
+            contrast?: number;
+            saturation?: number;
+            blur?: number; // Added blur
+            opacity?: number;
+        };
     } | null;
     currentGlobalSpeed: number;
     onUpdateVolume: (val: number) => void;
@@ -25,10 +38,12 @@ interface PropertiesPanelProps {
     onDelete: () => void;
     onUpdateText?: (content: string, style: any) => void;
     onUpdateTransform?: (transform: { scale: number; x: number; y: number; rotation: number }) => void;
-    onUpdateOpacity?: (val: number) => void;
-    onUpdateVisibility?: (visible: boolean) => void;
-    onApplyPreset?: (preset: string) => void;
+    onUpdateVisibility?: (visible: boolean) => void; // Keeping in interface for now to avoid breaking usages in parent if any left, but effectively unused in UI
+
+
     onUpdateAnimation?: (animationArg: { in?: any; out?: any }) => void;
+
+    onUpdateAdjustments?: (adjustments: { brightness?: number; contrast?: number; saturation?: number; blur?: number; opacity?: number }) => void;
 }
 
 // Helper Accordion Component
@@ -49,7 +64,7 @@ const AccordionItem = ({ title, isOpen, onToggle, children, icon: Icon }: any) =
             </div>
         </button>
         {isOpen && (
-            <div className="pb-4 pt-2 px-1 animate-in slide-in-from-top-1 duration-200">
+            <div className="pb-4 pt-3 px-5 animate-in slide-in-from-top-1 duration-200">
                 {children}
             </div>
         )}
@@ -58,8 +73,8 @@ const AccordionItem = ({ title, isOpen, onToggle, children, icon: Icon }: any) =
 
 const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
     selectedItem, currentGlobalSpeed, onUpdateVolume, onUpdateSpeed, onDelete,
-    onUpdateText, onUpdateTransform, onUpdateOpacity, onUpdateVisibility,
-    onApplyPreset, onUpdateAnimation
+    onUpdateText, onUpdateTransform, onUpdateVisibility,
+    onUpdateAnimation, onUpdateAdjustments
 }) => {
 
     // Internal state
@@ -257,11 +272,18 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                                                 value={selectedItem.animation?.[animationTab]?.type || 'none'}
                                                 onChange={(e) => {
                                                     const newType = e.target.value as any;
-                                                    const currentAnim = selectedItem.animation?.[animationTab] || { duration: 0.5 };
-                                                    onUpdateAnimation({
-                                                        ...selectedItem.animation,
-                                                        [animationTab]: { ...currentAnim, type: newType }
-                                                    });
+                                                    if (newType === 'none') {
+                                                        onUpdateAnimation({
+                                                            ...selectedItem.animation,
+                                                            [animationTab]: { type: 'none' }
+                                                        });
+                                                    } else {
+                                                        const currentAnim = selectedItem.animation?.[animationTab] || { duration: 0.5 };
+                                                        onUpdateAnimation({
+                                                            ...selectedItem.animation,
+                                                            [animationTab]: { ...currentAnim, type: newType }
+                                                        });
+                                                    }
                                                 }}
                                                 className="w-full bg-[#1E1E1E] border border-[#333] text-xs text-gray-200 rounded p-2 outline-none"
                                             >
@@ -319,8 +341,8 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                     </>
                 )}
 
-                {/* 2. MEDIA CONTROLS (Video/Image) */}
-                {(selectedItem.type === 'video' || selectedItem.type === 'image') && (
+                {/* 2. MEDIA CONTROLS (Video/Image/Scene) */}
+                {(selectedItem.type === 'video' || selectedItem.type === 'image' || selectedItem.type === 'scene') && (
                     <>
                         {/* Transform Group */}
                         {onUpdateTransform && (
@@ -348,7 +370,7 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                                         />
                                     </div>
                                     <button
-                                        onClick={() => onUpdateTransform({ scale: 1, x: 0, y: 0, rotation: 0 })}
+                                        onClick={() => onUpdateTransform({ ...(selectedItem.transform || { x: 0, y: 0, rotation: 0 }), scale: 1, x: 0, y: 0, rotation: 0 })}
                                         className="w-full py-1.5 text-xs text-gray-400 bg-[#1E1E1E] border border-[#333] rounded hover:text-white"
                                     >
                                         Reset Position
@@ -359,33 +381,139 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 
                         {/* Adjustments Group */}
                         <AccordionItem
-                            title="Adjustments"
+                            title="Color & Effects"
                             isOpen={openSections.includes('adjustments')}
                             onToggle={() => toggleSection('adjustments')}
                             icon={Gauge}
                         >
                             <div className="space-y-4">
-                                {/* Opacity */}
-                                {onUpdateOpacity && (
+
+                                {/* Filter Presets */}
+                                {onUpdateAdjustments && (
+                                    <div className="space-y-2 pb-2 border-b border-[#333]/50">
+                                        <span className="text-xs text-gray-400">Filters</span>
+                                        <div className="grid grid-cols-3 gap-2">
+                                            {(['cinematic', 'vintage', 'bw'] as const).map(filter => (
+                                                <button
+                                                    key={filter}
+                                                    onClick={() => onUpdateAdjustments({
+                                                        ...selectedItem.adjustments,
+                                                        ...VIDEO_FILTERS[filter]
+                                                    })}
+                                                    className="px-2 py-1.5 bg-[#252525] border border-[#333] rounded text-[10px] uppercase text-gray-400 hover:text-white hover:border-primary transition-all"
+                                                >
+                                                    {filter}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+                                {/* Opacity (Moved to Adjustments) */}
+                                {onUpdateAdjustments && (
                                     <div className="space-y-2">
                                         <div className="flex justify-between text-xs text-gray-400">
                                             <span>Opacity</span>
-                                            <span>{Math.round((selectedItem.opacity ?? 1) * 100)}%</span>
+                                            {/* Fallback to legacy opacity if adjustments.opacity is missing */}
+                                            <span>{Math.round((selectedItem.adjustments?.opacity ?? selectedItem.opacity ?? 1) * 100)}%</span>
                                         </div>
                                         <input
                                             type="range"
                                             min="0"
                                             max="1"
                                             step="0.01"
-                                            value={selectedItem.opacity ?? 1}
-                                            onChange={(e) => onUpdateOpacity(parseFloat(e.target.value))}
+                                            value={selectedItem.adjustments?.opacity ?? selectedItem.opacity ?? 1}
+                                            onChange={(e) => onUpdateAdjustments({ ...selectedItem.adjustments, opacity: parseFloat(e.target.value) })}
                                             className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
                                         />
                                     </div>
                                 )}
 
-                                {/* Speed (Video Only) */}
-                                {selectedItem.type === 'video' && (
+                                {/* Color Adjustments (Brightness, Contrast, Saturation) */}
+                                {onUpdateAdjustments && (
+                                    <>
+                                        {/* Brightness */}
+                                        <div className="space-y-2">
+                                            <div className="flex justify-between text-xs text-gray-400">
+                                                <span>Brightness</span>
+                                                <span>{Math.round((selectedItem.adjustments?.brightness ?? 1) * 100)}%</span>
+                                            </div>
+                                            <input
+                                                type="range"
+                                                min="0.5"
+                                                max="1.5"
+                                                step="0.05"
+                                                value={selectedItem.adjustments?.brightness ?? 1}
+                                                onChange={(e) => onUpdateAdjustments({ ...selectedItem.adjustments, brightness: parseFloat(e.target.value) })}
+                                                className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
+                                            />
+                                        </div>
+
+                                        {/* Contrast */}
+                                        <div className="space-y-2">
+                                            <div className="flex justify-between text-xs text-gray-400">
+                                                <span>Contrast</span>
+                                                <span>{Math.round((selectedItem.adjustments?.contrast ?? 1) * 100)}%</span>
+                                            </div>
+                                            <input
+                                                type="range"
+                                                min="0.5"
+                                                max="1.5"
+                                                step="0.05"
+                                                value={selectedItem.adjustments?.contrast ?? 1}
+                                                onChange={(e) => onUpdateAdjustments({ ...selectedItem.adjustments, contrast: parseFloat(e.target.value) })}
+                                                className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
+                                            />
+                                        </div>
+
+                                        {/* Saturation */}
+                                        <div className="space-y-2">
+                                            <div className="flex justify-between text-xs text-gray-400">
+                                                <span>Saturation</span>
+                                                <span>{Math.round((selectedItem.adjustments?.saturation ?? 1) * 100)}%</span>
+                                            </div>
+                                            <input
+                                                type="range"
+                                                min="0"
+                                                max="2"
+                                                step="0.1"
+                                                value={selectedItem.adjustments?.saturation ?? 1}
+                                                onChange={(e) => onUpdateAdjustments({ ...selectedItem.adjustments, saturation: parseFloat(e.target.value) })}
+                                                className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
+                                            />
+                                        </div>
+
+                                        {/* Blur */}
+                                        <div className="space-y-2">
+                                            <div className="flex justify-between text-xs text-gray-400">
+                                                <span>Blur</span>
+                                                <span>{selectedItem.adjustments?.blur ?? 0}px</span>
+                                            </div>
+                                            <input
+                                                type="range"
+                                                min="0"
+                                                max="10"
+                                                step="0.5"
+                                                value={selectedItem.adjustments?.blur ?? 0}
+                                                onChange={(e) => onUpdateAdjustments({ ...selectedItem.adjustments, blur: parseFloat(e.target.value) })}
+                                                className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
+                                            />
+                                        </div>
+
+                                        {/* Reset Button */}
+                                        <div className="pt-2">
+                                            <button
+                                                onClick={() => onUpdateAdjustments({ brightness: 1, contrast: 1, saturation: 1, blur: 0, opacity: 1 })}
+                                                className="w-full py-1.5 text-xs text-gray-400 bg-[#1E1E1E] border border-[#333] rounded hover:text-white flex items-center justify-center gap-2"
+                                            >
+                                                <RotateCcw size={10} />
+                                                Reset Colors
+                                            </button>
+                                        </div>
+                                    </>
+                                )}
+
+                                {/* Speed (Video/Scene Only) */}
+                                {(selectedItem.type === 'video' || selectedItem.type === 'scene') && (
                                     <div className="space-y-2 pt-2 border-t border-[#333]/50">
                                         <span className="text-xs text-gray-400">Speed</span>
                                         <div className="flex bg-[#1E1E1E] rounded-lg p-1">
@@ -402,8 +530,8 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                                     </div>
                                 )}
 
-                                {/* Volume (Video Only) */}
-                                {selectedItem.type === 'video' && onUpdateVolume && (
+                                {/* Volume (Video/Scene Only) */}
+                                {(selectedItem.type === 'video' || selectedItem.type === 'scene') && onUpdateVolume && (
                                     <div className="space-y-2 pt-2 border-t border-[#333]/50">
                                         <div className="flex justify-between text-xs text-gray-400">
                                             <span>Volume</span>

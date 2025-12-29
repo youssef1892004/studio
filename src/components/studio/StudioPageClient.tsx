@@ -1967,6 +1967,15 @@ export default function StudioPageClient() {
         }));
     }, [activeVideoId]);
 
+    const handleUpdateAdjustments = useCallback((newAdjustments: any) => {
+        if (!activeVideoId) return;
+        setVideoTrackItems(prev => prev.map(item =>
+            item.id === activeVideoId
+                ? { ...item, adjustments: newAdjustments }
+                : item
+        ));
+    }, [activeVideoId]);
+
     // Fast Quick Upload Handlers (Phase 6)
     const handleQuickUpload = useCallback(() => {
         fileInputRef.current?.click();
@@ -2247,7 +2256,7 @@ export default function StudioPageClient() {
                             </div>
 
                             {/* Left: Properties Panel (Reordered: Last in DOM -> Left in RTL) */}
-                            <div className="w-full lg:w-[360px] flex-shrink-0 bg-[#1E1E1E] border-r border-studio-border z-10 overflow-y-auto">
+                            <div className="w-full lg:w-[400px] flex-shrink-0 bg-[#1E1E1E] border-r border-studio-border z-10 overflow-y-auto">
                                 <PropertiesPanel
                                     selectedItem={selectedItem as any}
                                     currentGlobalSpeed={selectedItem?.playbackRate ?? playbackRate}
@@ -2265,15 +2274,7 @@ export default function StudioPageClient() {
                                             ));
                                         }
                                     }}
-                                    onUpdateOpacity={(newOpacity: number) => {
-                                        if (activeVideoId) {
-                                            setVideoTrackItems(prev => prev.map(item =>
-                                                item.id === activeVideoId
-                                                    ? { ...item, opacity: newOpacity }
-                                                    : item
-                                            ));
-                                        }
-                                    }}
+
                                     onUpdateVisibility={(visible: boolean) => {
                                         if (activeVideoId) {
                                             setVideoTrackItems(prev => prev.map(item =>
@@ -2284,6 +2285,7 @@ export default function StudioPageClient() {
                                         }
                                     }}
                                     onUpdateAnimation={handleUpdateAnimation}
+                                    onUpdateAdjustments={handleUpdateAdjustments}
                                 />
                             </div>
                         </div>

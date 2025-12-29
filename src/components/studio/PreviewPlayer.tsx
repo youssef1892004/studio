@@ -83,7 +83,10 @@ const MediaLayer: React.FC<{
         height: '100%',
         objectFit: 'contain',
         pointerEvents: 'none',
-        userSelect: 'none'
+        userSelect: 'none',
+        filter: item.adjustments
+            ? `brightness(${item.adjustments.brightness ?? 1}) contrast(${item.adjustments.contrast ?? 1}) saturate(${item.adjustments.saturation ?? 1})`
+            : undefined
     };
 
     const src = item.audioUrl || item.url || (item.source);
