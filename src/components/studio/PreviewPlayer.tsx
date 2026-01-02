@@ -19,22 +19,21 @@ interface PreviewPlayerProps {
     activeTextItems?: { id: string; content: string; style: any; animation?: any; start?: number; duration?: number }[];
     onTextUpdate?: (id: string, newStyle: any) => void;
     aspectRatio?: number;
-    activeTransform?: { scale: number; x: number; y: number; rotation: number }; // x/y are percentages (0-100), Center=50,50
-    onTransformUpdate?: (transform: { scale: number; x: number; y: number; rotation: number }) => void;
+    activeTransform?: { scale: number; x: number; y: number; rotation: number; width?: number; height?: number }; // x/y are percentages (0-100), Center=50,50
+    onTransformUpdate?: (transform: { scale: number; x: number; y: number; rotation: number; width?: number; height?: number }) => void;
     onEditItem?: (id: string, type: 'text' | 'media') => void;
 }
 
 // Helper to normalize transform (Fix Legacy 0,0 -> 50,50)
 const normalizeTransform = (t?: any) => {
-    if (!t) {
-        return { scale: 1, x: 50, y: 50, rotation: 0 };
-    }
-
     return {
-        scale: t.scale ?? 1,
-        rotation: t.rotation ?? 0,
-        x: (t.x == null || t.x === 0) ? 50 : t.x,
-        y: (t.y == null || t.y === 0) ? 50 : t.y,
+        scale: t?.scale ?? 1,
+        rotation: t?.rotation ?? 0,
+        // IMPORTANT: 0 is a valid value now
+        x: t?.x ?? 50,
+        y: t?.y ?? 50,
+        width: t?.width,
+        height: t?.height,
     };
 };
 
@@ -43,10 +42,9 @@ const MediaLayer: React.FC<{
     currentTime: number;
     isPlaying: boolean;
     playbackRate: number;
-    onMouseDown: (e: React.MouseEvent) => void;
     isActive: boolean;
-    activeTransform?: { scale: number; x: number; y: number; rotation: number };
-}> = ({ item, currentTime, isPlaying, playbackRate, onMouseDown, isActive, activeTransform }) => {
+    isDraggingRef?: React.MutableRefObject<boolean>;
+}> = ({ item, currentTime, isPlaying, playbackRate, isActive, isDraggingRef }) => {
     const videoRef = useRef<HTMLVideoElement>(null);
 
     // Sync Logic for Video
@@ -55,15 +53,23 @@ const MediaLayer: React.FC<{
             const vid = videoRef.current;
             if (!vid) return;
 
+            // Handle play/pause state FIRST (before early returns)
+            if (isPlaying && vid.paused) {
+                vid.playbackRate = playbackRate;
+                vid.play().catch(() => { });
+            } else if (!isPlaying && !vid.paused) {
+                vid.pause();
+            }
+
+            // Skip seeking during drag for smooth UI
+            if (isDraggingRef?.current) return;
+
             const offset = item.mediaStartOffset || 0;
             // Calculate raw target time based on timeline position
             let rawTargetTime = currentTime - item.start + offset;
 
             // Phase 8.7: Media Hold Behavior (Freeze Last Frame)
-            // If item.sourceDuration is known, clamp checking
             if (item.sourceDuration) {
-                // Clamp to sourceDuration - epsilon (0.04 for ~25fps) to prevent seeking past end
-                // This ensures the video stays visible (frozen) instead of going black/looping.
                 const epsilon = 0.04;
                 if (rawTargetTime >= item.sourceDuration) {
                     rawTargetTime = Math.max(0, item.sourceDuration - epsilon);
@@ -76,15 +82,6 @@ const MediaLayer: React.FC<{
                 vid.currentTime = targetTime;
             }
 
-            if (isPlaying && !vid.paused) {
-                // Already playing
-            } else if (isPlaying && vid.paused) {
-                vid.playbackRate = playbackRate;
-                vid.play().catch(() => { });
-            } else if (!isPlaying && !vid.paused) {
-                vid.pause();
-            }
-
             if (Math.abs(vid.playbackRate - playbackRate) > 0.01) {
                 vid.playbackRate = playbackRate;
             }
@@ -94,9 +91,7 @@ const MediaLayer: React.FC<{
     }, [item, currentTime, isPlaying, playbackRate]);
 
     const wrapperStyle: React.CSSProperties = {
-        position: 'absolute',
-        top: 0,
-        left: 0,
+        position: 'relative', // Relative to Inner Box
         width: '100%',
         height: '100%',
         pointerEvents: 'none', // Allow clicks to pass through to Container unless explicitly handled
@@ -104,18 +99,10 @@ const MediaLayer: React.FC<{
         opacity: item.type === 'text' ? 1 : (item.opacity ?? 1), // Text handles opacity internally usually, but consistent here
     };
 
-    // Calculate Transform
-    // Unified: Both Text and Media use PERCENTAGE based center (50, 50)
-
-    // Normalize Transform (Critical Logic)
-    const tf = normalizeTransform(
-        isActive ? activeTransform : item.transform
-    );
-
     const mediaStyle: React.CSSProperties = {
         width: '100%',
         height: '100%',
-        objectFit: 'contain',
+        objectFit: item.fit ?? 'cover', // Default to cover for Editor-grade feel
         pointerEvents: 'none', // Disable pointer events on inner media to allow Container to capture them robustly
         userSelect: 'none',
         filter: item.adjustments
@@ -142,6 +129,7 @@ const MediaLayer: React.FC<{
         return (
             <div style={wrapperStyle}>
                 <video
+                    key={proxySrc} // Force remount on source change
                     ref={videoRef}
                     src={proxySrc}
                     style={mediaStyle}
@@ -155,7 +143,7 @@ const MediaLayer: React.FC<{
 
     if (item.type === 'image') {
         return (
-            <div style={wrapperStyle}>
+            <div style={wrapperStyle} key={proxySrc}>
                 <img
                     src={proxySrc}
                     alt="Layer"
@@ -169,6 +157,12 @@ const MediaLayer: React.FC<{
     return null;
 };
 
+/**
+ * PreviewPlayer – Core Rendering Engine
+ * Coordinate system is % based, centered at 50/50.
+ * Drag visual = inner, state commit = outer.
+ * DO NOT change without full understanding.
+ */
 const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
     activeMedia,
     layers = [],
@@ -188,7 +182,15 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
 }) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const moveableRef = useRef<any>(null); // Ref for Moveable to force updateRect
+    const isDraggingRef = useRef(false); // Ref to track dragging state without re-renders
+    const dragTranslateRef = useRef<[number, number]>([0, 0]); // Store drag translation to prevent jitter
+    const dragActiveIdRef = useRef<string | null>(null); // Track which layer is being dragged
+    const dragStartRef = useRef<{ x: number; y: number; scale: number; rotation: number; isText: boolean } | null>(null);
+    const interactionModeRef = useRef<'none' | 'drag' | 'scale' | 'rotate'>('none'); // Track current interaction mode
     const [target, setTarget] = useState<HTMLElement | SVGElement | null>(null);
+
+    // Normalized activeTransform to prevent legacy x=0 issues
+    const normalizedActive = normalizeTransform(activeTransform);
 
     // Backward compatibility: If no layers passed but activeMedia exists, create a temp layer
     const displayLayers = layers.length > 0 ? layers : (activeMedia ? [{
@@ -203,7 +205,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
         if (activeId) {
             // Give React time to render the ID
             setTimeout(() => {
-                const el = document.getElementById(`layer-${activeId}`);
+                const el = document.getElementById(`layer-${activeId}`) as HTMLElement;
                 setTarget(el);
             }, 0);
         } else {
@@ -233,6 +235,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
 
     const handleWheel = (e: React.WheelEvent) => {
         if (!onTransformUpdate) return;
+        if (isDraggingRef.current) return; // ✅ prevent accidental scale changes during drag
         e.stopPropagation();
         const delta = -e.deltaY * 0.001;
         const newScale = Math.max(0.1, Math.min(5, activeTransform.scale + delta));
@@ -265,35 +268,42 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 isActive ? activeTransform : layer.transform
                             );
 
-                            const containerStyle: React.CSSProperties = {
-                                // Consistent Coordinate System (Center = 50%, 50%)
+                            // Check if this layer is currently being dragged
+                            const isDraggingThis = isDraggingRef.current && dragActiveIdRef.current === layer.id;
+                            const dragTx = isDraggingThis ? dragTranslateRef.current[0] : 0;
+                            const dragTy = isDraggingThis ? dragTranslateRef.current[1] : 0;
+
+                            // Computed base from state (Single Source of Truth)
+                            const baseState = `translate(-50%, -50%) scale(${tf.scale}) rotate(${tf.rotation}deg)`;
+
+                            // Unified Layer Style
+                            // During drag: React renders [translate(dragTx, dragTy) + baseState]
+                            // This matches exactly what Moveable is doing, eliminating jitter.
+                            const layerStyle: React.CSSProperties = {
                                 position: 'absolute',
                                 left: `${tf.x}%`,
                                 top: `${tf.y}%`,
-                                transform: `translate(-50%, -50%) scale(${tf.scale}) rotate(${tf.rotation}deg)`,
-                                transformOrigin: 'center',
-                                width: '100%',
-                                height: '100%',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                opacity: layer.opacity ?? 1,
-                                visibility: (layer.visible === false) ? 'hidden' : 'visible',
+                                transform: isDraggingThis
+                                    ? `translate(${dragTx}px, ${dragTy}px) ${baseState}`
+                                    : baseState,
+                                // Use intrinsic dimensions if not specified
+                                width: layer.width ? `${layer.width}px` : 'auto',
+                                height: layer.height ? `${layer.height}px` : 'auto',
+                                maxWidth: '100%',
+                                maxHeight: '100%',
                                 zIndex: layer.layerIndex || (index + 10),
-                                cursor: 'default',
-                                pointerEvents: 'auto' // Explicitly capture events on container
+                                visibility: (layer.visible === false) ? 'hidden' : 'visible',
+                                opacity: layer.opacity ?? 1,
+                                cursor: 'pointer',
+                                pointerEvents: 'auto',
                             };
 
                             return (
                                 <div
                                     key={layer.id || index}
                                     id={`layer-${layer.id}`}
-                                    style={containerStyle}
+                                    style={layerStyle}
                                     onMouseDown={(e) => {
-                                        // Allow selection on click
-                                        onEditItem?.(layer.id, layer.type || 'media');
-                                    }}
-                                    onDoubleClick={(e) => {
                                         e.stopPropagation();
                                         onEditItem?.(layer.id, layer.type || 'media');
                                     }}
@@ -303,8 +313,8 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                         currentTime={currentTime}
                                         isPlaying={isPlaying}
                                         playbackRate={layer.playbackRate || playbackRate}
-                                        onMouseDown={() => { }}
                                         isActive={!!isActive}
+                                        isDraggingRef={isDraggingRef}
                                     />
                                 </div>
                             );
@@ -370,6 +380,11 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                     };
                     const animStyle = getAnimationStyle();
 
+                    const isDraggingText = isDraggingRef.current && dragActiveIdRef.current === text.id;
+                    const [dtx, dty] = isDraggingText ? dragTranslateRef.current : [0, 0];
+
+                    const baseTextTransform = `translate(-50%, -50%) ${animStyle.transform || ''}`;
+
                     return (
                         <div
                             key={idx}
@@ -382,7 +397,9 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 position: 'absolute',
                                 top: `${text.style?.yPosition ?? 50}%`,
                                 left: `${text.style?.xPosition ?? 50}%`,
-                                transform: `translate(-50%, -50%) ${animStyle.transform || ''}`,
+                                transform: isDraggingText
+                                    ? `translate(${dtx}px, ${dty}px) ${baseTextTransform}`
+                                    : baseTextTransform,
                                 opacity: animStyle.opacity !== undefined ? animStyle.opacity : 1,
                                 color: text.style?.color || 'white',
                                 fontSize: `${(text.style?.fontSize || 24) * 1.5}px`,
@@ -414,85 +431,128 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                     renderDirections={["nw", "ne", "sw", "se"]}
                     padding={{ left: 0, top: 0, right: 0, bottom: 0 }}
                     origin={false}
-                    onDragStart={() => {
+                    onDragStart={({ set }) => {
+                        isDraggingRef.current = true;
+                        interactionModeRef.current = 'drag';
+                        dragActiveIdRef.current = activeId ?? null;
+                        dragTranslateRef.current = [0, 0];
+                        set?.([0, 0]);
+
+                        const isText = activeTextItems.some(t => t.id === activeId);
+                        if (isText) {
+                            const t = activeTextItems.find(t => t.id === activeId);
+                            dragStartRef.current = {
+                                x: t?.style?.xPosition ?? 50,
+                                y: t?.style?.yPosition ?? 50,
+                                scale: 1,
+                                rotation: 0,
+                                isText: true,
+                            };
+                        } else {
+                            dragStartRef.current = {
+                                x: normalizedActive.x,
+                                y: normalizedActive.y,
+                                scale: normalizedActive.scale,
+                                rotation: normalizedActive.rotation,
+                                isText: false,
+                            };
+                        }
+
                         if (isPlaying) onPlayPause?.();
                     }}
                     onDrag={({ target, beforeTranslate }) => {
-                        if (!activeId || !containerRef.current) return;
+                        if (!target || interactionModeRef.current !== 'drag') return;
 
-                        const isText = activeTextItems.some(t => t.id === activeId);
+                        dragTranslateRef.current = [beforeTranslate[0], beforeTranslate[1]];
 
-                        if (isText) {
-                            // Text uses generic transform logic in this viewer for drag visual
-                            target!.style.transform = `translate(-50%, -50%) translate(${beforeTranslate[0]}px, ${beforeTranslate[1]}px) rotate(${activeTransform.rotation}deg) scale(${activeTransform.scale})`;
-                        } else {
-                            // Video/Image Standardized Optimistic Update
-                            // Must align with new render logic: translate(-50%, -50%) + drag delta
-                            // Moveable drag supplies raw translation pixels.
-                            // We need to apply them to the visual element temporarily.
-                            // Since our base is top/left %, we can just use translate?
-                            // Yes, translate() stacks.
-                            // Base style: translate(-50%, -50%) scale(...)
-                            // New drag: translate(dx, dy)
-                            target!.style.transform = `translate(-50%, -50%) translate(${beforeTranslate[0]}px, ${beforeTranslate[1]}px) rotate(${activeTransform.rotation}deg) scale(${activeTransform.scale})`;
+                        const start = dragStartRef.current;
+                        const base = start?.isText
+                            ? `translate(-50%, -50%)`
+                            : `translate(-50%, -50%) scale(${start?.scale ?? 1}) rotate(${start?.rotation ?? 0}deg)`;
+
+                        target.style.transform = `translate(${beforeTranslate[0]}px, ${beforeTranslate[1]}px) ${base}`;
+                    }}
+                    onResizeStart={() => {
+                        if (isPlaying) onPlayPause?.();
+                    }}
+                    onResize={({ target, width, height }) => {
+                        if (!target) return;
+                        target.style.width = `${width}px`;
+                        target.style.height = `${height}px`;
+                        // Maintain base transform strictly
+                        const baseState = `translate(-50%, -50%) scale(${normalizedActive.scale}) rotate(${normalizedActive.rotation}deg)`;
+                        target.style.transform = baseState;
+                    }}
+                    onResizeEnd={({ target, lastEvent }) => {
+                        if (!lastEvent || !activeId) return;
+                        const { width, height } = lastEvent;
+                        if (onTransformUpdate && activeTransform) {
+                            onTransformUpdate({
+                                ...activeTransform,
+                                width: width,
+                                height: height
+                            });
                         }
                     }}
                     onDragEnd={({ lastEvent, target }) => {
-                        if (!lastEvent || !containerRef.current || !activeId) return;
+                        isDraggingRef.current = false;
+                        if (!lastEvent || !containerRef.current || !activeId || !target) return;
 
-                        const isText = activeTextItems.some(t => t.id === activeId);
-                        const rect = containerRef.current.getBoundingClientRect();
+                        const start = dragStartRef.current;
+                        if (!start) return;
+
+                        const canvasRect = containerRef.current.getBoundingClientRect();
                         const [tx, ty] = lastEvent.beforeTranslate;
 
-                        // Convert px delta to % delta
-                        const dxPercent = (tx / rect.width) * 100;
-                        const dyPercent = (ty / rect.height) * 100;
+                        const dxPercent = (tx / canvasRect.width) * 100;
+                        const dyPercent = (ty / canvasRect.height) * 100;
 
-                        if (isText && onTextUpdate) {
+                        const clamp = (v: number) => Math.max(0, Math.min(100, v));
+                        const newX = clamp(start.x + dxPercent);
+                        const newY = clamp(start.y + dyPercent);
+
+                        // Reset DOM transform to base (no px translate)
+                        target.style.transform = start.isText
+                            ? `translate(-50%, -50%)`
+                            : `translate(-50%, -50%) scale(${start.scale}) rotate(${start.rotation}deg)`;
+
+                        // reset refs
+                        dragTranslateRef.current = [0, 0];
+                        dragActiveIdRef.current = null;
+                        interactionModeRef.current = 'none';
+                        dragStartRef.current = null;
+
+                        if (start.isText && onTextUpdate) {
                             const textItem = activeTextItems.find(t => t.id === activeId);
                             if (textItem) {
-                                const currentX = textItem.style?.xPosition ?? 50;
-                                const currentY = textItem.style?.yPosition ?? 50;
-
-                                const newX = currentX + dxPercent;
-                                const newY = currentY + dyPercent;
-
-                                // Optimistic
-                                if (target) {
-                                    target.style.left = `${newX}%`;
-                                    target.style.top = `${newY}%`;
-                                    target.style.transform = `translate(-50%, -50%) rotate(${activeTransform.rotation}deg) scale(${activeTransform.scale})`;
-                                }
-
-                                onTextUpdate(activeId, {
-                                    ...textItem.style,
-                                    xPosition: newX,
-                                    yPosition: newY
-                                });
+                                target.style.left = `${newX}%`;
+                                target.style.top = `${newY}%`;
+                                onTextUpdate(activeId, { ...textItem.style, xPosition: newX, yPosition: newY });
                             }
                         } else if (onTransformUpdate && activeTransform) {
-                            // Media (Video/Image) - Now validated against Standard Coordinate System (50,50 center)
                             onTransformUpdate({
                                 ...activeTransform,
-                                x: activeTransform.x + dxPercent,
-                                y: activeTransform.y + dyPercent
+                                x: newX,
+                                y: newY,
+                                scale: start.scale,       // ✅ preserve
+                                rotation: start.rotation, // ✅ preserve
                             });
-
-                            // Reset transform style as React will re-render with new Top/Left/Transform
-                            if (target) {
-                                target.style.left = `${activeTransform.x + dxPercent}%`;
-                                target.style.top = `${activeTransform.y + dyPercent}%`;
-                                target.style.transform = `translate(-50%, -50%) rotate(${activeTransform.rotation}deg) scale(${activeTransform.scale})`;
-                            }
+                            setTimeout(() => moveableRef.current?.updateRect?.(), 0);
                         }
                     }}
                     onScaleStart={() => {
+                        isDraggingRef.current = true;
+                        interactionModeRef.current = 'scale';
                         if (isPlaying) onPlayPause?.();
                     }}
-                    onScale={({ target, drag }) => {
-                        target!.style.transform = drag.transform;
+                    onScale={({ target, scale }) => {
+                        if (!target || interactionModeRef.current !== 'scale') return;
+                        const newScale = normalizedActive.scale * scale[0];
+                        const baseState = `translate(-50%, -50%) scale(${newScale}) rotate(${normalizedActive.rotation}deg)`;
+                        target.style.transform = baseState;
                     }}
                     onScaleEnd={({ lastEvent, target }) => {
+                        isDraggingRef.current = false;
                         if (!lastEvent || !target || !activeId) return;
                         const isText = activeTextItems.some(t => t.id === activeId);
                         const scaleFactor = lastEvent.scale[0];
@@ -502,7 +562,6 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                             if (textItem) {
                                 const currentSize = textItem.style?.fontSize || 24;
                                 const newSize = currentSize * scaleFactor;
-
                                 if (target) {
                                     target.style.fontSize = `${newSize * 1.5}px`;
                                     target.style.transform = "translate(-50%, -50%)";
@@ -512,27 +571,23 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                         } else if (onTransformUpdate && activeTransform) {
                             onTransformUpdate({
                                 ...activeTransform,
-                                scale: lastEvent.scale[0]
+                                scale: normalizedActive.scale * scaleFactor
                             });
                         }
+                        interactionModeRef.current = 'none';
                     }}
                     onRotateStart={() => {
                         if (isPlaying) onPlayPause?.();
+                        interactionModeRef.current = 'rotate';
                     }}
-                    onRotate={({ target, drag }) => {
-                        target!.style.transform = drag.transform;
+                    onRotate={({ target, rotation }) => {
+                        if (!target || interactionModeRef.current !== 'rotate') return;
+                        const baseState = `translate(-50%, -50%) scale(${normalizedActive.scale}) rotate(${rotation}deg)`;
+                        target.style.transform = baseState;
                     }}
                     onRotateEnd={({ lastEvent }) => {
                         if (!lastEvent || !activeId) return;
                         const isText = activeTextItems.some(t => t.id === activeId);
-
-                        // Text Rotation not supported in Data Model yet? 
-                        // Actually Text Item has no rotation prop in `textStyle` usually? 
-                        // Checked `TimelineItem`: `transform` is on the Item. 
-                        // But Text handles styles via `textStyle`.
-                        // Let's assume generic transform update should handle text rotation if feasible, 
-                        // but currently Text uses `textStyle` which has no rotation.
-                        // So exclude Text from rotation update for now until Phase 5?
 
                         if (!isText && onTransformUpdate && activeTransform) {
                             onTransformUpdate({
@@ -540,6 +595,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 rotation: lastEvent.rotation
                             });
                         }
+                        interactionModeRef.current = 'none';
                     }}
                 />
 

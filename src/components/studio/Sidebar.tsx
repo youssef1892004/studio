@@ -13,7 +13,6 @@ const sidebarItems: SidebarItem[] = [
     { id: 'voice', label: 'توليد صوت', icon: Mic },
     { id: 'text', label: 'نصوص', icon: Type },
     { id: 'uploads', label: 'الرفوعات', icon: Upload },
-    { id: 'assets', label: 'الأصول', icon: FolderOpen },
 ];
 
 interface StudioSidebarProps {
