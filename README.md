@@ -1,37 +1,53 @@
-# Next.js Arabic TTS Frontend
+# Studo - AI Content Studio 🎬🤖
 
-This is a Next.js application that provides a frontend for an Arabic Text-to-Speech API.
+An advanced Next.js application for creating video content using AI text-to-speech, enabling users to mix voices, images, and videos on an interactive timeline.
 
-## Getting Started
+---
+
+## 📚 Documentation (التوثيق)
+
+We follow a **Documentation First** approach. Please refer to the relevant files:
+
+*   **📕 [MASTER_GUIDE.md](./MASTER_GUIDE.md)** (Start Here!):
+    *   **The Official Master Developer Guide**.
+    *   Mandatory Read: Rules of Engagement & Critical Warnings.
+    *   Project Architecture, Studio Core, and Data Flow.
+*   **📜 [PROJECT_HISTORY.md](./PROJECT_HISTORY.md)**:
+    *   Log of all technical challenges and bugs we solved (Coordinates, Dragging, DB crashes).
+*   **💳 [documentation_paymob.md](./documentation_paymob.md)**:
+    *   Payment gateway integration details.
+
+---
+
+## 🚀 Getting Started
 
 ### Prerequisites
-
-- Node.js (v18 or later)
-- npm
+*   Node.js (v18+)
+*   npm
 
 ### Installation
 
-1.  Clone the repository.
-2.  Install the dependencies:
-
-    ```bash
-    npm install
-    ```
-
-3.  Create a local environment file by copying the example file:
-
-    ```bash
-    cp .env.example .env.local
-    ```
-
-    The `.env.local` file should contain your API credentials.
-
-### Running the Development Server
-
-To run the development server, use the following command:
-
 ```bash
+# 1. Install dependencies
+npm install
+
+# 2. Setup Environment
+cp .env.example .env.local
+# (Fill in Hasura & OpenAI/Ghaymah keys)
+
+# 3. Run Development Server
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000) to view the studio.
+
+---
+
+## 🛠️ Key Technologies
+*   **Frontend**: Next.js 14 (App Router)
+*   **Styling**: Tailwind CSS
+*   **State**: React Context
+*   **Backend**: Hasura (GraphQL) + Next.js API Routes
+
+---
+*Created by the Studo Team - 2026*

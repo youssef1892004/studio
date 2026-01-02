@@ -861,7 +861,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     // ✅ Store URL in both fields so system works universally
                     audioUrl: data.url,
                     content: data.url || data.name || 'New Item',
-                    transform: { scale: 1, x: 0, y: 0, rotation: 0 },
+                    transform: { scale: 1, x: 50, y: 50, rotation: 0 },
                 };
 
                 onVideoTrackUpdate(prev => [...prev, newItem]);

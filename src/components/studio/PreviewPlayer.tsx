@@ -19,10 +19,24 @@ interface PreviewPlayerProps {
     activeTextItems?: { id: string; content: string; style: any; animation?: any; start?: number; duration?: number }[];
     onTextUpdate?: (id: string, newStyle: any) => void;
     aspectRatio?: number;
-    activeTransform?: { scale: number; x: number; y: number; rotation: number };
+    activeTransform?: { scale: number; x: number; y: number; rotation: number }; // x/y are percentages (0-100), Center=50,50
     onTransformUpdate?: (transform: { scale: number; x: number; y: number; rotation: number }) => void;
     onEditItem?: (id: string, type: 'text' | 'media') => void;
 }
+
+// Helper to normalize transform (Fix Legacy 0,0 -> 50,50)
+const normalizeTransform = (t?: any) => {
+    if (!t) {
+        return { scale: 1, x: 50, y: 50, rotation: 0 };
+    }
+
+    return {
+        scale: t.scale ?? 1,
+        rotation: t.rotation ?? 0,
+        x: (t.x == null || t.x === 0) ? 50 : t.x,
+        y: (t.y == null || t.y === 0) ? 50 : t.y,
+    };
+};
 
 const MediaLayer: React.FC<{
     item: any;
@@ -31,7 +45,8 @@ const MediaLayer: React.FC<{
     playbackRate: number;
     onMouseDown: (e: React.MouseEvent) => void;
     isActive: boolean;
-}> = ({ item, currentTime, isPlaying, playbackRate, onMouseDown, isActive }) => {
+    activeTransform?: { scale: number; x: number; y: number; rotation: number };
+}> = ({ item, currentTime, isPlaying, playbackRate, onMouseDown, isActive, activeTransform }) => {
     const videoRef = useRef<HTMLVideoElement>(null);
 
     // Sync Logic for Video
@@ -61,12 +76,12 @@ const MediaLayer: React.FC<{
                 vid.currentTime = targetTime;
             }
 
-            // Playback Control: Only play if we are within valid source limits (not frozen state)
-            const isWithinSource = !item.sourceDuration || (rawTargetTime < item.sourceDuration - 0.05);
-
-            if (isPlaying && isWithinSource && vid.paused) {
+            if (isPlaying && !vid.paused) {
+                // Already playing
+            } else if (isPlaying && vid.paused) {
+                vid.playbackRate = playbackRate;
                 vid.play().catch(() => { });
-            } else if ((!isPlaying || !isWithinSource) && !vid.paused) {
+            } else if (!isPlaying && !vid.paused) {
                 vid.pause();
             }
 
@@ -78,25 +93,30 @@ const MediaLayer: React.FC<{
         }
     }, [item, currentTime, isPlaying, playbackRate]);
 
-    // Crop & Scale Logic (Phase C)
-    const crop = item.crop || { x: 0, y: 0, width: 100, height: 100 };
-    const scaleX = 100 / (crop.width || 100);
-    const scaleY = 100 / (crop.height || 100);
-
     const wrapperStyle: React.CSSProperties = {
+        position: 'absolute',
+        top: 0,
+        left: 0,
         width: '100%',
         height: '100%',
-        overflow: 'hidden',
-        position: 'relative',
+        pointerEvents: 'none', // Allow clicks to pass through to Container unless explicitly handled
+        zIndex: item.layerIndex || 0,
+        opacity: item.type === 'text' ? 1 : (item.opacity ?? 1), // Text handles opacity internally usually, but consistent here
     };
 
+    // Calculate Transform
+    // Unified: Both Text and Media use PERCENTAGE based center (50, 50)
+
+    // Normalize Transform (Critical Logic)
+    const tf = normalizeTransform(
+        isActive ? activeTransform : item.transform
+    );
+
     const mediaStyle: React.CSSProperties = {
-        width: `${scaleX * 100}%`,
-        height: `${scaleY * 100}%`,
-        transform: `translate(${-crop.x * scaleX}%, ${-crop.y * scaleY}%)`,
-        transformOrigin: 'top left',
+        width: '100%',
+        height: '100%',
         objectFit: 'contain',
-        pointerEvents: 'none',
+        pointerEvents: 'none', // Disable pointer events on inner media to allow Container to capture them robustly
         userSelect: 'none',
         filter: item.adjustments
             ? [
@@ -110,7 +130,13 @@ const MediaLayer: React.FC<{
     };
 
     const src = item.audioUrl || item.url || (item.source);
-    const proxySrc = src ? `/api/asset-proxy?url=${encodeURIComponent(src)}` : '';
+    const isBlob = src?.startsWith('blob:');
+
+    // Safety check for proxying
+    // If blob, use direct. If http, proxy.
+    const proxySrc = isBlob
+        ? src
+        : (src ? `/api/asset-proxy?url=${encodeURIComponent(src)}` : '');
 
     if (item.type === 'video' || item.type === 'scene') {
         return (
@@ -119,7 +145,7 @@ const MediaLayer: React.FC<{
                     ref={videoRef}
                     src={proxySrc}
                     style={mediaStyle}
-                    muted={false}
+                    muted={!isPlaying}
                     playsInline
                     preload="auto"
                 />
@@ -168,7 +194,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
     const displayLayers = layers.length > 0 ? layers : (activeMedia ? [{
         ...activeMedia,
         id: activeMedia.id || 'temp',
-        transform: activeTransform,
+        transform: activeTransform, // Expects 50/50 base now if active
         opacity: 1,
         visible: true
     }] : []);
@@ -234,12 +260,18 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                     {displayLayers.length > 0 ? (
                         displayLayers.map((layer, index) => {
                             const isActive = activeId && layer.id === activeId;
-                            const tf = isActive ? activeTransform : (layer.transform || { scale: 1, x: 0, y: 0, rotation: 0 });
+                            // Apply normalization to Fix Legacy 0,0 -> 50,50
+                            const tf = normalizeTransform(
+                                isActive ? activeTransform : layer.transform
+                            );
 
                             const containerStyle: React.CSSProperties = {
-                                transform: `translate(${tf.x}%, ${tf.y}%) scale(${tf.scale}) rotate(${tf.rotation}deg)`,
-                                transformOrigin: 'center',
+                                // Consistent Coordinate System (Center = 50%, 50%)
                                 position: 'absolute',
+                                left: `${tf.x}%`,
+                                top: `${tf.y}%`,
+                                transform: `translate(-50%, -50%) scale(${tf.scale}) rotate(${tf.rotation}deg)`,
+                                transformOrigin: 'center',
                                 width: '100%',
                                 height: '100%',
                                 display: 'flex',
@@ -248,7 +280,8 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 opacity: layer.opacity ?? 1,
                                 visibility: (layer.visible === false) ? 'hidden' : 'visible',
                                 zIndex: layer.layerIndex || (index + 10),
-                                cursor: 'default'
+                                cursor: 'default',
+                                pointerEvents: 'auto' // Explicitly capture events on container
                             };
 
                             return (
@@ -258,7 +291,6 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                     style={containerStyle}
                                     onMouseDown={(e) => {
                                         // Allow selection on click
-                                        e.stopPropagation();
                                         onEditItem?.(layer.id, layer.type || 'media');
                                     }}
                                     onDoubleClick={(e) => {
@@ -278,8 +310,8 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                             );
                         })
                     ) : (
-                        <div className="flex items-center justify-center h-full pointer-events-none">
-                            <div className="text-center opacity-50">
+                        <div className="flex items-center justify-center h-full pointer-events-none w-full h-full relative">
+                            <div className="text-center opacity-50 absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
                                 <Play className="w-12 h-12 mx-auto mb-2 text-primary" />
                                 <p>No media selected</p>
                             </div>
@@ -290,7 +322,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                 {/* Text Layer */}
                 {activeTextItems?.map((text, idx) => {
                     const getAnimationStyle = () => {
-                        if (!text.animation || !text.start || !text.duration) return {};
+                        if (!text.animation || text.start == null || !text.duration) return {};
                         const localTime = currentTime - text.start;
                         const { in: animIn, out: animOut } = text.animation;
                         let transform = '';
@@ -394,15 +426,15 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                             // Text uses generic transform logic in this viewer for drag visual
                             target!.style.transform = `translate(-50%, -50%) translate(${beforeTranslate[0]}px, ${beforeTranslate[1]}px) rotate(${activeTransform.rotation}deg) scale(${activeTransform.scale})`;
                         } else {
-                            // Video/Image Optimistic Update (Visual Only)
-                            // We don't want to commit until DragEnd to avoid performance hit on React State?
-                            // But we need live preview.
-                            // Since we map back to % on DragEnd, we can just move the element visually here?
-                            // Actually, let's try to update state only on DragEnd for performance, 
-                            // BUT we need visual feedback.
-                            // Moveable manages target.style.transform automatically if we don't interfere?
-                            // No, we must apply it.
-                            target!.style.transform = `translate(${beforeTranslate[0]}px, ${beforeTranslate[1]}px) rotate(${activeTransform.rotation}deg) scale(${activeTransform.scale})`;
+                            // Video/Image Standardized Optimistic Update
+                            // Must align with new render logic: translate(-50%, -50%) + drag delta
+                            // Moveable drag supplies raw translation pixels.
+                            // We need to apply them to the visual element temporarily.
+                            // Since our base is top/left %, we can just use translate?
+                            // Yes, translate() stacks.
+                            // Base style: translate(-50%, -50%) scale(...)
+                            // New drag: translate(dx, dy)
+                            target!.style.transform = `translate(-50%, -50%) translate(${beforeTranslate[0]}px, ${beforeTranslate[1]}px) rotate(${activeTransform.rotation}deg) scale(${activeTransform.scale})`;
                         }
                     }}
                     onDragEnd={({ lastEvent, target }) => {
@@ -439,7 +471,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 });
                             }
                         } else if (onTransformUpdate && activeTransform) {
-                            // Media (Video/Image)
+                            // Media (Video/Image) - Now validated against Standard Coordinate System (50,50 center)
                             onTransformUpdate({
                                 ...activeTransform,
                                 x: activeTransform.x + dxPercent,
@@ -448,9 +480,9 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
 
                             // Reset transform style as React will re-render with new Top/Left/Transform
                             if (target) {
-                                target.style.transform = '';
-                                // Actually better to let React handle it or set to identity?
-                                // Our render logic sets transform style.
+                                target.style.left = `${activeTransform.x + dxPercent}%`;
+                                target.style.top = `${activeTransform.y + dyPercent}%`;
+                                target.style.transform = `translate(-50%, -50%) rotate(${activeTransform.rotation}deg) scale(${activeTransform.scale})`;
                             }
                         }
                     }}

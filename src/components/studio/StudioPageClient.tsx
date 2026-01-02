@@ -41,6 +41,21 @@ const MAINTENANCE_VOICES = ['0', '1', '2', '3'];
 
 // View Modes merged into types.ts ASPECT_RATIO_PRESETS
 
+// Helper to normalize transform (Fix Legacy 0,0 -> 50,50)
+const normalizeTransform = (t?: any) => {
+    if (!t) {
+        return { scale: 1, x: 50, y: 50, rotation: 0 };
+    }
+    return {
+        scale: t.scale ?? 1,
+        rotation: t.rotation ?? 0,
+        x: (t.x == null || t.x === 0) ? 50 : t.x,
+        y: (t.y == null || t.y === 0) ? 50 : t.y,
+        ...(t.width ? { width: t.width } : {}),
+        ...(t.height ? { height: t.height } : {})
+    };
+};
+
 export default function StudioPageClient() {
     const [project, setProject] = useState<Project | null>(null);
     const [projectTitle, setProjectTitle] = useState("");
@@ -261,15 +276,7 @@ export default function StudioPageClient() {
     const [currentTime, setCurrentTime] = useState(0);
     const timelineRef = useRef<TimelineHandle>(null);
 
-    const activeVisualLayers = useMemo(() => {
-        return videoTrackItems
-            .filter(item =>
-                (item.type === 'video' || item.type === 'image' || item.type === 'scene') &&
-                currentTime >= item.start && currentTime < (item.start + item.duration) &&
-                (item.visible ?? true)
-            )
-            .sort((a, b) => (a.layerIndex || 0) - (b.layerIndex || 0));
-    }, [videoTrackItems, currentTime]);
+
 
     const { user, subscription, isLoading: isAuthLoading, refreshSubscription, token } = useAuth();
     const router = useRouter();
@@ -282,6 +289,25 @@ export default function StudioPageClient() {
 
     const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
     const activeVideoId = selectedItemIds.length > 0 ? selectedItemIds[0] : null; // Computed for compatibility
+
+    const activeVisualLayers = useMemo(() => {
+        const layers = videoTrackItems
+            .filter(item =>
+                (item.type === 'video' || item.type === 'image' || item.type === 'scene') &&
+                currentTime >= item.start && currentTime < (item.start + item.duration) &&
+                (item.visible ?? true)
+            )
+            .sort((a, b) => (a.layerIndex || 0) - (b.layerIndex || 0));
+
+        // Strict Fallback: If no layers are playing, showcase the selected item (for editing properties)
+        if (layers.length === 0 && activeVideoId && !isPlaying) {
+            const selected = videoTrackItems.find(i => i.id === activeVideoId);
+            if (selected && (selected.type === 'video' || selected.type === 'image' || selected.type === 'scene')) {
+                return [selected];
+            }
+        }
+        return layers;
+    }, [videoTrackItems, currentTime, activeVideoId, isPlaying]);
 
     const scrollToTop = () => {
         if (dynamicPanelRef.current) {
@@ -629,7 +655,7 @@ export default function StudioPageClient() {
 
                 setProject(projectData);
                 if (projectData.blocks_json) {
-                    let loadedItems = [];
+                    let loadedItems: any[] = [];
                     let loadedLayers: TimelineLayer[] = [];
                     let settings: any = {};
                     let layerCount = 2;
@@ -640,7 +666,11 @@ export default function StudioPageClient() {
                         const projectDataV2 = projectData.blocks_json as ProjectDataV2;
                         const flattened = flattenTimelineData(projectDataV2);
 
-                        loadedItems = flattened.items;
+                        // Normalize transforms during V2 load
+                        loadedItems = flattened.items.map(item => ({
+                            ...item,
+                            transform: normalizeTransform(item.transform)
+                        }));
                         layerCount = flattened.layerCount;
                         loadedLayers = flattened.layers;
                         if (flattened.settings?.activePresetId) {
@@ -667,10 +697,11 @@ export default function StudioPageClient() {
                         // Sanitize Items logic (same as before)
                         loadedItems = loadedItems.map((item: any) => ({
                             ...item,
+                            transform: normalizeTransform(item.transform),
                             start: Number(item.start) || 0,
                             duration: Number(item.duration) || 5,
                             layerIndex: (item.layerIndex !== undefined && item.layerIndex !== null) ? Number(item.layerIndex) : 0,
-                            transform: item.transform || { scale: 1, x: 0, y: 0, rotation: 0 }
+
                         }));
 
                         // Calculate Max Layer
@@ -2005,7 +2036,7 @@ export default function StudioPageClient() {
             start: currentTime,
             duration: 5, // Default duration
             content: url,
-            transform: { x: 0, y: 0, scale: 1, rotation: 0 },
+            transform: { x: 50, y: 50, scale: 1, rotation: 0 },
             opacity: 1,
             visible: true,
             layerIndex: 0
