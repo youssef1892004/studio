@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Trash2, Volume2, Gauge, Maximize2, RotateCcw, Type, Heading1, Heading2, AlignLeft, AlignCenter, AlignRight, Check, Sparkles, MousePointerClick } from 'lucide-react';
+import { Trash2, Volume2, VolumeX, Gauge, Maximize2, RotateCcw, Type, Heading1, Heading2, AlignLeft, AlignCenter, AlignRight, Check, Sparkles, MousePointerClick, Clock, Music2, Mic2 } from 'lucide-react';
 import { TEXT_PRESETS, TEXT_COLORS } from '@/lib/constants';
 
 const VIDEO_FILTERS = {
@@ -11,7 +11,7 @@ const VIDEO_FILTERS = {
 interface PropertiesPanelProps {
     selectedItem: {
         id: string;
-        type: 'video' | 'voice' | 'image' | 'text' | 'scene'; // Added 'scene'
+        type: 'video' | 'voice' | 'image' | 'text' | 'scene' | 'music'; // Added 'music' for audio
         volume?: number;
         playbackRate?: number;
         name?: string;
@@ -37,6 +37,13 @@ interface PropertiesPanelProps {
             width: number;
             height: number;
         };
+        // [Audio Inspector] audio properties
+        isMuted?: boolean;
+        fadeIn?: number;
+        fadeOut?: number;
+        trimStart?: number;
+        mediaStartOffset?: number;
+        duration?: number;
     } | null;
     currentGlobalSpeed: number;
     onUpdateVolume: (val: number) => void;
@@ -52,6 +59,10 @@ interface PropertiesPanelProps {
 
     onUpdateAdjustments?: (adjustments: { brightness?: number; contrast?: number; saturation?: number; blur?: number; opacity?: number }) => void;
     onUpdateCrop?: (crop: { x: number; y: number; width: number; height: number }) => void;
+    // [Audio Inspector] callbacks
+    onUpdateMute?: (muted: boolean) => void;
+    onUpdateFade?: (fadeIn: number, fadeOut: number) => void;
+    onUpdateTrimStart?: (trimStart: number) => void;
 }
 
 // Helper Accordion Component
@@ -79,17 +90,24 @@ const AccordionItem = ({ title, isOpen, onToggle, children, icon: Icon }: any) =
     </div>
 );
 
+// [FIX] NaN guard
+function num(s: string, fallback = 0): number {
+    const v = Number(s);
+    return Number.isFinite(v) ? v : fallback;
+}
+
 const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
     selectedItem, currentGlobalSpeed, onUpdateVolume, onUpdateSpeed, onDelete,
     onUpdateText, onUpdateTransform, onUpdateVisibility,
-    onUpdateAnimation, onUpdateAdjustments, onUpdateCrop
+    onUpdateAnimation, onUpdateAdjustments, onUpdateCrop,
+    onUpdateMute, onUpdateFade, onUpdateTrimStart
 }) => {
 
     // Internal state
     const [animationTab, setAnimationTab] = React.useState<'in' | 'out'>('in');
 
     // Accordion State
-    const [openSections, setOpenSections] = React.useState<string[]>(['content', 'typography', 'transform', 'crop', 'adjustments']);
+    const [openSections, setOpenSections] = React.useState<string[]>(['content', 'typography', 'transform', 'crop', 'adjustments', 'audio']);
 
     const toggleSection = (section: string) => {
         setOpenSections(prev =>
@@ -135,7 +153,10 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             {/* Header */}
             <div className="h-12 border-b border-[#333] flex items-center px-4 justify-between bg-[#252525]">
                 <h3 className="text-white font-medium text-sm flex items-center gap-2">
-                    {selectedItem.type === 'text' ? <Type size={14} className="text-primary" /> : <Maximize2 size={14} className="text-blue-500" />}
+                    {selectedItem.type === 'text' ? <Type size={14} className="text-primary" />
+                        : selectedItem.type === 'voice' ? <Mic2 size={14} className="text-blue-400" />
+                            : selectedItem.type === 'music' ? <Music2 size={14} className="text-purple-400" />
+                                : <Maximize2 size={14} className="text-blue-500" />}
                     Editor
                 </h3>
                 <span className="text-[10px] uppercase tracking-wider text-gray-500 border border-[#333] px-2 py-0.5 rounded">{selectedItem.type}</span>
@@ -668,6 +689,134 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                             </div>
                         </AccordionItem>
                     </>
+                )}
+
+                {/* 3. VOICE / MUSIC AUDIO CONTROLS */}
+                {(selectedItem.type === 'voice' || selectedItem.type === 'music') && (
+                    <AccordionItem
+                        title="Audio Settings"
+                        isOpen={openSections.includes('audio')}
+                        onToggle={() => toggleSection('audio')}
+                        icon={selectedItem.type === 'voice' ? Mic2 : Music2}
+                    >
+                        <div className="space-y-4">
+                            {/* Mute Toggle */}
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs text-gray-400 flex items-center gap-2">
+                                    {selectedItem.isMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                                    Mute
+                                </span>
+                                <button
+                                    onClick={() => onUpdateMute?.(!selectedItem.isMuted)}
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${selectedItem.isMuted
+                                        ? 'bg-red-500/20 text-red-300'
+                                        : 'bg-white/5 text-white/70 hover:bg-white/10'
+                                        }`}
+                                >
+                                    {selectedItem.isMuted ? 'Muted' : 'Mute'}
+                                </button>
+                            </div>
+
+                            {/* Volume */}
+                            <div className="space-y-2">
+                                <div className="flex justify-between text-xs text-gray-400">
+                                    <span>Volume</span>
+                                    <span>{Math.round((selectedItem.volume ?? 1) * 100)}%</span>
+                                </div>
+                                <input
+                                    type="range"
+                                    min="0"
+                                    max="1"
+                                    step="0.01"
+                                    value={selectedItem.volume ?? 1}
+                                    onChange={(e) => onUpdateVolume(parseFloat(e.target.value))}
+                                    className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
+                                />
+                            </div>
+
+                            {/* Speed (Voice only) */}
+                            {selectedItem.type === 'voice' && (
+                                <div className="space-y-2">
+                                    <div className="flex justify-between text-xs text-gray-400">
+                                        <span className="flex items-center gap-1.5"><Clock size={12} /> Speed</span>
+                                        <span>{(selectedItem.playbackRate ?? 1).toFixed(2)}x</span>
+                                    </div>
+                                    <input
+                                        type="range"
+                                        min="0.5"
+                                        max="2"
+                                        step="0.05"
+                                        value={selectedItem.playbackRate ?? 1}
+                                        onChange={(e) => onUpdateSpeed(parseFloat(e.target.value))}
+                                        className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
+                                    />
+                                    <div className="flex justify-between text-[10px] text-gray-600">
+                                        <span>0.5x</span>
+                                        <span>1x</span>
+                                        <span>2x</span>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Trim Start */}
+                            <div className="space-y-2">
+                                <div className="flex justify-between text-xs text-gray-400">
+                                    <span>Trim Start</span>
+                                    <span>{(selectedItem.type === 'voice' ? (selectedItem.trimStart ?? 0) : (selectedItem.mediaStartOffset ?? 0)).toFixed(1)}s</span>
+                                </div>
+                                <input
+                                    type="number"
+                                    min="0"
+                                    step="0.1"
+                                    value={selectedItem.type === 'voice' ? (selectedItem.trimStart ?? 0) : (selectedItem.mediaStartOffset ?? 0)}
+                                    onChange={(e) => onUpdateTrimStart?.(num(e.target.value) || 0)}
+                                    className="w-full bg-[#1E1E1E] border border-[#333] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-primary"
+                                />
+                            </div>
+
+                            {/* Fade In/Out */}
+                            <div className="grid grid-cols-2 gap-3">
+                                <div className="space-y-2">
+                                    <div className="flex justify-between text-xs text-gray-400">
+                                        <span>Fade In</span>
+                                        <span>{(selectedItem.fadeIn ?? 0).toFixed(1)}s</span>
+                                    </div>
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        max={Math.max(0, (selectedItem.duration ?? 30) - 0.05)}
+                                        step="0.1"
+                                        value={selectedItem.fadeIn ?? 0}
+                                        onChange={(e) => onUpdateFade?.(num(e.target.value) || 0, selectedItem.fadeOut ?? 0)}
+                                        className="w-full bg-[#1E1E1E] border border-[#333] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-primary"
+                                    />
+                                </div>
+                                <div className="space-y-2">
+                                    <div className="flex justify-between text-xs text-gray-400">
+                                        <span>Fade Out</span>
+                                        <span>{(selectedItem.fadeOut ?? 0).toFixed(1)}s</span>
+                                    </div>
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        max={Math.max(0, (selectedItem.duration ?? 30) - 0.05)}
+                                        step="0.1"
+                                        value={selectedItem.fadeOut ?? 0}
+                                        onChange={(e) => onUpdateFade?.(selectedItem.fadeIn ?? 0, num(e.target.value) || 0)}
+                                        className="w-full bg-[#1E1E1E] border border-[#333] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-primary"
+                                    />
+                                </div>
+                            </div>
+
+                            {/* Info */}
+                            <div className="text-[10px] text-gray-600 pt-2 border-t border-[#333]/50">
+                                {selectedItem.type === 'voice'
+                                    ? 'Adjust voice audio settings. Speed affects spoken pace.'
+                                    : 'Adjust music audio settings. Fade smooths transitions.'
+                                }
+                            </div>
+                        </div>
+                    </AccordionItem>
                 )}
 
                 {/* DELETE ACTION - BOTTOM */}

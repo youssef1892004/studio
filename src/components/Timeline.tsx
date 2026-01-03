@@ -93,6 +93,49 @@ const resolveMediaDuration = (url: string, kind: 'audio' | 'video'): Promise<num
     });
 };
 
+/**
+ * [Audio Inspector] Apply fade in/out volume modulation
+ * @param tInClip - Time offset within the clip (seconds)
+ * @param clipDur - Total clip duration (seconds)
+ * @param baseVol - Base volume (0-1)
+ * @param fadeIn - Fade in duration (seconds)
+ * @param fadeOut - Fade out duration (seconds)
+ */
+const applyFade = (
+    tInClip: number,
+    clipDur: number,
+    baseVol: number,
+    fadeIn = 0,
+    fadeOut = 0
+): number => {
+    const dur = Math.max(0.001, clipDur);
+    const fi = Math.max(0, Math.min(fadeIn, dur));
+    const fo = Math.max(0, Math.min(fadeOut, dur));
+
+    // If fadeIn + fadeOut > duration, scale them proportionally
+    const sum = fi + fo;
+    let fi2 = fi, fo2 = fo;
+    if (sum > dur) {
+        const k = dur / sum;
+        fi2 = fi * k;
+        fo2 = fo * k;
+    }
+
+    let v = baseVol;
+
+    // Fade in: ramp up from 0 to baseVol
+    if (fi2 > 0 && tInClip < fi2) {
+        v *= (tInClip / fi2);
+    }
+
+    // Fade out: ramp down to 0
+    if (fo2 > 0 && tInClip > dur - fo2) {
+        v *= Math.max(0, (dur - tInClip) / fo2);
+    }
+
+    return Math.max(0, Math.min(1, v));
+};
+
 const TimeRuler = ({
     duration, zoomLevel, currentTime, onSeek, scrollLeft, scrollLeftRef, viewportWidth
 }: {
@@ -702,7 +745,11 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     isGenerating: card.isGenerating, // Map loading state
                     volume: card.volume,
                     playbackRate: card.playbackRate,
-                    mediaStartOffset: card.trimStart || 0
+                    mediaStartOffset: card.trimStart || 0,
+                    // [Audio Inspector] Pass audio properties for playback sync
+                    isMuted: card.isMuted,
+                    fadeIn: card.fadeIn,
+                    fadeOut: card.fadeOut
                 };
                 currentStart += duration;
                 return item;
@@ -1251,8 +1298,13 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     audioRef.current.currentTime = trackOffset;
                 }
 
-                // Sync Volume
-                const vol = activeAudioItem.volume !== undefined ? activeAudioItem.volume : 1;
+                // Sync Volume with fade and mute [Audio Inspector]
+                const tInClip = Math.max(0, currentTime - activeAudioItem.start);
+                const clipDur = Math.max(0.001, activeAudioItem.duration);
+                const baseVol = activeAudioItem.isMuted ? 0 : (activeAudioItem.volume ?? 1);
+                const fadeIn = activeAudioItem.fadeIn ?? 0;
+                const fadeOut = activeAudioItem.fadeOut ?? 0;
+                const vol = applyFade(tInClip, clipDur, baseVol, fadeIn, fadeOut);
                 if (Math.abs(audioRef.current.volume - vol) > 0.01) {
                     audioRef.current.volume = vol;
                 }
@@ -1315,9 +1367,15 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     musicAudioRef.current.pause();
                 }
 
-                // Sync Volume
-                if (activeMusicItem.volume !== undefined) {
-                    musicAudioRef.current.volume = activeMusicItem.volume;
+                // Sync Volume with fade and mute [Audio Inspector]
+                const tInClip = Math.max(0, currentTime - activeMusicItem.start);
+                const clipDur = Math.max(0.001, activeMusicItem.duration);
+                const baseVol = activeMusicItem.isMuted ? 0 : (activeMusicItem.volume ?? 1);
+                const fadeIn = activeMusicItem.fadeIn ?? 0;
+                const fadeOut = activeMusicItem.fadeOut ?? 0;
+                const vol = applyFade(tInClip, clipDur, baseVol, fadeIn, fadeOut);
+                if (Math.abs(musicAudioRef.current.volume - vol) > 0.01) {
+                    musicAudioRef.current.volume = vol;
                 }
             }
         } else {

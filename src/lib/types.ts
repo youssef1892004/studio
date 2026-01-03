@@ -42,6 +42,9 @@ export interface StudioBlock {
   error?: string;
   volume?: number;
   playbackRate?: number;
+  isMuted?: boolean;   // [Audio Inspector] Mute toggle
+  fadeIn?: number;     // [Audio Inspector] Fade in duration (seconds)
+  fadeOut?: number;    // [Audio Inspector] Fade out duration (seconds)
 }
 
 export interface User {
@@ -187,6 +190,9 @@ export interface TimelineItem {
   sourceDuration?: number; // Original media duration for limiting resize
   isDurationResolved?: boolean; // True if metadata has been confirmed
   durationFallback?: boolean; // True if metadata failed and we used a safe default
+  isMuted?: boolean;   // [Audio Inspector] Mute toggle
+  fadeIn?: number;     // [Audio Inspector] Fade in duration (seconds)
+  fadeOut?: number;    // [Audio Inspector] Fade out duration (seconds)
 
   // Phase 1: Video Adjustments
   adjustments?: VideoAdjustments;

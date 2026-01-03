@@ -409,8 +409,14 @@ export default function StudioPageClient() {
                 id: c.id,
                 type: 'voice' as const,
                 volume: c.volume,
-                playbackRate: c.speed,
-                content: c.content?.blocks?.[0]?.data?.text
+                playbackRate: c.speed ?? c.playbackRate, // speed or playbackRate
+                content: c.content?.blocks?.[0]?.data?.text,
+                // [Audio Inspector] Add audio properties
+                isMuted: c.isMuted,
+                fadeIn: c.fadeIn,
+                fadeOut: c.fadeOut,
+                trimStart: c.trimStart,
+                duration: c.duration
             };
         }
         return null;
@@ -2343,7 +2349,54 @@ export default function StudioPageClient() {
                                     onUpdateAnimation={handleUpdateAnimation}
                                     onUpdateAdjustments={handleUpdateAdjustments}
                                     onUpdateCrop={handleUpdateCrop}
+                                    // [Audio Inspector] handlers
+                                    onUpdateMute={(muted) => {
+                                        if (activeCardId) {
+                                            setCards(prev => {
+                                                const next = prev.map(c => c.id === activeCardId ? { ...c, isMuted: muted } : c);
+                                                recordHistory(next, videoTrackItems);
+                                                return next;
+                                            });
+                                        } else if (activeVideoId) {
+                                            setVideoTrackItems(prev => {
+                                                const next = prev.map(i => i.id === activeVideoId ? { ...i, isMuted: muted } : i);
+                                                recordHistory(cards, next);
+                                                return next;
+                                            });
+                                        }
+                                    }}
+                                    onUpdateFade={(fadeIn, fadeOut) => {
+                                        if (activeCardId) {
+                                            setCards(prev => {
+                                                const next = prev.map(c => c.id === activeCardId ? { ...c, fadeIn, fadeOut } : c);
+                                                recordHistory(next, videoTrackItems);
+                                                return next;
+                                            });
+                                        } else if (activeVideoId) {
+                                            setVideoTrackItems(prev => {
+                                                const next = prev.map(i => i.id === activeVideoId ? { ...i, fadeIn, fadeOut } : i);
+                                                recordHistory(cards, next);
+                                                return next;
+                                            });
+                                        }
+                                    }}
+                                    onUpdateTrimStart={(trimStart) => {
+                                        if (activeCardId) {
+                                            setCards(prev => {
+                                                const next = prev.map(c => c.id === activeCardId ? { ...c, trimStart } : c);
+                                                recordHistory(next, videoTrackItems);
+                                                return next;
+                                            });
+                                        } else if (activeVideoId) {
+                                            setVideoTrackItems(prev => {
+                                                const next = prev.map(i => i.id === activeVideoId ? { ...i, mediaStartOffset: trimStart } : i);
+                                                recordHistory(cards, next);
+                                                return next;
+                                            });
+                                        }
+                                    }}
                                 />
+
                             </div>
                         </div>
 
