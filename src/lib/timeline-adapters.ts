@@ -14,7 +14,11 @@ export function structureTimelineData(
     existingLayers: TimelineLayer[] = []
 ): ProjectDataV2 {
 
-    // 1. Group items by layerIndex
+    // [FIX] Separate text items from visual items to prevent layer index shifting
+    const textItems = items.filter(i => i.type === 'text');
+    const visualItems = items.filter(i => i.type !== 'text');
+
+    // 1. Group VISUAL items by layerIndex (ignore -1 for text)
     const layerGroups = new Map<number, TimelineItem[]>();
 
     // Initialize groups based on manual count to ensure empty layers exist
@@ -22,8 +26,8 @@ export function structureTimelineData(
         layerGroups.set(i, []);
     }
 
-    // Distribute items
-    items.forEach(item => {
+    // Distribute visual items only
+    visualItems.forEach(item => {
         const idx = item.layerIndex ?? 0;
         // Expand if item is beyond manual count (safety)
         if (!layerGroups.has(idx)) {
@@ -32,45 +36,60 @@ export function structureTimelineData(
         layerGroups.get(idx)?.push(item);
     });
 
-    // 2. Create Layer Objects
+    // 2. Create Layer Objects for VISUAL layers
     const layers: TimelineLayer[] = [];
+
+    // [FIX] Keep original indices instead of normalizing them
+    // This prevents layer 0 from becoming layer 1 after reload
     const sortedIndices = Array.from(layerGroups.keys()).sort((a, b) => a - b);
 
-    // Map old normalized indices to current actual indices to find existing layer metadata
-    // This is a simple mapping assuming index checks. 
-    // Ideally we track by ID, but from UI state we only have index.
-    // So we try to find a layer with the same 'order' in existingLayers.
-
-    sortedIndices.forEach((originalIndex, newOrder) => {
+    sortedIndices.forEach((originalIndex) => {
         const groupItems = layerGroups.get(originalIndex) || [];
 
-        // Try to find existing layer by Order (UI Index) or ID if we tracked it
-        // Since UI index = Order, we look for existing layer with this order.
-        const existingLayer = existingLayers.find(l => l.order === newOrder);
+        // Try to find existing layer by Order (which equals originalIndex now)
+        const existingLayer = existingLayers.find(l => l.order === originalIndex && l.type !== 'text');
 
         const layerId = existingLayer ? existingLayer.id : uuidv4();
 
-        // Clean up items for storage (add layerId, maybe strip layerIndex?)
-        // We keep layerIndex undefined or ignore it on load since strict hierarchy rules.
+        // Clean up items for storage (add layerId)
         const cleanedClips = groupItems.map(item => ({
             ...item,
-            layerId: layerId, // Parent Reference
-            // We do NOT strictly need layerIndex in V2 storage, 
-            // but keeping it undefined or syncing it might be confusing.
-            // Let's rely on nesting.
-            layerIndex: undefined
+            layerId: layerId,
+            layerIndex: undefined // Not needed in storage, derived from layer.order on load
         }));
 
         layers.push({
             id: layerId,
-            type: 'visual', // Default, could infer from items if needed
-            order: newOrder, // Normalized Order (0, 1, 2...)
-            name: existingLayer?.name || `Layer ${newOrder + 1}`,
+            type: 'visual',
+            order: originalIndex, // [FIX] Preserve original index
+            name: existingLayer?.name || `Layer ${originalIndex + 1}`,
             isLocked: existingLayer?.isLocked || false,
             isVisible: existingLayer?.isVisible ?? true,
             clips: cleanedClips
         });
     });
+
+    // 3. [FIX] Create separate TEXT layer with type='text' and order=-1
+    if (textItems.length > 0) {
+        const existingTextLayer = existingLayers.find(l => l.type === 'text');
+        const textLayerId = existingTextLayer?.id || uuidv4();
+
+        const cleanedTextClips = textItems.map(item => ({
+            ...item,
+            layerId: textLayerId,
+            layerIndex: undefined
+        }));
+
+        layers.push({
+            id: textLayerId,
+            type: 'text', // [FIX] Special type for text layer
+            order: -1,    // [FIX] Preserve -1 for text layer
+            name: existingTextLayer?.name || 'Text / Titles',
+            isLocked: existingTextLayer?.isLocked || false,
+            isVisible: existingTextLayer?.isVisible ?? true,
+            clips: cleanedTextClips
+        });
+    }
 
     return {
         version: 2,
@@ -91,25 +110,43 @@ export function flattenTimelineData(data: ProjectDataV2): { items: TimelineItem[
 
     const flatItems: TimelineItem[] = [];
 
-    // Sort layers by order to ensure consistency
-    const sortedLayers = [...data.layers].sort((a, b) => a.order - b.order);
+    // [FIX] Separate visual layers from text layer
+    const visualLayers = data.layers.filter(l => l.type !== 'text');
+    const textLayers = data.layers.filter(l => l.type === 'text');
 
-    sortedLayers.forEach(layer => {
+    // Sort visual layers by order to ensure consistency
+    const sortedVisualLayers = [...visualLayers].sort((a, b) => a.order - b.order);
+
+    // Flatten visual layers
+    sortedVisualLayers.forEach(layer => {
         if (!layer.clips) return;
 
         layer.clips.forEach(clip => {
             flatItems.push({
                 ...clip,
-                layerIndex: layer.order, // Strict: UI uses Order
-                layerId: layer.id        // Strict: Track Parent
+                layerIndex: layer.order, // Preserve original layer order
+                layerId: layer.id
+            });
+        });
+    });
+
+    // [FIX] Flatten text layers with layerIndex = -1
+    textLayers.forEach(layer => {
+        if (!layer.clips) return;
+
+        layer.clips.forEach(clip => {
+            flatItems.push({
+                ...clip,
+                layerIndex: -1, // [FIX] Text items always have layerIndex = -1
+                layerId: layer.id
             });
         });
     });
 
     return {
         items: flatItems,
-        layerCount: sortedLayers.length,
-        layers: sortedLayers,
+        layerCount: sortedVisualLayers.length || 2, // [FIX] Only count visual layers
+        layers: [...sortedVisualLayers, ...textLayers], // Include all layers in return
         settings: data.settings
     };
 }

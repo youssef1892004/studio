@@ -230,7 +230,7 @@ export interface TimelineItem {
 
 export interface TimelineLayer {
   id: string; // UUID
-  type: 'visual' | 'audio';
+  type: 'visual' | 'audio' | 'text'; // [FIX] Added 'text' for text layer
   order: number; // 0-indexed (Bottom to Top)
   name?: string;
   isLocked: boolean;

@@ -94,13 +94,14 @@ const resolveMediaDuration = (url: string, kind: 'audio' | 'video'): Promise<num
 };
 
 const TimeRuler = ({
-    duration, zoomLevel, currentTime, onSeek, scrollLeft, viewportWidth
+    duration, zoomLevel, currentTime, onSeek, scrollLeft, scrollLeftRef, viewportWidth
 }: {
     duration: number,
     zoomLevel: number,
     currentTime: number,
     onSeek: (time: number) => void,
     scrollLeft: number,
+    scrollLeftRef?: React.RefObject<number>, // [FIX] Added for accurate click positioning
     viewportWidth: number
 }) => {
     const rulerRef = useRef<HTMLDivElement>(null);
@@ -110,18 +111,9 @@ const TimeRuler = ({
         const rect = rulerRef.current.getBoundingClientRect();
         const x = e.clientX - rect.left;
 
-        // [FIX] Account for scrollLeft
-        const absoluteX = x + scrollLeft;
+        // [FIX] Use ref for instant accuracy, fallback to state
+        const absoluteX = x + (scrollLeftRef?.current ?? scrollLeft);
         const newTime = absoluteX / zoomLevel;
-        // Wait, TimeRuler usage in Timeline is likely inside the scrollable area.
-        // Let's check usage. It's inside "div.flex-1 relative".
-        // If it's absolute positioned or sticky, we might need to adjust.
-        // Assuming current logic (x / zoom) worked, effectively "x" is page-relative due to scroll?
-        // Actually, let's stick to user provided logic logic: "const position = t * zoomLevel"
-        // So click at X means time = X / zoom.
-        // But if virtualized...
-        // The TimeRuler is likely wide (totalWidth).
-        // If so, x is correct.
 
         onSeek(Math.max(0, Math.min(duration, newTime)));
     };
@@ -141,16 +133,21 @@ const TimeRuler = ({
     // Align to step to avoid floating point stutter
     const first = Math.floor(startTime / step) * step;
 
-    for (let i = first; i <= endTime; i += step) {
-        const position = i * zoomLevel;
-        // [FIX] Float-safe major tick check
-        const isMajor = Math.abs(i / 5 - Math.round(i / 5)) < 1e-6;
+    // [FIX] Use integer indices to avoid floating point accumulation
+    const startIndex = Math.round(first / step);
+    const endIndex = Math.ceil(endTime / step);
+
+    for (let k = startIndex; k <= endIndex; k++) {
+        const t = k * step;
+        const position = t * zoomLevel;
+        // [FIX] Reliable major tick check using modulo
+        const isMajor = Math.abs(t % 5) < 1e-6 || Math.abs(t % 5 - 5) < 1e-6;
 
         ticks.push(
-            <div key={i.toFixed(2)} className="absolute top-0 bottom-0 border-l border-white/20 opacity-50" style={{ left: `${position}px`, height: isMajor ? '100%' : '30%' }}>
+            <div key={k} className="absolute top-0 bottom-0 border-l border-white/20 opacity-50" style={{ left: `${position}px`, height: isMajor ? '100%' : '30%' }}>
                 {isMajor && (
                     <span className="absolute top-1 left-1 text-[10px] text-muted-foreground font-mono font-bold select-none">
-                        {formatTimeShort(i)}
+                        {formatTimeShort(t)}
                     </span>
                 )}
             </div>
@@ -173,6 +170,9 @@ const TimeRuler = ({
         </div>
     );
 };
+
+// [FIX] Memoize TimeRuler to prevent rerenders on parent scroll state changes
+const MemoTimeRuler = React.memo(TimeRuler);
 
 const TrackHeader = ({ track, onToggleMute, onToggleHide, onToggleLock, onDelete, onRename, isActive }: { track: Track, onToggleMute: () => void, onToggleHide: () => void, onToggleLock: () => void, onDelete: () => void, onRename: (name: string) => void, isActive?: boolean }) => {
     const [isEditing, setIsEditing] = useState(false);
@@ -445,11 +445,22 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     onDeleteLayer, onClearLayer, onDuplicateLayer, onItemAdded
 }, ref) => {
 
-    const getItemUrl = (item: TimelineItem): string | null => {
-        const contentUrl =
-            typeof item.content === 'string' && item.content.startsWith('http') ? item.content : null;
-        return item.audioUrl || contentUrl || null;
+    // [FIX] Centralized media URL helper - supports http, blob, relative paths
+    const getMediaUrl = (item: TimelineItem): string | null => {
+        const a = typeof item.audioUrl === 'string' && item.audioUrl.trim();
+        if (a) return a;
+
+        const c = typeof item.content === 'string' && item.content.trim();
+        if (!c) return null;
+
+        // allow blob, relative, http(s), and relative without leading /
+        if (c.startsWith('http') || c.startsWith('blob:') || c.startsWith('/') || c.startsWith('uploads/')) return c;
+
+        return null;
     };
+
+    // Legacy alias for compatibility
+    const getItemUrl = getMediaUrl;
 
     const getKind = (item: TimelineItem): 'audio' | 'video' => {
         return item.type === 'music' ? 'audio' : 'video';
@@ -475,60 +486,57 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     useEffect(() => {
         if (!videoTrackItems || !onVideoTrackUpdate) return;
 
+        // [FIX] Build batch of sync fixes to avoid N updates
+        const patchById = new Map<string, Partial<TimelineItem>>();
+
         for (const item of videoTrackItems) {
-            const isMedia =
-                item.type === 'video' || item.type === 'scene' || item.type === 'music' || item.type === 'image';
-
-            if (!isMedia) continue;
-
-            const url = getItemUrl(item);
-            const kind = getKind(item);
+            // [FIX] Only video/scene/music can have resolvable media duration
+            const isDurationResolvable =
+                item.type === 'video' || item.type === 'scene' || item.type === 'music';
 
             const brokenDuration =
                 !Number.isFinite(item.duration) || (item.duration ?? 0) <= 0 || (item.duration ?? 0) >= 36000;
-
             const needsResolve =
                 item.isDurationResolved !== true ||
                 !Number.isFinite(item.sourceDuration) ||
                 (item.sourceDuration ?? 0) <= 0;
 
-            // If no url: just "fix" duration to safe value
-            if (!url) {
-                if (brokenDuration || needsResolve) {
-                    const safeDur =
-                        Number.isFinite(item.duration) && (item.duration ?? 0) > 0 && (item.duration ?? 0) < 36000
-                            ? (item.duration as number)
-                            : 5;
-
-                    onVideoTrackUpdate(prev =>
-                        prev.map(i =>
-                            i.id === item.id
-                                ? { ...i, duration: safeDur, sourceDuration: safeDur, isDurationResolved: true }
-                                : i
-                        )
-                    );
-                }
+            // For non-resolvable types: sync patch only
+            if (!isDurationResolvable && (brokenDuration || needsResolve)) {
+                const safeDur =
+                    Number.isFinite(item.duration) && (item.duration ?? 0) > 0 && (item.duration ?? 0) < 36000
+                        ? (item.duration as number)
+                        : 5;
+                patchById.set(item.id, { duration: safeDur, sourceDuration: safeDur, isDurationResolved: true });
                 continue;
             }
 
-            // 1) Cache hit
+            // Skip non-resolvable that don't need fixing
+            if (!isDurationResolvable) continue;
+
+            const url = getMediaUrl(item);
+            const kind = getKind(item);
+
+            // If no url: sync patch only
+            if (!url && (brokenDuration || needsResolve)) {
+                const safeDur =
+                    Number.isFinite(item.duration) && (item.duration ?? 0) > 0 && (item.duration ?? 0) < 36000
+                        ? (item.duration as number)
+                        : 5;
+                patchById.set(item.id, { duration: safeDur, sourceDuration: safeDur, isDurationResolved: true });
+                continue;
+            }
+
+            if (!url) continue;
+
+            // 1) Cache hit - [FIX] Batch into patchById instead of updating inside loop
             const cached = durationCacheRef.current.get(url);
             if (cached !== undefined && Number.isFinite(cached) && cached > 0 && cached < 36000) {
                 if (brokenDuration || needsResolve) {
-                    onVideoTrackUpdate(prev => {
-                        const current = prev.find(i => i.id === item.id);
-                        if (!current) return prev;
-                        // If item url changed
-                        const currentUrl = getItemUrl(current);
-                        if (currentUrl !== url) return prev;
-
-                        return prev.map(i => {
-                            const iUrl = getItemUrl(i);
-                            if (iUrl === url) {
-                                return { ...i, duration: cached, sourceDuration: cached, isDurationResolved: true };
-                            }
-                            return i;
-                        });
+                    patchById.set(item.id, {
+                        duration: cached,
+                        sourceDuration: cached,
+                        isDurationResolved: true,
                     });
                 }
                 continue;
@@ -596,6 +604,13 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 });
 
             pendingResolvesRef.current.set(url, p);
+        }
+
+        // [FIX] Apply batched sync fixes in one update
+        if (patchById.size) {
+            onVideoTrackUpdate(prev =>
+                prev.map(i => (patchById.has(i.id) ? { ...i, ...patchById.get(i.id)! } : i))
+            );
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [videoTrackItems]);
@@ -844,6 +859,20 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         );
     };
 
+    // [FIX] Separate handler for scroll container (no track context)
+    const handleDragOverGlobal = (e: React.DragEvent) => {
+        // Layer drag -> passthrough but no snap line
+        if (e.dataTransfer.types.includes('application/layer-index')) {
+            e.preventDefault();
+            setSnapLineTime(null);
+            setDragTargetIndex(null);
+            return;
+        }
+        e.preventDefault();
+        // No track context: disable snap line
+        setSnapLineTime(null);
+    };
+
     const handleDragOver = (e: React.DragEvent, trackType?: TrackType) => {
         // 1. Layer Drag -> ignore everything
         if (e.dataTransfer.types.includes('application/layer-index')) {
@@ -898,7 +927,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             const isVoiceMove = voiceTrackItems.some(i => i.id === draggingItemId);
             if (isVoiceMove) {
                 const rect = timelineScrollRef.current.getBoundingClientRect();
-                const x = e.clientX - rect.left + scrollLeft;
+                const x = e.clientX - rect.left + scrollLeftRef.current; // [FIX] Use ref
                 const rawTime = Math.max(0, x / zoomLevel);
 
                 let index = voiceTrackItems.length;
@@ -1037,13 +1066,25 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 if (onItemAdded) onItemAdded(newItem.id);
 
                 if (data.url && (normalizedType === 'video' || normalizedType === 'scene')) {
-                    resolveMediaDuration(data.url, 'video')
-                        .then(d => {
-                            onVideoTrackUpdate(prev =>
-                                prev.map(i => i.id === newItem.id ? { ...i, duration: d, sourceDuration: d, isDurationResolved: true } : i)
-                            );
-                        })
-                        .catch(() => toast.error('Could not load video duration'));
+                    // [FIX] Check cache/in-flight before resolving to avoid duplicate updates
+                    const cached = durationCacheRef.current.get(data.url);
+                    if (cached !== undefined && Number.isFinite(cached) && cached > 0 && cached < 36000) {
+                        // Use cached duration immediately
+                        onVideoTrackUpdate(prev =>
+                            prev.map(i => i.id === newItem.id ? { ...i, duration: cached, sourceDuration: cached, isDurationResolved: true } : i)
+                        );
+                    } else if (!pendingResolvesRef.current.has(data.url)) {
+                        // Start resolve only if not already in-flight (sanitizer will handle otherwise)
+                        resolveMediaDuration(data.url, 'video')
+                            .then(d => {
+                                durationCacheRef.current.set(data.url, d);
+                                onVideoTrackUpdate(prev =>
+                                    prev.map(i => i.id === newItem.id ? { ...i, duration: d, sourceDuration: d, isDurationResolved: true } : i)
+                                );
+                            })
+                            .catch(() => toast.error('Could not load video duration'));
+                    }
+                    // If in-flight, sanitizer will batch-apply when resolved
                 }
                 return;
             }
@@ -1355,6 +1396,9 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         );
         const currentVideoItem = candidates.sort((a, b) => (a.layerIndex || 0) - (b.layerIndex || 0)).at(-1);
 
+        // [FIX] Use centralized getMediaUrl helper instead of just audioUrl
+        const url = currentVideoItem ? getMediaUrl(currentVideoItem) : null;
+
         const currentId = currentVideoItem?.id || null;
         const currentVolume = currentVideoItem?.volume;
 
@@ -1365,11 +1409,11 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         if (idChanged || volChanged) {
             lastActiveItemIdRef.current = currentId;
             lastActiveVolumeRef.current = currentVolume;
-            if (currentVideoItem && currentVideoItem.audioUrl) {
+            if (currentVideoItem && url) {
                 onActiveMediaChange?.({
                     id: currentVideoItem.id,
-                    url: currentVideoItem.audioUrl,
-                    type: currentVideoItem.type === 'scene' || (currentVideoItem.content && (currentVideoItem.content.toLowerCase().endsWith('.mp4') || currentVideoItem.content.toLowerCase().endsWith('.mov'))) ? 'video' : 'image',
+                    url,
+                    type: currentVideoItem.type === 'image' ? 'image' : 'video',
                     start: currentVideoItem.start,
                     volume: currentVideoItem.volume ?? 1,
                     mediaStartOffset: currentVideoItem.mediaStartOffset
@@ -1399,7 +1443,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         if (activeTool === 'razor') {
             setMouseTime(absoluteX / zoomLevel);
         }
-    }, [activeTool, zoomLevel, scrollLeft]);
+    }, [activeTool, zoomLevel]); // [FIX] Removed scrollLeft - using ref now
 
     const handleContainerMouseMove = (e: React.MouseEvent) => {
         handleMouseMove(e);
@@ -1457,11 +1501,13 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     };
 
 
+    // [FIX] Added direction param to avoid unstable comparison against changing targetItem.start
     const resolveResizeCollision = (
         targetItem: TimelineItem,
         candidateStart: number,
         candidateDuration: number,
-        items: TimelineItem[]
+        items: TimelineItem[],
+        direction: 'start' | 'end' // [FIX] Use resizeHandle to determine direction
     ): { start: number; duration: number } => {
         let newStart = candidateStart;
         let newDuration = candidateDuration;
@@ -1475,32 +1521,28 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             isCollidableVisual(i.type) // [Refinement] Use helper to exclude Text
         );
 
-        // Check for overlaps
+        // Check for overlaps using stable direction
         for (const other of potentialCollisions) {
             const otherEnd = other.start + other.duration;
 
             // Collision Case 1: Dragging Start (Left Handle)
-            // If we moved start to the left, check if we hit a clip to the left
-            if (candidateStart < targetItem.start) { // If expanding left
-                if (otherEnd <= targetItem.start && candidateStart < otherEnd) {
+            if (direction === 'start') {
+                // Check if we're overlapping with a clip to the left
+                if (otherEnd > candidateStart && other.start < candidateStart) {
                     // We are expanding into `other`. Clamp to `other.end`
                     newStart = otherEnd;
-                    newDuration = (targetItem.start + targetItem.duration) - newStart;
+                    newDuration = candidateEnd - newStart;
                 }
             }
 
             // Collision Case 2: Dragging End (Right Handle)
-            // If we moved end to the right, check if we hit a clip to the right
-            if (candidateEnd > (targetItem.start + targetItem.duration)) { // If expanding right
-                if (other.start >= (targetItem.start + targetItem.duration) && candidateEnd > other.start) {
+            if (direction === 'end') {
+                // Check if we're overlapping with a clip to the right
+                if (other.start < candidateEnd && otherEnd > candidateEnd) {
                     // We are expanding into `other`. Clamp to `other.start`
                     newDuration = other.start - newStart;
                 }
             }
-
-            // Note: General overlapping check for safety (e.g. fast drag)
-            // This is harder to genericize without knowing "direction". 
-            // The above directional checks usually suffice for resize handles.
         }
 
         return { start: newStart, duration: newDuration };
@@ -1556,8 +1598,8 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     if (newDuration > sourceMaxDuration) newDuration = sourceMaxDuration;
                 }
 
-                // ✅ collision for BOTH handles
-                const safeState = resolveResizeCollision(item, newStart, newDuration, prevItems);
+                // ✅ collision for BOTH handles - [FIX] pass direction from resizeHandle
+                const safeState = resolveResizeCollision(item, newStart, newDuration, prevItems, resizeHandle);
 
                 // ✅ if collision adjusted start while trimming start, re-derive offset from final start
                 if (resizeHandle === 'start') {
@@ -1725,7 +1767,17 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isPlaying, currentTime, totalDuration, handlePlayPause, handleSeek]);
+    }, [
+        handlePlayPause,
+        handleSeek,
+        totalDuration,
+        currentTime,
+        selectedItemIds,
+        videoTrackItems,
+        activeBlockId,
+        onDelete,
+        onVideoTrackUpdate
+    ]); // [FIX] Added missing deps to prevent stale closures
 
 
 
@@ -1937,7 +1989,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                             });
                         }
                     }}
-                    onDragOver={handleDragOver}
+                    onDragOver={handleDragOverGlobal}
                     onDragLeave={() => setSnapLineTime(null)}
                     onDrop={handleDrop}
                     onMouseMove={handleContainerMouseMove}
@@ -1946,12 +1998,13 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 >
                     {/* Time Ruler */}
                     <div className="sticky top-0 z-10">
-                        <TimeRuler
+                        <MemoTimeRuler
                             duration={totalDuration}
                             zoomLevel={zoomLevel}
                             currentTime={currentTime}
                             onSeek={handleSeek}
                             scrollLeft={scrollLeft}
+                            scrollLeftRef={scrollLeftRef}
                             viewportWidth={timelineScrollRef.current?.clientWidth ?? 0}
                         />
                     </div>
@@ -2041,7 +2094,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                         if (isSelected) {
                                                             if (!timelineScrollRef.current) return;
                                                             const rect = timelineScrollRef.current.getBoundingClientRect();
-                                                            const x = e.clientX - rect.left + scrollLeft;
+                                                            const x = e.clientX - rect.left + scrollLeftRef.current; // [FIX] Use ref
                                                             const clickTime = Math.max(0, x / zoomLevel);
 
                                                             onSplit(item.blockId || item.id, clickTime, track.type);
@@ -2141,76 +2194,80 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                         )
                                                     ) : (track.type === 'image' || track.type === 'video' || track.type === 'text') ? (
                                                         <div className={`w-full h-full flex items-center justify-center overflow-hidden relative rounded-sm ${track.type === 'text' ? 'bg-primary/20 border-primary/50 text-primary-foreground' : 'bg-muted border-white/10'}`}>
-                                                            {track.type === 'text' ? (
-                                                                // Text Item Preview
-                                                                <div className="w-full h-full flex px-2 items-center overflow-hidden">
-                                                                    <div className="flex items-center gap-1.5 min-w-0">
-                                                                        <span className="flex-shrink-0 w-4 h-4 rounded bg-primary text-[10px] uppercase font-bold text-white flex items-center justify-center">T</span>
-                                                                        <span className="truncate text-xs font-medium text-white/90 drop-shadow-md">
-                                                                            {item.content || 'Text'}
-                                                                        </span>
-                                                                    </div>
-                                                                </div>
-                                                            ) : (item.audioUrl || item.content?.startsWith('http')) ? (
-                                                                <>
-                                                                    {item.type === 'video' || item.type === 'scene' || (item.content && (item.content.toLowerCase().endsWith('.mp4') || item.content.toLowerCase().endsWith('.mov'))) ? (
-                                                                        // Filmstrip for Video
-                                                                        // Since we can't easily extract frames in CSS, we'll repeat the video element carefully 
-                                                                        // or just show it once with object-cover.
-                                                                        // Ideally, we'd generate a sprite sheet.
-                                                                        // For now, let's use a single video element that covers, 
-                                                                        // but we can simulate filmstrip holes with a CSS overlay?
-                                                                        // User asked for "Repeat thumbnail". 
-                                                                        // If we don't have a thumbnail, we can't repeat.
-                                                                        // We will rely on validity of `audioUrl` or `content` as source.
-                                                                        // Let's use a CLIP PATH or Mask to look like filmstrip?
-                                                                        // Or just repeat the video rendering if width allows? No, performance.
-                                                                        // Let's stick to single video fitting nicely, but maybe adding film sprocket holes overlay?
-                                                                        <div className="w-full h-full relative overflow-hidden bg-black">
-                                                                            <video
-                                                                                src={toProxiedUrl(item.audioUrl || item.content, 'video')}
-                                                                                crossOrigin="anonymous"
-                                                                                muted
-                                                                                className="h-full w-auto max-w-none object-cover opacity-80"
-                                                                                // To simulate filmstrip, we might just center it, 
-                                                                                // or repeat it if we could.
-                                                                                // Let's just make it fill nicely.
-                                                                                style={{ width: '100%', objectFit: 'cover' }}
-                                                                            />
-                                                                            {/* Filmstrip Overlay */}
+                                                            {(() => {
+                                                                // [FIX] Use centralized getMediaUrl for consistent URL handling
+                                                                const mediaUrl = getMediaUrl(item);
+
+                                                                if (track.type === 'text') {
+                                                                    // Text Item Preview
+                                                                    return (
+                                                                        <div className="w-full h-full flex px-2 items-center overflow-hidden">
+                                                                            <div className="flex items-center gap-1.5 min-w-0">
+                                                                                <span className="flex-shrink-0 w-4 h-4 rounded bg-primary text-[10px] uppercase font-bold text-white flex items-center justify-center">T</span>
+                                                                                <span className="truncate text-xs font-medium text-white/90 drop-shadow-md">
+                                                                                    {item.content || 'Text'}
+                                                                                </span>
+                                                                            </div>
+                                                                        </div>
+                                                                    );
+                                                                }
+
+                                                                if (!mediaUrl) {
+                                                                    // Fallback loading indicator
+                                                                    return (
+                                                                        <div className="w-full h-full flex items-center justify-center">
+                                                                            <div className="animate-pulse rounded-full w-6 h-6 bg-white/20" />
+                                                                        </div>
+                                                                    );
+                                                                }
+
+                                                                const isVideo = item.type === 'video' || item.type === 'scene' ||
+                                                                    /\.(mp4|mov|webm|m4v|avi|mkv)$/i.test(mediaUrl);
+
+                                                                return (
+                                                                    <>
+                                                                        {isVideo ? (
+                                                                            // Filmstrip for Video
+                                                                            <div className="w-full h-full relative overflow-hidden bg-black">
+                                                                                <video
+                                                                                    src={toProxiedUrl(mediaUrl, 'video')}
+                                                                                    crossOrigin="anonymous"
+                                                                                    muted
+                                                                                    preload="metadata"
+                                                                                    className="h-full w-auto max-w-none object-cover opacity-80"
+                                                                                    style={{ width: '100%', objectFit: 'cover' }}
+                                                                                />
+                                                                                {/* Filmstrip Overlay */}
+                                                                                <div
+                                                                                    className="absolute top-0 bottom-0 left-0 right-0 pointer-events-none opacity-30"
+                                                                                    style={{
+                                                                                        backgroundImage: 'linear-gradient(90deg, transparent 50%, rgba(0,0,0,0.5) 50%)',
+                                                                                        backgroundSize: '80px 100%'
+                                                                                    }}
+                                                                                />
+                                                                            </div>
+                                                                        ) : (
+                                                                            // Filmstrip for Image
                                                                             <div
-                                                                                className="absolute top-0 bottom-0 left-0 right-0 pointer-events-none opacity-30"
+                                                                                className="w-full h-full opacity-80"
                                                                                 style={{
-                                                                                    backgroundImage: 'linear-gradient(90deg, transparent 50%, rgba(0,0,0,0.5) 50%)',
-                                                                                    backgroundSize: '80px 100%' // Perforations look
+                                                                                    backgroundImage: `url(${toProxiedUrl(mediaUrl, 'video')})`,
+                                                                                    backgroundRepeat: 'repeat-x',
+                                                                                    backgroundSize: 'auto 100%',
+                                                                                    backgroundPosition: 'left center'
                                                                                 }}
                                                                             />
-                                                                        </div>
-                                                                    ) : (
-                                                                        // Filmstrip for Image
-                                                                        // Use background-repeat
-                                                                        <div
-                                                                            className="w-full h-full opacity-80"
-                                                                            style={{
-                                                                                backgroundImage: `url(${toProxiedUrl(item.audioUrl || item.content, 'video')})`,
-                                                                                backgroundRepeat: 'repeat-x',
-                                                                                backgroundSize: 'auto 100%', // Fit height, repeat horizontal
-                                                                                backgroundPosition: 'left center'
-                                                                            }}
-                                                                        />
-                                                                    )}
-
-                                                                    <div className="absolute bottom-1 left-1 flex flex-col max-w-full pointer-events-none z-10">
-                                                                        {item.type === 'scene' && (
-                                                                            <span className="text-[9px] bg-blue-600/80 text-white px-1 rounded mb-0.5 w-fit">VIDEO</span>
                                                                         )}
-                                                                        <span className="text-[10px] text-white/90 truncate bg-black/50 px-1 rounded">{item.content.split('/').pop()}</span>
-                                                                    </div>
-                                                                </>
-                                                            ) : (
-                                                                // Fallback / Loading
-                                                                <div className="animate-pulse bg-white/5 w-full h-full" />
-                                                            )}
+
+                                                                        <div className="absolute bottom-1 left-1 flex flex-col max-w-full pointer-events-none z-10">
+                                                                            {item.type === 'scene' && (
+                                                                                <span className="text-[9px] bg-blue-600/80 text-white px-1 rounded mb-0.5 w-fit">VIDEO</span>
+                                                                            )}
+                                                                            <span className="text-[10px] text-white/90 truncate bg-black/50 px-1 rounded">{mediaUrl.split('/').pop()}</span>
+                                                                        </div>
+                                                                    </>
+                                                                );
+                                                            })()}
                                                         </div>
                                                     ) : (
                                                         <div className="p-2 text-xs truncate text-gray-300">
