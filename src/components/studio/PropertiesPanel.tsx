@@ -378,7 +378,7 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                                         />
                                     </div>
                                     <button
-                                        onClick={() => onUpdateTransform({ ...(selectedItem.transform || { x: 0, y: 0, rotation: 0 }), scale: 1, x: 0, y: 0, rotation: 0 })}
+                                        onClick={() => onUpdateTransform({ ...(selectedItem.transform || { x: 50, y: 50, rotation: 0 }), scale: 1, x: 50, y: 50, rotation: 0 })}
                                         className="w-full py-1.5 text-xs text-gray-400 bg-[#1E1E1E] border border-[#333] rounded hover:text-white"
                                     >
                                         Reset Position
