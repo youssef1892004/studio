@@ -101,10 +101,15 @@ export default function StudioPageClient() {
         resetHistory
     } = useStudioHistory<{ cards: StudioBlock[], videoTrackItems: TimelineItem[] }>({ cards: [], videoTrackItems: [] });
 
-    // History Helper
-    const recordHistory = (newCards: StudioBlock[], newItems: TimelineItem[]) => {
-        pushState({ cards: newCards, videoTrackItems: newItems });
-    };
+    // History Helper (Ref-Safe)
+    const recordHistory = useCallback((newCards?: StudioBlock[], newItems?: TimelineItem[]) => {
+        // [Ref-Safe] Use provided value OR fall back to current ref
+        // This handles cases where one state is closure-stale (passed as undefined)
+        pushState({
+            cards: newCards ?? cardsRef.current,
+            videoTrackItems: newItems ?? videoRef.current
+        });
+    }, [pushState]);
 
     const handleUndo = () => {
         const state = undoHistory();
@@ -179,11 +184,16 @@ export default function StudioPageClient() {
                     const item: TimelineItem = {
                         id: c.id,
                         start: currentAudioStart,
-                        duration: duration,
+                        duration,
                         content: "audio",
                         type: 'voice',
                         audioUrl: c.audioUrl,
-                        volume: c.volume ?? 1
+                        // [Fix] Export Correctness: Include audio props
+                        volume: c.isMuted ? 0 : (c.volume ?? 1),
+                        mediaStartOffset: c.trimStart ?? 0,
+                        fadeIn: c.fadeIn ?? 0,
+                        fadeOut: c.fadeOut ?? 0,
+                        playbackRate: c.playbackRate ?? 1,
                     };
                     currentAudioStart += duration;
                     return item;
@@ -378,13 +388,18 @@ export default function StudioPageClient() {
             if (contextMenu.visible) setContextMenu(prev => ({ ...prev, visible: false }));
         };
 
-        window.addEventListener('contextmenu', handleContextMenu);
+        const container = document.getElementById('studio-main-container');
+        if (container) {
+            container.addEventListener('contextmenu', handleContextMenu);
+        }
         window.addEventListener('click', handleClick);
         return () => {
-            window.removeEventListener('contextmenu', handleContextMenu);
+            if (container) {
+                container.removeEventListener('contextmenu', handleContextMenu);
+            }
             window.removeEventListener('click', handleClick);
         };
-    }, [contextMenu.visible]);
+    }, []); // [Fix] Bind once, refs handle state access
 
     const handleVideoClick = useCallback((id: string, e?: React.MouseEvent) => {
         if (e?.shiftKey) {
@@ -451,27 +466,23 @@ export default function StudioPageClient() {
 
 
 
-    const handleUpdateVolume = (vol: number) => {
-        if (activeVideoId) {
-            setVideoTrackItems(prev => {
-                const next = prev.map(item => item.id === activeVideoId ? { ...item, volume: vol } : item);
-                recordHistory(cards, next);
-                return next;
-            });
-        } else if (activeCardId) {
-            setCards(prev => {
-                const next = prev.map(c => c.id === activeCardId ? { ...c, volume: vol } : c);
-                recordHistory(next, videoTrackItems);
-                return next;
-            });
-        } else if (activeMedia?.id) {
-            setVideoTrackItems(prev => {
-                const next = prev.map(item => item.id === activeMedia.id ? { ...item, volume: vol } : item);
-                recordHistory(cards, next);
-                return next;
-            });
+    const handleUpdateVolume = useCallback((vol: number) => {
+        // Voice block
+        if (activeCardId) {
+            handleCardsUpdate((prev: StudioBlock[]) =>
+                prev.map(c => (c.id === activeCardId ? { ...c, volume: vol } : c))
+            );
+            return;
         }
-    };
+
+        // Visual item (selected or activeMedia fallback)
+        const targetId = activeVideoId || activeMedia?.id;
+        if (!targetId) return;
+
+        handleVideoTrackUpdate(prev =>
+            prev.map(item => (item.id === targetId ? { ...item, volume: vol } : item))
+        );
+    }, [activeCardId, activeVideoId, activeMedia?.id, handleCardsUpdate, handleVideoTrackUpdate]);
 
     const handleDeleteSelection = () => {
         handleContextAction('delete');
@@ -905,8 +916,10 @@ export default function StudioPageClient() {
                 );
 
                 const mergedCards = [...serverCards, ...localOnlyCards].sort((a, b) => {
-                    const indexA = parseInt(a.block_index) || 0;
-                    const indexB = parseInt(b.block_index) || 0;
+                    const idxA = parseInt(a.block_index);
+                    const idxB = parseInt(b.block_index);
+                    const indexA = Number.isFinite(idxA) ? idxA : 1e9;
+                    const indexB = Number.isFinite(idxB) ? idxB : 1e9;
                     if (indexA !== indexB) {
                         return indexA - indexB;
                     }
@@ -1108,7 +1121,7 @@ export default function StudioPageClient() {
             // Shift items down if V1
             if (layerIndex !== -1) {
                 setVideoTrackItems(prev => prev.map(item => {
-                    if (item.layerIndex && item.layerIndex > layerIndex) {
+                    if (item.layerIndex !== undefined && item.layerIndex !== null && item.layerIndex > layerIndex) {
                         return { ...item, layerIndex: item.layerIndex - 1 };
                     }
                     return item;
@@ -1218,7 +1231,8 @@ export default function StudioPageClient() {
         if (isInitialLoad.current) return;
 
         const handler = setTimeout(() => {
-            if (cards.length > 0) {
+            // [Guard] Only save if not initial load (allow empty voice saves)
+            if (!isInitialLoad.current) {
                 const currentCardsString = JSON.stringify(cards.map(c => ({
                     ...c,
                     isGenerating: false,
@@ -1817,17 +1831,20 @@ export default function StudioPageClient() {
             layerIndex: -1 // -1 = Text Layer
         };
 
-        setVideoTrackItems(prev => [...prev, newItem]);
-        recordHistory(cards, [...videoTrackItems, newItem]);
+        setVideoTrackItems(prev => {
+            const next = [...prev, newItem];
+            recordHistory(undefined, next); // Use ref for cards, pass new items
+            return next;
+        });
         toast.success(`Text added: ${type}`);
-    }, [currentTime, videoTrackItems, cards, recordHistory]);
+    }, [currentTime, recordHistory]);
 
     const handleAddAsset = useCallback((file: { url: string; width?: number; height?: number; type: string }) => {
         const ASSET_W = file.width || 1000;
         const ASSET_H = file.height || 1000;
 
-        const CANVAS_W = 1920;
-        const CANVAS_H = 1080;
+        const CANVAS_W = ASPECT_RATIO_PRESETS.find(p => p.id === activePresetId)?.width || 1920;
+        const CANVAS_H = ASPECT_RATIO_PRESETS.find(p => p.id === activePresetId)?.height || 1080;
 
         const scaleX = (CANVAS_W * 0.8) / ASSET_W;
         const scaleY = (CANVAS_H * 0.8) / ASSET_H;
@@ -1853,23 +1870,34 @@ export default function StudioPageClient() {
                 height: ASSET_H
             },
             opacity: 1,
-            layerIndex: videoTrackItems.length + 1,
+            visible: true,
+            // [Fix] Quick Upload Layer Logic: Match Add Asset (Top)
+            layerIndex: Math.max(0, manualLayerCount - 1),
             // Video specific props
             sourceDuration: isVideo ? 10 : undefined,
             volume: isVideo ? 1 : undefined
         };
 
-        setVideoTrackItems(prev => [...prev, newItem]);
+        setVideoTrackItems(prev => {
+            const next = [...prev, newItem];
+            recordHistory(undefined, next);
+            return next;
+        });
         setSelectedItemIds([newItem.id]);
-        recordHistory(cards, [...videoTrackItems, newItem]);
         toast.success(isVideo ? 'Video added to timeline' : 'Image added to timeline');
-    }, [currentTime, videoTrackItems, cards, recordHistory]);
+    }, [currentTime, manualLayerCount, cards, recordHistory]);
 
 
     const handleSplit = useCallback((itemId: string, splitTime: number, trackType: string) => {
         if (trackType === 'voice') {
             // Sort cards by block_index to ensure we split the correct visual item in sequence
-            const sortedCards = [...cards].sort((a, b) => parseInt(a.block_index) - parseInt(b.block_index));
+            const sortedCards = [...cards].sort((a, b) => {
+                const idxA = parseInt(a.block_index);
+                const idxB = parseInt(b.block_index);
+                const safeA = Number.isFinite(idxA) ? idxA : 1e9;
+                const safeB = Number.isFinite(idxB) ? idxB : 1e9;
+                return safeA - safeB;
+            });
 
             const cardIndex = sortedCards.findIndex(c => c.id === itemId);
             if (cardIndex === -1) return;
@@ -2355,8 +2383,8 @@ export default function StudioPageClient() {
                                     // Visual Transform - PREFER SELECTED ITEM
                                     activeTransform={
                                         activeVideoId
-                                            ? (videoTrackItems.find(i => i.id === activeVideoId)?.transform || { scale: 1, x: 0, y: 0, rotation: 0 })
-                                            : (activeMedia?.id ? videoTrackItems.find(i => i.id === activeMedia.id)?.transform : { scale: 1, x: 0, y: 0, rotation: 0 })
+                                            ? (videoTrackItems.find(i => i.id === activeVideoId)?.transform || normalizeTransform(undefined))
+                                            : (activeMedia?.id ? videoTrackItems.find(i => i.id === activeMedia.id)?.transform || normalizeTransform(undefined) : normalizeTransform(undefined))
                                     }
                                     onEditItem={(id, type) => {
                                         if (type === 'text') window.dispatchEvent(new Event('studio:focus-text'));
@@ -2365,7 +2393,7 @@ export default function StudioPageClient() {
                                         // Update the SELECTED item (activeVideoId) if available, otherwise activeMedia
                                         const targetId = activeVideoId || activeMedia?.id;
                                         if (targetId) {
-                                            setVideoTrackItems(prev => prev.map(item =>
+                                            handleVideoTrackUpdate(prev => prev.map(item =>
                                                 item.id === targetId
                                                     ? { ...item, transform: newTransform }
                                                     : item
