@@ -176,7 +176,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
     activeTextItems = [],
     onTextUpdate,
     aspectRatio = 16 / 9,
-    activeTransform = { scale: 1, x: 0, y: 0, rotation: 0 },
+    activeTransform = { scale: 1, x: 50, y: 50, rotation: 0 },
     onTransformUpdate,
     onEditItem
 }) => {
@@ -230,6 +230,16 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
         }
     }, [activeId, displayLayers, activeTextItems]);
 
+    // [UNMOUNT CLEANUP] Cancel any pending rAF when component unmounts
+    useEffect(() => {
+        return () => {
+            if (rafRef.current) {
+                cancelAnimationFrame(rafRef.current);
+                rafRef.current = null;
+            }
+        };
+    }, []);
+
     // Force Moveable to recalculate rect when items change (especially texts)
     useEffect(() => {
         if (moveableRef.current) {
@@ -271,7 +281,8 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                     maxHeight: '85vh',
                     width: 'auto',
                     maxWidth: '100%',
-                    position: 'relative'
+                    position: 'relative',
+                    touchAction: 'none', // [MOBILE FIX] Prevent page scroll/zoom during drag
                 }}
                 onWheel={handleWheel}
             >
@@ -318,7 +329,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 zIndex: layer.layerIndex || (index + 10),
                                 visibility: (layer.visible === false) ? 'hidden' : 'visible',
                                 opacity: layer.opacity ?? 1,
-                                cursor: 'pointer',
+                                cursor: isActive ? (isBeingDragged ? 'grabbing' : 'grab') : 'pointer',
                                 pointerEvents: 'auto',
                             };
 
@@ -329,16 +340,12 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                     key={layer.id || index}
                                     id={`layer-${layer.id}`}
                                     style={layerStyle}
-                                    onMouseDown={(e) => {
-                                        e.stopPropagation();
-                                        // [UX FIX] Only select if not already active (prevents edit on drag)
-                                        if (!isActive) onEditItem?.(layer.id, layer.type || 'media');
-                                    }}
                                     onPointerDown={(e) => {
                                         if (!containerRef.current) return;
 
                                         // [TOUCH FIX] Select layer if not active (works on mobile where onMouseDown may not fire)
                                         if (!isActive) {
+                                            e.preventDefault();
                                             e.stopPropagation();
                                             onEditItem?.(layer.id, layer.type || 'media');
                                             return;
@@ -614,16 +621,12 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 e.stopPropagation();
                                 onEditItem?.(text.id, 'text');
                             }}
-                            onMouseDown={(e) => {
-                                e.stopPropagation();
-                                // [UX FIX] Only select if not already active (prevents edit on drag)
-                                if (!isTextActive) onEditItem?.(text.id, 'text');
-                            }}
                             onPointerDown={(e) => {
                                 if (!containerRef.current) return;
 
                                 // [TOUCH FIX] Select text if not active (works on mobile where onMouseDown may not fire)
                                 if (!isTextActive) {
+                                    e.preventDefault();
                                     e.stopPropagation();
                                     onEditItem?.(text.id, 'text');
                                     return;
@@ -802,7 +805,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 fontSize: `${(text.style?.fontSize || 24) * 1.5}px`,
                                 fontWeight: text.style?.fontWeight || 'normal',
                                 zIndex: 100 + idx,
-                                cursor: isTextActive ? 'grab' : 'pointer',
+                                cursor: isTextActive ? (isTextBeingDragged ? 'grabbing' : 'grab') : 'pointer',
                                 border: 'none',
                                 padding: '4px',
                                 userSelect: 'none',
@@ -816,100 +819,107 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                 })}
 
                 {/* Moveable Control for Text, Image, and Video */}
-                <Moveable
-                    ref={moveableRef}
-                    target={target}
-                    draggable={false}  // [FIX] Disable Moveable drag - we use native pointer events
-                    resizable={!!activeId}
-                    rotatable={!!activeId}
-                    throttleDrag={0}
-                    throttleResize={0}
-                    throttleRotate={0}
-                    keepRatio={true}
-                    renderDirections={["nw", "ne", "sw", "se"]}
-                    padding={{ left: 0, top: 0, right: 0, bottom: 0 }}
-                    origin={false}
-                    onResizeStart={() => {
-                        if (isPlaying) onPlayPause?.();
-                    }}
-                    onResize={({ target, width, height }) => {
-                        if (!target) return;
-                        target.style.width = `${width}px`;
-                        target.style.height = `${height}px`;
-                        // Maintain base transform strictly
-                        const baseState = `translate(-50%, -50%) scale(${normalizedActive.scale}) rotate(${normalizedActive.rotation}deg)`;
-                        target.style.transform = baseState;
-                    }}
-                    onResizeEnd={({ target, lastEvent }) => {
-                        if (!lastEvent || !activeId) return;
-                        const { width, height } = lastEvent;
-                        if (onTransformUpdate && activeTransform) {
-                            onTransformUpdate({
-                                ...activeTransform,
-                                width: width,
-                                height: height
-                            });
-                        }
-                    }}
-                    // NOTE: onDragEnd removed since draggable={false} - we use native pointer events
-                    onScaleStart={() => {
-                        isDraggingRef.current = true;
-                        interactionModeRef.current = 'scale';
-                        if (isPlaying) onPlayPause?.();
-                    }}
-                    onScale={({ target, scale }) => {
-                        if (!target || interactionModeRef.current !== 'scale') return;
-                        const newScale = normalizedActive.scale * scale[0];
-                        const baseState = `translate(-50%, -50%) scale(${newScale}) rotate(${normalizedActive.rotation}deg)`;
-                        target.style.transform = baseState;
-                    }}
-                    onScaleEnd={({ lastEvent, target }) => {
-                        isDraggingRef.current = false;
-                        if (!lastEvent || !target || !activeId) return;
-                        const isText = activeTextItems.some(t => t.id === activeId);
-                        const scaleFactor = lastEvent.scale[0];
-
-                        if (isText && onTextUpdate) {
-                            const textItem = activeTextItems.find(t => t.id === activeId);
-                            if (textItem) {
-                                const currentSize = textItem.style?.fontSize || 24;
-                                const newSize = currentSize * scaleFactor;
-                                if (target) {
-                                    target.style.fontSize = `${newSize * 1.5}px`;
-                                    target.style.transform = "translate(-50%, -50%)";
+                {(() => {
+                    // [FIX] Disable resize/rotate for text - text uses scale only
+                    const isTextSelected = !!activeId && activeTextItems.some(t => t.id === activeId);
+                    return (
+                        <Moveable
+                            ref={moveableRef}
+                            target={target}
+                            draggable={false}  // [FIX] Disable Moveable drag - we use native pointer events
+                            scalable={!!activeId}  // Scale works for both text and media
+                            resizable={!!activeId && !isTextSelected}  // Only for media
+                            rotatable={!!activeId && !isTextSelected}  // Only for media
+                            throttleDrag={0}
+                            throttleResize={0}
+                            throttleRotate={0}
+                            keepRatio={true}
+                            renderDirections={["nw", "ne", "sw", "se"]}
+                            padding={{ left: 0, top: 0, right: 0, bottom: 0 }}
+                            origin={false}
+                            onResizeStart={() => {
+                                if (isPlaying) onPlayPause?.();
+                            }}
+                            onResize={({ target, width, height }) => {
+                                if (!target) return;
+                                target.style.width = `${width}px`;
+                                target.style.height = `${height}px`;
+                                // Maintain base transform strictly
+                                const baseState = `translate(-50%, -50%) scale(${normalizedActive.scale}) rotate(${normalizedActive.rotation}deg)`;
+                                target.style.transform = baseState;
+                            }}
+                            onResizeEnd={({ target, lastEvent }) => {
+                                if (!lastEvent || !activeId) return;
+                                const { width, height } = lastEvent;
+                                if (onTransformUpdate && activeTransform) {
+                                    onTransformUpdate({
+                                        ...activeTransform,
+                                        width: width,
+                                        height: height
+                                    });
                                 }
-                                onTextUpdate(activeId, { ...textItem.style, fontSize: newSize });
-                            }
-                        } else if (onTransformUpdate && activeTransform) {
-                            onTransformUpdate({
-                                ...activeTransform,
-                                scale: normalizedActive.scale * scaleFactor
-                            });
-                        }
-                        interactionModeRef.current = 'none';
-                    }}
-                    onRotateStart={() => {
-                        if (isPlaying) onPlayPause?.();
-                        interactionModeRef.current = 'rotate';
-                    }}
-                    onRotate={({ target, rotation }) => {
-                        if (!target || interactionModeRef.current !== 'rotate') return;
-                        const baseState = `translate(-50%, -50%) scale(${normalizedActive.scale}) rotate(${rotation}deg)`;
-                        target.style.transform = baseState;
-                    }}
-                    onRotateEnd={({ lastEvent }) => {
-                        if (!lastEvent || !activeId) return;
-                        const isText = activeTextItems.some(t => t.id === activeId);
+                            }}
+                            // NOTE: onDragEnd removed since draggable={false} - we use native pointer events
+                            onScaleStart={() => {
+                                isDraggingRef.current = true;
+                                interactionModeRef.current = 'scale';
+                                if (isPlaying) onPlayPause?.();
+                            }}
+                            onScale={({ target, scale }) => {
+                                if (!target || interactionModeRef.current !== 'scale') return;
+                                const newScale = normalizedActive.scale * scale[0];
+                                const baseState = `translate(-50%, -50%) scale(${newScale}) rotate(${normalizedActive.rotation}deg)`;
+                                target.style.transform = baseState;
+                            }}
+                            onScaleEnd={({ lastEvent, target }) => {
+                                isDraggingRef.current = false;
+                                if (!lastEvent || !target || !activeId) return;
+                                const isText = activeTextItems.some(t => t.id === activeId);
+                                const scaleFactor = lastEvent.scale[0];
 
-                        if (!isText && onTransformUpdate && activeTransform) {
-                            onTransformUpdate({
-                                ...activeTransform,
-                                rotation: lastEvent.rotation
-                            });
-                        }
-                        interactionModeRef.current = 'none';
-                    }}
-                />
+                                if (isText && onTextUpdate) {
+                                    const textItem = activeTextItems.find(t => t.id === activeId);
+                                    if (textItem) {
+                                        const currentSize = textItem.style?.fontSize || 24;
+                                        const newSize = currentSize * scaleFactor;
+                                        if (target) {
+                                            target.style.fontSize = `${newSize * 1.5}px`;
+                                            target.style.transform = "translate(-50%, -50%)";
+                                        }
+                                        onTextUpdate(activeId, { ...textItem.style, fontSize: newSize });
+                                    }
+                                } else if (onTransformUpdate && activeTransform) {
+                                    onTransformUpdate({
+                                        ...activeTransform,
+                                        scale: normalizedActive.scale * scaleFactor
+                                    });
+                                }
+                                interactionModeRef.current = 'none';
+                            }}
+                            onRotateStart={() => {
+                                if (isPlaying) onPlayPause?.();
+                                interactionModeRef.current = 'rotate';
+                            }}
+                            onRotate={({ target, rotation }) => {
+                                if (!target || interactionModeRef.current !== 'rotate') return;
+                                const baseState = `translate(-50%, -50%) scale(${normalizedActive.scale}) rotate(${rotation}deg)`;
+                                target.style.transform = baseState;
+                            }}
+                            onRotateEnd={({ lastEvent }) => {
+                                if (!lastEvent || !activeId) return;
+                                const isText = activeTextItems.some(t => t.id === activeId);
+
+                                if (!isText && onTransformUpdate && activeTransform) {
+                                    onTransformUpdate({
+                                        ...activeTransform,
+                                        rotation: lastEvent.rotation
+                                    });
+                                }
+                                interactionModeRef.current = 'none';
+                            }}
+                        />
+                    );
+                })()}
 
                 {/* Playback Controls (Floating Overlay) */}
                 <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-4 bg-black/60 backdrop-blur-md px-6 py-3 rounded-full border border-white/10 z-[50] transition-opacity duration-300 opacity-0 group-hover:opacity-100 hover:opacity-100">
