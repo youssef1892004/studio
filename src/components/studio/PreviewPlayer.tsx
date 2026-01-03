@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react';
-import { Play, Pause, SkipBack, SkipForward, Maximize, Volume2, Move } from 'lucide-react';
+import { Play, Pause, SkipBack, SkipForward, Maximize, Volume2 } from 'lucide-react';
 import Moveable from 'react-moveable';
 
 interface PreviewPlayerProps {
@@ -198,6 +198,9 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
     // [DRAG LAYER ID] Track which layer is being dragged
     const dragLayerIdRef = useRef<string | null>(null);
 
+    // [GUARD] Store activeId at drag start to prevent issues if selection changes mid-drag
+    const dragActiveAtStartRef = useRef<string | null>(null);
+
     const [target, setTarget] = useState<HTMLElement | SVGElement | null>(null);
 
     // [SOLUTION B] STATE for visual drag offset in pixels - triggers React re-renders
@@ -328,10 +331,19 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                     style={layerStyle}
                                     onMouseDown={(e) => {
                                         e.stopPropagation();
-                                        onEditItem?.(layer.id, layer.type || 'media');
+                                        // [UX FIX] Only select if not already active (prevents edit on drag)
+                                        if (!isActive) onEditItem?.(layer.id, layer.type || 'media');
                                     }}
                                     onPointerDown={(e) => {
-                                        if (!isActive || !containerRef.current) return;
+                                        if (!containerRef.current) return;
+
+                                        // [TOUCH FIX] Select layer if not active (works on mobile where onMouseDown may not fire)
+                                        if (!isActive) {
+                                            e.stopPropagation();
+                                            onEditItem?.(layer.id, layer.type || 'media');
+                                            return;
+                                        }
+
                                         e.preventDefault();
                                         e.stopPropagation();
                                         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -339,6 +351,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                         isDraggingRef.current = true;
                                         interactionModeRef.current = 'drag';
                                         dragLayerIdRef.current = layer.id;
+                                        dragActiveAtStartRef.current = activeId ?? null; // [GUARD] Store activeId at start
                                         dragMouseStartRef.current = { x: e.clientX, y: e.clientY };
                                         dragStartRef.current = {
                                             x: tf.x,
@@ -360,8 +373,11 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                         if (isPlaying) onPlayPause?.();
                                     }}
                                     onPointerMove={(e) => {
-                                        if (!isDraggingRef.current || !isActive || !containerRef.current) return;
+                                        if (!isDraggingRef.current || !containerRef.current) return;
+                                        if (dragLayerIdRef.current !== layer.id) return; // only the dragged layer handles move
                                         if (interactionModeRef.current !== 'drag') return;
+                                        // [GUARD] Check activeId didn't change mid-drag (skip updates, let pointerup cleanup)
+                                        if (dragActiveAtStartRef.current !== activeId) return;
 
                                         const start = dragStartRef.current;
                                         const edgeSnap = dragEdgeSnapRef.current;
@@ -389,21 +405,23 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                             const rawX = start.x + dxPct;
                                             const rawY = start.y + dyPct;
 
-                                            // [ROTATION-AWARE SNAPPING] Use pre-computed edge snap points
-                                            const SNAP_THRESHOLD = 1.5;
+                                            // [PIXEL-BASED SNAP] Consistent feel across canvas sizes
+                                            const SNAP_PX = 12;
+                                            const snapThresholdX = (SNAP_PX / canvasRect.width) * 100;
+                                            const snapThresholdY = (SNAP_PX / canvasRect.height) * 100;
                                             let snappedX = rawX;
                                             let snappedY = rawY;
 
                                             // Center snap
-                                            if (Math.abs(rawX - 50) < SNAP_THRESHOLD) snappedX = 50;
-                                            if (Math.abs(rawY - 50) < SNAP_THRESHOLD) snappedY = 50;
+                                            if (Math.abs(rawX - 50) < snapThresholdX) snappedX = 50;
+                                            if (Math.abs(rawY - 50) < snapThresholdY) snappedY = 50;
 
                                             // Edge snaps using rotation-aware values
                                             const { halfWPct, halfHPct } = edgeSnap;
-                                            if (Math.abs(rawX - halfWPct) < SNAP_THRESHOLD) snappedX = halfWPct;
-                                            if (Math.abs(rawX - (100 - halfWPct)) < SNAP_THRESHOLD) snappedX = 100 - halfWPct;
-                                            if (Math.abs(rawY - halfHPct) < SNAP_THRESHOLD) snappedY = halfHPct;
-                                            if (Math.abs(rawY - (100 - halfHPct)) < SNAP_THRESHOLD) snappedY = 100 - halfHPct;
+                                            if (Math.abs(rawX - halfWPct) < snapThresholdX) snappedX = halfWPct;
+                                            if (Math.abs(rawX - (100 - halfWPct)) < snapThresholdX) snappedX = 100 - halfWPct;
+                                            if (Math.abs(rawY - halfHPct) < snapThresholdY) snappedY = halfHPct;
+                                            if (Math.abs(rawY - (100 - halfHPct)) < snapThresholdY) snappedY = 100 - halfHPct;
 
                                             dragSnapRef.current = { x: snappedX, y: snappedY };
 
@@ -411,22 +429,42 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                             const visualDx = ((snappedX - start.x) / 100) * canvasRect.width;
                                             const visualDy = ((snappedY - start.y) / 100) * canvasRect.height;
 
-                                            setLiveDragPos({ id: dragLayerIdRef.current!, dx: visualDx, dy: visualDy });
+                                            // [SAFE] Guards against setState after cleanup (race condition)
+                                            const id = dragLayerIdRef.current;
+                                            if (!id) return;
+                                            if (!isDraggingRef.current) return;
+                                            setLiveDragPos({ id, dx: visualDx, dy: visualDy });
                                         });
                                     }}
                                     onPointerUp={(e) => {
-                                        if (!isDraggingRef.current || !isActive) return;
+                                        if (!isDraggingRef.current) return;
+                                        if (dragLayerIdRef.current !== layer.id) return; // only the dragged layer cleans up
 
-                                        // [rAF CLEANUP] Cancel pending frame
+                                        const el = e.currentTarget as HTMLElement;
+
+                                        // [rAF CLEANUP] Cancel pending frame - ALWAYS do this
                                         if (rafRef.current) {
                                             cancelAnimationFrame(rafRef.current);
                                             rafRef.current = null;
                                         }
 
-                                        // [POINTER ROBUSTNESS] Guard releasePointerCapture
-                                        const el = e.currentTarget as HTMLElement;
+                                        // [POINTER ROBUSTNESS] Release pointer capture - ALWAYS do this
                                         if (el.hasPointerCapture(e.pointerId)) {
                                             el.releasePointerCapture(e.pointerId);
+                                        }
+
+                                        // [GUARD] If selection changed mid-drag: cleanup only, no commit
+                                        if (dragActiveAtStartRef.current !== activeId) {
+                                            isDraggingRef.current = false;
+                                            interactionModeRef.current = 'none';
+                                            dragStartRef.current = null;
+                                            dragSnapRef.current = null;
+                                            dragLayerIdRef.current = null;
+                                            dragEdgeSnapRef.current = null;
+                                            dragActiveAtStartRef.current = null;
+                                            pendingMoveRef.current = null;
+                                            setLiveDragPos(null);
+                                            return;
                                         }
 
                                         isDraggingRef.current = false;
@@ -450,23 +488,25 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                         dragSnapRef.current = null;
                                         dragLayerIdRef.current = null;
                                         dragEdgeSnapRef.current = null;
+                                        dragActiveAtStartRef.current = null;
                                         pendingMoveRef.current = null;
                                         setLiveDragPos(null);
 
                                         setTimeout(() => moveableRef.current?.updateRect?.(), 0);
                                     }}
                                     onPointerCancel={(e) => {
-                                        // [POINTER ROBUSTNESS] Reset all drag state on pointer cancel
                                         if (!isDraggingRef.current) return;
+                                        if (dragLayerIdRef.current !== layer.id) return; // only the dragged layer cleans up
 
-                                        // Cancel pending rAF
+                                        const el = e.currentTarget as HTMLElement;
+
+                                        // Cancel pending rAF - ALWAYS
                                         if (rafRef.current) {
                                             cancelAnimationFrame(rafRef.current);
                                             rafRef.current = null;
                                         }
 
-                                        // Guard releasePointerCapture
-                                        const el = e.currentTarget as HTMLElement;
+                                        // Release pointer capture - ALWAYS
                                         if (el.hasPointerCapture(e.pointerId)) {
                                             el.releasePointerCapture(e.pointerId);
                                         }
@@ -477,6 +517,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                         dragSnapRef.current = null;
                                         dragLayerIdRef.current = null;
                                         dragEdgeSnapRef.current = null;
+                                        dragActiveAtStartRef.current = null;
                                         pendingMoveRef.current = null;
                                         setLiveDragPos(null);
                                     }}
@@ -557,6 +598,14 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                     // [Fix] Option B: Remove declarative drag logic
                     const baseTextTransform = `translate(-50%, -50%) ${animStyle.transform || ''}`;
 
+                    // Check if this text item is being dragged
+                    const isTextBeingDragged = liveDragPos?.id === text.id;
+                    const textVisualTransform = isTextBeingDragged
+                        ? `translate(${liveDragPos.dx}px, ${liveDragPos.dy}px) ${baseTextTransform}`
+                        : baseTextTransform;
+
+                    const isTextActive = activeId === text.id;
+
                     return (
                         <div
                             key={idx}
@@ -565,21 +614,200 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 e.stopPropagation();
                                 onEditItem?.(text.id, 'text');
                             }}
+                            onMouseDown={(e) => {
+                                e.stopPropagation();
+                                // [UX FIX] Only select if not already active (prevents edit on drag)
+                                if (!isTextActive) onEditItem?.(text.id, 'text');
+                            }}
+                            onPointerDown={(e) => {
+                                if (!containerRef.current) return;
+
+                                // [TOUCH FIX] Select text if not active (works on mobile where onMouseDown may not fire)
+                                if (!isTextActive) {
+                                    e.stopPropagation();
+                                    onEditItem?.(text.id, 'text');
+                                    return;
+                                }
+
+                                e.preventDefault();
+                                e.stopPropagation();
+                                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+
+                                isDraggingRef.current = true;
+                                interactionModeRef.current = 'drag';
+                                dragLayerIdRef.current = text.id;
+                                dragActiveAtStartRef.current = activeId ?? null;
+                                dragMouseStartRef.current = { x: e.clientX, y: e.clientY };
+                                dragStartRef.current = {
+                                    x: text.style?.xPosition ?? 50,
+                                    y: text.style?.yPosition ?? 50,
+                                    scale: 1,
+                                    rotation: 0,
+                                    isText: true,
+                                };
+
+                                // [ROTATION-AWARE SNAPPING] Compute edge snap points from element boundingClientRect
+                                const elRect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                                const canvasRect = containerRef.current.getBoundingClientRect();
+                                const halfWPct = Math.min(50, Math.max(0, (elRect.width / 2 / canvasRect.width) * 100));
+                                const halfHPct = Math.min(50, Math.max(0, (elRect.height / 2 / canvasRect.height) * 100));
+                                dragEdgeSnapRef.current = { halfWPct, halfHPct };
+
+                                setLiveDragPos({ id: text.id, dx: 0, dy: 0 });
+
+                                if (isPlaying) onPlayPause?.();
+                            }}
+                            onPointerMove={(e) => {
+                                if (!isDraggingRef.current || !containerRef.current) return;
+                                if (dragLayerIdRef.current !== text.id) return;
+                                if (interactionModeRef.current !== 'drag') return;
+                                if (dragActiveAtStartRef.current !== activeId) return;
+
+                                const start = dragStartRef.current;
+                                const edgeSnap = dragEdgeSnapRef.current;
+                                if (!start || !edgeSnap) return;
+
+                                pendingMoveRef.current = { x: e.clientX, y: e.clientY };
+
+                                if (rafRef.current != null) return;
+
+                                rafRef.current = requestAnimationFrame(() => {
+                                    rafRef.current = null;
+                                    if (!containerRef.current || !pendingMoveRef.current) return;
+
+                                    const { x: clientX, y: clientY } = pendingMoveRef.current;
+
+                                    const dxPx = clientX - dragMouseStartRef.current.x;
+                                    const dyPx = clientY - dragMouseStartRef.current.y;
+
+                                    const canvasRect = containerRef.current.getBoundingClientRect();
+                                    const dxPct = (dxPx / canvasRect.width) * 100;
+                                    const dyPct = (dyPx / canvasRect.height) * 100;
+
+                                    const rawX = start.x + dxPct;
+                                    const rawY = start.y + dyPct;
+
+                                    const SNAP_PX = 12;
+                                    const snapThresholdX = (SNAP_PX / canvasRect.width) * 100;
+                                    const snapThresholdY = (SNAP_PX / canvasRect.height) * 100;
+                                    let snappedX = rawX;
+                                    let snappedY = rawY;
+
+                                    if (Math.abs(rawX - 50) < snapThresholdX) snappedX = 50;
+                                    if (Math.abs(rawY - 50) < snapThresholdY) snappedY = 50;
+
+                                    const { halfWPct, halfHPct } = edgeSnap;
+                                    if (Math.abs(rawX - halfWPct) < snapThresholdX) snappedX = halfWPct;
+                                    if (Math.abs(rawX - (100 - halfWPct)) < snapThresholdX) snappedX = 100 - halfWPct;
+                                    if (Math.abs(rawY - halfHPct) < snapThresholdY) snappedY = halfHPct;
+                                    if (Math.abs(rawY - (100 - halfHPct)) < snapThresholdY) snappedY = 100 - halfHPct;
+
+                                    dragSnapRef.current = { x: snappedX, y: snappedY };
+
+                                    const visualDx = ((snappedX - start.x) / 100) * canvasRect.width;
+                                    const visualDy = ((snappedY - start.y) / 100) * canvasRect.height;
+
+                                    // [SAFE] Guards against setState after cleanup (race condition)
+                                    const id = dragLayerIdRef.current;
+                                    if (!id) return;
+                                    if (!isDraggingRef.current) return;
+                                    setLiveDragPos({ id, dx: visualDx, dy: visualDy });
+                                });
+                            }}
+                            onPointerUp={(e) => {
+                                if (!isDraggingRef.current) return;
+                                if (dragLayerIdRef.current !== text.id) return;
+
+                                const el = e.currentTarget as HTMLElement;
+
+                                if (rafRef.current) {
+                                    cancelAnimationFrame(rafRef.current);
+                                    rafRef.current = null;
+                                }
+
+                                if (el.hasPointerCapture(e.pointerId)) {
+                                    el.releasePointerCapture(e.pointerId);
+                                }
+
+                                if (dragActiveAtStartRef.current !== activeId) {
+                                    isDraggingRef.current = false;
+                                    interactionModeRef.current = 'none';
+                                    dragStartRef.current = null;
+                                    dragSnapRef.current = null;
+                                    dragLayerIdRef.current = null;
+                                    dragEdgeSnapRef.current = null;
+                                    dragActiveAtStartRef.current = null;
+                                    pendingMoveRef.current = null;
+                                    setLiveDragPos(null);
+                                    return;
+                                }
+
+                                isDraggingRef.current = false;
+                                interactionModeRef.current = 'none';
+
+                                const start = dragStartRef.current;
+                                const snapped = dragSnapRef.current;
+
+                                if (start && snapped && onTextUpdate) {
+                                    const clamp = (v: number) => Math.max(0, Math.min(100, v));
+                                    onTextUpdate(text.id, {
+                                        ...text.style,
+                                        xPosition: clamp(snapped.x),
+                                        yPosition: clamp(snapped.y),
+                                    });
+                                }
+
+                                dragStartRef.current = null;
+                                dragSnapRef.current = null;
+                                dragLayerIdRef.current = null;
+                                dragEdgeSnapRef.current = null;
+                                dragActiveAtStartRef.current = null;
+                                pendingMoveRef.current = null;
+                                setLiveDragPos(null);
+
+                                setTimeout(() => moveableRef.current?.updateRect?.(), 0);
+                            }}
+                            onPointerCancel={(e) => {
+                                if (!isDraggingRef.current) return;
+                                if (dragLayerIdRef.current !== text.id) return;
+
+                                const el = e.currentTarget as HTMLElement;
+
+                                if (rafRef.current) {
+                                    cancelAnimationFrame(rafRef.current);
+                                    rafRef.current = null;
+                                }
+
+                                if (el.hasPointerCapture(e.pointerId)) {
+                                    el.releasePointerCapture(e.pointerId);
+                                }
+
+                                isDraggingRef.current = false;
+                                interactionModeRef.current = 'none';
+                                dragStartRef.current = null;
+                                dragSnapRef.current = null;
+                                dragLayerIdRef.current = null;
+                                dragEdgeSnapRef.current = null;
+                                dragActiveAtStartRef.current = null;
+                                pendingMoveRef.current = null;
+                                setLiveDragPos(null);
+                            }}
                             style={{
                                 position: 'absolute',
                                 top: `${text.style?.yPosition ?? 50}%`,
                                 left: `${text.style?.xPosition ?? 50}%`,
-                                transform: baseTextTransform, // Committed state only
+                                transform: textVisualTransform, // Uses visual drag offset during drag
                                 opacity: animStyle.opacity !== undefined ? animStyle.opacity : 1,
                                 color: text.style?.color || 'white',
                                 fontSize: `${(text.style?.fontSize || 24) * 1.5}px`,
                                 fontWeight: text.style?.fontWeight || 'normal',
                                 zIndex: 100 + idx,
-                                cursor: 'default',
+                                cursor: isTextActive ? 'grab' : 'pointer',
                                 border: 'none',
                                 padding: '4px',
                                 userSelect: 'none',
-                                whiteSpace: 'nowrap'
+                                whiteSpace: 'nowrap',
+                                pointerEvents: 'auto',
                             }}
                         >
                             {text.content}
