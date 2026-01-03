@@ -186,6 +186,8 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
     const dragTranslateRef = useRef<[number, number]>([0, 0]); // Store drag translation to prevent jitter
     const dragActiveIdRef = useRef<string | null>(null); // Track which layer is being dragged
     const dragStartRef = useRef<{ x: number; y: number; scale: number; rotation: number; isText: boolean } | null>(null);
+    const dragMouseStartRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 }); // [New] Manual Mouse Tracking
+    const dragSnapRef = useRef<{ x: number; y: number } | null>(null); // [New] Store snapped final position
     const interactionModeRef = useRef<'none' | 'drag' | 'scale' | 'rotate'>('none'); // Track current interaction mode
     const [target, setTarget] = useState<HTMLElement | SVGElement | null>(null);
 
@@ -431,12 +433,16 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                     renderDirections={["nw", "ne", "sw", "se"]}
                     padding={{ left: 0, top: 0, right: 0, bottom: 0 }}
                     origin={false}
-                    onDragStart={({ set }) => {
+                    onDragStart={({ set, inputEvent }) => {
                         isDraggingRef.current = true;
                         interactionModeRef.current = 'drag';
                         dragActiveIdRef.current = activeId ?? null;
                         dragTranslateRef.current = [0, 0];
                         set?.([0, 0]);
+
+                        // [Fix] Capture RAW mouse position for manual delta calculation
+                        const evt = inputEvent as MouseEvent;
+                        dragMouseStartRef.current = { x: evt.clientX, y: evt.clientY };
 
                         const isText = activeTextItems.some(t => t.id === activeId);
                         if (isText) {
@@ -460,17 +466,58 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
 
                         if (isPlaying) onPlayPause?.();
                     }}
-                    onDrag={({ target, beforeTranslate }) => {
-                        if (!target || interactionModeRef.current !== 'drag') return;
+                    onDrag={({ target, inputEvent }) => {
+                        if (!target || !containerRef.current || interactionModeRef.current !== 'drag' || !dragStartRef.current) return;
 
-                        dragTranslateRef.current = [beforeTranslate[0], beforeTranslate[1]];
+                        // [Fix] Calculate delta in Canvas Space (Pixels) Manualy
+                        // This bypasses Moveable's internal logic which mixes scale/rotation
+                        const evt = inputEvent as MouseEvent;
+                        const dxPx = evt.clientX - dragMouseStartRef.current.x;
+                        const dyPx = evt.clientY - dragMouseStartRef.current.y;
+
+                        const canvasRect = containerRef.current.getBoundingClientRect();
+                        const dxPct = (dxPx / canvasRect.width) * 100;
+                        const dyPct = (dyPx / canvasRect.height) * 100;
 
                         const start = dragStartRef.current;
-                        const base = start?.isText
-                            ? `translate(-50%, -50%)`
-                            : `translate(-50%, -50%) scale(${start?.scale ?? 1}) rotate(${start?.rotation ?? 0}deg)`;
+                        let rawX = start.x + dxPct;
+                        let rawY = start.y + dyPct;
 
-                        target.style.transform = `translate(${beforeTranslate[0]}px, ${beforeTranslate[1]}px) ${base}`;
+                        // [Feature] Smart Snapping (Center/Edge)
+                        // Snap threshold ~ 1.5%
+                        const SNAP_THRESHOLD = 1.5;
+                        const snapPoints = [0, 50, 100];
+
+                        let snappedX = rawX;
+                        let snappedY = rawY;
+
+                        for (const p of snapPoints) {
+                            if (Math.abs(rawX - p) < SNAP_THRESHOLD) {
+                                snappedX = p;
+                            }
+                            if (Math.abs(rawY - p) < SNAP_THRESHOLD) {
+                                snappedY = p;
+                            }
+                        }
+
+                        // Store snapped position for commit
+                        dragSnapRef.current = { x: snappedX, y: snappedY };
+
+                        // Calculate VISUAL delta (px) from the SNAPPED percentage
+                        // visualDx = (snappedX - startX) * width / 100
+                        const visualDx = ((snappedX - start.x) / 100) * canvasRect.width;
+                        const visualDy = ((snappedY - start.y) / 100) * canvasRect.height;
+
+                        // Update ref for smooth rendering logic in the map loop if needed, 
+                        // BUT here we directly apply style to target as well for immediate feedback
+                        dragTranslateRef.current = [visualDx, visualDy];
+
+                        const base = start.isText
+                            ? `translate(-50%, -50%)`
+                            : `translate(-50%, -50%) scale(${start.scale}) rotate(${start.rotation}deg)`;
+
+                        // Apply ONLY translate. Scale/Rotate remain invariant from base state.
+                        target.style.transform = `translate(${visualDx}px, ${visualDy}px) ${base}`;
                     }}
                     onResizeStart={() => {
                         if (isPlaying) onPlayPause?.();
@@ -494,22 +541,19 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                             });
                         }
                     }}
-                    onDragEnd={({ lastEvent, target }) => {
+                    onDragEnd={({ target }) => {
                         isDraggingRef.current = false;
-                        if (!lastEvent || !containerRef.current || !activeId || !target) return;
+                        if (!containerRef.current || !activeId || !target) return;
 
                         const start = dragStartRef.current;
-                        if (!start) return;
+                        const snapped = dragSnapRef.current;
 
-                        const canvasRect = containerRef.current.getBoundingClientRect();
-                        const [tx, ty] = lastEvent.beforeTranslate;
+                        if (!start || !snapped) return;
 
-                        const dxPercent = (tx / canvasRect.width) * 100;
-                        const dyPercent = (ty / canvasRect.height) * 100;
-
+                        // Clamp final values
                         const clamp = (v: number) => Math.max(0, Math.min(100, v));
-                        const newX = clamp(start.x + dxPercent);
-                        const newY = clamp(start.y + dyPercent);
+                        const finalX = clamp(snapped.x);
+                        const finalY = clamp(snapped.y);
 
                         // Reset DOM transform to base (no px translate)
                         target.style.transform = start.isText
@@ -521,19 +565,20 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                         dragActiveIdRef.current = null;
                         interactionModeRef.current = 'none';
                         dragStartRef.current = null;
+                        dragSnapRef.current = null; // Clear snap
 
                         if (start.isText && onTextUpdate) {
                             const textItem = activeTextItems.find(t => t.id === activeId);
                             if (textItem) {
-                                target.style.left = `${newX}%`;
-                                target.style.top = `${newY}%`;
-                                onTextUpdate(activeId, { ...textItem.style, xPosition: newX, yPosition: newY });
+                                target.style.left = `${finalX}%`;
+                                target.style.top = `${finalY}%`;
+                                onTextUpdate(activeId, { ...textItem.style, xPosition: finalX, yPosition: finalY });
                             }
                         } else if (onTransformUpdate && activeTransform) {
                             onTransformUpdate({
                                 ...activeTransform,
-                                x: newX,
-                                y: newY,
+                                x: finalX,
+                                y: finalY,
                                 scale: start.scale,       // ✅ preserve
                                 rotation: start.rotation, // ✅ preserve
                             });

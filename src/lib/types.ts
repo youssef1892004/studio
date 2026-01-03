@@ -168,6 +168,7 @@ export interface TimelineItem {
 
   // Content
   content: string; // Text, Image URL, or Effect Name
+  url?: string; // Explicit URL for PreviewPlayer
   audioUrl?: string; // For Voice/Audio
 
   // Properties

@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { UploadCloud, File, MoreVertical, Loader2, Image as ImageIcon, Music, Video, Trash2, Edit2, X, Check } from 'lucide-react';
 import toast from 'react-hot-toast';
 import GenericGridPanel from './GenericGridPanel';
+import { executeGraphQL } from '../../../lib/graphql';
 
 interface UploadsPanelProps {
     project?: any;
@@ -33,6 +34,7 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
 
     const [assets, setAssets] = useState<Asset[]>([]);
     const [s3Base, setS3Base] = useState<string>('');
+    const [refreshKey, setRefreshKey] = useState(0); // Trigger for DB refetch
 
     // --- Blob Management (V3 Fix) ---
     const blobUrlsRef = useRef<Set<string>>(new Set());
@@ -90,9 +92,128 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
         return asset.url;
     }, [s3Base, project?.id]);
 
-    // --- SYNC STRATEGY: Strict Server Truth (V3 + V4 Fixes) ---
+    // --- DB Source (V5 Unification) ---
+    const GET_PROJECT_ASSETS = `
+      query GetProjectAssets($project_id: uuid!) {
+        Voice_Studio_Asset(
+          where: { project_id: { _eq: $project_id } }
+          order_by: { created_at: desc }
+        ) {
+          id
+          image_url
+          video_url
+          voice_url
+          created_at
+        }
+      }
+    `;
 
-    // V4 Optimization: Signature to prevent re-runs on identical ref
+    // Helper: Map DB/Server shape to Asset Model
+    const mapServerToAsset = (item: any): Asset => {
+        // GenericGridPanel Logic Copy
+        const imageRaw = (item.image_url && item.image_url.length > 0) ? item.image_url : null;
+        const videoRaw = (item.video_url && item.video_url.length > 0) ? item.video_url : null;
+        const voiceRaw = (item.voice_url && item.voice_url.length > 0) ? item.voice_url : null;
+
+        let rawUrl = imageRaw || videoRaw || voiceRaw;
+        if (Array.isArray(rawUrl)) rawUrl = rawUrl[0];
+        const url = typeof rawUrl === 'string' ? rawUrl : '';
+
+        const type = imageRaw ? 'image' : videoRaw ? 'video' : 'audio';
+        // Fallback name parsing if not explicit
+        const name = item.name || (url ? (url.split('/').pop() || 'Asset') : item.id);
+
+        return {
+            clientId: item.id || url, // Stable ID preference
+            id: item.id,
+            url: url,
+            name: name,
+            type: type,
+            created_at: item.created_at,
+            status: 'ready' as const,
+        };
+    };
+
+    // Helper: Merge Strategy (Optimistic + DB)
+    const mergeAssets = (prev: Asset[], serverItems: Asset[]) => {
+        const serverByUrl = new Map(serverItems.map(s => [s.url, s]));
+        const serverById = new Map(
+            serverItems.filter(s => s.id).map(s => [s.id as string, s])
+        );
+
+        // 1. Promote/Update Local Items
+        const promoted = prev.map(p => {
+            const hit = serverByUrl.get(p.url) || (p.id ? serverById.get(p.id) : undefined);
+
+            if (!hit) {
+                // Keep pending/uploading/error locally even if not on server yet
+                if (p.status === 'uploading' || p.status === 'pending' || p.status === 'error') {
+                    return p;
+                }
+                return p;
+            }
+
+            // Found on server -> Ready!
+
+            // V4 Logic: Conditional Revoke
+            const canResolveRemote = hit.url?.startsWith('http') || (!!s3Base && !!project?.id);
+
+            if (canResolveRemote && p.localUrl) {
+                revokeBlob(p.localUrl);
+                return { ...p, ...hit, clientId: p.clientId, status: 'ready' as const, localUrl: undefined };
+            } else {
+                // Keep localUrl if can't resolve remote yet
+                return { ...p, ...hit, clientId: p.clientId, status: 'ready' as const };
+            }
+        });
+
+        // Refined Merge:
+        const currentIds = new Set(promoted.map(a => a.id).filter(Boolean));
+        const currentUrls = new Set(promoted.map(a => a.url));
+
+        const newItems = serverItems.filter(s => {
+            if (s.id && currentIds.has(s.id)) return false;
+            if (currentUrls.has(s.url)) return false;
+            return true;
+        });
+
+        const finalPromoted = promoted.filter(p => {
+            if (p.status !== 'ready') return true; // Keep pending stuff
+
+            const inServerById = p.id && serverById.has(p.id);
+            const inServerByUrl = serverByUrl.has(p.url);
+
+            return inServerById || inServerByUrl;
+        });
+
+        return [...finalPromoted, ...newItems];
+    };
+
+    // 1. DB Fetch Effect (Primary Source)
+    useEffect(() => {
+        if (!project?.id) return;
+
+        const fetchDBAssets = async () => {
+            try {
+                const res = await executeGraphQL<any>({
+                    query: GET_PROJECT_ASSETS,
+                    variables: { project_id: project.id }
+                });
+
+                if (res.data?.Voice_Studio_Asset) {
+                    const dbAssets = res.data.Voice_Studio_Asset.map(mapServerToAsset);
+                    setAssets(prev => mergeAssets(prev, dbAssets));
+                }
+            } catch (e) {
+                console.error("Failed to fetch DB assets for UpladsPanel", e);
+            }
+        };
+
+        fetchDBAssets();
+    }, [project?.id, refreshKey, s3Base]);
+
+
+    // 2. Fallback Sync: project.image_url 
     const serverSig = useMemo(() => {
         const arr = project?.image_url || [];
         return arr.map((x: any) => (x.id || x.url)).join('|');
@@ -100,83 +221,20 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
 
     useEffect(() => {
         if (!project?.image_url) return;
+        const rawList = project.image_url as any[];
+        const fallbackAssets = rawList.map(item => ({
+            clientId: item.id || item.url,
+            id: item.id,
+            url: item.url,
+            name: item.name,
+            type: item.type,
+            size: item.size,
+            created_at: item.created_at,
+            status: 'ready' as const,
+        }));
 
-        setAssets(prev => {
-            const serverRaw = project.image_url as any[];
-
-            const serverAssets: Asset[] = serverRaw.map(item => ({
-                clientId: item.id || item.url,
-                id: item.id,
-                url: item.url,
-                name: item.name,
-                type: item.type,
-                size: item.size,
-                created_at: item.created_at,
-                status: 'ready',
-            }));
-
-            const serverByUrl = new Map(serverAssets.map(s => [s.url, s]));
-            const serverById = new Map(
-                serverAssets.filter(s => s.id).map(s => [s.id as string, s])
-            );
-
-            // 1) Promote pending/uploading/error ONLY if found on server
-            const promoted = prev.map(p => {
-                if (p.status !== 'pending' && p.status !== 'uploading' && p.status !== 'error') return p;
-
-                const hit = serverByUrl.get(p.url) || (p.id ? serverById.get(p.id) : undefined);
-                if (!hit) return p; // Still waiting
-
-                // Found on server -> Ready!
-
-                // V4 Fix: Only revoke local if we can resolve remote
-                // If S3 base not ready, resolveAssetUrl returns '' for remote, so we'd have a blank image if we revoked now.
-                const canResolveRemote = hit.url?.startsWith('http') || (!!s3Base && !!project?.id);
-
-                if (canResolveRemote) {
-                    revokeBlob(p.localUrl); // Safe to switch
-                    return {
-                        ...p,
-                        ...hit,
-                        clientId: p.clientId,
-                        status: 'ready' as const,
-                        localUrl: undefined,
-                    };
-                } else {
-                    // Not resolvable yet, but logically matched. 
-                    // Mark ready (so we stop checking sync?), but KEEP localUrl for visual continuity
-                    return {
-                        ...p,
-                        ...hit,
-                        clientId: p.clientId,
-                        status: 'ready' as const,
-                        // localUrl kept! resolveAssetUrl will use it.
-                    };
-                }
-            });
-
-            const serverIdSet = new Set(serverAssets.map(s => s.id).filter(Boolean));
-            const serverUrlSet = new Set(serverAssets.map(s => s.url));
-
-            const keptFromLocal = promoted.filter(p => {
-                // Keep if transient
-                if (p.status === 'uploading' || p.status === 'pending' || p.status === 'error') return true;
-
-                // Keep if matched (to preserve clientId)
-                const matchesServer = serverUrlSet.has(p.url) || (p.id && serverIdSet.has(p.id));
-                return matchesServer;
-            });
-
-            const keptUrls = new Set(keptFromLocal.map(a => a.url));
-            const keptIds = new Set(keptFromLocal.map(a => a.id).filter(Boolean) as string[]);
-
-            const newServerItems = serverAssets.filter(s =>
-                !keptUrls.has(s.url) && (!s.id || !keptIds.has(s.id))
-            );
-
-            return [...keptFromLocal, ...newServerItems];
-        });
-    }, [serverSig, s3Base, project?.id]); // V4: Use signature + env deps
+        setAssets(prev => mergeAssets(prev, fallbackAssets));
+    }, [serverSig, s3Base, project?.id]);
 
 
     const [previewAsset, setPreviewAsset] = useState<Asset | null>(null);
@@ -215,6 +273,7 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                     .map(({ localUrl, clientId, status, ...rest }) => rest);
 
                 onAssetsUpdated?.(serverSchemaList);
+
                 toast.success('Deleted', { id: toastId });
             } catch (e) {
                 toast.error('Failed to delete', { id: toastId });
@@ -239,75 +298,90 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
     const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
         if (!e.target.files || e.target.files.length === 0) return;
 
-        const file = e.target.files[0];
+        const files = Array.from(e.target.files);
         setIsUploading(true);
-        const toastId = toast.loading('Uploading...');
+        const toastId = toast.loading(`Uploading ${files.length} files...`);
 
-        // 1. Create Optimistic Asset with Client ID
-        const clientId = crypto.randomUUID();
-        const localUrl = URL.createObjectURL(file);
-        trackBlob(localUrl); // Track immediately
+        // 1. Create Optimistic Assets
+        const newAssets = files.map(file => {
+            const clientId = crypto.randomUUID();
+            const localUrl = URL.createObjectURL(file);
+            trackBlob(localUrl);
+            return {
+                clientId,
+                id: undefined,
+                url: localUrl,
+                name: file.name,
+                type: file.type,
+                size: file.size,
+                created_at: new Date().toISOString(),
+                status: 'uploading' as const,
+                localUrl: localUrl
+            };
+        });
 
-        const optimisticAsset: Asset = {
-            clientId,
-            id: undefined,
-            url: localUrl,
-            name: file.name,
-            type: file.type,
-            size: file.size,
-            created_at: new Date().toISOString(),
-            status: 'uploading',
-            localUrl: localUrl
-        };
+        // Add all to UI immediately
+        setAssets(prev => [...newAssets, ...prev]);
 
-        // 2. Insert into State Immediately
-        setAssets(prev => [optimisticAsset, ...prev]);
+        // Helper: Upload Single File
+        const uploadSingle = async (asset: Asset, file: File) => {
+            try {
+                const formData = new FormData();
+                formData.append('file', file);
+                formData.append('project_id', project?.id || 'temp');
 
-        try {
-            // 3. Upload
-            const formData = new FormData();
-            formData.append('file', file);
-            formData.append('project_id', project?.id || 'temp');
+                const res = await fetch('/api/upload', {
+                    method: 'POST',
+                    body: formData
+                });
 
-            const res = await fetch('/api/upload', {
-                method: 'POST',
-                body: formData
-            });
+                if (!res.ok) throw new Error('Upload failed');
 
-            if (!res.ok) throw new Error('Upload failed');
+                const data = await res.json();
 
-            const data = await res.json();
+                if (data.warning || data.dbError) {
+                    console.warn(`[${file.name}] Upload Warning:`, data.warning, data.dbError);
+                    // Optional: Show aggregated warning?
+                }
 
-            // 4. Update on Success (Mark PENDING)
-            setAssets(prev => {
-                const updatedList = prev.map(a => {
-                    if (a.clientId === clientId) {
+                setAssets(prev => prev.map(a => {
+                    if (a.clientId === asset.clientId) {
                         return {
                             ...a,
                             id: data.id || a.id,
-                            url: data.url, // Server Key
-                            status: 'pending' as const, // Waiting for project.image_url sync
+                            url: data.url,
+                            created_at: data.created_at || a.created_at,
+                            status: 'pending' as const,
                         };
                     }
                     return a;
-                });
+                }));
+            } catch (error) {
+                console.error(`[${file.name}] Failed:`, error);
+                setAssets(prev => prev.map(a => a.clientId === asset.clientId ? { ...a, status: 'error' } : a));
+                throw error; // Re-throw to count failures
+            }
+        };
 
-                // V4 Fix: Only send ready/pending to parent to avoid leaks
-                const cleanListForParent = updatedList
-                    .filter(a => a.status === 'ready' || a.status === 'pending')
-                    .map(({ localUrl, status, clientId, ...rest }) => rest);
+        // 2. Process All
+        try {
+            await Promise.all(newAssets.map((asset, i) => uploadSingle(asset, files[i])));
 
-                onAssetsUpdated?.(cleanListForParent);
+            toast.success('Batch upload complete', { id: toastId });
 
-                return updatedList;
-            });
+            // 3. Trigger DB Sync
+            setRefreshKey(k => k + 1);
 
-            toast.success('Uploaded successfully', { id: toastId });
+            // 4. Notify Parent 
+            // We do a rough sync here, but `onAssetsUpdated` might not be robust for batch updates if called repeatedly.
+            // Using a timeout/effect might be better, but let's do a single flush here if possible.
+            // The assets state is async updated. We rely above on `setAssets`.
+            // Let's rely on the user refreshing or useEffects for extensive sync, but trigger one callback.
+            // Or actually, `onAssetsUpdated` is usually for updating the "Project JSON" blob.
+            // If we use DB, this might be less critical.
 
         } catch (error) {
-            console.error(error);
-            toast.error('Upload failed', { id: toastId });
-            setAssets(prev => prev.map(a => a.clientId === clientId ? { ...a, status: 'error' } : a));
+            toast.error('Some uploads failed', { id: toastId });
         } finally {
             setIsUploading(false);
             if (fileInputRef.current) fileInputRef.current.value = '';
@@ -361,6 +435,7 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                             onChange={handleFileSelect}
                             className="hidden"
                             accept="image/*,audio/*,video/*"
+                            multiple // Supported!
                         />
                         <div className="p-3 bg-primary/10 rounded-full mb-3">
                             {isUploading ? <Loader2 className="w-6 h-6 text-primary animate-spin" /> : <UploadCloud className="w-6 h-6 text-primary" />}
@@ -369,7 +444,7 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                             {isUploading ? 'جاري الرفع...' : 'اضغط للرفع'}
                         </p>
                         <p className="text-xs text-muted-foreground mt-1">
-                            صور، صوت، فيديو (بحد أقصى 50 ميجا)
+                            صور، صوت، فيديو (يمكنك رفع ملفات متعددة)
                         </p>
                     </div>
 
