@@ -15,7 +15,7 @@ interface WaveformSegmentProps {
   onTrim?: (segmentId: string, startTime: number, endTime: number) => void;
   onDelete?: (segmentId: string) => void;
   segmentId?: string;
-  onClick?: () => void;
+  onClick?: (e: React.MouseEvent) => void;
   onDurationLoaded?: (duration: number) => void;
   quality?: 'low' | 'high';
 }
@@ -298,7 +298,7 @@ const WaveformSegment: React.FC<WaveformSegmentProps> = ({
       // النقر العادي للانتقال
       console.log('🎯 النقر على الموجة:', clickedTime.toFixed(2), 'ثانية');
       onSeek(clickedTime);
-      onClick?.();
+      onClick?.(e);
     }
   };
 

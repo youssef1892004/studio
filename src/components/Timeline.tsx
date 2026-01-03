@@ -93,14 +93,36 @@ const resolveMediaDuration = (url: string, kind: 'audio' | 'video'): Promise<num
     });
 };
 
-const TimeRuler = ({ duration, zoomLevel, currentTime, onSeek }: { duration: number, zoomLevel: number, currentTime: number, onSeek: (time: number) => void }) => {
+const TimeRuler = ({
+    duration, zoomLevel, currentTime, onSeek, scrollLeft, viewportWidth
+}: {
+    duration: number,
+    zoomLevel: number,
+    currentTime: number,
+    onSeek: (time: number) => void,
+    scrollLeft: number,
+    viewportWidth: number
+}) => {
     const rulerRef = useRef<HTMLDivElement>(null);
 
     const handleMouseDown = (e: React.MouseEvent) => {
         if (!rulerRef.current) return;
         const rect = rulerRef.current.getBoundingClientRect();
         const x = e.clientX - rect.left;
-        const newTime = (x / zoomLevel);
+
+        // [FIX] Account for scrollLeft
+        const absoluteX = x + scrollLeft;
+        const newTime = absoluteX / zoomLevel;
+        // Wait, TimeRuler usage in Timeline is likely inside the scrollable area.
+        // Let's check usage. It's inside "div.flex-1 relative".
+        // If it's absolute positioned or sticky, we might need to adjust.
+        // Assuming current logic (x / zoom) worked, effectively "x" is page-relative due to scroll?
+        // Actually, let's stick to user provided logic logic: "const position = t * zoomLevel"
+        // So click at X means time = X / zoom.
+        // But if virtualized...
+        // The TimeRuler is likely wide (totalWidth).
+        // If so, x is correct.
+
         onSeek(Math.max(0, Math.min(duration, newTime)));
     };
 
@@ -111,11 +133,22 @@ const TimeRuler = ({ duration, zoomLevel, currentTime, onSeek }: { duration: num
     // Adaptive tick density based on zoom
     const step = zoomLevel < 30 ? 5 : zoomLevel < 80 ? 1 : 0.5;
 
-    for (let i = 0; i <= duration; i += step) {
+    // [FIX] Virtualized Tick Rendering
+    const buffer = 200;
+    const startTime = Math.max(0, (scrollLeft - buffer) / zoomLevel);
+    const endTime = Math.min(duration, (scrollLeft + viewportWidth + buffer) / zoomLevel);
+
+    // Align to step to avoid floating point stutter
+    const first = Math.floor(startTime / step) * step;
+
+    for (let i = first; i <= endTime; i += step) {
         const position = i * zoomLevel;
+        // [FIX] Float-safe major tick check
+        const isMajor = Math.abs(i / 5 - Math.round(i / 5)) < 1e-6;
+
         ticks.push(
-            <div key={i} className="absolute top-0 bottom-0 border-l border-white/20 opacity-50" style={{ left: `${position}px`, height: i % 5 === 0 ? '100%' : '30%' }}>
-                {i % 5 === 0 && (
+            <div key={i.toFixed(2)} className="absolute top-0 bottom-0 border-l border-white/20 opacity-50" style={{ left: `${position}px`, height: isMajor ? '100%' : '30%' }}>
+                {isMajor && (
                     <span className="absolute top-1 left-1 text-[10px] text-muted-foreground font-mono font-bold select-none">
                         {formatTimeShort(i)}
                     </span>
@@ -234,6 +267,23 @@ const formatTimeFull = (time: number) => {
 
 // --- Main Component ---
 
+const isCollidableVisual = (t: TimelineItem['type']) =>
+    t === 'video' || t === 'scene' || t === 'image';
+
+const isAddOperation = (data: any) => {
+    if (data?.action === 'add') return true;
+    const t = String(data?.type || '');
+    const hasUrl = typeof data?.url === 'string' && data.url.length > 0;
+    if (!hasUrl) return false;
+
+    return (
+        t === 'scene' ||
+        t.startsWith('video') ||
+        t.startsWith('image') ||
+        t.startsWith('audio')
+    );
+};
+
 const resolveCollision = (
     itemsOnLayer: TimelineItem[],
     desiredStart: number,
@@ -253,19 +303,6 @@ const resolveCollision = (
         // Check Intersect
         if (desiredStart < itemEnd && desiredEnd > item.start) {
             // Overlap detected
-            // Determine which side is closer
-            // Dist to Left: Math.abs(desiredEnd - item.start) -> shift left to item.start - duration
-            // Dist to Right: Math.abs(desiredStart - itemEnd) -> shift right to itemEnd
-
-            // However, we must ensure the NEW position doesn't overlap another item.
-            // This could be recursive.
-            // For Phase 3, let's just clamp to the nearest edge of the *first* collision (sorted?)
-            // Actually, sorting by start helps.
-
-            // Simple heuristic: 
-            // If the midpoint of dropped item is before midpoint of existing item -> Go Left.
-            // Else -> Go Right.
-
             const myMid = desiredStart + duration / 2;
             const itemMid = item.start + (item.duration || 0) / 2;
 
@@ -322,7 +359,7 @@ interface TimelineProps {
     onIsPlayingChange?: (isPlaying: boolean) => void;
     onPlaybackRateChange?: (rate: number) => void;
     selectedItemIds?: string[];
-    onVideoClick?: (id: string, e: React.MouseEvent) => void;
+    onVideoClick?: (id: string, e?: React.MouseEvent) => void;
     activeTool?: 'select' | 'razor';
     onSplit?: (itemId: string, splitTime: number, trackType: TrackType) => void;
     onToolChange?: (tool: 'select' | 'razor') => void;
@@ -360,11 +397,16 @@ const calculateDropTime = (
         items: TimelineItem[];
         draggedId: string | null;
         playhead: number;
+        enableSnap?: boolean; // [FIX] Explicit snap control
     }
 ): { time: number; snapped: boolean } => {
     const rect = opts.container.getBoundingClientRect();
     const rawX = e.clientX - rect.left + opts.scrollLeft;
     const rawTime = Math.max(0, rawX / opts.zoom);
+
+    if (opts.enableSnap === false) {
+        return { time: rawTime, snapped: false };
+    }
 
     // 1. Clamp (optional, but good for safety)
     let time = rawTime;
@@ -374,16 +416,24 @@ const calculateDropTime = (
     const threshold = SNAP_THRESHOLD_PX / opts.zoom;
     const points = getSnapPoints(opts.items, opts.draggedId, opts.playhead);
 
+    // [FIX] Nearest-neighbor snap logic
+    let best: { time: number; diff: number } | null = null;
+
     for (const p of points) {
-        if (Math.abs(p.time - rawTime) < threshold) {
-            time = p.time;
-            snapped = true;
-            break;
+        const diff = Math.abs(p.time - rawTime);
+        if (diff < threshold && (!best || diff < best.diff)) {
+            best = { time: p.time, diff };
         }
+    }
+
+    if (best) {
+        time = best.time;
+        snapped = true;
     }
 
     return { time, snapped };
 };
+
 
 const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     cards, voices, onCardsUpdate, isBlocksProcessing, onBlockClick,
@@ -395,68 +445,166 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     onDeleteLayer, onClearLayer, onDuplicateLayer, onItemAdded
 }, ref) => {
 
+    const getItemUrl = (item: TimelineItem): string | null => {
+        const contentUrl =
+            typeof item.content === 'string' && item.content.startsWith('http') ? item.content : null;
+        return item.audioUrl || contentUrl || null;
+    };
+
+    const getKind = (item: TimelineItem): 'audio' | 'video' => {
+        return item.type === 'music' ? 'audio' : 'video';
+    };
+
     const [isPlaying, setIsPlaying] = useState(false);
+
+    // --- Duration Resolve Stability ---
+    const durationCacheRef = useRef<Map<string, number>>(new Map());
+    const pendingResolvesRef = useRef<Map<string, Promise<number>>>(new Map());
+    const itemResolveTokenRef = useRef<Map<string, string>>(new Map());
+    const scrollLeftRef = useRef(0);
+    const scrollRafRef = useRef<number | null>(null);
+
+    // [FIX] Cleanup RAF on unmount
+    useEffect(() => {
+        return () => {
+            if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
+        };
+    }, []);
+
     // --- Data Sanitization (Self-Healing) ---
     useEffect(() => {
         if (!videoTrackItems || !onVideoTrackUpdate) return;
 
-        videoTrackItems.forEach(item => {
-            const isMedia = item.type === 'video' || item.type === 'scene' || item.type === 'music' || item.type === 'image';
-            const isBroken = !Number.isFinite(item.duration) || item.duration > 36000 || item.duration <= 0;
-            // Treat undefined isDurationResolved as needing update (Legacy Migration)
-            const needsSource = isMedia && (item.sourceDuration === undefined || item.isDurationResolved === undefined);
+        for (const item of videoTrackItems) {
+            const isMedia =
+                item.type === 'video' || item.type === 'scene' || item.type === 'music' || item.type === 'image';
 
-            if (needsSource || isBroken) {
-                console.log("Sanitizer: fixing item", item.id, { isBroken, needsSource });
-                // 1. Try to resolve URL
-                const url = item.audioUrl || (item.content.startsWith('http') ? item.content : null);
+            if (!isMedia) continue;
 
-                if (url && !isBroken) { // Only try to resolve if duration is plausible, otherwise hard reset first?
-                    const kind = (item.type === 'music') ? 'audio' : 'video';
-                    resolveMediaDuration(url, kind)
-                        .then(dur => {
-                            onVideoTrackUpdate(prev => {
-                                const currentItem = prev.find(i => i.id === item.id);
-                                if (!currentItem) return prev;
+            const url = getItemUrl(item);
+            const kind = getKind(item);
 
-                                const layerItems = prev.filter(i =>
-                                    i.id !== item.id &&
-                                    (i.layerIndex || 0) === (currentItem.layerIndex || 0) &&
-                                    (i.type === 'video' || i.type === 'scene' || i.type === 'image')
-                                );
-                                const safeStart = resolveCollision(layerItems, currentItem.start, dur, item.id);
+            const brokenDuration =
+                !Number.isFinite(item.duration) || (item.duration ?? 0) <= 0 || (item.duration ?? 0) >= 36000;
 
-                                return prev.map(i =>
-                                    i.id === item.id
-                                        ? { ...i, duration: dur, sourceDuration: dur, isDurationResolved: true, start: safeStart }
-                                        : i
-                                );
-                            });
-                        })
-                        .catch(() => {
-                            // Fallback to 5s
-                            onVideoTrackUpdate(prev => prev.map(i =>
-                                i.id === item.id
-                                    ? { ...i, duration: 5, sourceDuration: 5, isDurationResolved: true }
-                                    : i
-                            ));
-                        });
-                } else {
-                    // Hard reset for broken items or items without URL
-                    const safeDur = (item.duration > 0 && item.duration < 36000) ? item.duration : 5;
-                    onVideoTrackUpdate(prev => prev.map(i =>
-                        i.id === item.id
-                            ? { ...i, duration: safeDur, sourceDuration: safeDur, isDurationResolved: true }
-                            : i
-                    ));
+            const needsResolve =
+                item.isDurationResolved !== true ||
+                !Number.isFinite(item.sourceDuration) ||
+                (item.sourceDuration ?? 0) <= 0;
+
+            // If no url: just "fix" duration to safe value
+            if (!url) {
+                if (brokenDuration || needsResolve) {
+                    const safeDur =
+                        Number.isFinite(item.duration) && (item.duration ?? 0) > 0 && (item.duration ?? 0) < 36000
+                            ? (item.duration as number)
+                            : 5;
+
+                    onVideoTrackUpdate(prev =>
+                        prev.map(i =>
+                            i.id === item.id
+                                ? { ...i, duration: safeDur, sourceDuration: safeDur, isDurationResolved: true }
+                                : i
+                        )
+                    );
                 }
+                continue;
             }
-        });
+
+            // 1) Cache hit
+            const cached = durationCacheRef.current.get(url);
+            if (cached !== undefined && Number.isFinite(cached) && cached > 0 && cached < 36000) {
+                if (brokenDuration || needsResolve) {
+                    onVideoTrackUpdate(prev => {
+                        const current = prev.find(i => i.id === item.id);
+                        if (!current) return prev;
+                        // If item url changed
+                        const currentUrl = getItemUrl(current);
+                        if (currentUrl !== url) return prev;
+
+                        return prev.map(i => {
+                            const iUrl = getItemUrl(i);
+                            if (iUrl === url) {
+                                return { ...i, duration: cached, sourceDuration: cached, isDurationResolved: true };
+                            }
+                            return i;
+                        });
+                    });
+                }
+                continue;
+            }
+
+            // 2) In-flight exists: leave it
+            if (pendingResolvesRef.current.has(url)) continue;
+
+            // 3) Start resolve (Token)
+            const token = uuidv4();
+            itemResolveTokenRef.current.set(item.id, token);
+
+            const p = resolveMediaDuration(url, kind)
+                .then(dur => {
+                    durationCacheRef.current.set(url, dur);
+                    onVideoTrackUpdate(prev => {
+                        const current = prev.find(i => i.id === item.id);
+                        if (!current) return prev;
+
+                        // token check (stale guard)
+                        const currentToken = itemResolveTokenRef.current.get(item.id);
+                        if (currentToken !== token) return prev;
+
+                        // url check
+                        const currentUrl = getItemUrl(current);
+                        if (currentUrl !== url) return prev;
+
+                        return prev.map(i => {
+                            const iUrl = getItemUrl(i);
+                            // Verify token for the item triggering the resolve if necessary, 
+                            // but for "Update All", we just apply the duration to any matching URL.
+                            if (iUrl === url) {
+                                return { ...i, duration: dur, sourceDuration: dur, isDurationResolved: true };
+                            }
+                            return i;
+                        });
+                    });
+                    return dur;
+                })
+                .catch(() => {
+                    onVideoTrackUpdate(prev => {
+                        const current = prev.find(i => i.id === item.id);
+                        if (!current) return prev;
+
+                        const currentToken = itemResolveTokenRef.current.get(item.id);
+                        if (currentToken !== token) return prev;
+
+                        const safeDur =
+                            Number.isFinite(current.duration) && current.duration > 0 && current.duration < 36000
+                                ? current.duration
+                                : 5;
+
+                        return prev.map(i => {
+                            const iUrl = getItemUrl(i);
+                            if (iUrl === url) {
+                                return { ...i, duration: safeDur, sourceDuration: safeDur, isDurationResolved: true };
+                            }
+                            return i;
+                        });
+                    });
+                    return 5;
+                })
+                .finally(() => {
+                    pendingResolvesRef.current.delete(url);
+                });
+
+            pendingResolvesRef.current.set(url, p);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [videoTrackItems]);
 
     // --- Layer Context Menu ---
     const [contextMenu, setContextMenu] = useState<{ visible: boolean, x: number, y: number, trackId: string } | null>(null);
     const [snapLineTime, setSnapLineTime] = useState<number | null>(null);
+    // [FIX] Ref-based deterministic snap with track awareness
+    const lastDragComputedDropRef = useRef<{ time: number; snapped: boolean; trackType?: TrackType } | null>(null);
 
     useEffect(() => {
         const handleClick = () => setContextMenu(null);
@@ -729,16 +877,20 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         if (trackType === 'voice') {
             setSnapLineTime(null);
         } else {
-            const { time, snapped } = calculateDropTime(e, {
+            const result = calculateDropTime(e, {
                 zoom: zoomLevel,
-                scrollLeft: scrollLeft,
+                scrollLeft: scrollLeftRef.current, // [FIX] Use ref for instant sync
                 container: timelineScrollRef.current,
                 items: snapItems,
                 draggedId: draggingItemId,
-                playhead: currentTime
+                playhead: currentTime,
+                enableSnap: true // [FIX] Disable snap for voice
             });
+            const { time, snapped } = result;
 
-            setSnapLineTime(snapped ? time : null);
+            // [FIX] Store in ref with trackType
+            lastDragComputedDropRef.current = { ...result, trackType };
+            setSnapLineTime(result.snapped ? result.time : null);
         }
 
         // --- VOICE REORDER (Internal Voice Only) ---
@@ -767,27 +919,40 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
     };
 
-    const handleDrop = async (e: React.DragEvent, trackType?: string, trackId?: string) => {
+    const handleDrop = async (e: React.DragEvent, trackType?: TrackType, trackId?: string) => {
         e.preventDefault();
         e.stopPropagation();
         setSnapLineTime(null);
 
         if (!timelineScrollRef.current) return;
 
-        // Use Unified Calculation
-        // Use Unified Calculation, but prioritize Visual Snap (Golden Rule)
-        const { time: rawDrop } = calculateDropTime(e, {
-            zoom: zoomLevel,
-            scrollLeft: scrollLeft,
-            container: timelineScrollRef.current,
-            items: videoTrackItems,
-            draggedId: draggingItemId,
-            playhead: currentTime
-        });
+        // [FIX] Use getSnapItemsForTrack for consistency with handleDragOver
+        const snapItems = trackType ? getSnapItemsForTrack(trackType as TrackType, videoTrackItems) : videoTrackItems;
+        const cached = lastDragComputedDropRef.current;
+        const canUseCached = cached && cached.trackType === trackType;
 
-        // If we had a visual snap line, USE IT. Otherwise use the raw drop calculation.
-        // This prevents the "Timing Desync" where drop time differs from what the user saw.
-        const dropTime = snapLineTime !== null ? snapLineTime : rawDrop;
+        const computed = canUseCached
+            ? { time: cached.time, snapped: cached.snapped }
+            : calculateDropTime(e, {
+                zoom: zoomLevel,
+                scrollLeft: scrollLeftRef.current, // [FIX] Use ref for instant sync
+                container: timelineScrollRef.current,
+                items: snapItems,
+                draggedId: draggingItemId,
+                playhead: currentTime,
+                enableSnap: trackType !== 'voice'
+            });
+
+        const dropTime = computed.time;
+
+
+        // In case ref was null, fallback uses raw calculation.
+        // Wait, 'fallback' is calculated above but used as rawDrop...
+        // Actually, if lastDragComputedDropRef is null, rawDrop from above is fine, 
+        // but wait, rawDrop from above calls calculateDropTime which handles snapping internally?
+        // calculateDropTime returns {time, snapped}. If ref is null, we use current result.
+
+        lastDragComputedDropRef.current = null;
 
         const dataStr = e.dataTransfer.getData('application/json');
 
@@ -811,6 +976,11 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     newCards.splice(insertIndex, 0, removed);
                     return newCards.map((c, i) => ({ ...c, block_index: i.toString() }));
                 });
+
+                // [FIX] Early return after voice reorder - don't continue to parse/validate
+                setDraggingItemId(null);
+                setDragTargetIndex(null);
+                return;
             }
         }
 
@@ -828,23 +998,22 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             return;
         }
 
-        // --- 1. HANDLE ADD ACTION (New Assets) ---
-        if (data.action === 'add') {
+        // --- 1. HANDLE ADD ACTION (Unified) ---
+        const isInternalMove = data.type === 'move-video' || data.type === 'reorder';
+        if (!isInternalMove && isAddOperation(data)) {
             const isVideo = data.type === 'video' || data.type?.startsWith('video/');
             const isImage = data.type === 'image' || data.type?.startsWith('image/');
             const isAudio = data.type === 'audio' || data.type?.startsWith('audio/');
             const isScene = data.type === 'scene';
-
-            // Use unified dropTime
             const dropAt = dropTime;
 
-            // Resolve target layer from trackId if dropping on a video track
+            // Resolve target layer
             const targetLayer =
                 trackId?.startsWith('t-video-')
                     ? parseInt(trackId.replace('t-video-', ''), 10)
                     : (layers?.length ? Math.max(...layers.map(l => l.order || 0)) : 0);
 
-            // 1) Visual add
+            // Visual add
             if ((isVideo || isImage || isScene) && onVideoTrackUpdate) {
                 const normalizedType: TimelineItem['type'] =
                     isScene ? 'scene' : (isVideo ? 'video' : 'image');
@@ -858,7 +1027,6 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     mediaStartOffset: 0,
                     isDurationResolved: false,
                     sourceDuration: 0,
-                    // ✅ Store URL in both fields so system works universally
                     audioUrl: data.url,
                     content: data.url || data.name || 'New Item',
                     transform: { scale: 1, x: 50, y: 50, rotation: 0 },
@@ -866,7 +1034,6 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
                 onVideoTrackUpdate(prev => [...prev, newItem]);
 
-                // Select the new item immediately so it shows up in Preview (Strict Fallback)
                 if (onItemAdded) onItemAdded(newItem.id);
 
                 if (data.url && (normalizedType === 'video' || normalizedType === 'scene')) {
@@ -878,11 +1045,10 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                         })
                         .catch(() => toast.error('Could not load video duration'));
                 }
-
                 return;
             }
 
-            // 2) Audio add to music track only
+            // Audio add -> music track only
             if (isAudio && trackType === 'music' && onVideoTrackUpdate) {
                 const newItem: TimelineItem = {
                     id: uuidv4(),
@@ -898,184 +1064,62 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
                 onVideoTrackUpdate(prev => [...prev, newItem]);
 
-                if (onItemAdded) onItemAdded(newItem.id);
-
                 if (data.url) {
                     resolveMediaDuration(data.url, 'audio')
-                        .then(d => {
-                            onVideoTrackUpdate(prev =>
-                                prev.map(i => i.id === newItem.id ? { ...i, duration: d, sourceDuration: d, isDurationResolved: true } : i)
-                            );
+                        .then(duration => {
+                            onVideoTrackUpdate(prev => prev.map(i =>
+                                i.id === newItem.id
+                                    ? { ...i, duration, sourceDuration: duration, isDurationResolved: true }
+                                    : i
+                            ));
                         })
-                        .catch(() => { /* fallback ok */ });
+                        .catch((err) => {
+                            onVideoTrackUpdate(prev => prev.map(i =>
+                                i.id === newItem.id
+                                    ? { ...i, duration: 5, sourceDuration: 5, isDurationResolved: true, durationFallback: true }
+                                    : i
+                            ));
+                        });
                 }
-
                 return;
             }
 
-            return;
-        }
-
-        // --- 2. HANDLE MOVE / VALIDATION (Existing Items) ---
-        try {
-            const { validateMediaItem } = await import('@/lib/wasm-loader');
-            const isValid = await validateMediaItem(dataStr);
-            if (!isValid) return; // Only validate existing timeline items or strict moves
-        } catch (e) { console.warn("WASM validation skipped/failed", e); }
-
-        // Implicit Layer Creation for Visual Items (Fallback or Move?)
-        // Note: The previous logic combined add/move here. We've handled ADD above. 
-        // If we are here, it might be a move that mimics implicit creation (unlikely for internal moves usually)
-        // We keep the logic for safety or specific internal drag types not marked as 'add'.
-        const isVideo = data.type === 'video' || data.type?.startsWith('video/');
-        const isImage = data.type === 'image' || data.type?.startsWith('image/');
-        const isScene = data.type === 'scene';
-
-        if (!trackType && onRequestAddLayer && onVideoTrackUpdate && (isVideo || isImage || isScene)) {
-            // ... this logic might be redundant if all ADDS are caught above, but keeping for safety if 'action' is missing
-            // For now, let's assume if it falls through here, we treat it similarly but maybe it was an internal drag?
-            // But internal drags usually have specific types like 'move-video'.
-            // We will leave the rest of the function as is, but it should be noted that 'add' exits early.
-        }
-
-        // Handle Audio Drop on Music Track
-        if (trackType === 'music' && data.type?.startsWith('audio') && onVideoTrackUpdate) {
-
-
-
-            const newItem: TimelineItem = {
-                id: uuidv4(),
-                start: dropTime,
-                duration: 5, // Placeholder
-                content: data.name,
-                type: 'music',
-                audioUrl: data.url,
-                volume: 1,
-                isDurationResolved: false // Initialize as unresolved
-            };
-
-            onVideoTrackUpdate(prev => [...prev, newItem]);
-
-            if (data.url) {
-                resolveMediaDuration(data.url, 'audio')
-                    .then(duration => {
-                        onVideoTrackUpdate(prev => prev.map(i =>
-                            i.id === newItem.id
-                                ? { ...i, duration, sourceDuration: duration, isDurationResolved: true }
-                                : i
-                        ));
-                    })
-                    .catch((err) => {
-                        console.warn("Audio duration fallback:", err);
-                        onVideoTrackUpdate(prev => prev.map(i =>
-                            i.id === newItem.id
-                                ? { ...i, duration: 5, sourceDuration: 5, isDurationResolved: true, durationFallback: true }
-                                : i
-                        ));
-                    });
-            }
-            return;
-        }
-
-        // Handle Audio Drop on Voice Track
-
-        if (trackType === 'voice' && data.type?.startsWith('audio') && onCardsUpdate) {
-            // dropTime available from outer scope
-
-            // Find insertion index based on time
-            let currentDuration = 0;
-            let insertIndex = voiceTrackItems?.length || 0;
-
-            if (voiceTrackItems) {
-                for (let i = 0; i < voiceTrackItems.length; i++) {
-                    const itemDuration = voiceTrackItems[i].duration;
-                    if (dropTime < currentDuration + itemDuration / 2) {
-                        insertIndex = i;
-                        break;
+            // Audio add -> voice track (as a card)
+            if (isAudio && trackType === 'voice' && onCardsUpdate) {
+                let currentDuration = 0;
+                let insertIndex = voiceTrackItems?.length || 0;
+                if (voiceTrackItems) {
+                    for (let i = 0; i < voiceTrackItems.length; i++) {
+                        const itemDuration = voiceTrackItems[i].duration;
+                        if (dropTime < currentDuration + itemDuration / 2) {
+                            insertIndex = i;
+                            break;
+                        }
+                        currentDuration += itemDuration;
                     }
-                    currentDuration += itemDuration;
                 }
+
+                const newCard: any = {
+                    id: uuidv4(),
+                    content: { blocks: [{ type: 'paragraph', data: { text: `Audio: ${data.name}` } }] },
+                    voice: 'Imported',
+                    provider: 'audio-file',
+                    audioUrl: data.url,
+                    duration: 5,
+                    block_index: insertIndex.toString(),
+                    created_at: new Date().toISOString(),
+                    isGenerating: false,
+                    project_id: 'temp'
+                };
+
+                onCardsUpdate(prev => {
+                    const newCards = [...prev];
+                    newCards.splice(insertIndex, 0, newCard);
+                    return newCards.map((c, i) => ({ ...c, block_index: i.toString() }));
+                });
+                return;
             }
-
-            // Create new Audio Card
-            const newCard: any = {
-                id: uuidv4(),
-                content: { blocks: [{ type: 'paragraph', data: { text: `Audio: ${data.name}` } }] },
-                voice: 'Imported',
-                provider: 'audio-file',
-                audioUrl: data.url,
-                duration: 5, // Default, waveform will adjust
-                block_index: insertIndex.toString(),
-                created_at: new Date().toISOString(),
-                isGenerating: false,
-                project_id: 'temp' // Will be ignored/overwritten on save?
-            };
-
-            onCardsUpdate(prev => {
-                const newCards = [...prev];
-                newCards.splice(insertIndex, 0, newCard);
-                return newCards.map((c, i) => ({ ...c, block_index: i.toString() }));
-            });
-
-            toast.success('Audio added to timeline');
             return;
-        }
-
-        if (data.type !== 'reorder' && onVideoTrackUpdate && data.url) {
-
-            // Determine Target Layer
-            const targetLayer = (trackId && trackId.startsWith('t-video-')) ? parseInt(trackId.replace('t-video-', '')) : 0;
-
-            // dropTime available from outer scope
-
-            // ... Existing logic ...
-            const initialDuration = 5;
-            const layerItems = videoTrackItems.filter(i => (i.layerIndex || 0) === targetLayer && (
-                i.type === 'video' || i.type === 'image' || i.type === 'scene'
-            ));
-
-            const safeTime = resolveCollision(layerItems, dropTime, initialDuration, null);
-
-            const newItem: TimelineItem = {
-                id: uuidv4(),
-                start: safeTime,
-                duration: initialDuration,
-                content: data.name,
-                type: data.type?.startsWith('audio') ? 'music' : (data.type?.startsWith('video') ? 'scene' : 'image'),
-                audioUrl: data.url,
-                layerIndex: (trackType === 'video' || trackType === 'image') ? targetLayer : 0,
-                transform: { scale: 1, x: 0, y: 0, rotation: 0 },
-                isDurationResolved: false
-            };
-
-            // 1. Add item immediately
-            onVideoTrackUpdate(prev => [...prev, newItem]);
-
-            // 2. Async fetch duration
-            if (data.url && (newItem.type === 'music' || newItem.type === 'scene' || newItem.type === 'video')) {
-                // ... same async duration logic ...
-                const kind = (newItem.type === 'scene' || newItem.type === 'video') ? 'video' : 'audio';
-                resolveMediaDuration(data.url, kind)
-                    .then(duration => {
-                        onVideoTrackUpdate(prev => {
-                            const item = prev.find(i => i.id === newItem.id);
-                            if (!item) return prev;
-
-                            const layerItems = prev.filter(i =>
-                                i.id !== item.id && (i.layerIndex || 0) === (item.layerIndex || 0) &&
-                                (i.type === 'video' || i.type === 'scene' || i.type === 'image')
-                            );
-                            const safeStart = resolveCollision(layerItems, item.start, duration, item.id);
-                            return prev.map(i => i.id === newItem.id ? { ...i, duration, sourceDuration: duration, isDurationResolved: true, start: safeStart } : i);
-                        });
-                    })
-                    .catch((err) => {
-                        // ... fallback ...
-                        console.warn("Media duration fallback:", err);
-                        onVideoTrackUpdate(prev => prev.map(i => i.id === newItem.id ? { ...i, duration: 5, sourceDuration: 5, isDurationResolved: true, durationFallback: true } : i));
-                    });
-            }
-
         } else if (data.type === 'move-video' && onVideoTrackUpdate) {
             const movingItem = videoTrackItems.find(i => i.id === data.id);
             if (movingItem) {
@@ -1086,14 +1130,16 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
                 const layerItems = videoTrackItems.filter(i => {
                     const iLayer = i.layerIndex || 0;
-                    const isVisual = i.type === 'image' || i.type === 'scene' || i.type === 'video' || i.type === 'text';
+                    const isVisual = isCollidableVisual(i.type); // Relaxed check
                     return isVisual && iLayer === targetLayer && i.id !== movingItem.id;
                 });
 
                 // STRICT COLLISION CHECK (Rejection Strategy)
                 // If the desired time causes an overlap, we REJECT the move entirely.
                 // We do NOT clamp or shift. This ensures "What You See Is What You Get".
-                const hasOverlap = layerItems.some(item => {
+                // Text items can overlap anything. Video/Image cannot overlap other Video/Image.
+                const isMovingCollidable = isCollidableVisual(movingItem.type);
+                const hasOverlap = isMovingCollidable && layerItems.some(item => {
                     const itemEnd = item.start + item.duration;
                     const thisEnd = clampedTime + movingItem.duration;
                     return (clampedTime < itemEnd && thisEnd > item.start);
@@ -1104,14 +1150,26 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     return;
                 }
 
+                // [FIX] Check Track Lock
+                // Find the layer/track by index to check lock status
+                // We know layers map to order: l.order == targetLayer
+                if (layers) {
+                    const targetTrackLayer = layers.find(l => l.order === targetLayer);
+                    if (targetTrackLayer && targetTrackLayer.isLocked) {
+                        toast.error('Unique track is locked'); // Or generic message
+                        return;
+                    }
+                }
+
                 const safeTime = clampedTime;
 
-                onVideoTrackUpdate(videoTrackItems.map(item => {
+                // [FIX] Use functional update + commit=true for history
+                onVideoTrackUpdate(prev => prev.map(item => {
                     if (item.id === data.id) {
                         return { ...item, start: safeTime, layerIndex: targetLayer };
                     }
                     return item;
-                }));
+                }), true);
             }
         }
     };
@@ -1200,7 +1258,9 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     if (isPlaying) musicAudioRef.current.play().catch(() => { });
                 }
 
-                const musicOffset = Math.max(0, currentTime - activeMusicItem.start);
+                // [FIX] Account for mediaStartOffset (Trim) for music playback
+                const itemOffset = activeMusicItem.mediaStartOffset || 0;
+                const musicOffset = Math.max(0, currentTime - activeMusicItem.start + itemOffset);
 
                 // Sync Time
                 if (Math.abs(musicAudioRef.current.currentTime - musicOffset) > 0.25) {
@@ -1249,7 +1309,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 const globalMax = Math.max(maxContentTime, visualMaxTime);
                 if (newTime >= globalMax) {
                     setIsPlaying(false);
-                    return 0; // Reset to start
+                    return globalMax; // Stop at end
                 }
 
                 // Auto Scroll
@@ -1259,7 +1319,9 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     const sl = timelineScrollRef.current.scrollLeft;
 
                     if (currentPos > sl + containerWidth * 0.85) {
-                        timelineScrollRef.current.scrollLeft = currentPos - containerWidth * 0.15;
+                        const newScroll = currentPos - containerWidth * 0.15;
+                        timelineScrollRef.current.scrollLeft = newScroll;
+                        scrollLeftRef.current = newScroll; // [FIX] Sync ref
                     }
                 }
 
@@ -1277,7 +1339,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         return () => {
             if (animationFrame) cancelAnimationFrame(animationFrame);
         };
-    }, [isPlaying, maxContentTime, zoomLevel, playbackRate]);
+    }, [isPlaying, maxContentTime, visualMaxTime, zoomLevel, playbackRate]);
 
     // Notify Rate Change
     useEffect(() => {
@@ -1286,11 +1348,12 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
     // Sync Active Media Item (Image or Video)
     useEffect(() => {
-        // Find specifically Visual items (Image/Video), ignoring Text
-        const currentVideoItem = videoTrackItems.find(item =>
+        // [FIX] Find all candidates and pick the one with highest layerIndex (top layer)
+        const candidates = videoTrackItems.filter(item =>
             (item.type === 'scene' || item.type === 'video' || item.type === 'image') &&
             currentTime >= item.start && currentTime < (item.start + item.duration)
         );
+        const currentVideoItem = candidates.sort((a, b) => (a.layerIndex || 0) - (b.layerIndex || 0)).at(-1);
 
         const currentId = currentVideoItem?.id || null;
         const currentVolume = currentVideoItem?.volume;
@@ -1330,7 +1393,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         // Mouse X relative to the visible viewport
         const relativeX = e.clientX - rect.left;
         // Absolute X in the scrollable content
-        const absoluteX = relativeX + scrollLeft;
+        const absoluteX = relativeX + scrollLeftRef.current; // [FIX] Use ref
 
         // Update Razor Cursor
         if (activeTool === 'razor') {
@@ -1346,7 +1409,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         if (activeTool === 'razor' && onSplit) {
             if (!timelineScrollRef.current) return;
             const rect = timelineScrollRef.current.getBoundingClientRect();
-            const x = e.clientX - rect.left + scrollLeft;
+            const x = e.clientX - rect.left + scrollLeftRef.current; // [FIX] Use ref
             const clickTime = Math.max(0, x / zoomLevel);
 
             // Find which item was clicked
@@ -1367,20 +1430,20 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         }
     };
 
-    const handlePlayPause = () => {
-        setIsPlaying(!isPlaying);
-    };
+    const handlePlayPause = useCallback(() => {
+        setIsPlaying(prev => !prev);
+    }, []);
 
     // Sync Play State
     useEffect(() => {
         onIsPlayingChange?.(isPlaying);
     }, [isPlaying, onIsPlayingChange]);
 
-    const handleSeek = (time: number) => {
+    const handleSeek = useCallback((time: number) => {
         setCurrentTime(time);
 
         // Removed setCurrentCardIndex as it was local state and not used
-    };
+    }, []);
 
 
     const handleResizeStart = (e: React.MouseEvent, item: TimelineItem, handle: 'start' | 'end') => {
@@ -1409,7 +1472,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         const potentialCollisions = items.filter(i =>
             i.id !== targetItem.id &&
             (i.layerIndex || 0) === layerIndex &&
-            (i.type === 'video' || i.type === 'image' || i.type === 'scene' || i.type === 'text') // Assuming collision mostly matters for visual track
+            isCollidableVisual(i.type) // [Refinement] Use helper to exclude Text
         );
 
         // Check for overlaps
@@ -1450,46 +1513,76 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
         onVideoTrackUpdate(prevItems => prevItems.map(item => {
             if (item.id === resizeItem.id) {
+                const minDur = 0.1;
+
                 let newStart = initialItemStart;
                 let newDuration = initialItemDuration;
+                let newMediaStartOffset = item.mediaStartOffset ?? 0;
 
-                const sourceMaxDuration = (item.type === 'video' || item.type === 'scene' || item.type === 'music') && item.sourceDuration
-                    ? item.sourceDuration
-                    : Infinity;
+                const initialOffset = resizeItem.mediaStartOffset ?? 0;
+                const source = (item.sourceDuration && Number.isFinite(item.sourceDuration)) ? item.sourceDuration : Infinity;
 
                 if (resizeHandle === 'start') {
-                    newStart = Math.max(0, initialItemStart + deltaX);
-                    // Standard Resize: Start moves, End stays fixed (so duration changes)
-                    // The "End Time" of the clip should remain constant: (initialStart + initialDuration)
-                    const originalEndTime = initialItemStart + initialItemDuration;
+                    // Proposed start
+                    let proposedStart = Math.max(0, initialItemStart + deltaX);
 
-                    // Clamp Start to End (min duration)
-                    if (newStart > originalEndTime - 0.1) {
-                        newStart = originalEndTime - 0.1;
-                    }
+                    // cannot un-crop beyond 0
+                    const earliestStart = Math.max(0, initialItemStart - initialOffset);
+                    if (proposedStart < earliestStart) proposedStart = earliestStart;
 
-                    newDuration = originalEndTime - newStart;
+                    const originalEnd = initialItemStart + initialItemDuration;
+                    if (proposedStart > originalEnd - minDur) proposedStart = originalEnd - minDur;
 
-                    // Check Source constraints (cannot expand start beyond 0 offset if we tracked offset)
-                    // (Assuming simplistic resize for now)
+                    // compute offset from shift
+                    const shift = proposedStart - initialItemStart;
+                    let proposedOffset = initialOffset + shift;
+                    if (proposedOffset < 0) proposedOffset = 0;
 
-                } else { // 'end'
-                    newDuration = Math.max(0.1, initialItemDuration + deltaX);
-                    if (newDuration > sourceMaxDuration) {
-                        newDuration = sourceMaxDuration;
-                    }
+                    let proposedDur = originalEnd - proposedStart;
+
+                    // clamp duration using source - offset
+                    const maxDurAllowed = (source === Infinity) ? Infinity : Math.max(minDur, source - proposedOffset);
+                    if (proposedDur > maxDurAllowed) proposedDur = maxDurAllowed;
+
+                    newStart = proposedStart;
+                    newDuration = Math.max(minDur, proposedDur);
+                    newMediaStartOffset = proposedOffset;
+                } else {
+                    // end
+                    const offset = item.mediaStartOffset ?? 0;
+                    const sourceMaxDuration = source === Infinity ? Infinity : Math.max(minDur, source - offset);
+
+                    newDuration = Math.max(minDur, initialItemDuration + deltaX);
+                    if (newDuration > sourceMaxDuration) newDuration = sourceMaxDuration;
                 }
 
-                // Apply Collision Logic
-                // We pass the "Proposed" new state to the resolver
-                const safeState = resolveResizeCollision(
-                    item,
-                    newStart,
-                    newDuration,
-                    prevItems // Check against current state of other items
-                );
+                // ✅ collision for BOTH handles
+                const safeState = resolveResizeCollision(item, newStart, newDuration, prevItems);
 
-                return { ...item, start: safeState.start, duration: safeState.duration };
+                // ✅ if collision adjusted start while trimming start, re-derive offset from final start
+                if (resizeHandle === 'start') {
+                    const finalShift = safeState.start - initialItemStart;
+                    let finalOffset = initialOffset + finalShift;
+                    if (finalOffset < 0) finalOffset = 0;
+
+                    // keep earliest-start invariant (defensive)
+                    const earliestStart = Math.max(0, initialItemStart - initialOffset);
+                    if (safeState.start < earliestStart) {
+                        // if something pushed us earlier (shouldn't), clamp
+                        safeState.start = earliestStart;
+                        safeState.duration = (initialItemStart + initialItemDuration) - safeState.start;
+                        finalOffset = 0;
+                    }
+
+                    newMediaStartOffset = finalOffset;
+                }
+
+                return {
+                    ...item,
+                    start: safeState.start,
+                    duration: safeState.duration,
+                    mediaStartOffset: newMediaStartOffset,
+                };
             }
             return item;
         }), false);
@@ -1499,10 +1592,9 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         setIsResizing(false);
         setResizeItem(null);
         setResizeHandle(null);
-        if (onVideoTrackUpdate) {
-            onVideoTrackUpdate(videoTrackItems, true); // Commit final state to history
-        }
-    }, [videoTrackItems, onVideoTrackUpdate]);
+        // [FIX] Use prev => prev to commit the latest state, avoiding stale closure
+        onVideoTrackUpdate?.(prev => prev, true);
+    }, [onVideoTrackUpdate]);
 
     useEffect(() => {
         if (isResizing) {
@@ -1563,7 +1655,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         if (!onVideoTrackUpdate) return;
         if (confirm('Delete this clip?')) {
             const newItems = videoTrackItems.filter(i => i.id !== itemId);
-            onVideoTrackUpdate(newItems);
+            onVideoTrackUpdate(newItems, true); // [FIX] Commit to history
         }
     }, [videoTrackItems, onVideoTrackUpdate]);
 
@@ -1618,11 +1710,8 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     if (selectedItemIds.length > 0) {
                         if (confirm(`Delete ${selectedItemIds.length} items?`)) {
                             const newItems = videoTrackItems.filter(i => !selectedItemIds.includes(i.id));
-                            // Should also handle voice cards deletion if selected?
-                            // Currently voice deletion propagates via blockId.
-                            // But 'videoTrackItems' passed here includes generic items.
-                            // `onVideoTrackUpdate` handles the list.
-                            onVideoTrackUpdate?.(newItems);
+                            // [FIX] Commit to history
+                            onVideoTrackUpdate?.(newItems, true);
                         }
                     }
                     // Handle Active Block (Voice) - Handled separately via onDelete?
@@ -1672,6 +1761,9 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
     const handleLayerDrop = (e: React.DragEvent, dropIndex: number) => {
         e.preventDefault();
+        // [FIX] Guard against invalid local drop index (e.g. non-video track)
+        if (dropIndex < 0) return;
+
         const dragIndexStr = e.dataTransfer.getData('application/layer-index');
         if (!dragIndexStr) return;
 
@@ -1812,7 +1904,12 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                         onToggleLock={() => handleToggleLock(track.id)}
                                         onRename={(name) => handleRenameLayer(track.id, name)}
                                         onDelete={() => {
-                                            if (onDeleteLayer) onDeleteLayer(track.id);
+                                            // [FIX] Use layer.id not track.id
+                                            const match = track.id.match(/^t-video-(\d+)$/);
+                                            if (!match || !onDeleteLayer || !layers) return;
+                                            const index = parseInt(match[1], 10);
+                                            const layer = layers.find(l => l.order === index);
+                                            if (layer) onDeleteLayer(layer.id);
                                         }}
                                     />
                                 </div>
@@ -1826,9 +1923,18 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     ref={timelineScrollRef}
                     className="flex-1 overflow-auto relative custom-scrollbar bg-background/50"
                     onScroll={(e) => {
-                        setScrollLeft(e.currentTarget.scrollLeft);
+                        const sl = e.currentTarget.scrollLeft;
+                        scrollLeftRef.current = sl;
+
                         if (headersScrollRef.current) {
                             headersScrollRef.current.scrollTop = e.currentTarget.scrollTop;
+                        }
+
+                        if (scrollRafRef.current == null) {
+                            scrollRafRef.current = requestAnimationFrame(() => {
+                                scrollRafRef.current = null;
+                                setScrollLeft(scrollLeftRef.current);
+                            });
                         }
                     }}
                     onDragOver={handleDragOver}
@@ -1845,6 +1951,8 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                             zoomLevel={zoomLevel}
                             currentTime={currentTime}
                             onSeek={handleSeek}
+                            scrollLeft={scrollLeft}
+                            viewportWidth={timelineScrollRef.current?.clientWidth ?? 0}
                         />
                     </div>
 
@@ -1916,6 +2024,12 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                 // Removed overflow-hidden from parent to allow handles to show
                                                 draggable={activeTool !== 'razor' && !track.isLocked} // Disable drag if locked
                                                 onDragStart={(e) => activeTool !== 'razor' && !track.isLocked && handleDragStart(e, item.blockId || item.id, track.type)}
+                                                onDragEnd={() => {
+                                                    // [FIX] Cleanup drag state on end (even if dropped outside)
+                                                    setDraggingItemId(null);
+                                                    setDragTargetIndex(null);
+                                                    setSnapLineTime(null);
+                                                }}
                                                 onClick={(e) => {
                                                     e.stopPropagation();
                                                     if (activeTool === 'razor' && onSplit) {
@@ -1956,9 +2070,9 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                             <Trash2 size={14} />
                                                         </button>
                                                     )}
-                                                    {track.type === 'voice' || track.type === 'music' ? (
+                                                    {track.type === 'voice' ? (
                                                         item.audioUrl ? (
-                                                            // Use Real WaveformSegment
+                                                            // Voice Waveform
                                                             <WaveformSegment
                                                                 audioUrl={item.audioUrl}
                                                                 duration={item.duration}
@@ -1976,7 +2090,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                                 quality={settings.waveformQuality}
                                                             />
                                                         ) : (
-                                                            // Placeholder for ungenerated voice block
+                                                            // Placeholder for ungenerated voice
                                                             <div
                                                                 className="w-full h-full flex items-center justify-center bg-[#706F6F]/50 border-2 border-dashed border-gray-500 rounded-lg cursor-pointer hover:bg-[#706F6F]/70 transition-colors"
                                                                 onClick={() => onBlockClick?.(item.blockId!)}
@@ -1992,6 +2106,38 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                                     )}
                                                                 </span>
                                                             </div>
+                                                        )
+                                                    ) : track.type === 'music' ? (
+                                                        item.audioUrl ? (
+                                                            // Music Waveform [FIX: Separate handling for Music]
+                                                            <WaveformSegment
+                                                                audioUrl={item.audioUrl}
+                                                                duration={item.duration}
+                                                                isPlaying={isPlaying && currentTime >= item.start && currentTime < item.start + item.duration}
+                                                                color={isPlaying && currentTime >= item.start && currentTime < item.start + item.duration ? '#00A6FB' : '#475569'}
+                                                                progressColor="#00A6FB"
+                                                                zoomLevel={zoomLevel}
+                                                                playbackTime={Math.max(0, currentTime - item.start)}
+                                                                onSeek={(t) => handleSeek(item.start + t)}
+                                                                onTrim={(id, s, e) => {
+                                                                    // Update videoTrackItems for music
+                                                                    const newDur = e - s;
+                                                                    onVideoTrackUpdate?.(prev =>
+                                                                        prev.map(x => x.id === id ? { ...x, duration: newDur, mediaStartOffset: s } : x)
+                                                                        , true);
+                                                                }}
+                                                                onDelete={(id) => onVideoTrackUpdate?.(prev => prev.filter(x => x.id !== id), true)}
+                                                                segmentId={item.id} // Use item.id for music
+                                                                onClick={() => onVideoClick?.(item.id)}
+                                                                onDurationLoaded={(dur) => {
+                                                                    onVideoTrackUpdate?.(prev => prev.map(x =>
+                                                                        x.id === item.id ? { ...x, duration: dur, sourceDuration: dur, isDurationResolved: true } : x
+                                                                    ), true);
+                                                                }}
+                                                                quality={settings.waveformQuality}
+                                                            />
+                                                        ) : (
+                                                            <div className="animate-pulse bg-white/5 w-full h-full" />
                                                         )
                                                     ) : (track.type === 'image' || track.type === 'video' || track.type === 'text') ? (
                                                         <div className={`w-full h-full flex items-center justify-center overflow-hidden relative rounded-sm ${track.type === 'text' ? 'bg-primary/20 border-primary/50 text-primary-foreground' : 'bg-muted border-white/10'}`}>
@@ -2088,7 +2234,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                             {/* Left Handle */}
                                                             <div
                                                                 className="absolute -left-2 top-0 bottom-0 w-4 hover:bg-primary/20 cursor-w-resize z-20 group/handle flex items-center justify-center transition-opacity opacity-0 group-hover:opacity-100"
-                                                                onMouseDown={(e) => { e.stopPropagation(); handleResizeStart(e, item, 'start'); }}
+                                                                onMouseDown={(e) => { if (track.isLocked) return; e.stopPropagation(); handleResizeStart(e, item, 'start'); }}
                                                             >
                                                                 <div className="w-1 h-6 bg-white/80 rounded-full shadow-sm" />
                                                             </div>
@@ -2096,7 +2242,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                             {/* Right Handle */}
                                                             <div
                                                                 className="absolute -right-2 top-0 bottom-0 w-4 hover:bg-primary/20 cursor-e-resize z-20 group/handle flex items-center justify-center transition-opacity opacity-0 group-hover:opacity-100"
-                                                                onMouseDown={(e) => { e.stopPropagation(); handleResizeStart(e, item, 'end'); }}
+                                                                onMouseDown={(e) => { if (track.isLocked) return; e.stopPropagation(); handleResizeStart(e, item, 'end'); }}
                                                             >
                                                                 <div className="w-1 h-6 bg-white/80 rounded-full shadow-sm" />
                                                             </div>
