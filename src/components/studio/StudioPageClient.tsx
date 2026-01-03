@@ -49,8 +49,8 @@ const normalizeTransform = (t?: any) => {
     return {
         scale: t.scale ?? 1,
         rotation: t.rotation ?? 0,
-        x: (t.x == null || t.x === 0) ? 50 : t.x,
-        y: (t.y == null || t.y === 0) ? 50 : t.y,
+        x: (t.x == null) ? 50 : t.x,
+        y: (t.y == null) ? 50 : t.y,
         ...(t.width ? { width: t.width } : {}),
         ...(t.height ? { height: t.height } : {})
     };
@@ -67,6 +67,12 @@ export default function StudioPageClient() {
     const [showExportModal, setShowExportModal] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null); // Quick Upload Ref
     const [activePresetId, setActivePresetId] = useState('youtube');
+
+    // [Stability] Refs for stale closures in Undo/Redo
+    const cardsRef = useRef<StudioBlock[]>([]);
+    const videoRef = useRef<TimelineItem[]>([]);
+    useEffect(() => { cardsRef.current = cards; }, [cards]);
+    useEffect(() => { videoRef.current = videoTrackItems; }, [videoTrackItems]);
     // const [exportSettings, setExportSettings] = useState({ resolution: '720p', fps: 30 }); // Moved to Modal logic
 
 
@@ -117,16 +123,36 @@ export default function StudioPageClient() {
     };
 
     // Wrapper for Timeline updates
-    const handleVideoTrackUpdate = (newItems: TimelineItem[] | ((prev: TimelineItem[]) => TimelineItem[]), commit = true) => {
+    const handleVideoTrackUpdate = useCallback((newItems: TimelineItem[] | ((prev: TimelineItem[]) => TimelineItem[]), commit = true) => {
         setVideoTrackItems(prev => {
             const next = typeof newItems === 'function' ? newItems(prev) : newItems;
             if (commit) {
                 console.log(`[UndoRedo] TrackUpdate: ${prev.length} -> ${next.length} items`);
-                recordHistory(cards, next); // Record change
+                // Use cardsRef.current for latest cards state
+                pushState({ cards: cardsRef.current, videoTrackItems: next });
             }
             return next;
         });
-    };
+    }, [pushState]);
+
+    // [Undo/Redo] Wrapper for Cards updates (Voice blocks) + history
+    const handleCardsUpdate = useCallback(
+        (
+            nextOrUpdater: StudioBlock[] | ((prev: StudioBlock[]) => StudioBlock[]),
+            commit = true
+        ) => {
+            setCards(prev => {
+                const next = typeof nextOrUpdater === "function" ? nextOrUpdater(prev) : nextOrUpdater;
+                if (commit) {
+                    console.log(`[UndoRedo] CardsUpdate: ${prev.length} -> ${next.length} cards`);
+                    // Use videoRef.current for latest timeline state
+                    pushState({ cards: next, videoTrackItems: videoRef.current });
+                }
+                return next;
+            });
+        },
+        [pushState]
+    );
 
     const handleExportClick = () => {
         setShowExportModal(true);
@@ -409,7 +435,7 @@ export default function StudioPageClient() {
                 id: c.id,
                 type: 'voice' as const,
                 volume: c.volume,
-                playbackRate: c.speed ?? c.playbackRate, // speed or playbackRate
+                playbackRate: c.playbackRate ?? 1, // [Fix] Use playbackRate for playback, speed for generation
                 content: c.content?.blocks?.[0]?.data?.text,
                 // [Audio Inspector] Add audio properties
                 isMuted: c.isMuted,
@@ -660,11 +686,13 @@ export default function StudioPageClient() {
                 }));
 
                 setProject(projectData);
+
+                let loadedItems: any[] = [];
+                let loadedLayers: TimelineLayer[] = [];
+                let settings: any = {};
+                let layerCount = 2;
+
                 if (projectData.blocks_json) {
-                    let loadedItems: any[] = [];
-                    let loadedLayers: TimelineLayer[] = [];
-                    let settings: any = {};
-                    let layerCount = 2;
 
                     // V2: Layer-Based Architecture
                     if (!Array.isArray(projectData.blocks_json) && projectData.blocks_json.kind === "projectData") {
@@ -766,7 +794,7 @@ export default function StudioPageClient() {
                 // Initialize History with loaded data
                 resetHistory({
                     cards: processedCards,
-                    videoTrackItems: (projectData.blocks_json && Array.isArray(projectData.blocks_json)) ? projectData.blocks_json : []
+                    videoTrackItems: loadedItems
                 });
 
             } catch (err) {
@@ -850,7 +878,15 @@ export default function StudioPageClient() {
                     return {
                         ...serverBlock,
                         content: isActive ? existingCard!.content : serverBlock.content, // Trust local content if active
-                        audioUrl: serverBlock.s3_url || undefined,
+                        // [Audio Inspector] Preserve local audio props if server missed them
+                        volume: serverBlock.volume ?? existingCard?.volume ?? 1,
+                        isMuted: serverBlock.isMuted ?? existingCard?.isMuted ?? false,
+                        fadeIn: serverBlock.fadeIn ?? existingCard?.fadeIn ?? 0,
+                        fadeOut: serverBlock.fadeOut ?? existingCard?.fadeOut ?? 0,
+                        trimStart: serverBlock.trimStart ?? existingCard?.trimStart ?? 0,
+                        playbackRate: serverBlock.playbackRate ?? existingCard?.playbackRate ?? 1,
+
+                        audioUrl: serverBlock.s3_url || existingCard?.audioUrl,
                         duration: serverBlock.duration ? (serverBlock.duration > 100 ? serverBlock.duration / 1000 : serverBlock.duration) : (existingCard?.duration || 0),
                         isGenerating: newIsGenerating,
                         // Use server voice if available, otherwise fallback to existing or default. Trust local if active.
@@ -1125,9 +1161,10 @@ export default function StudioPageClient() {
     }, [layersState, videoTrackItems]);
 
     // 2. Timeline Persistence (videoTrackItems -> projects.blocks_json)
-    const saveTimeline = useCallback(async (itemsToSave: TimelineItem[]) => {
-        // [Safety Guard] Prevent Empty Saves (Wipe Protection)
-        if (!itemsToSave.length && layersStateRef.current.length === 0) {
+    const saveTimeline = useCallback(async (itemsToSave: TimelineItem[], opts?: { force?: boolean }) => {
+        // [Safety Guard] Prevent Empty Saves (Wipe Protection) unless forced
+        const force = !!opts?.force;
+        if (!force && !itemsToSave.length && layersStateRef.current.length === 0) {
             console.warn('[Timeline Save] Skipped empty timeline save (Safety Guard)');
             return;
         }
@@ -1206,7 +1243,17 @@ export default function StudioPageClient() {
         if (!timelineLoaded) return; // Guard: Do not save if timeline not loaded (prevents wiping)
 
         const handler = setTimeout(() => {
-            const currentItemsString = JSON.stringify(videoTrackItems);
+            // [Perf] Minimal signature for autosave detection
+            const currentItemsString = JSON.stringify(
+                videoTrackItems.map(i => ({
+                    id: i.id, type: i.type, start: i.start, duration: i.duration,
+                    layerId: i.layerId, layerIndex: i.layerIndex,
+                    content: i.content, url: i.url, transform: i.transform,
+                    crop: i.crop, adjustments: i.adjustments, visible: i.visible,
+                    opacity: i.opacity, volume: i.volume, playbackRate: i.playbackRate,
+                    mediaStartOffset: i.mediaStartOffset
+                }))
+            );
 
             if (currentItemsString !== lastSavedTimelineState.current) {
                 saveTimeline(videoTrackItems);
@@ -2067,10 +2114,21 @@ export default function StudioPageClient() {
     }, [videoTrackItems, currentTime]);
 
     const handleUpdateItemSpeed = useCallback((newSpeed: number) => {
+        if (activeCardId) {
+            // [Undo/Redo] Update voice card speed
+            handleCardsUpdate((prev: StudioBlock[]) => prev.map(c => {
+                if (c.id === activeCardId) {
+                    return { ...c, playbackRate: newSpeed };
+                }
+                return c;
+            }));
+            return;
+        }
+
         const targetId = activeVideoId || activeMedia?.id;
         if (!targetId) return;
 
-        setVideoTrackItems(prev => prev.map(item => {
+        handleVideoTrackUpdate(prev => prev.map(item => {
             if (item.id === targetId) {
                 // Ensure we have sourceDuration (original duration at 1x)
                 const sourceDuration = item.sourceDuration || item.duration;
@@ -2086,7 +2144,7 @@ export default function StudioPageClient() {
             }
             return item;
         }));
-    }, [activeVideoId, activeMedia]);
+    }, [activeVideoId, activeMedia, activeCardId, handleCardsUpdate, handleVideoTrackUpdate]);
 
 
 
@@ -2352,47 +2410,23 @@ export default function StudioPageClient() {
                                     // [Audio Inspector] handlers
                                     onUpdateMute={(muted) => {
                                         if (activeCardId) {
-                                            setCards(prev => {
-                                                const next = prev.map(c => c.id === activeCardId ? { ...c, isMuted: muted } : c);
-                                                recordHistory(next, videoTrackItems);
-                                                return next;
-                                            });
+                                            handleCardsUpdate(prev => prev.map(c => c.id === activeCardId ? { ...c, isMuted: muted } : c));
                                         } else if (activeVideoId) {
-                                            setVideoTrackItems(prev => {
-                                                const next = prev.map(i => i.id === activeVideoId ? { ...i, isMuted: muted } : i);
-                                                recordHistory(cards, next);
-                                                return next;
-                                            });
+                                            handleVideoTrackUpdate(prev => prev.map(i => i.id === activeVideoId ? { ...i, isMuted: muted } : i));
                                         }
                                     }}
                                     onUpdateFade={(fadeIn, fadeOut) => {
                                         if (activeCardId) {
-                                            setCards(prev => {
-                                                const next = prev.map(c => c.id === activeCardId ? { ...c, fadeIn, fadeOut } : c);
-                                                recordHistory(next, videoTrackItems);
-                                                return next;
-                                            });
+                                            handleCardsUpdate(prev => prev.map(c => c.id === activeCardId ? { ...c, fadeIn, fadeOut } : c));
                                         } else if (activeVideoId) {
-                                            setVideoTrackItems(prev => {
-                                                const next = prev.map(i => i.id === activeVideoId ? { ...i, fadeIn, fadeOut } : i);
-                                                recordHistory(cards, next);
-                                                return next;
-                                            });
+                                            handleVideoTrackUpdate(prev => prev.map(i => i.id === activeVideoId ? { ...i, fadeIn, fadeOut } : i));
                                         }
                                     }}
                                     onUpdateTrimStart={(trimStart) => {
                                         if (activeCardId) {
-                                            setCards(prev => {
-                                                const next = prev.map(c => c.id === activeCardId ? { ...c, trimStart } : c);
-                                                recordHistory(next, videoTrackItems);
-                                                return next;
-                                            });
+                                            handleCardsUpdate(prev => prev.map(c => c.id === activeCardId ? { ...c, trimStart } : c));
                                         } else if (activeVideoId) {
-                                            setVideoTrackItems(prev => {
-                                                const next = prev.map(i => i.id === activeVideoId ? { ...i, mediaStartOffset: trimStart } : i);
-                                                recordHistory(cards, next);
-                                                return next;
-                                            });
+                                            handleVideoTrackUpdate(prev => prev.map(i => i.id === activeVideoId ? { ...i, mediaStartOffset: trimStart } : i));
                                         }
                                     }}
                                 />
@@ -2429,7 +2463,7 @@ export default function StudioPageClient() {
                                 ref={timelineRef}
                                 cards={cards}
                                 voices={voices}
-                                onCardsUpdate={setCards}
+                                onCardsUpdate={(updater: any) => handleCardsUpdate(updater, true)}
                                 isBlocksProcessing={isGenerating}
                                 onBlockClick={handleBlockClick}
                                 onAddBlock={addNewBlock}
