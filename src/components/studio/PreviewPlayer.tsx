@@ -191,6 +191,9 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
     const interactionModeRef = useRef<'none' | 'drag' | 'scale' | 'rotate'>('none'); // Track current interaction mode
     const [target, setTarget] = useState<HTMLElement | SVGElement | null>(null);
 
+    // [SOLUTION B] STATE for visual drag offset in pixels - triggers React re-renders
+    const [liveDragPos, setLiveDragPos] = useState<{ id: string; dx: number; dy: number } | null>(null);
+
     // Normalized activeTransform to prevent legacy x=0 issues
     const normalizedActive = normalizeTransform(activeTransform);
 
@@ -270,27 +273,34 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 isActive ? activeTransform : layer.transform
                             );
 
-                            // Check if this layer is currently being dragged
-                            const isDraggingThis = isDraggingRef.current && dragActiveIdRef.current === layer.id;
-                            const dragTx = isDraggingThis ? dragTranslateRef.current[0] : 0;
-                            const dragTy = isDraggingThis ? dragTranslateRef.current[1] : 0;
+                            // [SOLUTION B] Check if THIS layer is currently being dragged
+                            const isBeingDragged = liveDragPos && liveDragPos.id === layer.id;
 
-                            // Computed base from state (Single Source of Truth)
-                            const baseState = `translate(-50%, -50%) scale(${tf.scale}) rotate(${tf.rotation}deg)`;
+                            // Base transform string (scale + rotate)
+                            const baseTransform = `translate(-50%, -50%) scale(${tf.scale}) rotate(${tf.rotation}deg)`;
+
+                            // [SOLUTION B] Visual drag offset applied via transform, NOT left/top
+                            const visualTransform = isBeingDragged
+                                ? `translate(${liveDragPos.dx}px, ${liveDragPos.dy}px) ${baseTransform}`
+                                : baseTransform;
+
+                            // [FIX] Use stable width/height - prefer activeTransform for active layer
+                            const effectiveW = isActive ? (activeTransform?.width ?? tf.width ?? layer.width) : (tf.width ?? layer.width);
+                            const effectiveH = isActive ? (activeTransform?.height ?? tf.height ?? layer.height) : (tf.height ?? layer.height);
+
+                            // Default dimensions if not specified (prevents shrink-to-fit)
+                            const DEFAULT_W = 320;
+                            const DEFAULT_H = 180;
 
                             // Unified Layer Style
-                            // During drag: React renders [translate(dragTx, dragTy) + baseState]
-                            // This matches exactly what Moveable is doing, eliminating jitter.
                             const layerStyle: React.CSSProperties = {
                                 position: 'absolute',
-                                left: `${tf.x}%`,
-                                top: `${tf.y}%`,
-                                transform: isDraggingThis
-                                    ? `translate(${dragTx}px, ${dragTy}px) ${baseState}`
-                                    : baseState,
-                                // Use intrinsic dimensions if not specified
-                                width: layer.width ? `${layer.width}px` : 'auto',
-                                height: layer.height ? `${layer.height}px` : 'auto',
+                                left: `${tf.x}%`,  // ALWAYS committed value
+                                top: `${tf.y}%`,   // ALWAYS committed value
+                                transform: visualTransform,
+                                // [FIX] Use stable dimensions to prevent shrink-to-fit
+                                width: effectiveW ? `${effectiveW}px` : `${DEFAULT_W}px`,
+                                height: effectiveH ? `${effectiveH}px` : `${DEFAULT_H}px`,
                                 maxWidth: '100%',
                                 maxHeight: '100%',
                                 zIndex: layer.layerIndex || (index + 10),
@@ -300,6 +310,14 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 pointerEvents: 'auto',
                             };
 
+                            // [EDGE-AWARE SNAPPING] Calculate half-size in percentage for edge snapping
+                            const canvasW = containerRef.current?.getBoundingClientRect().width || 1920;
+                            const canvasH = containerRef.current?.getBoundingClientRect().height || 1080;
+                            const scaledW = (effectiveW || DEFAULT_W) * tf.scale;
+                            const scaledH = (effectiveH || DEFAULT_H) * tf.scale;
+                            const halfWPct = (scaledW / canvasW) * 100 / 2;
+                            const halfHPct = (scaledH / canvasH) * 100 / 2;
+
                             return (
                                 <div
                                     key={layer.id || index}
@@ -308,6 +326,110 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                     onMouseDown={(e) => {
                                         e.stopPropagation();
                                         onEditItem?.(layer.id, layer.type || 'media');
+                                    }}
+                                    onPointerDown={(e) => {
+                                        if (!isActive) return;
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        // [FIX] Use currentTarget for pointer capture
+                                        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+
+                                        isDraggingRef.current = true;
+                                        interactionModeRef.current = 'drag';
+                                        dragActiveIdRef.current = layer.id;
+                                        dragMouseStartRef.current = { x: e.clientX, y: e.clientY };
+                                        dragStartRef.current = {
+                                            x: tf.x,
+                                            y: tf.y,
+                                            scale: tf.scale,
+                                            rotation: tf.rotation,
+                                            isText: false,
+                                        };
+
+                                        setLiveDragPos({ id: layer.id, dx: 0, dy: 0 });
+
+                                        if (isPlaying) onPlayPause?.();
+                                    }}
+                                    onPointerMove={(e) => {
+                                        if (!isDraggingRef.current || !isActive || !containerRef.current) return;
+                                        if (interactionModeRef.current !== 'drag') return;
+
+                                        const start = dragStartRef.current;
+                                        if (!start) return;
+
+                                        const dxPx = e.clientX - dragMouseStartRef.current.x;
+                                        const dyPx = e.clientY - dragMouseStartRef.current.y;
+
+                                        const canvasRect = containerRef.current.getBoundingClientRect();
+                                        const dxPct = (dxPx / canvasRect.width) * 100;
+                                        const dyPct = (dyPx / canvasRect.height) * 100;
+
+                                        let rawX = start.x + dxPct;
+                                        let rawY = start.y + dyPct;
+
+                                        // [EDGE-AWARE SNAPPING] Account for element size
+                                        const SNAP_THRESHOLD = 1.5;
+                                        let snappedX = rawX;
+                                        let snappedY = rawY;
+
+                                        // Center snap (x/y represents center, so 50 = center)
+                                        if (Math.abs(rawX - 50) < SNAP_THRESHOLD) snappedX = 50;
+                                        if (Math.abs(rawY - 50) < SNAP_THRESHOLD) snappedY = 50;
+
+                                        // Edge snaps (left edge = halfWPct, right edge = 100 - halfWPct)
+                                        if (Math.abs(rawX - halfWPct) < SNAP_THRESHOLD) snappedX = halfWPct;
+                                        if (Math.abs(rawX - (100 - halfWPct)) < SNAP_THRESHOLD) snappedX = 100 - halfWPct;
+                                        if (Math.abs(rawY - halfHPct) < SNAP_THRESHOLD) snappedY = halfHPct;
+                                        if (Math.abs(rawY - (100 - halfHPct)) < SNAP_THRESHOLD) snappedY = 100 - halfHPct;
+
+                                        dragSnapRef.current = { x: snappedX, y: snappedY };
+
+                                        // Calculate visual pixel offset from snapped position
+                                        const visualDx = ((snappedX - start.x) / 100) * canvasRect.width;
+                                        const visualDy = ((snappedY - start.y) / 100) * canvasRect.height;
+
+                                        setLiveDragPos({ id: layer.id, dx: visualDx, dy: visualDy });
+                                    }}
+                                    onPointerUp={(e) => {
+                                        if (!isDraggingRef.current || !isActive) return;
+                                        // [FIX] Use currentTarget for pointer capture
+                                        (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+
+                                        isDraggingRef.current = false;
+                                        interactionModeRef.current = 'none';
+
+                                        const start = dragStartRef.current;
+                                        const snapped = dragSnapRef.current;
+
+                                        if (start && snapped && onTransformUpdate && activeTransform) {
+                                            const clamp = (v: number) => Math.max(0, Math.min(100, v));
+                                            onTransformUpdate({
+                                                ...activeTransform,
+                                                x: clamp(snapped.x),
+                                                y: clamp(snapped.y),
+                                                scale: start.scale,
+                                                rotation: start.rotation,
+                                            });
+                                        }
+
+                                        dragStartRef.current = null;
+                                        dragSnapRef.current = null;
+                                        dragActiveIdRef.current = null;
+                                        setLiveDragPos(null);
+
+                                        setTimeout(() => moveableRef.current?.updateRect?.(), 0);
+                                    }}
+                                    onPointerCancel={(e) => {
+                                        // [FIX] Reset drag state if pointer is cancelled (e.g., touch interrupted)
+                                        if (!isDraggingRef.current) return;
+                                        (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+
+                                        isDraggingRef.current = false;
+                                        interactionModeRef.current = 'none';
+                                        dragStartRef.current = null;
+                                        dragSnapRef.current = null;
+                                        dragActiveIdRef.current = null;
+                                        setLiveDragPos(null);
                                     }}
                                 >
                                     <MediaLayer
@@ -382,9 +504,8 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                     };
                     const animStyle = getAnimationStyle();
 
-                    const isDraggingText = isDraggingRef.current && dragActiveIdRef.current === text.id;
-                    const [dtx, dty] = isDraggingText ? dragTranslateRef.current : [0, 0];
 
+                    // [Fix] Option B: Remove declarative drag logic
                     const baseTextTransform = `translate(-50%, -50%) ${animStyle.transform || ''}`;
 
                     return (
@@ -399,9 +520,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 position: 'absolute',
                                 top: `${text.style?.yPosition ?? 50}%`,
                                 left: `${text.style?.xPosition ?? 50}%`,
-                                transform: isDraggingText
-                                    ? `translate(${dtx}px, ${dty}px) ${baseTextTransform}`
-                                    : baseTextTransform,
+                                transform: baseTextTransform, // Committed state only
                                 opacity: animStyle.opacity !== undefined ? animStyle.opacity : 1,
                                 color: text.style?.color || 'white',
                                 fontSize: `${(text.style?.fontSize || 24) * 1.5}px`,
@@ -423,7 +542,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                 <Moveable
                     ref={moveableRef}
                     target={target}
-                    draggable={!!activeId}
+                    draggable={false}  // [FIX] Disable Moveable drag - we use native pointer events
                     resizable={!!activeId}
                     rotatable={!!activeId}
                     throttleDrag={0}
@@ -433,92 +552,6 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                     renderDirections={["nw", "ne", "sw", "se"]}
                     padding={{ left: 0, top: 0, right: 0, bottom: 0 }}
                     origin={false}
-                    onDragStart={({ set, inputEvent }) => {
-                        isDraggingRef.current = true;
-                        interactionModeRef.current = 'drag';
-                        dragActiveIdRef.current = activeId ?? null;
-                        dragTranslateRef.current = [0, 0];
-                        set?.([0, 0]);
-
-                        // [Fix] Capture RAW mouse position for manual delta calculation
-                        const evt = inputEvent as MouseEvent;
-                        dragMouseStartRef.current = { x: evt.clientX, y: evt.clientY };
-
-                        const isText = activeTextItems.some(t => t.id === activeId);
-                        if (isText) {
-                            const t = activeTextItems.find(t => t.id === activeId);
-                            dragStartRef.current = {
-                                x: t?.style?.xPosition ?? 50,
-                                y: t?.style?.yPosition ?? 50,
-                                scale: 1,
-                                rotation: 0,
-                                isText: true,
-                            };
-                        } else {
-                            dragStartRef.current = {
-                                x: normalizedActive.x,
-                                y: normalizedActive.y,
-                                scale: normalizedActive.scale,
-                                rotation: normalizedActive.rotation,
-                                isText: false,
-                            };
-                        }
-
-                        if (isPlaying) onPlayPause?.();
-                    }}
-                    onDrag={({ target, inputEvent }) => {
-                        if (!target || !containerRef.current || interactionModeRef.current !== 'drag' || !dragStartRef.current) return;
-
-                        // [Fix] Calculate delta in Canvas Space (Pixels) Manualy
-                        // This bypasses Moveable's internal logic which mixes scale/rotation
-                        const evt = inputEvent as MouseEvent;
-                        const dxPx = evt.clientX - dragMouseStartRef.current.x;
-                        const dyPx = evt.clientY - dragMouseStartRef.current.y;
-
-                        const canvasRect = containerRef.current.getBoundingClientRect();
-                        const dxPct = (dxPx / canvasRect.width) * 100;
-                        const dyPct = (dyPx / canvasRect.height) * 100;
-
-                        const start = dragStartRef.current;
-                        let rawX = start.x + dxPct;
-                        let rawY = start.y + dyPct;
-
-                        // [Feature] Smart Snapping (Center/Edge)
-                        // Snap threshold ~ 1.5%
-                        const SNAP_THRESHOLD = 1.5;
-                        const snapPoints = [0, 50, 100];
-
-                        let snappedX = rawX;
-                        let snappedY = rawY;
-
-                        for (const p of snapPoints) {
-                            if (Math.abs(rawX - p) < SNAP_THRESHOLD) {
-                                snappedX = p;
-                            }
-                            if (Math.abs(rawY - p) < SNAP_THRESHOLD) {
-                                snappedY = p;
-                            }
-                        }
-
-                        // Store snapped position for commit
-                        dragSnapRef.current = { x: snappedX, y: snappedY };
-
-                        // Calculate VISUAL delta (px) from the SNAPPED percentage
-                        // visualDx = (snappedX - startX) * width / 100
-                        const visualDx = ((snappedX - start.x) / 100) * canvasRect.width;
-                        const visualDy = ((snappedY - start.y) / 100) * canvasRect.height;
-
-                        // Update ref for smooth rendering logic in the map loop if needed, 
-                        // BUT here we directly apply style to target as well for immediate feedback
-                        dragTranslateRef.current = [visualDx, visualDy];
-
-                        const base = start.isText
-                            ? `translate(-50%, -50%)`
-                            : `translate(-50%, -50%) scale(${start.scale}) rotate(${start.rotation}deg)`;
-
-                        // Apply ONLY translate. Scale/Rotate remain invariant from base state.
-                        target.style.transform = `translate(${visualDx}px, ${visualDy}px) ${base}`;
-                    }}
                     onResizeStart={() => {
                         if (isPlaying) onPlayPause?.();
                     }}
