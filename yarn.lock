@@ -1032,6 +1032,11 @@
     "@eslint/core" "^0.17.0"
     levn "^0.4.1"
 
+"@ffmpeg/core-mt@^0.12.10":
+  version "0.12.10"
+  resolved "https://registry.npmjs.org/@ffmpeg/core-mt/-/core-mt-0.12.10.tgz"
+  integrity sha512-atyRTOpa58bLCIgd6GXBZAXWyWD3AUoQyzxqjvGhp9MuSzdILtOTI62ffLswBsCnLq15lQ8IETHUpm1oe4V9FQ==
+
 "@ffmpeg/core@^0.12.10":
   version "0.12.10"
   resolved "https://registry.npmjs.org/@ffmpeg/core/-/core-0.12.10.tgz"

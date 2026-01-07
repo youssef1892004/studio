@@ -19,6 +19,7 @@ interface ToolbarProps {
     handleSave?: () => void;
     onImportProject?: (file: File) => void;
     onExportProject?: () => void;
+    onExportHover?: () => void;
 }
 
 import { ASPECT_RATIO_PRESETS } from '@/lib/types';
@@ -39,7 +40,8 @@ const Toolbar: React.FC<ToolbarProps> = ({
     onPresetChange,
     handleSave,
     onImportProject,
-    onExportProject
+    onExportProject,
+    onExportHover
 }) => {
     const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -251,6 +253,7 @@ const Toolbar: React.FC<ToolbarProps> = ({
                 </button>
                 <button
                     onClick={onExportVideo}
+                    onMouseEnter={onExportHover}
                     className="flex items-center gap-2 px-5 py-2 bg-studio-accent hover:bg-studio-accent/90 text-white text-sm font-bold rounded-full transition-all duration-300 shadow-lg hover:shadow-xl hover:scale-105"
                     title="تصدير فيديو (Export Video)"
                 >

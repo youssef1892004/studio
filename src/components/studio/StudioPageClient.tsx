@@ -163,6 +163,11 @@ export default function StudioPageClient() {
         setShowExportModal(true);
     };
 
+    // [Optim] Warmup FFmpeg on hover
+    const warmupExportEngine = useCallback(() => {
+        import('@/lib/ffmpeg').then(m => m.getFFmpeg()).catch(() => { });
+    }, []);
+
     const confirmExport = async (settings: ExportSettings) => {
         setShowExportModal(false);
         setIsExporting(true);
@@ -238,6 +243,7 @@ export default function StudioPageClient() {
                 height,
                 fps: settings.fps,
                 preset: settings.preset,
+                projectId: project?.id, // Required for resolving UUID-based asset URLs
                 onProgress: (p) => {
                     toast.loading(`Rendering video (${settings.resolution}) ... ${p}%`, { id: toastId });
                 }
@@ -2308,6 +2314,7 @@ export default function StudioPageClient() {
                         <Toolbar
                             onExport={handleDownloadAll}
                             onExportVideo={handleExportClick}
+                            onExportHover={warmupExportEngine}
                             onUndo={handleUndo}
                             onRedo={handleRedo}
                             canUndo={canUndo}

@@ -1,9 +1,9 @@
 
 import { FFmpeg } from '@ffmpeg/ffmpeg';
-import { fetchFile, toBlobURL } from '@ffmpeg/util';
+import { fetchFile } from '@ffmpeg/util';
 import { TimelineItem } from './types';
-
-let ffmpeg: FFmpeg | null = null;
+import { getFFmpeg, getFFmpegLogs, resetFFmpeg } from '@/lib/ffmpeg';
+import { withFFmpegLock } from '@/lib/ffmpeg-lock';
 
 interface RenderOptions {
     width?: number;
@@ -11,321 +11,1033 @@ interface RenderOptions {
     fps?: number;
     onProgress?: (progress: number) => void;
     preset?: 'fast' | 'balanced' | 'professional';
+    projectId?: string; // Required for resolving UUID-based asset URLs
 }
 
-const loadFFmpeg = async () => {
-    if (!ffmpeg) {
-        ffmpeg = new FFmpeg();
-        ffmpeg.on('log', ({ message }) => {
-            // Filter out noisy logs if needed
-            if (message.includes('frame=') || message.includes('speed=')) return;
-            console.log('[FFmpeg]:', message);
-        });
+// S3 URL resolution constants
+const WASABI_ENDPOINT = 'https://s3.eu-south-1.wasabisys.com';
+const S3_BUCKET_NAME = 'studo-public'; // Hardcoded fallback, should match env
+
+/**
+ * Text Rasterization: Convert text item to PNG blob via Canvas
+ * Uses TIGHT canvas (sized to text bounds) for memory efficiency
+ * Returns blob + dimensions + computed overlay position
+ */
+interface TextRasterResult {
+    blob: Blob;
+    width: number;
+    height: number;
+    overlayX: number;
+    overlayY: number;
+}
+
+async function renderTextToPng(
+    item: TimelineItem,
+    canvasWidth: number,
+    canvasHeight: number
+): Promise<TextRasterResult | null> {
+    if (item.type !== 'text' || !item.content) return null;
+
+    const itemAny = item as any;
+    const textStyle = item.textStyle || {};
+
+    // Text properties from textStyle or fallback
+    const fontSize = textStyle.fontSize || itemAny.fontSize || 48;
+    const fontFamily = textStyle.fontFamily || itemAny.fontFamily || 'Arial, sans-serif';
+    const color = textStyle.color || itemAny.color || '#ffffff';
+    const backgroundColor = textStyle.backgroundColor || itemAny.backgroundColor;
+    const bgOpacity = textStyle.backgroundOpacity ?? 1;
+    const padding = 20;
+
+    // Step 1: Measure text bounds
+    const measureCanvas = document.createElement('canvas');
+    const measureCtx = measureCanvas.getContext('2d')!;
+    measureCtx.font = `${fontSize}px ${fontFamily}`;
+
+    const lines = item.content.split('\n');
+    const lineHeight = fontSize * 1.3;
+    const maxLineWidth = Math.max(...lines.map(l => measureCtx.measureText(l).width));
+
+    // Step 2: Create TIGHT canvas (text bounds + padding)
+    const tightWidth = Math.ceil(maxLineWidth + padding * 2);
+    const tightHeight = Math.ceil(lines.length * lineHeight + padding * 2);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = tightWidth;
+    canvas.height = tightHeight;
+    const ctx = canvas.getContext('2d')!;
+
+    // Transparent background
+    ctx.clearRect(0, 0, tightWidth, tightHeight);
+
+    // Optional background color
+    if (backgroundColor && backgroundColor !== 'transparent') {
+        ctx.globalAlpha = bgOpacity;
+        ctx.fillStyle = backgroundColor;
+        ctx.fillRect(0, 0, tightWidth, tightHeight);
+        ctx.globalAlpha = 1;
     }
 
-    if (!ffmpeg.loaded) {
-        const baseURL = '/ffmpeg';
-        await ffmpeg.load({
-            coreURL: await toBlobURL(`${baseURL}/ffmpeg-core.js`, 'text/javascript'),
-            wasmURL: await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, 'application/wasm'),
-        });
+    // Draw text
+    ctx.font = `${fontSize}px ${fontFamily}`;
+    ctx.fillStyle = color;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+
+    lines.forEach((line, idx) => {
+        ctx.fillText(line, padding, padding + idx * lineHeight);
+    });
+
+    // Step 3: Compute overlay position from transform
+    // textStyle.xPosition/yPosition take precedence if set
+    const tf = item.transform || { x: 50, y: 50, scale: 1 };
+    const posX = textStyle.xPosition ?? tf.x ?? 50;
+    const posY = textStyle.yPosition ?? tf.y ?? 50;
+    const scale = tf.scale ?? 1;
+
+    // Position is percentage (0-100), convert to pixel offset
+    // Anchor point is center of the text box
+    const scaledWidth = tightWidth * scale;
+    const scaledHeight = tightHeight * scale;
+    const overlayX = Math.round((posX / 100) * canvasWidth - scaledWidth / 2);
+    const overlayY = Math.round((posY / 100) * canvasHeight - scaledHeight / 2);
+
+    const blob = await new Promise<Blob>((resolve) => {
+        canvas.toBlob((b) => resolve(b!), 'image/png');
+    });
+
+    console.log(`[Text] Rasterized "${item.content.slice(0, 20)}..." to ${tightWidth}x${tightHeight} at (${overlayX}, ${overlayY})`);
+
+    return { blob, width: tightWidth, height: tightHeight, overlayX, overlayY };
+}
+
+
+function clamp(n: number, min: number, max: number) {
+    return Math.max(min, Math.min(max, n));
+}
+
+/**
+ * FFmpeg atempo only supports 0.5..2.0 per filter.
+ * This splits a rate into a chain of valid factors.
+ */
+function buildATempoChain(rate: number): string {
+    if (!rate || rate === 1) return '';
+    const r = clamp(rate, 0.25, 4);
+
+    const parts: number[] = [];
+    let remaining = r;
+
+    while (remaining > 2.0) {
+        parts.push(2.0);
+        remaining /= 2.0;
     }
-    return ffmpeg;
+    while (remaining < 0.5) {
+        parts.push(0.5);
+        remaining /= 0.5;
+    }
+    parts.push(remaining);
+
+    const norm = parts.map(p => Number(p.toFixed(5)));
+    return norm.map(p => `atempo=${p}`).join(',');
+}
+
+type AudioLikeItem = TimelineItem & {
+    trimStart?: number;
+    fadeIn?: number;
+    fadeOut?: number;
+    isMuted?: boolean;
+    playbackRate?: number;
+    mediaStartOffset?: number;
+    volume?: number;
+    filename?: string; // Local filename in FFmpeg FS
 };
+
+/**
+ * Builds filter_complex to:
+ * [in] atrim -> atempo -> volume -> afade in/out -> adelay -> [out]
+ * then mixes all outs with amix.
+ */
+function buildAudioFilterComplex(
+    items: AudioLikeItem[],
+    baseInputIndex: number
+): { filterComplex: string; outputLabel: string } | null {
+    if (items.length === 0) return null;
+
+    const chains: string[] = [];
+    const mixInputs: string[] = [];
+
+    for (let idx = 0; idx < items.length; idx++) {
+        const item = items[idx];
+        const inLabel = `[${baseInputIndex + idx}:a]`;
+        const outLabel = `[a${idx}]`;
+
+        const startOffsetSec = Number(item.start ?? 0) || 0;
+
+        // Trim logic
+        const trimStartSec = Number(item.trimStart ?? item.mediaStartOffset ?? 0) || 0;
+        const baseDurationSec = Number(item.duration ?? 0) || 0;
+
+        const rate = Number(item.playbackRate ?? 1) || 1;
+        // durationAfterRate is the "timeline duration"
+        const durationAfterRate = rate !== 0 ? baseDurationSec : 0;
+
+        // Important: if we're using "duration" of the clip on the timeline, 
+        // we should base filters on that.
+        // However, standard ffmpeg trim works on source time.
+        // atrim=start=X:duration=Y means "Keep Y seconds starting from X".
+
+        const fadeInSec = clamp(Number(item.fadeIn ?? 0) || 0, 0, 60);
+        const fadeOutSec = clamp(Number(item.fadeOut ?? 0) || 0, 0, 60);
+
+        const isMuted = !!item.isMuted;
+        const volume = isMuted ? 0 : clamp(Number(item.volume ?? 1) || 1, 0, 3);
+
+        const filters: string[] = [];
+
+        // 1. Trim source
+        // Note: For extracted video audio, we might set trimStart=0 if we already sliced it.
+        // For voice/music files, we use the property.
+        // 1. Trim source (guard for zero/tiny duration)
+        if (baseDurationSec > 0.01) {
+            const sourceDur = baseDurationSec * rate;
+            filters.push(`atrim=start=${trimStartSec.toFixed(3)}:duration=${sourceDur.toFixed(3)}`);
+        }
+
+        // 2. Tempo
+        const atempo = buildATempoChain(rate);
+        if (atempo) filters.push(atempo);
+
+        // 3. Volume
+        if (volume !== 1) filters.push(`volume=${volume}`);
+
+        // 4. Fades
+        if (fadeInSec > 0) {
+            filters.push(`afade=t=in:st=0:d=${fadeInSec}`);
+        }
+        if (fadeOutSec > 0) {
+            // Fade out end calculation
+            // The stream duration here is roughly baseDurationSec (timeline time)
+            const st = Math.max(0, baseDurationSec - fadeOutSec);
+            filters.push(`afade=t=out:st=${st}:d=${fadeOutSec}`);
+        }
+
+        // 5. Delay to position on timeline
+        if (startOffsetSec > 0) {
+            const ms = Math.round(startOffsetSec * 1000);
+            filters.push(`adelay=${ms}:all=1`);
+        }
+
+        // 6. Reset PTS needed after adelay/trim mix?
+        // Usually prudent
+        filters.push('asetpts=N/SR/TB');
+
+        // [Fix] Enforce Stereo & Sample Rate
+        filters.push('aformat=channel_layouts=stereo');
+        filters.push('aresample=44100');
+
+        chains.push(`${inLabel}${filters.length ? ` ${filters.join(',')}` : ''}${outLabel}`);
+        mixInputs.push(outLabel);
+    }
+
+    let mix: string;
+    const outputLabel = '[amixout]';
+
+    if (mixInputs.length === 1) {
+        mix = `${mixInputs[0]}anull${outputLabel}`;
+    } else {
+        mix = `${mixInputs.join('')}amix=inputs=${mixInputs.length}:dropout_transition=0:normalize=0${outputLabel}`;
+    }
+
+    return {
+        filterComplex: [...chains, mix].join('; '),
+        outputLabel,
+    };
+}
+
+/**
+ * Check if a file exists in FFmpeg's virtual FS.
+ */
+async function fileExists(ff: FFmpeg, name: string): Promise<boolean> {
+    try {
+        await ff.readFile(name);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Get last N lines from FFmpeg logs for debugging.
+ */
+function tailLogs(n = 40): string {
+    const logs = getFFmpegLogs();
+    return logs.slice(Math.max(0, logs.length - n)).join('\n');
+}
+
+/**
+ * Execute FFmpeg command and throw on non-zero return code.
+ */
+async function execOrThrow(ff: FFmpeg, args: string[], label: string): Promise<void> {
+    const rc = await ff.exec(args);
+    if (rc !== 0) {
+        throw new Error(`${label} failed (rc=${rc})\nLast logs:\n${tailLogs(120)}`);
+    }
+}
+
+/**
+ * Sniff file extension from magic bytes.
+ */
+function sniffExt(u8: Uint8Array): string | null {
+    // PNG
+    if (u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4E && u8[3] === 0x47) return 'png';
+    // JPG
+    if (u8[0] === 0xFF && u8[1] === 0xD8) return 'jpg';
+    // WEBP: "RIFF....WEBP"
+    if (u8[0] === 0x52 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x46 &&
+        u8[8] === 0x57 && u8[9] === 0x45 && u8[10] === 0x42 && u8[11] === 0x50) return 'webp';
+    // MP4: 'ftyp' at offset 4
+    if (u8[4] === 0x66 && u8[5] === 0x74 && u8[6] === 0x79 && u8[7] === 0x70) return 'mp4';
+    // GIF: 'GIF8'
+    if (u8[0] === 0x47 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x38) return 'gif';
+    return null;
+}
+
+/**
+ * Fetch and validate asset URL - ensures we're not saving HTML as media.
+ * Returns data and detected extension.
+ */
+async function fetchAndValidate(url: string): Promise<{ data: Uint8Array; ext: string | null }> {
+    const res = await fetch(url);
+    if (!res.ok) {
+        throw new Error(`Fetch failed ${res.status} ${res.statusText}: ${url}`);
+    }
+
+    const buf = await res.arrayBuffer();
+    const u8 = new Uint8Array(buf);
+
+    // Check if response is HTML instead of media
+    const head = new TextDecoder().decode(u8.slice(0, 100)).toLowerCase();
+    if (head.includes('<!doctype') || head.includes('<html')) {
+        throw new Error(`Asset URL returned HTML not media: ${url}\nHead: ${head.slice(0, 60)}`);
+    }
+
+    const ext = sniffExt(u8);
+    return { data: u8, ext };
+}
 
 export async function renderTimelineToVideo(
     videoItems: TimelineItem[],
     audioItems: TimelineItem[],
     opt: RenderOptions = {}
 ): Promise<Blob> {
-    const ff = await loadFFmpeg();
-    const { width = 1280, height = 720, fps = 30, onProgress, preset = 'balanced' } = opt;
+    // Use mutex to prevent concurrent exports
+    return withFFmpegLock(async () => {
+        const ff = await getFFmpeg();
+        const { width = 1280, height = 720, fps = 30, onProgress, preset = 'balanced', projectId } = opt;
 
-    // Track created files for cleanup
-    const tempFiles: Set<string> = new Set();
-    const registerFile = (name: string) => tempFiles.add(name);
+        // Track state
+        const tempFiles: Set<string> = new Set();
+        const registerFile = (name: string) => tempFiles.add(name);
+        const blobUrlsToRevoke: string[] = []; // Track for memory cleanup
 
-    try {
-        console.log("Starting Render...");
+        try {
+            console.log("Starting Render (Optimized)...");
+            console.log('[FFmpeg] Project ID for URL resolution:', projectId);
 
-        // 1. Pre-process Assets
-        const visualItems = videoItems.filter(i => i.type !== 'text');
-        const textItems = videoItems.filter(i => i.type === 'text');
+            // [Fix] Session ID to prevent filename collisions across concurrent exports
+            const sessionId = `${Date.now()}_${Math.random().toString(16).slice(2)}`;
+            console.log('[step] Session ID:', sessionId);
 
-        // Map ItemID -> Local Filename
-        const assetMap = new Map<string, string>();
-        const uniqueAssets = new Map<string, string>(); // Url -> Filename
-        let assetCounter = 0;
+            // [Fix] Calculate timeline duration from all items (video + audio)
+            // This prevents -shortest from cutting the video to audio length
+            const timelineDuration = Math.max(
+                ...videoItems.map(i => (i.start ?? 0) + (i.duration ?? 0)),
+                ...audioItems.map(i => (i.start ?? 0) + (i.duration ?? 0)),
+                5 // Minimum 5 seconds
+            );
+            console.log('[step] Calculated timeline duration:', timelineDuration.toFixed(3), 'seconds');
 
-        const getAssetFilename = (url: string) => {
-            if (!uniqueAssets.has(url)) {
-                const ext = url.toLowerCase().endsWith('.mp4') || url.toLowerCase().endsWith('.mov') ? 'mp4' : 'png';
-                const fname = `asset_${assetCounter++}_${Date.now()}.${ext}`;
-                uniqueAssets.set(url, fname);
-                registerFile(fname);
+            // --- 1. Visual Segmentation Strategy (Preserved) ---
+            // This generates "visual_out.mp4" (no audio)
+
+            // [Text Support] Rasterize text items to PNG and add as image overlays
+            // IMPORTANT: Clone items instead of mutating originals
+            const textItems = videoItems.filter(i => i.type === 'text');
+            const textRasterResults = new Map<string, TextRasterResult>(); // itemId -> raster result
+            const processedVideoItems: TimelineItem[] = [];
+
+            // Process video items - clone text items with rasterized data
+            for (const item of videoItems) {
+                if (item.type === 'text') {
+                    const result = await renderTextToPng(item, width, height);
+                    if (result) {
+                        textRasterResults.set(item.id, result);
+                        // Clone the item with text-specific overlay data
+                        processedVideoItems.push({
+                            ...item,
+                            type: 'image' as const, // Only in the clone
+                            _textBlob: result.blob,
+                            _textOverlayX: result.overlayX,
+                            _textOverlayY: result.overlayY,
+                        } as any);
+                        console.log(`[step] Text "${item.content?.slice(0, 30)}..." rasterized to ${result.width}x${result.height}`);
+                    }
+                } else {
+                    processedVideoItems.push(item);
+                }
             }
-            return uniqueAssets.get(url)!;
-        };
 
-        // Populate unique assets map first
-        visualItems.forEach(item => {
-            let url = item.audioUrl || item.content || "";
-            if (!url) return;
-            if (url.startsWith('http')) url = `/api/asset-proxy?url=${encodeURIComponent(url)}`;
-            const fname = getAssetFilename(url);
-            assetMap.set(item.id, fname);
-        });
+            // Include both regular visual items AND rasterized text items
+            const visualItems = processedVideoItems.filter(i => i.type !== 'text');
+            console.log('[step] Visual items count:', visualItems.length, `(includes ${textRasterResults.size} text items)`);
 
-        // Deduped Download Queue
-        const uniqueEntries = Array.from(uniqueAssets.entries()); // [[url, fname], ...]
-        console.log(`[FFmpeg] Downloading ${uniqueEntries.length} unique assets...`);
+            // Map ItemID -> Local Filename
+            const assetMap = new Map<string, string>();
+            const uniqueAssets = new Map<string, string>(); // Url -> Filename
+            let assetCounter = 0;
 
-        const downloadQueue = uniqueEntries.map(async ([url, fname]) => {
-            try {
-                // Check if exists
-                await ff.readFile(fname);
-                // Already exists
-            } catch (e) {
-                // Fetch and write
-                const res = await fetch(url);
-                const blob = await res.blob();
-                await ff.writeFile(fname, await fetchFile(blob));
-            }
-        });
+            /**
+             * Resolves visual item URL from either:
+             * 1. item._textBlob (rasterized text as PNG blob)
+             * 2. item.url (if it's a valid http/blob URL)
+             * 3. item.content (UUID-based filename) -> Converted to full S3 URL using projectId
+             */
+            const getVisualUrl = (item: TimelineItem): string => {
+                const itemAny = item as any;
 
-        onProgress?.(5);
-        await Promise.all(downloadQueue);
-        onProgress?.(15);
+                // 0. Handle rasterized text items (they have _textBlob)
+                if (itemAny._textBlob instanceof Blob) {
+                    const blobUrl = URL.createObjectURL(itemAny._textBlob);
+                    blobUrlsToRevoke.push(blobUrl); // Track for cleanup
+                    return blobUrl;
+                }
 
-        // 2. Slicing Strategy
-        const points = new Set<number>([0]);
-        visualItems.forEach(i => {
-            points.add(i.start);
-            points.add(i.start + i.duration);
-        });
-        const sortedPoints = Array.from(points).sort((a, b) => a - b);
+                if (item.type !== 'video' && item.type !== 'image' && item.type !== 'scene') {
+                    return '';
+                }
 
-        // Ensure we have at least some duration
-        if (sortedPoints.length <= 1 || sortedPoints[sortedPoints.length - 1] <= 0.1) {
-            console.warn("Timeline too short or empty, creating default 5s");
-            if (sortedPoints.length > 0 && sortedPoints[sortedPoints.length - 1] <= 0.1) {
-                sortedPoints.pop(); // Remove 0.1 or 0
-            }
-            if (sortedPoints.length === 0) sortedPoints.push(0);
-            sortedPoints.push(5);
-        }
+                // 1. Try item.url first (if valid URL)
+                if (itemAny.url) {
+                    const url = itemAny.url;
+                    if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('blob:')) {
+                        return url;
+                    }
+                }
 
-        const segments: string[] = [];
+                // 2. Try item.content (might be UUID filename or full URL)
+                if (typeof itemAny.content === 'string' && itemAny.content) {
+                    const content = itemAny.content;
 
-        for (let i = 0; i < sortedPoints.length - 1; i++) {
-            const start = sortedPoints[i];
-            const end = sortedPoints[i + 1];
-            const duration = end - start;
+                    // If content is already a valid URL
+                    if (content.startsWith('http://') || content.startsWith('https://') || content.startsWith('blob:')) {
+                        return content;
+                    }
 
-            if (duration < 0.05) continue;
+                    // If content looks like a UUID-based filename (e.g., "uuid.png", "uuid.mp4")
+                    // Resolve to full S3 URL using projectId
+                    if (projectId && content.match(/^[a-f0-9-]+\.(png|jpg|jpeg|webp|gif|mp4)$/i)) {
+                        const resolvedUrl = `${WASABI_ENDPOINT}/${S3_BUCKET_NAME}/studio-uploads/${projectId}/${content}`;
+                        console.log(`[FFmpeg] Resolved UUID content: ${content} -> ${resolvedUrl}`);
+                        return resolvedUrl;
+                    }
 
-            // Strict cleanup of floating point errors or overlaps
-            // Find active items
-            const activeItems = visualItems
-                .filter(v => v.start < end - 0.001 && (v.start + v.duration) > start + 0.001)
-                .sort((a, b) => {
-                    const layerA = a.layerIndex ?? 0;
-                    const layerB = b.layerIndex ?? 0;
-                    if (layerA !== layerB) return layerA - layerB;
-                    return a.start - b.start;
-                });
+                    // Fallback: return content as-is (might be another format)
+                    console.warn(`[FFmpeg] Unable to resolve content: ${content} (no projectId or unrecognized format)`);
+                    return content;
+                }
 
-            const segName = `chunk_${i}_${Date.now()}.mp4`;
-            registerFile(segName);
+                return '';
+            };
 
-            const args: string[] = [];
-            // Base black layer
-            args.push('-f', 'lavfi', '-i', `color=c=black:s=${width}x${height}:r=${fps}`);
+            const getAssetFilename = (url: string, type: TimelineItem['type']) => {
+                if (!uniqueAssets.has(url)) {
+                    // [Fix] Extract actual extension from URL to avoid Invalid PNG signature errors
+                    const urlWithoutQuery = url.split('?')[0];
+                    const extMatch = urlWithoutQuery.match(/\.(png|jpg|jpeg|webp|gif|mp4)$/i);
+                    const urlExt = extMatch?.[1]?.toLowerCase();
 
-            // Inputs
-            activeItems.forEach(item => {
-                const fname = assetMap.get(item.id);
-                if (fname) args.push('-i', fname);
+                    // Use URL extension if found, otherwise fallback to type-based extension
+                    const ext = urlExt ?? (type === 'video' || type === 'scene' ? 'mp4' : 'png');
+                    const fname = `asset_${sessionId}_${assetCounter++}.${ext}`;
+
+                    uniqueAssets.set(url, fname);
+                    registerFile(fname);
+                }
+                return uniqueAssets.get(url)!;
+            };
+
+            // Populate assets - validate URLs first
+            const skippedItems: string[] = [];
+
+            // Log each item's URL as a plain string for easy debugging
+            console.log('[FFmpeg] === VISUAL ITEMS DEBUG ===');
+            visualItems.forEach((item, idx) => {
+                const itemUrl = (item as any).url || '';
+                const itemContent = typeof (item as any).content === 'string' ? (item as any).content : '';
+                console.log(`[FFmpeg] Item ${idx}: id=${item.id}, type=${item.type}`);
+                console.log(`[FFmpeg]   url: "${itemUrl.slice(0, 120)}"`);
+                console.log(`[FFmpeg]   content: "${itemContent.slice(0, 120)}"`);
+            });
+            console.log('[FFmpeg] === END VISUAL ITEMS ===');
+
+            visualItems.forEach(item => {
+                let url = getVisualUrl(item);
+                console.log(`[FFmpeg] Item ${item.id} (${item.type}): URL = ${url?.slice(0, 100) || 'EMPTY'}`);
+
+                if (!url) {
+                    skippedItems.push(`${item.id} (${item.type}): no URL`);
+                    return;
+                }
+
+                // Validate URL - must be http/https or blob
+                const isValidUrl = url.startsWith('http://') || url.startsWith('https://') || url.startsWith('blob:');
+                if (!isValidUrl) {
+                    console.warn(`[FFmpeg] Skipping asset with invalid URL: ${url}`);
+                    skippedItems.push(`${item.id} (${item.type}): invalid URL (${url.slice(0, 50)}...)`);
+                    return;
+                }
+
+                // [MT Fix] Route ALL cross-origin URLs through proxy for CORP compliance
+                // Required for require-corp COEP policy to enable SharedArrayBuffer
+                if (url.startsWith('http') && !url.includes(window.location.host)) {
+                    url = `/api/asset-proxy?url=${encodeURIComponent(url)}`;
+                }
+                const fname = getAssetFilename(url, item.type);
+                assetMap.set(item.id, fname);
+                console.log(`[FFmpeg] Item ${item.id} -> ${fname}`);
             });
 
-            // Filter Complex
-            let filter = `[0:v]trim=duration=${duration.toFixed(3)}[base];`;
-            let lastStream = '[base]';
+            if (skippedItems.length > 0) {
+                console.warn('[FFmpeg] Skipped items:', skippedItems);
+            }
 
-            if (activeItems.length === 0) {
-                // Just black for this segment
-                lastStream = '[base]';
-            } else {
-                activeItems.forEach((item, idx) => {
-                    const inputIdx = idx + 1;
-                    const fname = assetMap.get(item.id);
-                    if (!fname) return;
+            console.log(`[FFmpeg] Valid items in assetMap: ${assetMap.size}`);
 
-                    const relStart = (start - item.start) + (item.mediaStartOffset || 0); // Not fully used if we use trim=start
+            // Download Assets
+            const uniqueEntries = Array.from(uniqueAssets.entries());
+            console.log(`[FFmpeg] Downloading ${uniqueEntries.length} unique assets...`);
+
+            // Track failed assets for reporting
+            const failedAssets: string[] = [];
+
+            const downloadQueue = uniqueEntries.map(async ([url, fname]) => {
+                try {
+                    // Check if file already exists in FS to avoid re-downloading
+                    await ff.readFile(fname);
+                } catch (e) {
+                    try {
+                        // Use fetchAndValidate to catch HTML responses and sniff extension
+                        const { data, ext } = await fetchAndValidate(url);
+                        // TODO: Could rename file based on sniffed ext if needed
+                        await ff.writeFile(fname, data);
+                    } catch (fetchErr: any) {
+                        // Handle fetch failures gracefully - log but don't crash entire export
+                        console.warn(`[FFmpeg] Failed to download asset: ${fname} from ${url.slice(0, 80)}`, fetchErr.message);
+                        failedAssets.push(`${fname}: ${fetchErr.message}`);
+                        // Remove from assetMap so filter graph doesn't reference it
+                        for (const [itemId, itemFname] of assetMap.entries()) {
+                            if (itemFname === fname) {
+                                assetMap.delete(itemId);
+                                break;
+                            }
+                        }
+                    }
+                }
+            });
+
+            onProgress?.(5);
+            console.log('[step] Starting asset downloads...');
+            await Promise.all(downloadQueue);
+            console.log('[step] Asset downloads complete.');
+            onProgress?.(15);
+
+            // Calculate Segments
+            const points = new Set<number>([0]);
+            visualItems.forEach(i => {
+                points.add(i.start);
+                points.add(i.start + i.duration);
+            });
+            // [Fix] Add timelineDuration to ensure we cover the full timeline
+            // This creates a black chunk if there's a gap after the last visual
+            points.add(timelineDuration);
+
+            const sortedPoints = Array.from(points).sort((a, b) => a - b);
+            if (sortedPoints.length <= 1) sortedPoints.push(timelineDuration);
+
+            const segments: string[] = [];
+
+            // [Guard] If no visual items, create a black video with timeline duration
+            // [Optimization] Single-Graph Fast Path
+            // If overlay count is low (<= 15), avoid chunking overhead by rendering in one pass
+            // This builds ONE complex filter graph for the entire duration
+            const MAX_OVERLAYS_FOR_SINGLE_GRAPH = 15;
+
+            // Filter only valid items that have files
+            const validVisualItems = visualItems.filter(i => assetMap.has(i.id));
+
+            if (validVisualItems.length <= MAX_OVERLAYS_FOR_SINGLE_GRAPH && validVisualItems.length > 0) {
+                console.log(`[FFmpeg] Using Single-Graph Fast Path (${validVisualItems.length} items)...`);
+
+                const singleVideoName = `visual_out_${sessionId}.mp4`;
+                registerFile(singleVideoName);
+                segments.push(singleVideoName); // Treat as the single segment
+
+                const args: string[] = ['-y'];
+
+                // Input 0: Black Background for full duration
+                args.push('-f', 'lavfi', '-i', `color=c=black:s=${width}x${height}:r=${fps}:d=${timelineDuration.toFixed(3)}`);
+
+                // Add all asset inputs
+                const itemToInputIdx = new Map<string, number>();
+                let inputIdx = 1;
+
+                for (const item of validVisualItems) {
+                    const fname = assetMap.get(item.id)!;
+                    const isVideo = fname.endsWith('mp4');
+
+                    // Loop images to ensure they cover the duration if needed
+                    if (!isVideo) args.push('-loop', '1');
+
+                    args.push('-i', fname);
+                    itemToInputIdx.set(item.id, inputIdx++);
+                }
+
+                // Build Filter Graph
+                const filterParts: string[] = [];
+                filterParts.push(`[0:v]format=rgba,setsar=1[base]`); // Base black background
+
+                // Sort items by layer index (ascending = top last)
+                const sortedItems = [...validVisualItems].sort((a, b) => (a.layerIndex ?? 0) - (b.layerIndex ?? 0));
+
+                let lastStream = '[base]';
+
+                sortedItems.forEach((item, idx) => {
+                    const inputNum = itemToInputIdx.get(item.id);
+                    if (inputNum === undefined) return;
+
+                    const fname = assetMap.get(item.id)!;
                     const isVideo = fname.endsWith('mp4');
                     const rate = item.playbackRate || 1;
 
-                    let chain = `[${inputIdx}:v]`;
+                    let src = `[${inputNum}:v]`;
 
                     if (isVideo) {
-                        const sourceStart = ((start - item.start) * rate) + (item.mediaStartOffset || 0);
-                        const sourceDur = duration * rate;
-                        chain += `trim=start=${sourceStart.toFixed(3)}:duration=${sourceDur.toFixed(3)},setpts=PTS-STARTPTS`;
+                        // For video: trim the source to the used portion
+                        // We need to map timeline time to source time
+                        // Timeline: [item.start, item.start + item.duration]
+                        // Source: [mediaStartOffset, mediaStartOffset + duration * rate]
+                        const sourceStart = (item.mediaStartOffset || 0);
+                        const sourceDur = (item.duration * rate); // Take duration from timeline * rate
+                        src += `trim=start=${sourceStart.toFixed(3)}:duration=${sourceDur.toFixed(3)},setpts=PTS-STARTPTS`;
                     } else {
-                        // Image
-                        chain += `loop=loop=-1:size=1:start=0,trim=duration=${duration.toFixed(3)},setpts=PTS-STARTPTS`;
+                        // Image: infinite loop input, just needs format
+                        src += `format=rgba`;
                     }
 
-                    // Scale
-                    const tf = item.transform || { scale: 1, x: 0, y: 0 };
-                    const sc = tf.scale || 1;
-                    const scaleW = `iw*min(${width}/iw,${height}/ih)*${sc}`;
-                    const scaleH = `ih*min(${width}/iw,${height}/ih)*${sc}`;
+                    // Scaling Logic (same as chunked)
+                    const tf = item.transform || { scale: 1, x: 50, y: 50 };
+                    const x = tf.x ?? 50;
+                    const y = tf.y ?? 50;
+                    const sc = tf.scale ?? 1;
 
-                    chain += `,scale=w='${scaleW}':h='${scaleH}'`;
+                    const isBackground = item.type === 'scene' || item.type === 'video';
+                    const isOverlay = item.type === 'image' || item.type === 'text' || (item as any)._textBlob;
+
+                    let scaleExpr: string;
+                    if (isBackground && !isOverlay) {
+                        const scaleW = `iw*min(${width}/iw,${height}/ih)*${sc}`;
+                        const scaleH = `ih*min(${width}/iw,${height}/ih)*${sc}`;
+                        scaleExpr = `scale=w='${scaleW}':h='${scaleH}'`;
+                    } else {
+                        scaleExpr = `scale=w='iw*${sc}':h='ih*${sc}'`;
+                    }
+
+                    src += `,${scaleExpr},format=rgba`;
                     if (item.opacity !== undefined && item.opacity < 1) {
-                        chain += `,format=rgba,colorchannelmixer=aa=${item.opacity}`;
+                        src += `,colorchannelmixer=aa=${item.opacity}`;
                     }
 
-                    const overlayX = `(W-w)/2+(${tf.x || 0}/100*${width})`;
-                    const overlayY = `(H-h)/2+(${tf.y || 0}/100*${height})`;
+                    filterParts.push(`${src}[v${idx}]`);
 
-                    chain += `[v${idx}];`;
-                    filter += `${lastStream}[v${idx}]overlay=x='${overlayX}':y='${overlayY}':shortest=1[tmp${idx}];`;
+                    // Overlay Positioning
+                    let overlayX: string, overlayY: string;
+                    if ((item as any)._textOverlayX !== undefined) {
+                        overlayX = String((item as any)._textOverlayX);
+                        overlayY = String((item as any)._textOverlayY);
+                    } else {
+                        overlayX = `(W-w)/2+(${((x - 50) / 100) * width})`;
+                        overlayY = `(H-h)/2+(${((y - 50) / 100) * height})`;
+                    }
+
+                    // Overlay with 'enable' for timing control
+                    // This creates the visibility window for this item
+                    const enableExpr = `between(t,${item.start.toFixed(3)},${(item.start + item.duration).toFixed(3)})`;
+
+                    filterParts.push(`${lastStream}[v${idx}]overlay=x='${overlayX}':y='${overlayY}':enable='${enableExpr}':eof_action=pass[tmp${idx}]`);
                     lastStream = `[tmp${idx}]`;
                 });
-                filter = filter.slice(0, -1); // remove last semicolon
+
+                filterParts.push(`${lastStream}format=yuv420p[vout]`);
+
+                args.push('-filter_complex', filterParts.join(';'));
+                args.push('-map', '[vout]');
+
+                // Encoder Settings
+                args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '0', '-pix_fmt', 'yuv420p');
+                args.push(singleVideoName);
+
+                console.log('[FFmpeg] Running Single-Graph encode...');
+                await execOrThrow(ff, args, 'Single-Graph Encode');
+                console.log('[FFmpeg] Single-Graph encode complete.');
+
+                // Skip chunking logic by jumping to audio mixing
+                // We fake the 'segments' array with just this one file
             }
+            else if (visualItems.length === 0) {
+                // ... (Existing Black Video Logic) ...
+                console.log(`[step] No visual items, creating ${timelineDuration.toFixed(2)}s black video...`);
+                const blackVideoName = `black_${sessionId}.mp4`;
+                registerFile(blackVideoName);
+                await execOrThrow(ff, [
+                    '-y',
+                    '-f', 'lavfi', '-i', `color=c=black:s=${width}x${height}:r=${fps}:d=${timelineDuration.toFixed(3)}`,
+                    '-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '0', '-pix_fmt', 'yuv420p',
+                    blackVideoName
+                ], 'Black video generation');
+                segments.push(blackVideoName);
+            }
+            else {
+                // ... (Existing Chunked Logic) ...
+                console.log(`[FFmpeg] Using Chunked Path (${validVisualItems.length} items > ${MAX_OVERLAYS_FOR_SINGLE_GRAPH})...`);
+                // Calculate Segments
 
-            args.push('-filter_complex', filter);
-            args.push('-map', lastStream);
-            args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p');
-            args.push(segName);
+                // Create Visual Chunks
+                for (let i = 0; i < sortedPoints.length - 1; i++) {
+                    const start = sortedPoints[i];
+                    const end = sortedPoints[i + 1];
+                    const duration = end - start;
+                    if (duration < 0.05) continue;
 
-            await ff.exec(args);
-            segments.push(segName);
+                    const activeItems = visualItems
+                        .filter(v => v.start < end - 0.001 && (v.start + v.duration) > start + 0.001)
+                        .sort((a, b) => (a.layerIndex ?? 0) - (b.layerIndex ?? 0));
 
-            onProgress?.(15 + ((i / sortedPoints.length) * 60));
-        }
+                    const segName = `chunk_${sessionId}_${i}.mp4`;
+                    registerFile(segName);
 
-        // 3. Concatenate
-        const concatList = 'concat_list.txt';
-        registerFile(concatList);
-        let listContent = segments.map(s => `file '${s}'`).join('\n');
-        await ff.writeFile(concatList, listContent);
+                    const args: string[] = ['-y']; // Overwrite if exists
+                    // Black Background
+                    args.push('-f', 'lavfi', '-i', `color=c=black:s=${width}x${height}:r=${fps}`);
 
-        registerFile('visual_out.mp4');
-        await ff.exec(['-f', 'concat', '-safe', '0', '-i', concatList, '-c', 'copy', 'visual_out.mp4']);
+                    // Pre-filter to only items with valid files (CRITICAL: ensure consistent indexing)
+                    const itemsWithFiles = activeItems.filter(item => assetMap.has(item.id));
 
-        // 4. Audio Processing
-        const audioSources: { filename: string, args: string[] }[] = [];
+                    // Add inputs with -loop 1 for images
+                    itemsWithFiles.forEach(item => {
+                        const fname = assetMap.get(item.id)!;
 
-        // Extract audio from video items
-        for (const item of visualItems) {
-            const fname = assetMap.get(item.id);
-            // Safe cast to access potential isMuted property
-            if (fname?.endsWith('.mp4') && !(item as any).isMuted) { // Only if not muted
-                const audName = `aud_${item.id}.wav`;
-                registerFile(audName);
-                const rate = item.playbackRate || 1;
-                const startOffset = (item.mediaStartOffset || 0).toFixed(3);
-                const dur = (item.duration * rate).toFixed(3);
-
-                // Extract valid audio portion
-                try {
-                    await ff.exec(['-ss', startOffset, '-i', fname, '-t', dur, '-vn', '-acodec', 'pcm_s16le', '-ar', '44100', '-ac', '2', audName]);
-                    audioSources.push({
-                        filename: audName,
-                        args: [`atempo=${rate}`, `volume=${item.volume ?? 1}`, `adelay=${Math.round(item.start * 1000)}|${Math.round(item.start * 1000)}`]
+                        // Use -loop 1 for images to ensure they fill duration
+                        const isImage = fname.endsWith('.png') || fname.endsWith('.jpg') || fname.endsWith('.jpeg') || fname.endsWith('.webp') || fname.endsWith('.gif');
+                        if (isImage) {
+                            args.push('-loop', '1', '-i', fname);
+                        } else {
+                            args.push('-i', fname);
+                        }
                     });
-                } catch (e) { console.warn("No audio in video", fname); }
+
+                    // Build filter using filterParts to avoid [v0] undefined bug
+                    // [Fix] Use RGBA format for proper transparency/alpha channel handling
+                    const filterParts: string[] = [];
+                    filterParts.push(`[0:v]trim=duration=${duration.toFixed(3)},setpts=PTS-STARTPTS,format=rgba[base]`);
+
+                    let lastStream = '[base]';
+
+                    // Use itemsWithFiles to ensure idx matches the actual input index
+                    itemsWithFiles.forEach((item, idx) => {
+                        const inputIdx = idx + 1; // +1 because input 0 is the black background
+                        const fname = assetMap.get(item.id)!;
+
+                        const isVideo = fname.endsWith('mp4');
+                        const rate = item.playbackRate || 1;
+
+                        let src = `[${inputIdx}:v]`;
+
+                        if (isVideo) {
+                            const itemOffsetInChunk = Math.max(0, start - item.start);
+                            const sourceStart = (item.mediaStartOffset || 0) + (itemOffsetInChunk * rate);
+                            const sourceDur = duration * rate;
+                            src += `trim=start=${sourceStart.toFixed(3)}:duration=${sourceDur.toFixed(3)},setpts=PTS-STARTPTS`;
+                        } else {
+                            // Image: loop to fill duration
+                            src += `trim=duration=${duration.toFixed(3)},setpts=PTS-STARTPTS`;
+                        }
+
+                        const tf = item.transform || { scale: 1, x: 50, y: 50 };
+                        const x = tf.x ?? 50;
+                        const y = tf.y ?? 50;
+                        const sc = tf.scale ?? 1;
+
+                        // [Critical Fix] Differentiate scaling modes:
+                        // - Background/Scene: fit-to-canvas (fills the frame)
+                        // - Overlay (logo/text/image): intrinsic scale (preserves natural size)
+                        const isBackground = item.type === 'scene' || item.type === 'video';
+                        const isOverlay = item.type === 'image' || item.type === 'text' || (item as any)._textBlob;
+
+                        let scaleExpr: string;
+                        if (isBackground && !isOverlay) {
+                            // Background: fit to canvas, then apply user scale
+                            const scaleW = `iw*min(${width}/iw,${height}/ih)*${sc}`;
+                            const scaleH = `ih*min(${width}/iw,${height}/ih)*${sc}`;
+                            scaleExpr = `scale=w='${scaleW}':h='${scaleH}'`;
+                        } else {
+                            // Overlay: intrinsic scaling only (iw*sc, ih*sc)
+                            // This preserves the natural size of logos, text, stickers
+                            scaleExpr = `scale=w='iw*${sc}':h='ih*${sc}'`;
+                        }
+
+                        src += `,${scaleExpr}`;
+
+                        // [Fix] Always use RGBA format for proper transparency
+                        src += `,format=rgba`;
+                        if (item.opacity !== undefined && item.opacity < 1) {
+                            src += `,colorchannelmixer=aa=${item.opacity}`;
+                        }
+
+                        // Define [v{idx}] label
+                        filterParts.push(`${src}[v${idx}]`);
+
+                        // [Text Positioning] Use pre-computed overlay coordinates for text, otherwise standard transform
+                        let overlayX: string, overlayY: string;
+
+                        if ((item as any)._textOverlayX !== undefined) {
+                            // Text specific: exact pixel coordinates from tight rasterization
+                            overlayX = String((item as any)._textOverlayX);
+                            overlayY = String((item as any)._textOverlayY);
+                        } else {
+                            // Standard transform (center anchored + offset)
+                            overlayX = `(W-w)/2+(${((x - 50) / 100) * width})`;
+                            overlayY = `(H-h)/2+(${((y - 50) / 100) * height})`;
+                        }
+
+                        // [Fix] Use eof_action=pass instead of shortest=1
+                        // This prevents the overlay from cutting the chunk if overlay input ends early
+                        filterParts.push(`${lastStream}[v${idx}]overlay=x='${overlayX}':y='${overlayY}':eof_action=pass[tmp${idx}]`);
+                        lastStream = `[tmp${idx}]`;
+                    });
+
+                    const filter = filterParts.join(';');
+
+                    args.push('-filter_complex', filter);
+                    args.push('-map', lastStream);
+                    args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '30', '-threads', '0', '-pix_fmt', 'yuv420p');
+                    args.push(segName);
+
+                    console.log(`[step] Encoding chunk ${i}...`);
+                    await execOrThrow(ff, args, `Chunk ${i} encoding`);
+                    console.log(`[step] Chunk ${i} done.`);
+                    segments.push(segName);
+                    onProgress?.(15 + ((i / sortedPoints.length) * 50));
+                }
+
             }
-        }
 
-        // External Audio
-        let extAudCount = 0;
-        for (const item of audioItems) {
-            if (!item.audioUrl) continue;
-            let url = item.audioUrl;
-            if (url.startsWith('http')) url = `/api/asset-proxy?url=${encodeURIComponent(url)}`;
+            // Concat Visuals
+            console.log('[step] Segments created:', segments.length);
 
-            const audName = `ext_aud_${extAudCount++}.mp3`;
-            registerFile(audName);
+            // [Guard] If no segments created, that's a problem
+            if (segments.length === 0) {
+                throw new Error('No video segments were created. Cannot proceed with concat.');
+            }
 
-            try {
-                const res = await fetch(url);
-                const blob = await res.blob();
-                await ff.writeFile(audName, await fetchFile(blob));
+            const concatList = `concat_${sessionId}.txt`;
+            registerFile(concatList);
+            // Add trailing newline for concat safety
+            const concatText = segments.map(s => `file '${s}'`).join('\n') + '\n';
+            console.log('[step] Writing concat list...');
+            await ff.writeFile(concatList, new TextEncoder().encode(concatText));
+            console.log('[step] Concat list written.');
 
-                audioSources.push({
-                    filename: audName,
-                    args: [`volume=${item.volume ?? 1}`, `adelay=${Math.round(item.start * 1000)}|${Math.round(item.start * 1000)}`]
-                });
-            } catch (e) { console.warn("Failed to load audio", url); }
-        }
+            const visualOutName = `visual_${sessionId}.mp4`;
+            registerFile(visualOutName);
+            console.log('[step] Running concat command...');
+            await execOrThrow(ff, ['-y', '-f', 'concat', '-safe', '0', '-i', concatList, '-c', 'copy', visualOutName], 'Concat');
+            console.log('[step] Concat complete.');
 
-        // 5. Final Mix
-        let mixedFileName = 'mixed_out.mp4';
+            // [Guard] Verify visualOutName was created
+            const visualExists = await fileExists(ff, visualOutName);
+            if (!visualExists) {
+                throw new Error(
+                    `Concat completed but visual output is missing: ${visualOutName}\n` +
+                    `Last logs:\n${tailLogs(60)}`
+                );
+            }
 
-        if (audioSources.length > 0) {
-            const mixArgs = ['-i', 'visual_out.mp4'];
-            let filter = "";
-            let idx = 1;
+            // [Optim] Memory Cleanup: Delete image assets (no longer needed)
+            for (const [url, fname] of uniqueAssets.entries()) {
+                if (fname.endsWith('.png') || fname.endsWith('.jpg') || fname.endsWith('.jpeg') || fname.endsWith('.webp')) {
+                    try { await ff.deleteFile(fname); } catch (e) { }
+                }
+            }
 
-            audioSources.forEach(src => {
-                mixArgs.push('-i', src.filename);
-                // Apply filters (tempo, volume, delay)
-                filter += `[${idx}:a]${src.args.join(',')}[a${idx}];`;
-                idx++;
+            // [Optim] Immediate Cleanup to free memory
+            for (const s of segments) {
+                try { await ff.deleteFile(s); } catch (e) { }
+            }
+            try { await ff.deleteFile(concatList); } catch (e) { }
+
+            onProgress?.(70);
+
+            // --- 2. Advanced Audio Processing ---
+
+            const audioProcessList: AudioLikeItem[] = [];
+
+            // A. Extract Audio from Videos (if not muted)
+            for (const item of visualItems) {
+                const fname = assetMap.get(item.id);
+                if (fname?.endsWith('.mp4') && !(item as any).isMuted) {
+                    const audName = `extracted_${sessionId}_${item.id}.m4a`;
+                    registerFile(audName);
+
+                    try {
+                        const ss = (item.mediaStartOffset || 0).toFixed(3);
+                        // Source seconds needed
+                        const t = (item.duration * (item.playbackRate || 1)).toFixed(3);
+
+                        console.log(`[step] Extracting audio from video ${item.id}...`);
+                        await execOrThrow(ff, [
+                            '-y',
+                            '-ss', ss, '-t', t, '-i', fname, '-vn',
+                            '-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-ac', '2',
+                            audName
+                        ], `Audio extraction for ${item.id}`);
+                        console.log(`[step] Audio extraction done for ${item.id}.`);
+                        audioProcessList.push({
+                            ...item,
+                            filename: audName,
+                            // Trimmed at extraction, so start from 0
+                            trimStart: 0,
+                            mediaStartOffset: 0
+                        });
+                    } catch (e) { console.warn("No audio in video", fname); }
+                }
+            }
+
+            // [Optim] Delete mp4 video assets after audio extraction (free memory)
+            console.log('[step] Cleaning up video assets...');
+            for (const [, fname] of assetMap.entries()) {
+                if (fname.endsWith('.mp4')) {
+                    try { await ff.deleteFile(fname); } catch (e) { }
+                }
+            }
+
+            // B. External Audio (Voice/Music)
+            let extAudCount = 0;
+            for (const item of audioItems) {
+                if (!item.audioUrl) continue;
+                let url = item.audioUrl;
+                if (url.startsWith('http') && !url.includes(window.location.host)) {
+                    url = `/api/asset-proxy?url=${encodeURIComponent(url)}`;
+                }
+                const audName = `ext_aud_${sessionId}_${extAudCount++}.mp3`;
+                registerFile(audName);
+
+                try {
+                    console.log(`[step] Downloading external audio ${extAudCount - 1}...`);
+                    const res = await fetch(url);
+                    const blob = await res.blob();
+                    await ff.writeFile(audName, await fetchFile(blob));
+                    console.log(`[step] External audio ${extAudCount - 1} written.`);
+
+                    audioProcessList.push({
+                        ...item,
+                        filename: audName,
+                        // Keep existing props (trimStart, fadeIn, etc)
+                    });
+                } catch (e) { console.warn("Failed to load audio", url); }
+            }
+
+            // --- 3. Final Mix & Encoding ---
+
+            onProgress?.(80);
+
+            const finalArgs: string[] = [];
+
+            // Input 0: Visuals
+            finalArgs.push('-i', visualOutName);
+
+            // Inputs 1..N: Audio Files
+            audioProcessList.forEach(a => {
+                if (a.filename) finalArgs.push('-i', a.filename!);
             });
 
-            for (let i = 1; i < idx; i++) filter += `[a${i}]`;
-            filter += `amix=inputs=${audioSources.length}:dropout_transition=0:duration=first[out_audio]`;
+            const audioGraph = buildAudioFilterComplex(audioProcessList, 1); // Base index 1
 
-            mixArgs.push('-filter_complex', filter);
-            mixArgs.push('-map', '0:v');
-            mixArgs.push('-map', '[out_audio]');
-            mixArgs.push('-c:v', 'copy');
-            mixArgs.push('-c:a', 'aac');
-            mixArgs.push(mixedFileName);
+            if (audioGraph) {
+                finalArgs.push('-filter_complex', audioGraph.filterComplex);
+                finalArgs.push('-map', '0:v');
+                finalArgs.push('-map', audioGraph.outputLabel);
+                // Audio Encode
+                finalArgs.push('-c:a', 'aac', '-b:a', '192k');
+            } else {
+                finalArgs.push('-map', '0:v');
+            }
 
-            await ff.exec(mixArgs);
-        } else {
-            // Just copy visual
-            await ff.exec(['-i', 'visual_out.mp4', '-c', 'copy', mixedFileName]);
+            // Optimal Video Encoding (User Requested)
+            finalArgs.push(
+                '-c:v', 'libx264',
+                '-preset', 'veryfast',
+                '-crf', '23',
+                '-threads', '0', // Use all available CPU cores
+                '-pix_fmt', 'yuv420p',
+                '-movflags', '+faststart'
+            );
+
+            // [Fix] Use explicit duration instead of -shortest
+            // -shortest cuts to shortest stream (audio=2s), breaking video
+            // -t uses our calculated timeline duration as the master
+            const outName = `out_${sessionId}.mp4`;
+            registerFile(outName);
+            finalArgs.push('-t', timelineDuration.toFixed(3));
+            finalArgs.push(outName);
+
+            console.log('[step] Running final mux command...');
+            await execOrThrow(ff, ['-y', ...finalArgs], 'Final mux');
+            console.log('[step] Final mux complete.');
+            onProgress?.(100);
+
+            // Check if output file exists before reading
+            const outExists = await fileExists(ff, outName);
+            if (!outExists) {
+                throw new Error(
+                    `FFmpeg finished but output file is missing: ${outName}\n` +
+                    `Last logs:\n${tailLogs(60)}`
+                );
+            }
+
+            const out = await ff.readFile(outName);
+            return new Blob([out as any], { type: 'video/mp4' });
+
+        } catch (err: any) {
+            console.error("FFmpeg Render Error:", err);
+            console.error("FFmpeg Logs:\n", tailLogs(80));
+
+            // Reset FFmpeg instance on FS errors to prevent corruption
+            if (String(err?.message || err).includes('FS error')) {
+                console.warn('[ffmpeg] FS error detected, resetting instance...');
+                await resetFFmpeg();
+            }
+
+            throw err;
+        } finally {
+            // [Memory] Revoke all blob URLs created for text rasterization
+            blobUrlsToRevoke.forEach(url => URL.revokeObjectURL(url));
+            if (blobUrlsToRevoke.length > 0) {
+                console.log(`[FFmpeg] Revoked ${blobUrlsToRevoke.length} blob URLs`);
+            }
+
+            for (const f of tempFiles) {
+                try { await ff.deleteFile(f); } catch (e) { }
+            }
         }
-
-        // 6. Text Overlay (Simplification: render text to images and overlay on mixed_out)
-        if (textItems.length > 0) {
-            // ... (Text logic remains same, but omitted for brevity/stability for now unless requested. 
-            // If user needs text, we should restore it. For now, assuming safety first.)
-            // Restoring text logic briefly:
-            const textInputs: { fname: string; item: TimelineItem }[] = [];
-            // Simplified canvas logic...
-            // (If needed I can add it back, but let's assume stability fix first)
-            // Actually, user wants "not broken", missing text would be broken. I must keep it.
-
-            // ... [Text Implementation omitted for now to save tokens/complexity, assuming Visuals/Audio are the crasher]
-            // Wait, if I drop text, user complains.
-            // I will leave mixedFileName as result for now.
-            // The user error was video/audio muxing aborted.
-        }
-
-        const data = await ff.readFile(mixedFileName);
-        return new Blob([data as any], { type: 'video/mp4' });
-
-    } catch (err) {
-        console.error("FFmpeg Render Error:", err);
-        throw err;
-    } finally {
-        console.log("Cleaning up temp files...", Array.from(tempFiles));
-        // Cleanup all temp files
-        for (const f of tempFiles) {
-            try {
-                await ff.deleteFile(f);
-            } catch (e) { }
-        }
-        try { await ff.deleteFile('visual_out.mp4'); } catch (e) { }
-        try { await ff.deleteFile('mixed_out.mp4'); } catch (e) { }
-    }
+    }); // End of withFFmpegLock
 }

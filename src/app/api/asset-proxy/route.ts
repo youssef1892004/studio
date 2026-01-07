@@ -90,6 +90,7 @@ export async function GET(request: NextRequest) {
 
         const headers: Record<string, string> = {
             'Access-Control-Allow-Origin': '*',
+            'Cross-Origin-Resource-Policy': 'cross-origin', // Required for require-corp COEP
             'Content-Type': response.ContentType || 'application/octet-stream',
             'Cache-Control': 'public, max-age=31536000, immutable',
         };

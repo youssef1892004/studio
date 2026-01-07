@@ -68,29 +68,26 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
     // --- HELPER: Resolve Stable URL ---
     const resolveAssetUrl = useCallback((asset: Asset) => {
         // 1. Optimistic/Fallback Local (V4 Fix: If local exists, use it!)
-        // This covers simple 'uploading' stats AND 'ready' items that kept localUrl because remote wasn't resolvable yet.
         if (asset.localUrl) {
             return asset.localUrl;
         }
 
-        // 2. Already Full URL (HTTP/Blob)
+        // 2. Already Full URL (HTTP/Blob) - IMPORTANT: Check this before S3 logic
         if (asset.url.startsWith('http') || asset.url.startsWith('blob:')) {
             return asset.url;
         }
 
         // 3. S3 Base Check (V3 Fix: Prevent broken relative URLs)
         if (!s3Base) {
+            console.warn('[UploadsPanel] S3 base not loaded yet, returning empty');
             return ''; // Not ready yet
         }
 
         // 4. S3 Relative Key -> Full URL
-        if (project?.id) {
-            return `${s3Base}/${project.id}/${asset.url}`;
-        }
-
-        // 5. Fallback
-        return asset.url;
-    }, [s3Base, project?.id]);
+        // Note: The S3 key might already include the path structure
+        // Just prepend the base endpoint + bucket
+        return `${s3Base}/${asset.url}`;
+    }, [s3Base]);
 
     // --- DB Source (V5 Unification) ---
     const GET_PROJECT_ASSETS = `
