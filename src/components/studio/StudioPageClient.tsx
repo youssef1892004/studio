@@ -35,6 +35,7 @@ import { getApiUrl } from '@/lib/tts';
 import { notFound } from 'next/navigation';
 import { PerformanceProvider } from '@/contexts/PerformanceContext';
 import ExportModal, { ExportSettings } from './ExportModal';
+import { EXPORT_PRESETS, RES_MAP } from '@/lib/export-presets';
 
 const PRO_VOICES_IDS = ['0', '1', '2', '3'];
 const MAINTENANCE_VOICES = ['0', '1', '2', '3'];
@@ -165,10 +166,26 @@ export default function StudioPageClient() {
 
     // [Optim] Warmup FFmpeg on hover
     const warmupExportEngine = useCallback(() => {
-        import('@/lib/ffmpeg').then(m => m.getFFmpeg()).catch(() => { });
+        // Preload FFmpeg WASM on mount to avoid first-export delay
+        import('@/lib/ffmpeg').then(m => {
+            console.log('[Studio] Warming up FFmpeg engine...');
+            return m.getFFmpeg();
+        }).catch((err) => {
+            console.error('[Studio] FFmpeg warmup failed:', err);
+            // Reset on failure so export can retry
+            import('@/lib/ffmpeg').then(m => m.resetFFmpeg());
+        });
     }, []);
 
     const confirmExport = async (settings: ExportSettings) => {
+        console.log('[Export] confirmExport called with settings:', settings);
+
+        if (isExporting) {
+            console.warn('[Export] Already exporting, ignoring');
+            return;
+        }
+
+        console.log('[Export] Starting export process...');
         setShowExportModal(false);
         setIsExporting(true);
         const toastId = toast.loading('Initializing video export engine (WASM)...');
@@ -210,15 +227,16 @@ export default function StudioPageClient() {
             // Visual items (exclude music)
             const visualItems = videoTrackItems.filter(i => i.type !== 'music');
 
-            toast.loading(`Rendering video (${settings.resolution} @ ${settings.fps}fps)...`, { id: toastId });
+            console.log('[Studio] Starting export process...', { settings, visualItemsCount: visualItems.length });
+            toast.loading(`Rendering video (${settings.resolution})...`, { id: toastId });
 
             // Resolve Settings & Preset
             const currentPreset = ASPECT_RATIO_PRESETS.find(p => p.id === activePresetId) || ASPECT_RATIO_PRESETS[0];
             const ratio = currentPreset.ratio;
 
-            let baseSize = 720;
-            if (settings.resolution === '1080p') baseSize = 1080;
-            if (settings.resolution === '480p') baseSize = 480;
+            // Use RES_MAP for resolution conversion
+            const resConfig = RES_MAP[settings.resolution];
+            const baseSize = resConfig.height; // Use height as base
 
             // Calculate width/height ensuring they are multiples of 2
             let width, height;
@@ -241,8 +259,7 @@ export default function StudioPageClient() {
             const blob = await renderTimelineToVideo(visualItems, allAudioItems, {
                 width,
                 height,
-                fps: settings.fps,
-                preset: settings.preset,
+                presetId: settings.presetId, // New preset system
                 projectId: project?.id, // Required for resolving UUID-based asset URLs
                 onProgress: (p) => {
                     toast.loading(`Rendering video (${settings.resolution}) ... ${p}%`, { id: toastId });

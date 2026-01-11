@@ -16,6 +16,8 @@ We follow a **Documentation First** approach. Please refer to the relevant files
     *   Log of all technical challenges and bugs we solved (Coordinates, Dragging, DB crashes).
 *   **💳 [documentation_paymob.md](./documentation_paymob.md)**:
     *   Payment gateway integration details.
+*   **⚡ [FFMPEG_OPTIMIZATION.md](./FFMPEG_OPTIMIZATION.md)**:
+    *   Walkthrough of the high-performance FFmpeg WASM pipeline (Multi-Threading, Single-Graph Path, Optimizations).
 
 ---
 

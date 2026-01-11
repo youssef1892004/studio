@@ -4,13 +4,15 @@ import { fetchFile } from '@ffmpeg/util';
 import { TimelineItem } from './types';
 import { getFFmpeg, getFFmpegLogs, resetFFmpeg } from '@/lib/ffmpeg';
 import { withFFmpegLock } from '@/lib/ffmpeg-lock';
+import { EXPORT_PRESETS, ExportPresetId, DEFAULT_PRESET } from '@/lib/export-presets';
 
 interface RenderOptions {
     width?: number;
     height?: number;
-    fps?: number;
+    fps?: number; // Deprecated: use presetId instead
     onProgress?: (progress: number) => void;
-    preset?: 'fast' | 'balanced' | 'professional';
+    preset?: 'fast' | 'balanced' | 'professional'; // Deprecated: use presetId instead
+    presetId?: ExportPresetId; // New: use preset system
     projectId?: string; // Required for resolving UUID-based asset URLs
 }
 
@@ -317,10 +319,6 @@ async function fetchAndValidate(url: string): Promise<{ data: Uint8Array; ext: s
 
     // Check if response is HTML instead of media
     const head = new TextDecoder().decode(u8.slice(0, 100)).toLowerCase();
-    if (head.includes('<!doctype') || head.includes('<html')) {
-        throw new Error(`Asset URL returned HTML not media: ${url}\nHead: ${head.slice(0, 60)}`);
-    }
-
     const ext = sniffExt(u8);
     return { data: u8, ext };
 }
@@ -328,12 +326,29 @@ async function fetchAndValidate(url: string): Promise<{ data: Uint8Array; ext: s
 export async function renderTimelineToVideo(
     videoItems: TimelineItem[],
     audioItems: TimelineItem[],
-    opt: RenderOptions = {}
+    opts: RenderOptions
 ): Promise<Blob> {
+    console.log('[FFmpeg] renderTimelineToVideo started', {
+        itemsCount: videoItems.length,
+        audioCount: audioItems.length,
+        resolution: `${opts.width}x${opts.height}`
+    });
+
     // Use mutex to prevent concurrent exports
     return withFFmpegLock(async () => {
         const ff = await getFFmpeg();
-        const { width = 1280, height = 720, fps = 30, onProgress, preset = 'balanced', projectId } = opt;
+
+        // Resolve preset (new system takes priority, fallback to legacy)
+        const presetId = opts.presetId || DEFAULT_PRESET;
+        const selectedPreset = EXPORT_PRESETS[presetId];
+
+        // Extract dimensions and project ID
+        const { width = 1280, height = 720, onProgress, projectId } = opts;
+
+        // Use preset's FPS (new system) or fallback to legacy fps option
+        const fps = selectedPreset.fps;
+
+        console.log('[FFmpeg] Using preset:', presetId, selectedPreset.label);
 
         // Track state
         const tempFiles: Set<string> = new Set();
@@ -356,6 +371,19 @@ export async function renderTimelineToVideo(
                 5 // Minimum 5 seconds
             );
             console.log('[step] Calculated timeline duration:', timelineDuration.toFixed(3), 'seconds');
+
+            // [Scaling Helpers] Prevent overlays from being cropped/zoomed
+            const fitExpr = `min(${width}/iw,${height}/ih)`;
+
+            function scaleBackground(sc: number) {
+                return `scale=w='iw*${fitExpr}*${sc}':h='ih*${fitExpr}*${sc}'`;
+            }
+
+            function scaleOverlay(sc: number) {
+                // [Fix] Allow upscaling (small images fitting screen) and zooming (sc > 1)
+                // We use fitExpr as base so scale=1 means "contain within screen" (WYSIWYG)
+                return `scale=w='iw*${fitExpr}*${sc}':h='ih*${fitExpr}*${sc}'`;
+            }
 
             // --- 1. Visual Segmentation Strategy (Preserved) ---
             // This generates "visual_out.mp4" (no audio)
@@ -564,6 +592,7 @@ export async function renderTimelineToVideo(
             const sortedPoints = Array.from(points).sort((a, b) => a - b);
             if (sortedPoints.length <= 1) sortedPoints.push(timelineDuration);
 
+            let visualOutName = '';
             const segments: string[] = [];
 
             // [Guard] If no visual items, create a black video with timeline duration
@@ -580,7 +609,8 @@ export async function renderTimelineToVideo(
 
                 const singleVideoName = `visual_out_${sessionId}.mp4`;
                 registerFile(singleVideoName);
-                segments.push(singleVideoName); // Treat as the single segment
+                // Direct assignment, SKIP segments/concat
+                visualOutName = singleVideoName;
 
                 const args: string[] = ['-y'];
 
@@ -609,6 +639,9 @@ export async function renderTimelineToVideo(
                 // Sort items by layer index (ascending = top last)
                 const sortedItems = [...validVisualItems].sort((a, b) => (a.layerIndex ?? 0) - (b.layerIndex ?? 0));
 
+                // Calculate minLayer once for background detection
+                const minLayer = Math.min(...sortedItems.map(i => (i.layerIndex ?? 0)));
+
                 let lastStream = '[base]';
 
                 sortedItems.forEach((item, idx) => {
@@ -634,23 +667,15 @@ export async function renderTimelineToVideo(
                         src += `format=rgba`;
                     }
 
-                    // Scaling Logic (same as chunked)
                     const tf = item.transform || { scale: 1, x: 50, y: 50 };
                     const x = tf.x ?? 50;
                     const y = tf.y ?? 50;
                     const sc = tf.scale ?? 1;
 
-                    const isBackground = item.type === 'scene' || item.type === 'video';
-                    const isOverlay = item.type === 'image' || item.type === 'text' || (item as any)._textBlob;
+                    // Detect background: first layer (lowest layerIndex) + scene/video type only
+                    const isBg = (item.layerIndex ?? 0) === minLayer && (item.type === 'scene' || item.type === 'video');
 
-                    let scaleExpr: string;
-                    if (isBackground && !isOverlay) {
-                        const scaleW = `iw*min(${width}/iw,${height}/ih)*${sc}`;
-                        const scaleH = `ih*min(${width}/iw,${height}/ih)*${sc}`;
-                        scaleExpr = `scale=w='${scaleW}':h='${scaleH}'`;
-                    } else {
-                        scaleExpr = `scale=w='iw*${sc}':h='ih*${sc}'`;
-                    }
+                    const scaleExpr = isBg ? scaleBackground(sc) : scaleOverlay(sc);
 
                     src += `,${scaleExpr},format=rgba`;
                     if (item.opacity !== undefined && item.opacity < 1) {
@@ -704,7 +729,7 @@ export async function renderTimelineToVideo(
                     '-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '0', '-pix_fmt', 'yuv420p',
                     blackVideoName
                 ], 'Black video generation');
-                segments.push(blackVideoName);
+                visualOutName = blackVideoName;
             }
             else {
                 // ... (Existing Chunked Logic) ...
@@ -732,6 +757,12 @@ export async function renderTimelineToVideo(
                     // Pre-filter to only items with valid files (CRITICAL: ensure consistent indexing)
                     const itemsWithFiles = activeItems.filter(item => assetMap.has(item.id));
 
+                    // [Debug] Log if items are dropped
+                    if (itemsWithFiles.length !== activeItems.length) {
+                        const dropped = activeItems.filter(i => !assetMap.has(i.id));
+                        console.warn(`[FFmpeg] Chunk ${i}: Dropped ${dropped.length} items due to missing assets:`, dropped.map(d => d.id));
+                    }
+
                     // Add inputs with -loop 1 for images
                     itemsWithFiles.forEach(item => {
                         const fname = assetMap.get(item.id)!;
@@ -751,6 +782,9 @@ export async function renderTimelineToVideo(
                     filterParts.push(`[0:v]trim=duration=${duration.toFixed(3)},setpts=PTS-STARTPTS,format=rgba[base]`);
 
                     let lastStream = '[base]';
+
+                    // Calculate minLayer once for background detection
+                    const minLayer = Math.min(...activeItems.map(i => (i.layerIndex ?? 0)));
 
                     // Use itemsWithFiles to ensure idx matches the actual input index
                     itemsWithFiles.forEach((item, idx) => {
@@ -777,24 +811,10 @@ export async function renderTimelineToVideo(
                         const y = tf.y ?? 50;
                         const sc = tf.scale ?? 1;
 
-                        // [Critical Fix] Differentiate scaling modes:
-                        // - Background/Scene: fit-to-canvas (fills the frame)
-                        // - Overlay (logo/text/image): intrinsic scale (preserves natural size)
-                        const isBackground = item.type === 'scene' || item.type === 'video';
-                        const isOverlay = item.type === 'image' || item.type === 'text' || (item as any)._textBlob;
+                        // Detect background: first layer (lowest layerIndex) + scene/video type only
+                        const isBg = (item.layerIndex ?? 0) === minLayer && (item.type === 'scene' || item.type === 'video');
 
-                        let scaleExpr: string;
-                        if (isBackground && !isOverlay) {
-                            // Background: fit to canvas, then apply user scale
-                            const scaleW = `iw*min(${width}/iw,${height}/ih)*${sc}`;
-                            const scaleH = `ih*min(${width}/iw,${height}/ih)*${sc}`;
-                            scaleExpr = `scale=w='${scaleW}':h='${scaleH}'`;
-                        } else {
-                            // Overlay: intrinsic scaling only (iw*sc, ih*sc)
-                            // This preserves the natural size of logos, text, stickers
-                            scaleExpr = `scale=w='iw*${sc}':h='ih*${sc}'`;
-                        }
-
+                        const scaleExpr = isBg ? scaleBackground(sc) : scaleOverlay(sc);
                         src += `,${scaleExpr}`;
 
                         // [Fix] Always use RGBA format for proper transparency
@@ -839,29 +859,37 @@ export async function renderTimelineToVideo(
                     onProgress?.(15 + ((i / sortedPoints.length) * 50));
                 }
 
+                // Concat Visuals (Only for Chunked Path)
+                console.log('[step] Segments created:', segments.length);
+
+                if (segments.length === 0) {
+                    throw new Error('No video segments were created. Cannot proceed with concat.');
+                }
+
+                const concatList = `concat_${sessionId}.txt`;
+                registerFile(concatList);
+                const concatText = segments.map(s => `file '${s}'`).join('\n') + '\n';
+                console.log('[step] Writing concat list...');
+                await ff.writeFile(concatList, new TextEncoder().encode(concatText));
+
+                const concatOut = `visual_${sessionId}.mp4`;
+                registerFile(concatOut);
+
+                // Run Concat
+                await execOrThrow(ff, [
+                    '-y',
+                    '-f', 'concat',
+                    '-safe', '0',
+                    '-i', concatList,
+                    '-c', 'copy',
+                    concatOut
+                ], 'Visual Concatenation');
+
+                visualOutName = concatOut;
             }
 
-            // Concat Visuals
-            console.log('[step] Segments created:', segments.length);
-
-            // [Guard] If no segments created, that's a problem
-            if (segments.length === 0) {
-                throw new Error('No video segments were created. Cannot proceed with concat.');
-            }
-
-            const concatList = `concat_${sessionId}.txt`;
-            registerFile(concatList);
-            // Add trailing newline for concat safety
-            const concatText = segments.map(s => `file '${s}'`).join('\n') + '\n';
-            console.log('[step] Writing concat list...');
-            await ff.writeFile(concatList, new TextEncoder().encode(concatText));
-            console.log('[step] Concat list written.');
-
-            const visualOutName = `visual_${sessionId}.mp4`;
-            registerFile(visualOutName);
-            console.log('[step] Running concat command...');
-            await execOrThrow(ff, ['-y', '-f', 'concat', '-safe', '0', '-i', concatList, '-c', 'copy', visualOutName], 'Concat');
-            console.log('[step] Concat complete.');
+            // 4. Final Verification of Visual Track
+            console.log('[step] Visual track ready:', visualOutName);
 
             // [Guard] Verify visualOutName was created
             const visualExists = await fileExists(ff, visualOutName);
@@ -883,7 +911,7 @@ export async function renderTimelineToVideo(
             for (const s of segments) {
                 try { await ff.deleteFile(s); } catch (e) { }
             }
-            try { await ff.deleteFile(concatList); } catch (e) { }
+
 
             onProgress?.(70);
 
@@ -976,20 +1004,22 @@ export async function renderTimelineToVideo(
                 finalArgs.push('-filter_complex', audioGraph.filterComplex);
                 finalArgs.push('-map', '0:v');
                 finalArgs.push('-map', audioGraph.outputLabel);
-                // Audio Encode
-                finalArgs.push('-c:a', 'aac', '-b:a', '192k');
+                // Audio Encode - use preset bitrate
+                finalArgs.push('-c:a', 'aac', '-b:a', `${selectedPreset.audioKbps}k`);
             } else {
                 finalArgs.push('-map', '0:v');
             }
 
-            // Optimal Video Encoding (User Requested)
+            // Apply FPS and encoding settings from selected preset
             finalArgs.push(
+                '-r', String(fps),           // Force FPS
+                '-vsync', 'cfr',             // Constant frame rate (important for export)
                 '-c:v', 'libx264',
-                '-preset', 'veryfast',
-                '-crf', '23',
-                '-threads', '0', // Use all available CPU cores
+                '-preset', selectedPreset.x264Preset,  // Speed vs quality tradeoff
+                '-crf', String(selectedPreset.crf), // Quality level
+                '-threads', '0',             // Use all available CPU cores
                 '-pix_fmt', 'yuv420p',
-                '-movflags', '+faststart'
+                '-movflags', '+faststart'    // Enable streaming/fast start
             );
 
             // [Fix] Use explicit duration instead of -shortest

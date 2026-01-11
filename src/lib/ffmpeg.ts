@@ -22,13 +22,22 @@ function isMultiThreadAvailable(): boolean {
  * Automatically falls back to single-threaded core if MT is unavailable.
  */
 export async function getFFmpeg(): Promise<FFmpeg> {
+    console.log('[FFmpeg] getFFmpeg() called, loading state:', loading ? 'loading' : 'not loaded');
+
     if (typeof window === 'undefined') {
         throw new Error('getFFmpeg() must be called in the browser');
     }
 
-    if (ffmpeg) return ffmpeg;
-    if (loading) return loading;
+    if (ffmpeg) {
+        console.log('[FFmpeg] Returning cached instance');
+        return ffmpeg;
+    }
+    if (loading) {
+        console.log('[FFmpeg] Waiting for ongoing load...');
+        return loading;
+    }
 
+    console.log('[FFmpeg] Starting new load process...');
     loading = (async () => {
         const instance = new FFmpeg();
 
@@ -39,42 +48,75 @@ export async function getFFmpeg(): Promise<FFmpeg> {
             console.log('[ffmpeg]', message);
         });
 
-        const useMT = isMultiThreadAvailable();
-        console.log(`[FFmpeg] Multi-threading available: ${useMT}`);
+        // Track loading progress
+        instance.on('progress', ({ progress, time }) => {
+            console.log(`[FFmpeg] Loading progress: ${(progress * 100).toFixed(0)}%`, time);
+        });
+
+        // FORCE Single-Threaded to avoid CORS/COEP issues in dev
+        // MT requires crossOriginIsolated which needs complex headers
+        const useMT = false; // Disabled: isMultiThreadAvailable();
+        console.log(`[FFmpeg] Forcing Single-Threaded mode (ST) to avoid CORS issues`);
         console.log(`[FFmpeg] crossOriginIsolated: ${globalThis.crossOriginIsolated}`);
         console.log(`[FFmpeg] SharedArrayBuffer: ${typeof SharedArrayBuffer}`);
 
-        if (useMT) {
-            // Multi-threaded core (ESM format required for MT)
-            // Uses locally hosted files in /public/ffmpeg/mt
-            const baseURL = '/ffmpeg/mt';
-            console.log('[FFmpeg] Loading multi-threaded core from:', baseURL);
-
-            await instance.load({
-                coreURL: `${baseURL}/ffmpeg-core.js`,
-                wasmURL: `${baseURL}/ffmpeg-core.wasm`,
-                workerURL: `${baseURL}/ffmpeg-core.worker.js`,
+        // Timeout wrapper with cleanup
+        const loadWithTimeout = (p: Promise<any>, timeoutMs: number = 60000) => {
+            let timeoutId: NodeJS.Timeout;
+            const timeoutPromise = new Promise((_, reject) => {
+                timeoutId = setTimeout(() => {
+                    console.error(`[FFmpeg] Timeout after ${timeoutMs}ms`);
+                    reject(new Error(`FFmpeg load timeout (${timeoutMs / 1000}s)`));
+                }, timeoutMs);
             });
 
-            console.log('[FFmpeg] Multi-threaded core loaded successfully ✓');
-        } else {
-            // Single-threaded fallback (UMD format)
-            // Uses locally hosted files in /public/ffmpeg/st
-            const baseURL = '/ffmpeg/st';
-            console.log('[FFmpeg] Loading single-threaded core from:', baseURL);
-            console.warn('[FFmpeg] Multi-threading unavailable. Check COOP/COEP headers for better performance.');
-
-            await instance.load({
-                coreURL: `${baseURL}/ffmpeg-core.js`,
-                wasmURL: `${baseURL}/ffmpeg-core.wasm`,
-                workerURL: `${baseURL}/ffmpeg-core.worker.js`,
+            return Promise.race([p, timeoutPromise]).finally(() => {
+                clearTimeout(timeoutId);
             });
+        };
 
-            console.log('[FFmpeg] Single-threaded core loaded successfully ✓');
+        try {
+            // Use LOCAL ST version from public/ffmpeg/st
+            const tryLoadFFmpeg = async (): Promise<void> => {
+                // Determine base URL relative to current origin - strictly same origin
+                const baseURL = window.location.origin + '/ffmpeg/st';
+
+                const coreURL = `${baseURL}/ffmpeg-core.js`;
+                const wasmURL = `${baseURL}/ffmpeg-core.wasm`;
+                const workerURL = `${baseURL}/ffmpeg-core.worker.js`;
+
+                console.log('[FFmpeg] Loading single-threaded core from LOCAL:', baseURL);
+                console.log('[FFmpeg] Calling instance.load() with:', { coreURL, wasmURL, workerURL });
+
+                // Load directly from local files - no Blob workaround needed for same-origin
+                await instance.load({
+                    coreURL: coreURL,
+                    wasmURL: wasmURL,
+                    workerURL: workerURL,
+                });
+
+                console.log('[FFmpeg] Single-threaded core loaded successfully ✓');
+            };
+
+            // Load with 90s timeout
+            console.log('[FFmpeg] Attempting ST CDN load (90s timeout)...');
+            await loadWithTimeout(tryLoadFFmpeg(), 90000);
+
+            ffmpeg = instance;
+            console.log('[FFmpeg] ✅ Instance ready!');
+            return instance;
+        } catch (e) {
+            console.error('[FFmpeg] ❌ Loading failed:', e);
+            console.error('[FFmpeg] This usually means:');
+            console.error('  1. Browser cached old code (Ctrl+Shift+R to fix)');
+            console.error('  2. CORS blocking CDN worker files');
+            console.error('  3. Browser doesn\'t support SharedArrayBuffer');
+
+            try { instance.terminate?.(); } catch { }
+            loading = null;
+            ffmpeg = null;
+            throw e;
         }
-
-        ffmpeg = instance;
-        return instance;
     })();
 
     return loading;

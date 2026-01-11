@@ -40,7 +40,7 @@ export function PHProvider({ children }: { children: React.ReactNode }) {
         if (key && !posthog.__loaded) {
             posthog.init(key, {
                 api_host: host,
-                debug: process.env.NODE_ENV === 'development',
+                debug: false, // process.env.NODE_ENV === 'development',
                 capture_pageview: false,
             });
         }

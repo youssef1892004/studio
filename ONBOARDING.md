@@ -37,6 +37,7 @@
 *   **State**: React Context (PerformanceContext) + Local State
 *   **Backend**: Next.js API Routes + Hasura (GraphQL)
 *   **Database**: PostgreSQL
+*   **Video Processing**: FFmpeg WASM (See `FFMPEG_OPTIMIZATION.md`)
 
 ---
 

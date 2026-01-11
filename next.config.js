@@ -17,7 +17,6 @@ const nextConfig = {
   async headers() {
     return [
       // Apply COOP/COEP only to /studio routes (FFmpeg export)
-      // This enables SharedArrayBuffer for multi-threading without breaking other pages
       {
         source: '/studio/:path*',
         headers: [
@@ -27,7 +26,7 @@ const nextConfig = {
           },
           {
             key: "Cross-Origin-Embedder-Policy",
-            value: "require-corp", // Required for SharedArrayBuffer (MT FFmpeg)
+            value: "require-corp",
           },
           {
             key: "Cross-Origin-Opener-Policy",
@@ -35,13 +34,31 @@ const nextConfig = {
           },
         ],
       },
-      // Also apply to API routes that serve assets
+      // API routes serving assets
       {
         source: '/api/asset-proxy',
         headers: [
           {
             key: "Cross-Origin-Resource-Policy",
             value: "cross-origin",
+          },
+        ],
+      },
+      // Headers for FFmpeg static files (Worker/WASM)
+      {
+        source: '/ffmpeg/:path*',
+        headers: [
+          {
+            key: "Cross-Origin-Resource-Policy",
+            value: "cross-origin",
+          },
+          {
+            key: "Cross-Origin-Embedder-Policy",
+            value: "require-corp",
+          },
+          {
+            key: "Cross-Origin-Opener-Policy",
+            value: "same-origin",
           },
         ],
       },
