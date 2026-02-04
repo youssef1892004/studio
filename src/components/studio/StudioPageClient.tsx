@@ -23,7 +23,7 @@ import ProjectHeader from '@/components/studio/ProjectHeader';
 import StudioSidebar from '@/components/studio/Sidebar';
 import Toolbar from '@/components/studio/Toolbar';
 import StudioToolbar from './StudioToolbar';
-import Timeline, { TimelineHandle } from '@/components/Timeline';
+import Timeline, { TimelineHandle, resolveMediaDimensions } from '@/components/Timeline';
 import CenteredLoader from '@/components/CenteredLoader';
 import PreviewPlayer from '@/components/studio/PreviewPlayer';
 import DynamicPanel from '@/components/studio/DynamicPanel';
@@ -68,6 +68,7 @@ export default function StudioPageClient() {
     const [showExportModal, setShowExportModal] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null); // Quick Upload Ref
     const [activePresetId, setActivePresetId] = useState('youtube');
+    const [nativeDimensions, setNativeDimensions] = useState<{ width: number; height: number } | undefined>(undefined);
 
     // [Stability] Refs for stale closures in Undo/Redo
     const cardsRef = useRef<StudioBlock[]>([]);
@@ -161,19 +162,56 @@ export default function StudioPageClient() {
     );
 
     const handleExportClick = () => {
+        setNativeDimensions(undefined);
         setShowExportModal(true);
+
+        // Detect Native Resolution from Primary Asset
+        // Strategy: First visual item (Video/Image) by start time
+        const visualItems = videoTrackItems
+            .filter(i => ['video', 'image', 'scene'].includes(i.type))
+            .sort((a, b) => a.start - b.start);
+
+        if (visualItems.length > 0) {
+            const primary = visualItems[0];
+            const url = (primary as any).url || (primary as any).src; // content or audioUrl? visual usually has url
+            // For TimelineItem, video/image usually have 'url' in data or we need to find where it is stored.
+            // TimelineItem definition:
+            // export interface TimelineItem { ... url?: string ... }
+            // Let's assume standard property 'url' or 'file' exists.
+            // Based on Timeline.tsx usage: data.url
+            if (url) {
+                resolveMediaDimensions(url, primary.type === 'video' ? 'video' : 'image')
+                    .then(dims => {
+                        console.log('[Export] Resolved Native Dims:', dims);
+                        setNativeDimensions(dims);
+                    })
+                    .catch(console.error);
+            }
+        }
     };
 
     // [Optim] Warmup FFmpeg on hover
+    const hasWarmedUp = useRef(false);
+
     const warmupExportEngine = useCallback(() => {
+        if (hasWarmedUp.current) return;
+        hasWarmedUp.current = true;
+
         // Preload FFmpeg WASM on mount to avoid first-export delay
         import('@/lib/ffmpeg').then(m => {
             console.log('[Studio] Warming up FFmpeg engine...');
             return m.getFFmpeg();
         }).catch((err) => {
             console.error('[Studio] FFmpeg warmup failed:', err);
-            // Reset on failure so export can retry
-            import('@/lib/ffmpeg').then(m => m.resetFFmpeg());
+            // If chunk load error (version mismatch), we should probably reload
+            if (err.name === 'ChunkLoadError' || err.message?.includes('Loading chunk')) {
+                console.warn('[Studio] Chunk load error during warmup. Reloading to sync version...');
+                window.location.reload();
+            } else {
+                // Reset on failure so export can retry
+                import('@/lib/ffmpeg').then(m => m.resetFFmpeg()).catch(() => { });
+                hasWarmedUp.current = false; // Allow retry
+            }
         });
     }, []);
 
@@ -192,7 +230,20 @@ export default function StudioPageClient() {
 
         try {
             // Dynamic import to load WASM module only on demand
-            const { renderTimelineToVideo } = await import('@/lib/ffmpeg-video');
+            // [Fix] Handle ChunkLoadError (version mismatch) by forcing reload
+            let renderTimelineToVideo;
+            try {
+                const mod = await import('@/lib/ffmpeg-video');
+                renderTimelineToVideo = mod.renderTimelineToVideo;
+            } catch (err: any) {
+                console.error('[Export] Failed to load export engine:', err);
+                if (err.name === 'ChunkLoadError' || err.message?.includes('Loading chunk')) {
+                    toast.error('New version detected! Reloading...', { id: toastId });
+                    setTimeout(() => window.location.reload(), 500);
+                    return;
+                }
+                throw err;
+            }
 
             // 1. Prepare Video Items
             // Already compatible: videoTrackItems is TimelineItem[]
@@ -224,39 +275,112 @@ export default function StudioPageClient() {
             const musicItems = videoTrackItems.filter(i => i.type === 'music');
             const allAudioItems = [...voiceItems, ...musicItems];
 
-            // Visual items (exclude music)
-            const visualItems = videoTrackItems.filter(i => i.type !== 'music');
+            // Visual items (exclude music) -> [Changed] Replaced by visualItemsForExport logic below
+            // const visualItems = videoTrackItems.filter(i => i.type !== 'music');
 
-            console.log('[Studio] Starting export process...', { settings, visualItemsCount: visualItems.length });
+            console.log('[Studio] Starting export process...', { settings });
             toast.loading(`Rendering video (${settings.resolution})...`, { id: toastId });
 
             // Resolve Settings & Preset
             const currentPreset = ASPECT_RATIO_PRESETS.find(p => p.id === activePresetId) || ASPECT_RATIO_PRESETS[0];
             const ratio = currentPreset.ratio;
+            const editorW = currentPreset.width;
+            // const editorH = currentPreset.height;
 
-            // Use RES_MAP for resolution conversion
-            const resConfig = RES_MAP[settings.resolution];
-            const baseSize = resConfig.height; // Use height as base
-
-            // Calculate width/height ensuring they are multiples of 2
             let width, height;
-            if (ratio >= 1) {
-                // Landscape or Square: Height is base, Width is derived
-                height = baseSize;
-                width = Math.round(height * ratio);
+
+            if (settings.resolution === 'native' && nativeDimensions) {
+                // Use Native Dimensions
+                width = nativeDimensions.width;
+                height = nativeDimensions.height;
             } else {
-                // Vertical: Width is base, Height is derived
-                width = baseSize;
-                height = Math.round(width / ratio);
+                // Use Standard Presets
+                const resConfig = RES_MAP[settings.resolution as '480p' | '720p' | '1080p'];
+                const baseSize = resConfig?.height || 1080; // Fallback
+
+                if (ratio >= 1) {
+                    // Landscape or Square: Height is base, Width is derived
+                    height = baseSize;
+                    width = Math.round(height * ratio);
+                } else {
+                    // Vertical: Width is base, Height is derived
+                    width = baseSize;
+                    height = Math.round(width / ratio);
+                }
             }
 
             // Ensure even numbers
             if (width % 2 !== 0) width++;
             if (height % 2 !== 0) height++;
 
+            // [Fix] Zoom/Scale Rebase: Calculate scale factor from Editor Space -> Export Space
+            // Both maintain the same Aspect Ratio, so width ratio is sufficient
+            const scaleFactor = width / editorW;
+            console.log(`[Export] Rebase Factor: ${scaleFactor.toFixed(3)} (Editor: ${editorW}px -> Export: ${width}px)`);
+
+            // [Fix] Prepare Items for Export (Scale + Layer Order + Visibility)
+            const layerOrderMap = new Map<string, number>(
+                (layersStateRef.current || []).map(l => [l.id, l.order])
+            );
+
+            const toExportLayerIndex = (item: any) => {
+                // If V2 layerId exists, use it
+                if (item.layerId && layerOrderMap.has(item.layerId)) {
+                    return layerOrderMap.get(item.layerId)!;
+                }
+                // Fallback to layerIndex (V1)
+                return Number.isFinite(item.layerIndex) ? item.layerIndex : 0;
+            };
+
+            const typePriority = (item: any) => {
+                // Scene at bottom, Text at top (matches Preview behavior)
+                if (item.type === 'scene') return -1000;
+                if (item.type === 'text') return 1000;
+                return 0;
+            };
+
+            const visualItemsForExport = videoTrackItems
+                .filter(i => i.type !== 'music')
+                .filter(i => (i.visible ?? true)) // Important: Don't render hidden clips
+                .map(i => {
+                    const t = normalizeTransform(i.transform);
+                    return {
+                        ...i,
+                        layerIndex: toExportLayerIndex(i),
+                        transform: {
+                            ...t,
+                            // [Critical] Rebase scale to match export resolution
+                            scale: (t.scale ?? 1) * scaleFactor,
+                        }
+                    };
+                })
+                .sort((a, b) => {
+                    const la = (a.layerIndex ?? 0) + typePriority(a);
+                    const lb = (b.layerIndex ?? 0) + typePriority(b);
+                    if (la !== lb) return la - lb;
+                    // Secondary sort by time to prevent Z-fighting glitches
+                    if (a.start !== b.start) return a.start - b.start;
+                    return a.id.localeCompare(b.id);
+                });
+
+            // [Debug] Verify Export Items
+            console.log('[Export] Visual Items Table:');
+            console.table(
+                visualItemsForExport.map(i => ({
+                    id: i.id,
+                    type: i.type,
+                    start: i.start.toFixed(2),
+                    dur: i.duration.toFixed(2),
+                    layer: i.layerIndex,
+                    scale: i.transform?.scale?.toFixed(2),
+                    x: i.transform?.x,
+                    y: i.transform?.y,
+                }))
+            );
+
             // 3. Render
             const startTime = Date.now();
-            const blob = await renderTimelineToVideo(visualItems, allAudioItems, {
+            const blob = await renderTimelineToVideo(visualItemsForExport, allAudioItems, {
                 width,
                 height,
                 presetId: settings.presetId, // New preset system
@@ -2289,6 +2413,7 @@ export default function StudioPageClient() {
                 onClose={() => setShowExportModal(false)}
                 onExport={confirmExport}
                 isExporting={isExporting}
+                nativeDimensions={nativeDimensions}
             />
             {isCriticalLoading && (
                 <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-background transition-colors duration-300">
@@ -2411,6 +2536,11 @@ export default function StudioPageClient() {
                                             : (activeMedia?.id ? videoTrackItems.find(i => i.id === activeMedia.id)?.transform || normalizeTransform(undefined) : normalizeTransform(undefined))
                                     }
                                     onEditItem={(id, type) => {
+                                        if (id) {
+                                            setSelectedItemIds([id]);
+                                        } else {
+                                            setSelectedItemIds([]);
+                                        }
                                         if (type === 'text') window.dispatchEvent(new Event('studio:focus-text'));
                                     }}
                                     onTransformUpdate={(newTransform) => {

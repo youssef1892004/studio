@@ -43,6 +43,125 @@ const toProxiedUrl = (url: string, kind: 'audio' | 'video') => {
         : `/api/asset-proxy?url=${encodeURIComponent(url)}`;
 };
 
+// [FIX] Normalize cache key to avoid cache misses on proxied vs raw URLs
+// Helper to resolve media dimensions
+export const resolveMediaDimensions = (url: string, kind: 'video' | 'image'): Promise<{ width: number; height: number }> => {
+    return new Promise((resolve, reject) => {
+        // Validation
+        if (!url || typeof url !== 'string') {
+            return resolve({ width: 1920, height: 1080 }); // Default
+        }
+
+        // Normalize URL (reuse logic if possible, or simplified)
+        let finalUrl = url;
+        // Check if it's a proxied URL and extract the actual URL
+        if (url.includes('/api/proxy?url=')) {
+            try {
+                const match = url.match(/url=([^&]*)/);
+                if (match && match[1]) {
+                    finalUrl = decodeURIComponent(match[1]);
+                }
+            } catch (e) {
+                // Keep original if fail
+            }
+        }
+
+        // Ensure CORS if needed (though new object shouldn't need it for metadata if just loading)
+        // For video
+        if (kind === 'video') {
+            const video = document.createElement('video');
+            video.preload = 'metadata';
+            video.muted = true;
+            video.playsInline = true;
+            video.crossOrigin = 'anonymous'; // Important for CORS
+
+            const onLoadedMetadata = () => {
+                if (video.videoWidth && video.videoHeight) {
+                    resolve({ width: video.videoWidth, height: video.videoHeight });
+                } else {
+                    resolve({ width: 1920, height: 1080 });
+                }
+                cleanup();
+            };
+
+            const onError = () => {
+                resolve({ width: 1920, height: 1080 });
+                cleanup();
+            };
+
+            const cleanup = () => {
+                video.removeEventListener('loadedmetadata', onLoadedMetadata);
+                video.removeEventListener('error', onError);
+                video.removeAttribute('src');
+                video.load();
+            };
+
+            video.addEventListener('loadedmetadata', onLoadedMetadata);
+            video.addEventListener('error', onError);
+
+            // Timeout
+            setTimeout(() => {
+                cleanup();
+                resolve({ width: 1920, height: 1080 }); // Fallback on timeout
+            }, 5000);
+
+            video.src = finalUrl;
+        }
+        // For Image
+        else {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+
+            const onLoad = () => {
+                if (img.naturalWidth && img.naturalHeight) {
+                    resolve({ width: img.naturalWidth, height: img.naturalHeight });
+                } else {
+                    resolve({ width: 1920, height: 1080 });
+                }
+                cleanup();
+            };
+
+            const onError = () => {
+                resolve({ width: 1920, height: 1080 });
+                cleanup();
+            };
+
+            const cleanup = () => {
+                img.onload = null;
+                img.onerror = null;
+            };
+
+            img.onload = onLoad;
+            img.onerror = onError;
+
+            // Timeout
+            setTimeout(() => {
+                cleanup();
+                resolve({ width: 1920, height: 1080 });
+            }, 5000);
+
+            img.src = finalUrl;
+        }
+    });
+};
+
+const normalizeCacheKey = (url: string) => {
+    if (!url) return '';
+    try {
+        // 1. If it's our proxy, extract inner URL
+        if (url.includes('/api/proxy-audio') || url.includes('/api/asset-proxy')) {
+            const match = url.match(/[?&]url=([^&]+)/);
+            if (match && match[1]) {
+                return decodeURIComponent(match[1]).split('?')[0];
+            }
+        }
+        // 2. Otherwise just strip query params
+        return url.split('?')[0];
+    } catch {
+        return url;
+    }
+};
+
 const resolveMediaDuration = (url: string, kind: 'audio' | 'video'): Promise<number> => {
     return new Promise((resolve, reject) => {
         const el = kind === 'video' ? document.createElement('video') : document.createElement('audio');
@@ -573,7 +692,9 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             if (!url) continue;
 
             // 1) Cache hit - [FIX] Batch into patchById instead of updating inside loop
-            const cached = durationCacheRef.current.get(url);
+            const cacheKey = normalizeCacheKey(url);
+            const cached = durationCacheRef.current.get(cacheKey);
+
             if (cached !== undefined && Number.isFinite(cached) && cached > 0 && cached < 36000) {
                 if (brokenDuration || needsResolve) {
                     patchById.set(item.id, {
@@ -586,7 +707,8 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             }
 
             // 2) In-flight exists: leave it
-            if (pendingResolvesRef.current.has(url)) continue;
+            // Use cacheKey for pending checks too
+            if (pendingResolvesRef.current.has(cacheKey)) continue;
 
             // 3) Start resolve (Token)
             const token = uuidv4();
@@ -594,7 +716,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
             const p = resolveMediaDuration(url, kind)
                 .then(dur => {
-                    durationCacheRef.current.set(url, dur);
+                    durationCacheRef.current.set(cacheKey, dur);
                     onVideoTrackUpdate(prev => {
                         const current = prev.find(i => i.id === item.id);
                         if (!current) return prev;
@@ -603,15 +725,14 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                         const currentToken = itemResolveTokenRef.current.get(item.id);
                         if (currentToken !== token) return prev;
 
-                        // url check
+                        // url check (using normalized key)
                         const currentUrl = getItemUrl(current);
-                        if (currentUrl !== url) return prev;
+                        if (!currentUrl || normalizeCacheKey(currentUrl) !== cacheKey) return prev;
 
                         return prev.map(i => {
                             const iUrl = getItemUrl(i);
-                            // Verify token for the item triggering the resolve if necessary, 
-                            // but for "Update All", we just apply the duration to any matching URL.
-                            if (iUrl === url) {
+                            // Verify normalized match for update
+                            if (iUrl && normalizeCacheKey(iUrl) === cacheKey) {
                                 return { ...i, duration: dur, sourceDuration: dur, isDurationResolved: true };
                             }
                             return i;
@@ -634,7 +755,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
                         return prev.map(i => {
                             const iUrl = getItemUrl(i);
-                            if (iUrl === url) {
+                            if (iUrl && normalizeCacheKey(iUrl) === cacheKey) {
                                 return { ...i, duration: safeDur, sourceDuration: safeDur, isDurationResolved: true };
                             }
                             return i;
@@ -643,10 +764,10 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     return 5;
                 })
                 .finally(() => {
-                    pendingResolvesRef.current.delete(url);
+                    pendingResolvesRef.current.delete(cacheKey);
                 });
 
-            pendingResolvesRef.current.set(url, p);
+            pendingResolvesRef.current.set(cacheKey, p);
         }
 
         // [FIX] Apply batched sync fixes in one update
@@ -1108,106 +1229,150 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     transform: { scale: 1, x: 50, y: 50, rotation: 0 },
                 };
 
-                onVideoTrackUpdate(prev => [...prev, newItem]);
+                onVideoTrackUpdate(prev => {
+                    const isVisual = (it: TimelineItem) => it.type === 'video' || it.type === 'scene' || it.type === 'image';
+                    const isVideoLike = (it: TimelineItem) => it.type === 'video' || it.type === 'scene';
+
+                    const hasBg = prev.some(it => isVideoLike(it) && (it as any).isBackground);
+                    const isNewVideoLike = normalizedType === 'video' || normalizedType === 'scene';
+
+                    if (isNewVideoLike && !hasBg) {
+                        return [...prev, {
+                            ...newItem,
+                            isBackground: true,
+                            fit: 'cover',
+                            layerIndex: 0,
+                            transform: { x: 50, y: 50, scale: 1, rotation: 0 },
+                            width: undefined,
+                            height: undefined
+                        }];
+                    }
+
+                    return [...prev, {
+                        ...newItem,
+                        isBackground: false,
+                        fit: (newItem as any).fit ?? 'contain',
+                        layerIndex: (newItem.layerIndex !== undefined) ? newItem.layerIndex : (10 + prev.length),
+                        // Default overlay size if width/height not set
+                        width: (newItem as any).width ?? 320,
+                        height: (newItem as any).height ?? 180
+                    }];
+                });
 
                 if (onItemAdded) onItemAdded(newItem.id);
 
                 if (data.url && (normalizedType === 'video' || normalizedType === 'scene')) {
-                    // [FIX] Check cache/in-flight before resolving to avoid duplicate updates
-                    const cached = durationCacheRef.current.get(data.url);
+                    // [FIX] Normalize cache key to match sanitizer
+                    const key = normalizeCacheKey(data.url);
+
+                    const cached = durationCacheRef.current.get(key);
                     if (cached !== undefined && Number.isFinite(cached) && cached > 0 && cached < 36000) {
                         // Use cached duration immediately
                         onVideoTrackUpdate(prev =>
-                            prev.map(i => i.id === newItem.id ? { ...i, duration: cached, sourceDuration: cached, isDurationResolved: true } : i)
+                            prev.map(i => i.id === newItem.id
+                                ? { ...i, duration: cached, sourceDuration: cached, isDurationResolved: true }
+                                : i
+                            )
                         );
-                    } else if (!pendingResolvesRef.current.has(data.url)) {
-                        // Start resolve only if not already in-flight (sanitizer will handle otherwise)
-                        resolveMediaDuration(data.url, 'video')
-                            .then(d => {
-                                durationCacheRef.current.set(data.url, d);
+                    } else if (!pendingResolvesRef.current.has(key)) {
+                        // Start resolve if not pending
+                        const p = resolveMediaDuration(data.url, 'video')
+                            .then(dur => {
+                                durationCacheRef.current.set(key, dur);
                                 onVideoTrackUpdate(prev =>
-                                    prev.map(i => i.id === newItem.id ? { ...i, duration: d, sourceDuration: d, isDurationResolved: true } : i)
+                                    prev.map(i => i.id === newItem.id
+                                        ? { ...i, duration: dur, sourceDuration: dur, isDurationResolved: true }
+                                        : i
+                                    )
                                 );
+                                return dur;
                             })
-                            .catch(() => toast.error('Could not load video duration'));
+                            .catch(() => {
+                                toast.error('Could not load video duration');
+                                return 5;
+                            })
+                            .finally(() => {
+                                pendingResolvesRef.current.delete(key);
+                            });
+
+                        pendingResolvesRef.current.set(key, p);
                     }
-                    // If in-flight, sanitizer will batch-apply when resolved
                 }
-                return;
-            }
+                // If in-flight, sanitizer will batch-apply when resolved
 
-            // Audio add -> music track only
-            if (isAudio && trackType === 'music' && onVideoTrackUpdate) {
-                const newItem: TimelineItem = {
-                    id: uuidv4(),
-                    start: dropAt,
-                    duration: 5,
-                    type: 'music',
-                    audioUrl: data.url,
-                    content: data.name || 'Audio',
-                    volume: 1,
-                    isDurationResolved: false,
-                    sourceDuration: 0
-                };
+                // Audio add -> music track only
+                if (isAudio && trackType === 'music' && onVideoTrackUpdate) {
+                    const newItem: TimelineItem = {
+                        id: uuidv4(),
+                        start: dropAt,
+                        duration: 5,
+                        type: 'music',
+                        audioUrl: data.url,
+                        content: data.name || 'Audio',
+                        volume: 1,
+                        isDurationResolved: false,
+                        sourceDuration: 0
+                    };
 
-                onVideoTrackUpdate(prev => [...prev, newItem]);
+                    onVideoTrackUpdate(prev => [...prev, newItem]);
 
-                if (data.url) {
-                    resolveMediaDuration(data.url, 'audio')
-                        .then(duration => {
-                            onVideoTrackUpdate(prev => prev.map(i =>
-                                i.id === newItem.id
-                                    ? { ...i, duration, sourceDuration: duration, isDurationResolved: true }
-                                    : i
-                            ));
-                        })
-                        .catch((err) => {
-                            onVideoTrackUpdate(prev => prev.map(i =>
-                                i.id === newItem.id
-                                    ? { ...i, duration: 5, sourceDuration: 5, isDurationResolved: true, durationFallback: true }
-                                    : i
-                            ));
-                        });
+                    if (data.url) {
+                        resolveMediaDuration(data.url, 'audio')
+                            .then(duration => {
+                                onVideoTrackUpdate(prev => prev.map(i =>
+                                    i.id === newItem.id
+                                        ? { ...i, duration, sourceDuration: duration, isDurationResolved: true }
+                                        : i
+                                ));
+                            })
+                            .catch((err) => {
+                                onVideoTrackUpdate(prev => prev.map(i =>
+                                    i.id === newItem.id
+                                        ? { ...i, duration: 5, sourceDuration: 5, isDurationResolved: true, durationFallback: true }
+                                        : i
+                                ));
+                            });
+                    }
+                    return;
                 }
-                return;
-            }
 
-            // Audio add -> voice track (as a card)
-            if (isAudio && trackType === 'voice' && onCardsUpdate) {
-                let currentDuration = 0;
-                let insertIndex = voiceTrackItems?.length || 0;
-                if (voiceTrackItems) {
-                    for (let i = 0; i < voiceTrackItems.length; i++) {
-                        const itemDuration = voiceTrackItems[i].duration;
-                        if (dropTime < currentDuration + itemDuration / 2) {
-                            insertIndex = i;
-                            break;
+                // Audio add -> voice track (as a card)
+                if (isAudio && trackType === 'voice' && onCardsUpdate) {
+                    let currentDuration = 0;
+                    let insertIndex = voiceTrackItems?.length || 0;
+                    if (voiceTrackItems) {
+                        for (let i = 0; i < voiceTrackItems.length; i++) {
+                            const itemDuration = voiceTrackItems[i].duration;
+                            if (dropTime < currentDuration + itemDuration / 2) {
+                                insertIndex = i;
+                                break;
+                            }
+                            currentDuration += itemDuration;
                         }
-                        currentDuration += itemDuration;
                     }
+
+                    const newCard: any = {
+                        id: uuidv4(),
+                        content: { blocks: [{ type: 'paragraph', data: { text: `Audio: ${data.name}` } }] },
+                        voice: 'Imported',
+                        provider: 'audio-file',
+                        audioUrl: data.url,
+                        duration: 5,
+                        block_index: insertIndex.toString(),
+                        created_at: new Date().toISOString(),
+                        isGenerating: false,
+                        project_id: 'temp'
+                    };
+
+                    onCardsUpdate(prev => {
+                        const newCards = [...prev];
+                        newCards.splice(insertIndex, 0, newCard);
+                        return newCards.map((c, i) => ({ ...c, block_index: i.toString() }));
+                    });
+                    return;
                 }
-
-                const newCard: any = {
-                    id: uuidv4(),
-                    content: { blocks: [{ type: 'paragraph', data: { text: `Audio: ${data.name}` } }] },
-                    voice: 'Imported',
-                    provider: 'audio-file',
-                    audioUrl: data.url,
-                    duration: 5,
-                    block_index: insertIndex.toString(),
-                    created_at: new Date().toISOString(),
-                    isGenerating: false,
-                    project_id: 'temp'
-                };
-
-                onCardsUpdate(prev => {
-                    const newCards = [...prev];
-                    newCards.splice(insertIndex, 0, newCard);
-                    return newCards.map((c, i) => ({ ...c, block_index: i.toString() }));
-                });
                 return;
             }
-            return;
         } else if (data.type === 'move-video' && onVideoTrackUpdate) {
             const movingItem = videoTrackItems.find(i => i.id === data.id);
             if (movingItem) {
@@ -1355,9 +1520,17 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 const itemOffset = activeMusicItem.mediaStartOffset || 0;
                 const musicOffset = Math.max(0, currentTime - activeMusicItem.start + itemOffset);
 
-                // Sync Time
                 if (Math.abs(musicAudioRef.current.currentTime - musicOffset) > 0.25) {
                     musicAudioRef.current.currentTime = musicOffset;
+                }
+
+                // [FIX] Apply per-item playbackRate to music player
+                const itemSpeed = activeMusicItem.playbackRate ?? 1;
+                const finalRate = playbackRate * itemSpeed;
+
+                // Allow small epsilon diff to avoid spamming the setter
+                if (Math.abs(musicAudioRef.current.playbackRate - finalRate) > 0.01) {
+                    musicAudioRef.current.playbackRate = finalRate;
                 }
 
                 // Play/Pause

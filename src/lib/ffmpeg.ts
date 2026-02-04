@@ -1,5 +1,5 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
-import { toBlobURL } from '@ffmpeg/util';
+// toBlobURL removed - we load everything locally, no unpkg
 
 let ffmpeg: FFmpeg | null = null;
 let loading: Promise<FFmpeg> | null = null;
@@ -77,29 +77,36 @@ export async function getFFmpeg(): Promise<FFmpeg> {
 
         try {
             // Use LOCAL ST version from public/ffmpeg/st
+            // CRITICAL: For ST mode, do NOT pass workerURL (that's for MT core worker)
+            // Instead, use classWorkerURL for the FFmpeg class worker
             const tryLoadFFmpeg = async (): Promise<void> => {
-                // Determine base URL relative to current origin - strictly same origin
-                const baseURL = window.location.origin + '/ffmpeg/st';
+                const origin = window.location.origin;
 
-                const coreURL = `${baseURL}/ffmpeg-core.js`;
-                const wasmURL = `${baseURL}/ffmpeg-core.wasm`;
-                const workerURL = `${baseURL}/ffmpeg-core.worker.js`;
+                // Class worker = the FFmpeg.js internal worker (required)
+                const classWorkerURL = `${origin}/ffmpeg/ffmpeg.worker.js?v=1`;
 
-                console.log('[FFmpeg] Loading single-threaded core from LOCAL:', baseURL);
-                console.log('[FFmpeg] Calling instance.load() with:', { coreURL, wasmURL, workerURL });
+                // Core files (ST - no core worker needed)
+                const coreURL = `${origin}/ffmpeg/st/ffmpeg-core.js?v=0.12.10`;
+                const wasmURL = `${origin}/ffmpeg/st/ffmpeg-core.wasm?v=0.12.10`;
 
-                // Load directly from local files - no Blob workaround needed for same-origin
+                console.log('[FFmpeg] Loading ST core from LOCAL with classWorkerURL');
+                console.log('[FFmpeg] classWorkerURL:', classWorkerURL);
+                console.log('[FFmpeg] coreURL:', coreURL);
+                console.log('[FFmpeg] wasmURL:', wasmURL);
+
+                // ST mode: classWorkerURL + coreURL + wasmURL (NO workerURL!)
                 await instance.load({
-                    coreURL: coreURL,
-                    wasmURL: wasmURL,
-                    workerURL: workerURL,
+                    classWorkerURL,
+                    coreURL,
+                    wasmURL,
+                    // ❌ Do NOT set workerURL for ST mode
                 });
 
                 console.log('[FFmpeg] Single-threaded core loaded successfully ✓');
             };
 
             // Load with 90s timeout
-            console.log('[FFmpeg] Attempting ST CDN load (90s timeout)...');
+            console.log('[FFmpeg] Attempting ST LOCAL load (90s timeout)...');
             await loadWithTimeout(tryLoadFFmpeg(), 90000);
 
             ffmpeg = instance;

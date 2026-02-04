@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Folder, Film, Image as ImageIcon, Music, Plus, Search, MoreHorizontal, ArrowLeft } from 'lucide-react';
+import { Folder, Film, Image as ImageIcon, Music, Plus, ArrowLeft, Trash2 } from 'lucide-react';
+import { executeGraphQL, DELETE_ASSET } from '../../../lib/graphql';
+import toast from 'react-hot-toast';
 
 interface Asset {
     id: string;
@@ -100,6 +102,24 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({ title, description,
     const activeFolder = folders.find(f => f.id === activeFolderId);
     const displayedAssets = activeFolderId ? getFolderAssets(activeFolderId) : [];
 
+    const handleDelete = async (assetId: string) => {
+        if (!confirm('Are you sure you want to delete this asset?')) return;
+        const toastId = toast.loading('Deleting...');
+        try {
+            await executeGraphQL({
+                query: DELETE_ASSET,
+                variables: { id: assetId }
+            });
+
+            // Remove locally
+            setDbItems(prev => prev.filter(i => i.id !== assetId));
+            toast.success('Deleted', { id: toastId });
+        } catch (e: any) {
+            console.error("Delete failed", e);
+            toast.error('Failed to delete: ' + (e.message || 'Unknown'), { id: toastId });
+        }
+    };
+
     return (
         <div className="h-full flex flex-col bg-card p-6 space-y-6 overflow-y-auto">
             {/* Header */}
@@ -193,8 +213,18 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({ title, description,
                                                     <div className="w-8 h-8 rounded-full bg-primary/20"></div>}
                                         </div>
                                     )}
-                                    <div className="absolute inset-x-0 bottom-0 p-2 bg-black/60 backdrop-blur-sm translate-y-full group-hover:translate-y-0 transition-transform">
-                                        <p className="text-xs text-white truncate">{item.name}</p>
+                                    <div className="absolute inset-x-0 bottom-0 p-2 bg-black/60 backdrop-blur-sm translate-y-full group-hover:translate-y-0 transition-transform flex items-center justify-between">
+                                        <p className="text-xs text-white truncate flex-1">{item.name}</p>
+                                        <button
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleDelete(item.id);
+                                            }}
+                                            className="p-1.5 text-red-400 hover:text-red-300 hover:bg-white/10 rounded-full transition-colors"
+                                            title="Delete Asset"
+                                        >
+                                            <Trash2 className="w-4 h-4" />
+                                        </button>
                                     </div>
                                 </div>
                             ))}

@@ -69,3 +69,4 @@ Export should preserve the logo’s intrinsic size behavior (no fit-to-canvas re
 - Restart dev server after changing `next.config.js`.
 - Clear cache if an older FFmpeg core version is still being loaded.
 - Watch for COEP resource errors in Console/Network.
+    

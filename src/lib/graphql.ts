@@ -112,7 +112,24 @@ export async function executeGraphQL<T>({ query, variables, headers = {} }: Exec
     throw new Error(`Network error: ${response.status} ${response.statusText}`);
   }
 
-  return response.json();
+  const result = await response.json();
+
+  if (result.errors && typeof window !== 'undefined') {
+    const isJwtExpired = result.errors.some((e: any) =>
+      e.message?.includes('Could not verify JWT: JWTExpired') ||
+      e.message?.includes('JWTExpired') ||
+      e.extensions?.code === 'invalid-jwt'
+    );
+
+    if (isJwtExpired) {
+      console.warn("JWT Expired. Redirecting to login...");
+      window.location.href = '/login';
+      // Return empty result to prevent immediate crashes before redirect
+      return { data: undefined, errors: result.errors };
+    }
+  }
+
+  return result;
 }
 
 
@@ -200,6 +217,14 @@ export const INSERT_ASSET = `
         }
       }
     `;
+
+export const DELETE_ASSET = `
+  mutation DeleteAsset($id: uuid!) {
+    delete_Voice_Studio_Asset_by_pk(id: $id) {
+      id
+    }
+  }
+`;
 
 export const insertProject = async (name: string, description: string, userId: string): Promise<Project> => {
   // Ensure name is present and not just whitespace

@@ -18,7 +18,7 @@ This file serves as the primary reference for the project's architecture, key im
   - `ffmpeg/st/`: Local Single-Threaded FFmpeg files.
 
 ## 3. Critical Implementations
-
+                            
 ### FFmpeg WASM (Video Export)
 **Status**: Custom Local Single-Threaded Implementation.
 **Reason**: CORS/COEP headers and CDN 404s prevent standard loading in the current dev environment.

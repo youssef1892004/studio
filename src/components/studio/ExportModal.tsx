@@ -5,28 +5,42 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, Video, Zap, Gauge, Crown, AlertTriangle, Download, Monitor } from 'lucide-react';
 import { EXPORT_PRESETS, ExportPresetId, DEFAULT_PRESET } from '@/lib/export-presets';
 
-interface ExportModalProps {
-    isOpen: boolean;
-    onClose: () => void;
-    onExport: (settings: ExportSettings) => void;
-    isExporting: boolean;
-}
+
 
 export interface ExportSettings {
     presetId: ExportPresetId;
-    resolution: '480p' | '720p' | '1080p';
+    resolution: '480p' | '720p' | '1080p' | 'native';
     format: 'mp4';
 }
 
-const RESOLUTION_OPTIONS = [
+const RESOLUTION_OPTIONS_BASE = [
     { value: '1080p' as const, label: '1080p', width: 1920, height: 1080, desc: 'Full HD' },
     { value: '720p' as const, label: '720p', width: 1280, height: 720, desc: 'HD' },
     { value: '480p' as const, label: '480p', width: 854, height: 480, desc: 'SD' },
 ];
 
-export default function ExportModal({ isOpen, onClose, onExport, isExporting }: ExportModalProps) {
+export interface ExportModalProps {
+    isOpen: boolean;
+    onClose: () => void;
+    onExport: (settings: ExportSettings) => void;
+    isExporting: boolean;
+    nativeDimensions?: { width: number; height: number };
+}
+
+export default function ExportModal({ isOpen, onClose, onExport, isExporting, nativeDimensions }: ExportModalProps) {
     const [selectedPreset, setSelectedPreset] = useState<ExportPresetId>(DEFAULT_PRESET);
-    const [resolution, setResolution] = useState<'480p' | '720p' | '1080p'>('1080p');
+    const [resolution, setResolution] = useState<'480p' | '720p' | '1080p' | 'native'>('1080p');
+
+    const resolutionOptions = [
+        ...(nativeDimensions ? [{
+            value: 'native' as const,
+            label: 'Native',
+            width: nativeDimensions.width,
+            height: nativeDimensions.height,
+            desc: 'Source'
+        }] : []),
+        ...RESOLUTION_OPTIONS_BASE
+    ];
 
     const handleExport = () => {
         onExport({
@@ -84,15 +98,15 @@ export default function ExportModal({ isOpen, onClose, onExport, isExporting }: 
                                 <Monitor className="w-4 h-4 text-primary" />
                                 الدقة (Resolution)
                             </label>
-                            <div className="grid grid-cols-3 gap-3">
-                                {RESOLUTION_OPTIONS.map((res) => (
+                            <div className="grid grid-cols-4 gap-3">
+                                {resolutionOptions.map((res) => (
                                     <button
                                         key={res.value}
                                         onClick={() => setResolution(res.value)}
                                         disabled={isExporting}
                                         className={`p-4 rounded-xl border-2 transition-all text-center ${resolution === res.value
-                                                ? 'border-primary bg-primary/10 shadow-lg shadow-primary/20'
-                                                : 'border-zinc-800 bg-zinc-900/50 hover:bg-zinc-800 hover:border-zinc-700'
+                                            ? 'border-primary bg-primary/10 shadow-lg shadow-primary/20'
+                                            : 'border-zinc-800 bg-zinc-900/50 hover:bg-zinc-800 hover:border-zinc-700'
                                             }`}
                                     >
                                         <div className={`text-2xl font-bold ${resolution === res.value ? 'text-primary' : 'text-white'}`}>
@@ -119,8 +133,8 @@ export default function ExportModal({ isOpen, onClose, onExport, isExporting }: 
                                     onClick={() => setSelectedPreset('fast_30')}
                                     disabled={isExporting}
                                     className={`p-4 rounded-xl border-2 transition-all text-right ${selectedPreset === 'fast_30'
-                                            ? 'border-primary bg-primary/5'
-                                            : 'border-zinc-800 bg-zinc-900/50 hover:bg-zinc-800 hover:border-zinc-700'
+                                        ? 'border-primary bg-primary/5'
+                                        : 'border-zinc-800 bg-zinc-900/50 hover:bg-zinc-800 hover:border-zinc-700'
                                         }`}
                                 >
                                     <div className="flex items-center gap-2 mb-2">
@@ -139,8 +153,8 @@ export default function ExportModal({ isOpen, onClose, onExport, isExporting }: 
                                     onClick={() => setSelectedPreset('fast_60')}
                                     disabled={isExporting}
                                     className={`p-4 rounded-xl border-2 transition-all text-right ${selectedPreset === 'fast_60'
-                                            ? 'border-primary bg-primary/5'
-                                            : 'border-zinc-800 bg-zinc-900/50 hover:bg-zinc-800 hover:border-zinc-700'
+                                        ? 'border-primary bg-primary/5'
+                                        : 'border-zinc-800 bg-zinc-900/50 hover:bg-zinc-800 hover:border-zinc-700'
                                         }`}
                                 >
                                     <div className="flex items-center gap-2 mb-2">
@@ -159,8 +173,8 @@ export default function ExportModal({ isOpen, onClose, onExport, isExporting }: 
                                     onClick={() => setSelectedPreset('balanced_30')}
                                     disabled={isExporting}
                                     className={`p-4 rounded-xl border-2 transition-all text-right ${selectedPreset === 'balanced_30'
-                                            ? 'border-primary bg-primary/5'
-                                            : 'border-zinc-800 bg-zinc-900/50 hover:bg-zinc-800 hover:border-zinc-700'
+                                        ? 'border-primary bg-primary/5'
+                                        : 'border-zinc-800 bg-zinc-900/50 hover:bg-zinc-800 hover:border-zinc-700'
                                         }`}
                                 >
                                     <div className="flex items-center gap-2 mb-2">
@@ -179,8 +193,8 @@ export default function ExportModal({ isOpen, onClose, onExport, isExporting }: 
                                     onClick={() => setSelectedPreset('balanced_60')}
                                     disabled={isExporting}
                                     className={`p-4 rounded-xl border-2 transition-all text-right ${selectedPreset === 'balanced_60'
-                                            ? 'border-primary bg-primary/5'
-                                            : 'border-zinc-800 bg-zinc-900/50 hover:bg-zinc-800 hover:border-zinc-700'
+                                        ? 'border-primary bg-primary/5'
+                                        : 'border-zinc-800 bg-zinc-900/50 hover:bg-zinc-800 hover:border-zinc-700'
                                         }`}
                                 >
                                     <div className="flex items-center gap-2 mb-2">
@@ -199,8 +213,8 @@ export default function ExportModal({ isOpen, onClose, onExport, isExporting }: 
                                     onClick={() => setSelectedPreset('pro_30')}
                                     disabled={isExporting}
                                     className={`p-4 rounded-xl border-2 transition-all text-right ${selectedPreset === 'pro_30'
-                                            ? 'border-primary bg-primary/5'
-                                            : 'border-zinc-800 bg-zinc-900/50 hover:bg-zinc-800 hover:border-zinc-700'
+                                        ? 'border-primary bg-primary/5'
+                                        : 'border-zinc-800 bg-zinc-900/50 hover:bg-zinc-800 hover:border-zinc-700'
                                         }`}
                                 >
                                     <div className="flex items-center gap-2 mb-2">
@@ -219,8 +233,8 @@ export default function ExportModal({ isOpen, onClose, onExport, isExporting }: 
                                     onClick={() => setSelectedPreset('pro_60')}
                                     disabled={isExporting}
                                     className={`p-4 rounded-xl border-2 transition-all text-right ${selectedPreset === 'pro_60'
-                                            ? 'border-primary bg-primary/5'
-                                            : 'border-zinc-800 bg-zinc-900/50 hover:bg-zinc-800 hover:border-zinc-700'
+                                        ? 'border-primary bg-primary/5'
+                                        : 'border-zinc-800 bg-zinc-900/50 hover:bg-zinc-800 hover:border-zinc-700'
                                         }`}
                                 >
                                     <div className="flex items-center gap-2 mb-2">

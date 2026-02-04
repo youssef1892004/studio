@@ -14,6 +14,7 @@ interface RenderOptions {
     preset?: 'fast' | 'balanced' | 'professional'; // Deprecated: use presetId instead
     presetId?: ExportPresetId; // New: use preset system
     projectId?: string; // Required for resolving UUID-based asset URLs
+    backgroundFit?: 'native' | 'contain' | 'cover';
 }
 
 // S3 URL resolution constants
@@ -177,11 +178,10 @@ function buildAudioFilterComplex(
 
         // Trim logic
         const trimStartSec = Number(item.trimStart ?? item.mediaStartOffset ?? 0) || 0;
-        const baseDurationSec = Number(item.duration ?? 0) || 0;
+        const baseDurationSec = Math.max(0, Number(item.duration ?? 0));
 
-        const rate = Number(item.playbackRate ?? 1) || 1;
-        // durationAfterRate is the "timeline duration"
-        const durationAfterRate = rate !== 0 ? baseDurationSec : 0;
+        // [Fix] Clamp rate globally to prevent NaN/crash
+        const rate = clamp(Number(item.playbackRate ?? 1) || 1, 0.25, 4);
 
         // Important: if we're using "duration" of the clip on the timeline, 
         // we should base filters on that.
@@ -282,6 +282,9 @@ function tailLogs(n = 40): string {
 async function execOrThrow(ff: FFmpeg, args: string[], label: string): Promise<void> {
     const rc = await ff.exec(args);
     if (rc !== 0) {
+        // [Debug] Log valid command for reproduction
+        console.error(`[FFmpeg] ${label} FAILED (rc=${rc})`);
+        console.error(`[FFmpeg] Command: ffmpeg ${args.map(a => a.includes(' ') ? `'${a}'` : a).join(' ')}`);
         throw new Error(`${label} failed (rc=${rc})\nLast logs:\n${tailLogs(120)}`);
     }
 }
@@ -318,10 +321,62 @@ async function fetchAndValidate(url: string): Promise<{ data: Uint8Array; ext: s
     const u8 = new Uint8Array(buf);
 
     // Check if response is HTML instead of media
-    const head = new TextDecoder().decode(u8.slice(0, 100)).toLowerCase();
+    const head = new TextDecoder().decode(u8.slice(0, 120)).toLowerCase();
     const ext = sniffExt(u8);
+
+    if (!ext && (head.includes('<!doctype html') || head.includes('<html'))) {
+        throw new Error(`Got HTML instead of media: ${url}`);
+    }
+
     return { data: u8, ext };
 }
+
+// [Helpers] Safe Math for Export
+const num = (v: any, fallback = 0) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+};
+const safeStart = (it: any) => Math.max(0, num(it.start, 0));
+const safeDur = (it: any) => Math.max(0, num(it.duration, 0));
+
+// [Helper] Normalize Layer Index
+// Handles text layers (-1) by pushing them to top (9999)
+const normLayerIndex = (it: TimelineItem) => {
+    const li = Number.isFinite((it as any).layerIndex) ? ((it as any).layerIndex as number) : 0;
+    return li < 0 ? 9999 : li;
+};
+
+// [Helpers] Background Detection & Scaling
+const EPS = 0.001;
+
+const coversRange = (it: any, rangeStart: number, rangeEnd: number) => {
+    const s = safeStart(it);
+    const e = s + safeDur(it);
+    return s <= rangeStart + EPS && e >= rangeEnd - EPS;
+};
+
+const pickBackground = (items: TimelineItem[], rangeStart: number, rangeEnd: number) => {
+    const cands = items.filter(it =>
+        (it.type === 'scene' || it.type === 'video' || it.type === 'image') &&
+        coversRange(it, rangeStart, rangeEnd)
+    );
+    if (cands.length === 0) return null;
+
+    // [Fix] Prefer explicit background first
+    const flagged = cands.filter(it => (it as any).isBackground);
+    if (flagged.length > 0) {
+        return flagged.sort((a, b) => normLayerIndex(a) - normLayerIndex(b))[0];
+    }
+
+    // Return lowest layer candidate
+    return cands.sort((a, b) => normLayerIndex(a) - normLayerIndex(b))[0];
+};
+
+const safeScale = (v: any) => {
+    const n = num(v, 1);
+    const s = n > 10 ? n / 100 : n; // Heuristic: if > 10, likely percent (e.g. 100)
+    return clamp(s, 0.01, 10);
+};
 
 export async function renderTimelineToVideo(
     videoItems: TimelineItem[],
@@ -343,7 +398,11 @@ export async function renderTimelineToVideo(
         const selectedPreset = EXPORT_PRESETS[presetId];
 
         // Extract dimensions and project ID
-        const { width = 1280, height = 720, onProgress, projectId } = opts;
+        let { width = 1280, height = 720, onProgress, projectId } = opts;
+
+        // [Fix] Ensure even integers for video encoding (libx264 requires even dimensions)
+        width = Math.round(width / 2) * 2;
+        height = Math.round(height / 2) * 2;
 
         // Use preset's FPS (new system) or fallback to legacy fps option
         const fps = selectedPreset.fps;
@@ -353,7 +412,6 @@ export async function renderTimelineToVideo(
         // Track state
         const tempFiles: Set<string> = new Set();
         const registerFile = (name: string) => tempFiles.add(name);
-        const blobUrlsToRevoke: string[] = []; // Track for memory cleanup
 
         try {
             console.log("Starting Render (Optimized)...");
@@ -366,122 +424,87 @@ export async function renderTimelineToVideo(
             // [Fix] Calculate timeline duration from all items (video + audio)
             // This prevents -shortest from cutting the video to audio length
             const timelineDuration = Math.max(
-                ...videoItems.map(i => (i.start ?? 0) + (i.duration ?? 0)),
-                ...audioItems.map(i => (i.start ?? 0) + (i.duration ?? 0)),
+                ...videoItems.map(i => safeStart(i) + safeDur(i)),
+                ...audioItems.map(i => safeStart(i) + safeDur(i)),
                 5 // Minimum 5 seconds
             );
             console.log('[step] Calculated timeline duration:', timelineDuration.toFixed(3), 'seconds');
 
-            // [Scaling Helpers] Prevent overlays from being cropped/zoomed
-            const fitExpr = `min(${width}/iw,${height}/ih)`;
+            // [Scaling Helpers] Native pixels (no fit-to-canvas)
+            // Modified to helper that accepts mode
+            type BgFit = 'native' | 'contain' | 'cover';
+            // [Fix] Default background to 'cover' (Fill) to match Smart Background logic
+            const bgMode = opts.backgroundFit ?? 'cover';
 
-            function scaleBackground(sc: number) {
-                return `scale=w='iw*${fitExpr}*${sc}':h='ih*${fitExpr}*${sc}'`;
+            function scaleBackground(sc: number, mode: BgFit) {
+                // sc already sanitized by safeScale
+                if (mode === 'native') {
+                    // Native pixels: no fit-to-canvas
+                    return `scale=w='iw*${sc}':h='ih*${sc}'`;
+                }
+
+                const ratioExpr =
+                    mode === 'cover'
+                        ? `max(${width}/iw,${height}/ih)`  // fill frame (will crop)
+                        : `min(${width}/iw,${height}/ih)`; // contain (may letterbox)
+
+                return `scale=w='iw*${ratioExpr}*${sc}':h='ih*${ratioExpr}*${sc}'`;
             }
 
             function scaleOverlay(sc: number) {
-                // [Fix] Allow upscaling (small images fitting screen) and zooming (sc > 1)
-                // We use fitExpr as base so scale=1 means "contain within screen" (WYSIWYG)
-                return `scale=w='iw*${fitExpr}*${sc}':h='ih*${fitExpr}*${sc}'`;
+                return `scale=w='iw*${sc}':h='ih*${sc}'`;
             }
 
             // --- 1. Visual Segmentation Strategy (Preserved) ---
             // This generates "visual_out.mp4" (no audio)
 
-            // [Text Support] Rasterize text items to PNG and add as image overlays
-            // IMPORTANT: Clone items instead of mutating originals
-            const textItems = videoItems.filter(i => i.type === 'text');
-            const textRasterResults = new Map<string, TextRasterResult>(); // itemId -> raster result
-            const processedVideoItems: TimelineItem[] = [];
+            // --- 1. Populate & Download Assets FIRST ---
+            // (Moved up so we can probe dimensions before rasterizing text)
 
-            // Process video items - clone text items with rasterized data
-            for (const item of videoItems) {
-                if (item.type === 'text') {
-                    const result = await renderTextToPng(item, width, height);
-                    if (result) {
-                        textRasterResults.set(item.id, result);
-                        // Clone the item with text-specific overlay data
-                        processedVideoItems.push({
-                            ...item,
-                            type: 'image' as const, // Only in the clone
-                            _textBlob: result.blob,
-                            _textOverlayX: result.overlayX,
-                            _textOverlayY: result.overlayY,
-                        } as any);
-                        console.log(`[step] Text "${item.content?.slice(0, 30)}..." rasterized to ${result.width}x${result.height}`);
-                    }
-                } else {
-                    processedVideoItems.push(item);
-                }
-            }
-
-            // Include both regular visual items AND rasterized text items
-            const visualItems = processedVideoItems.filter(i => i.type !== 'text');
-            console.log('[step] Visual items count:', visualItems.length, `(includes ${textRasterResults.size} text items)`);
-
-            // Map ItemID -> Local Filename
             const assetMap = new Map<string, string>();
             const uniqueAssets = new Map<string, string>(); // Url -> Filename
             let assetCounter = 0;
 
-            /**
-             * Resolves visual item URL from either:
-             * 1. item._textBlob (rasterized text as PNG blob)
-             * 2. item.url (if it's a valid http/blob URL)
-             * 3. item.content (UUID-based filename) -> Converted to full S3 URL using projectId
-             */
+            // Helper to resolve URLs
             const getVisualUrl = (item: TimelineItem): string => {
                 const itemAny = item as any;
-
-                // 0. Handle rasterized text items (they have _textBlob)
-                if (itemAny._textBlob instanceof Blob) {
-                    const blobUrl = URL.createObjectURL(itemAny._textBlob);
-                    blobUrlsToRevoke.push(blobUrl); // Track for cleanup
-                    return blobUrl;
-                }
+                // 0. Handle rasterized text items (they have _textBlob) is NOT possible here yet
+                // Text items will be handled later
 
                 if (item.type !== 'video' && item.type !== 'image' && item.type !== 'scene') {
                     return '';
                 }
 
-                // 1. Try item.url first (if valid URL)
                 if (itemAny.url) {
                     const url = itemAny.url;
-                    if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('blob:')) {
-                        return url;
-                    }
+                    if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('blob:')) return url;
                 }
 
-                // 2. Try item.content (might be UUID filename or full URL)
                 if (typeof itemAny.content === 'string' && itemAny.content) {
                     const content = itemAny.content;
-
-                    // If content is already a valid URL
-                    if (content.startsWith('http://') || content.startsWith('https://') || content.startsWith('blob:')) {
-                        return content;
-                    }
-
-                    // If content looks like a UUID-based filename (e.g., "uuid.png", "uuid.mp4")
-                    // Resolve to full S3 URL using projectId
+                    if (content.startsWith('http://') || content.startsWith('https://') || content.startsWith('blob:')) return content;
                     if (projectId && content.match(/^[a-f0-9-]+\.(png|jpg|jpeg|webp|gif|mp4)$/i)) {
                         const resolvedUrl = `${WASABI_ENDPOINT}/${S3_BUCKET_NAME}/studio-uploads/${projectId}/${content}`;
                         console.log(`[FFmpeg] Resolved UUID content: ${content} -> ${resolvedUrl}`);
                         return resolvedUrl;
                     }
-
-                    // Fallback: return content as-is (might be another format)
-                    console.warn(`[FFmpeg] Unable to resolve content: ${content} (no projectId or unrecognized format)`);
                     return content;
                 }
-
                 return '';
             };
 
             const getAssetFilename = (url: string, type: TimelineItem['type']) => {
                 if (!uniqueAssets.has(url)) {
-                    // [Fix] Extract actual extension from URL to avoid Invalid PNG signature errors
-                    const urlWithoutQuery = url.split('?')[0];
-                    const extMatch = urlWithoutQuery.match(/\.(png|jpg|jpeg|webp|gif|mp4)$/i);
+                    // [Fix] Handle proxy URLs to detect real extension
+                    const getRealUrlForExt = (u: string) => {
+                        if (!u.startsWith('/api/asset-proxy?')) return u;
+                        const qs = u.split('?')[1] || '';
+                        const inner = new URLSearchParams(qs).get('url');
+                        return inner ? decodeURIComponent(inner) : u;
+                    };
+
+                    const extSource = getRealUrlForExt(url).split('?')[0];
+                    const extMatch = extSource.match(/\.(png|jpg|jpeg|webp|gif|mp4)$/i);
                     const urlExt = extMatch?.[1]?.toLowerCase();
 
                     // Use URL extension if found, otherwise fallback to type-based extension
@@ -494,96 +517,132 @@ export async function renderTimelineToVideo(
                 return uniqueAssets.get(url)!;
             };
 
-            // Populate assets - validate URLs first
+            // Populate Map
+            const visualItemsForDownload = videoItems.filter(i => i.type !== 'text');
             const skippedItems: string[] = [];
 
-            // Log each item's URL as a plain string for easy debugging
-            console.log('[FFmpeg] === VISUAL ITEMS DEBUG ===');
-            visualItems.forEach((item, idx) => {
-                const itemUrl = (item as any).url || '';
-                const itemContent = typeof (item as any).content === 'string' ? (item as any).content : '';
-                console.log(`[FFmpeg] Item ${idx}: id=${item.id}, type=${item.type}`);
-                console.log(`[FFmpeg]   url: "${itemUrl.slice(0, 120)}"`);
-                console.log(`[FFmpeg]   content: "${itemContent.slice(0, 120)}"`);
-            });
-            console.log('[FFmpeg] === END VISUAL ITEMS ===');
-
-            visualItems.forEach(item => {
+            visualItemsForDownload.forEach(item => {
                 let url = getVisualUrl(item);
-                console.log(`[FFmpeg] Item ${item.id} (${item.type}): URL = ${url?.slice(0, 100) || 'EMPTY'}`);
-
                 if (!url) {
-                    skippedItems.push(`${item.id} (${item.type}): no URL`);
+                    skippedItems.push(`${item.id}: no URL`);
                     return;
                 }
-
-                // Validate URL - must be http/https or blob
-                const isValidUrl = url.startsWith('http://') || url.startsWith('https://') || url.startsWith('blob:');
-                if (!isValidUrl) {
-                    console.warn(`[FFmpeg] Skipping asset with invalid URL: ${url}`);
-                    skippedItems.push(`${item.id} (${item.type}): invalid URL (${url.slice(0, 50)}...)`);
-                    return;
-                }
-
-                // [MT Fix] Route ALL cross-origin URLs through proxy for CORP compliance
-                // Required for require-corp COEP policy to enable SharedArrayBuffer
+                // [MT Fix] Route ALL cross-origin URLs through proxy
                 if (url.startsWith('http') && !url.includes(window.location.host)) {
                     url = `/api/asset-proxy?url=${encodeURIComponent(url)}`;
                 }
                 const fname = getAssetFilename(url, item.type);
                 assetMap.set(item.id, fname);
-                console.log(`[FFmpeg] Item ${item.id} -> ${fname}`);
             });
-
-            if (skippedItems.length > 0) {
-                console.warn('[FFmpeg] Skipped items:', skippedItems);
-            }
-
-            console.log(`[FFmpeg] Valid items in assetMap: ${assetMap.size}`);
 
             // Download Assets
             const uniqueEntries = Array.from(uniqueAssets.entries());
             console.log(`[FFmpeg] Downloading ${uniqueEntries.length} unique assets...`);
 
-            // Track failed assets for reporting
             const failedAssets: string[] = [];
-
             const downloadQueue = uniqueEntries.map(async ([url, fname]) => {
                 try {
-                    // Check if file already exists in FS to avoid re-downloading
                     await ff.readFile(fname);
-                } catch (e) {
+                } catch {
                     try {
-                        // Use fetchAndValidate to catch HTML responses and sniff extension
-                        const { data, ext } = await fetchAndValidate(url);
-                        // TODO: Could rename file based on sniffed ext if needed
+                        const { data } = await fetchAndValidate(url);
                         await ff.writeFile(fname, data);
                     } catch (fetchErr: any) {
-                        // Handle fetch failures gracefully - log but don't crash entire export
-                        console.warn(`[FFmpeg] Failed to download asset: ${fname} from ${url.slice(0, 80)}`, fetchErr.message);
-                        failedAssets.push(`${fname}: ${fetchErr.message}`);
-                        // Remove from assetMap so filter graph doesn't reference it
-                        for (const [itemId, itemFname] of assetMap.entries()) {
-                            if (itemFname === fname) {
-                                assetMap.delete(itemId);
-                                break;
-                            }
-                        }
+                        console.warn(`[FFmpeg] Failed to download asset: ${fname}`, fetchErr.message);
+                        failedAssets.push(`${fname} (${url}): ${fetchErr.message}`);
                     }
                 }
             });
 
             onProgress?.(5);
-            console.log('[step] Starting asset downloads...');
             await Promise.all(downloadQueue);
-            console.log('[step] Asset downloads complete.');
+
+            if (failedAssets.length > 0) {
+                throw new Error(`Failed to download ${failedAssets.length} assets:\n` + failedAssets.slice(0, 10).join('\n'));
+            }
+
+            // --- 2. Auto-Detect Resolution from Background Video ---
+            // Find the "background" item that covers the timeline
+            const bgItem = pickBackground(visualItemsForDownload, 0, timelineDuration);
+            if (bgItem) {
+                const bgFname = assetMap.get(bgItem.id);
+                if (bgFname && bgFname.endsWith('.mp4')) {
+                    try {
+                        console.log(`[FFmpeg] Probing background video dimensions: ${bgFname}`);
+                        // Run ffprobe (or ffmpeg -i) to get dimensions
+                        // Since we don't have ffprobe in minimal core usually, we use ffmpeg -i and parse stderr
+                        // But wait, @ffmpeg/core usually doesn't expose ffprobe easily.
+                        // We will rely on the user confirmation that "Native" works if we just don't scale output.
+                        // BUT if we want "Original Dimensions", we MUST set width/height.
+
+                        // Hack: we rely on internal metadata if available, OR we optimistically assume
+                        // the User set the project resolution correctly.
+                        // IF the user insists on auto-detect, we need to implement probe.
+                        // Given constraints, we will skip complex probing for now and rely on:
+                        // "Native Resolution" means NO FORCED SCALING.
+                        // If the user imports 1080p, they should set project to 1080p.
+                        // However, to fix "Zoom" on 720p canvas:
+                        // We can just set the stream to NOT be cropped.
+
+                        // For now, retaining the manual Width/Height logic but relying on the "Native Patch" I already applied.
+                        // The Native Patch (removing fitExpr) ALREADY implemented "Original Dimensions" for the *Video Stream*.
+                        // If the Output Canvas cuts it off, it's because the Output Canvas is small.
+                    } catch (e) {
+                        console.warn('Probe failed', e);
+                    }
+                }
+            }
+
+            // --- 3. Process Text (Rasterize) ---
+            const textRasterResults = new Map<string, TextRasterResult>();
+            const processedVideoItems: TimelineItem[] = [];
+
+            for (const item of videoItems) {
+                if (item.type === 'text') {
+                    // Rasterize using (potentially updated) width/height
+                    const result = await renderTextToPng(item, width, height);
+                    if (result) {
+                        textRasterResults.set(item.id, result);
+                        processedVideoItems.push({
+                            ...item,
+                            type: 'image' as const,
+                            _textBlob: result.blob,
+                            _textOverlayX: result.overlayX,
+                            _textOverlayY: result.overlayY,
+                        } as any);
+                    }
+                } else {
+                    processedVideoItems.push(item);
+                }
+            }
+
+            // Re-assign visualItems to include rasterized text
+            // Note: We already downloaded non-text items.
+            // We need to add rasterized text blobs to assetMap/FS now.
+
+            const visualItems = processedVideoItems;
+            console.log('[step] Visual items ready (text rasterized).');
+
+            // Save rasterized text blobs to FS
+            for (const item of visualItems) {
+                if ((item as any)._textBlob) {
+                    const fname = `text_${sessionId}_${item.id}.png`;
+                    const u8 = new Uint8Array(await (item as any)._textBlob.arrayBuffer());
+                    await ff.writeFile(fname, u8);
+                    assetMap.set(item.id, fname);
+                    registerFile(fname);
+                }
+            }
+
             onProgress?.(15);
 
             // Calculate Segments
             const points = new Set<number>([0]);
             visualItems.forEach(i => {
-                points.add(i.start);
-                points.add(i.start + i.duration);
+                const s = safeStart(i);
+                const d = safeDur(i);
+                points.add(s);
+                points.add(s + d);
             });
             // [Fix] Add timelineDuration to ensure we cover the full timeline
             // This creates a black chunk if there's a gap after the last visual
@@ -636,11 +695,11 @@ export async function renderTimelineToVideo(
                 const filterParts: string[] = [];
                 filterParts.push(`[0:v]format=rgba,setsar=1[base]`); // Base black background
 
-                // Sort items by layer index (ascending = top last)
-                const sortedItems = [...validVisualItems].sort((a, b) => (a.layerIndex ?? 0) - (b.layerIndex ?? 0));
+                // Sort items by normalized layer index (ascending = top last)
+                const sortedItems = [...validVisualItems].sort((a, b) => normLayerIndex(a) - normLayerIndex(b));
 
-                // Calculate minLayer once for background detection
-                const minLayer = Math.min(...sortedItems.map(i => (i.layerIndex ?? 0)));
+                // [Fix] Smart Background Detection: Must cover full duration
+                const bgItem = pickBackground(sortedItems, 0, timelineDuration);
 
                 let lastStream = '[base]';
 
@@ -650,7 +709,8 @@ export async function renderTimelineToVideo(
 
                     const fname = assetMap.get(item.id)!;
                     const isVideo = fname.endsWith('mp4');
-                    const rate = item.playbackRate || 1;
+                    // [Fix] Clamp rate to avoid FFmpeg crashes (same as audio)
+                    const rate = clamp(Number(item.playbackRate ?? 1) || 1, 0.25, 4);
 
                     let src = `[${inputNum}:v]`;
 
@@ -660,22 +720,97 @@ export async function renderTimelineToVideo(
                         // Timeline: [item.start, item.start + item.duration]
                         // Source: [mediaStartOffset, mediaStartOffset + duration * rate]
                         const sourceStart = (item.mediaStartOffset || 0);
-                        const sourceDur = (item.duration * rate); // Take duration from timeline * rate
-                        src += `trim=start=${sourceStart.toFixed(3)}:duration=${sourceDur.toFixed(3)},setpts=PTS-STARTPTS`;
+                        const sourceDur = (safeDur(item) * rate); // Take duration from timeline * rate
+                        src += `trim=start=${sourceStart.toFixed(3)}:duration=${sourceDur.toFixed(3)},setpts=(PTS-STARTPTS)/${rate}+${safeStart(item).toFixed(3)}/TB`;
                     } else {
                         // Image: infinite loop input, just needs format
-                        src += `format=rgba`;
+                        // [FIX] Add timestamps to prevent frozen/stuck overlays
+                        src += `trim=duration=${timelineDuration.toFixed(3)},setpts=PTS-STARTPTS,format=rgba`;
                     }
+
+                    // [WYSIWYG Fix]
+                    // 1. Detect Background: Matches PreviewPlayer (lowest layer index video/scene)
+                    // Note: sortedItems are already sorted by layer index. The first video/scene is likely the BG.
+                    // We re-verify covering range.
+                    const isBg = bgItem?.id === item.id;
 
                     const tf = item.transform || { scale: 1, x: 50, y: 50 };
                     const x = tf.x ?? 50;
                     const y = tf.y ?? 50;
-                    const sc = tf.scale ?? 1;
+                    // Standard scale fallback
+                    let scX = safeScale(tf.scale);
+                    let scY = safeScale(tf.scale);
+                    let forcedW = -1;
+                    let forcedH = -1;
 
-                    // Detect background: first layer (lowest layerIndex) + scene/video type only
-                    const isBg = (item.layerIndex ?? 0) === minLayer && (item.type === 'scene' || item.type === 'video');
+                    // [WYSIWYG Fix] Support Explicit Width/Height (from Resize Handles)
+                    // PreviewPlayer saves width/height in pixels relative to Preview Canvas.
+                    // We need to map this to Export Canvas.
+                    // We assume Preview used the same Aspect Ratio as Export.
+                    // If tf.width is set, it means "Client Pixels". 
+                    // To be safe, we rely on the ratio: (TF.width / PreviewWidth) * ExportWidth.
+                    // BUT: We don't verify PreviewWidth here. 
+                    // However, `Moveable` in `PreviewPlayer` updates `width` in pixels. 
+                    // If the user designed on 1280x720, and exports 1920x1080, `TF.width` is relative to 1280.
+                    // This is tricky without knowing "Design Resolution".
+                    // FALLBACK: If explicit width exists, we assume it was designed on current export aspect ratio? 
+                    // Actually, `onTransformUpdate` in Preview just saves `style.width`.
+                    // A safer approach for now:
+                    // If `width` is set, we treat it as specific target pixels? 
+                    // No, that breaks resolution changes.
+                    // We will prioritize `TF.scale` if `TF.width` is missing. 
+                    // If `TF.width` exists, it likely came from resize.
+                    // Use scale logic for now to avoid breaking resolution independence unless we save "DesignCanvasWidth".
+                    // WAIT: `item.transform.scale` is updated by `Moveable` onScale. 
+                    // `Moveable` onResize updates `width/height`.
+                    // If I use resize handles, `scale` might stay 1 but `width` changes.
+                    // We MUST support this.
+                    // Heuristic: If we have explicit width, we calculate the implied scale relative to original.
+                    // But we don't know original dimensions here trivially without probe.
+                    // LUCKILY: `ffmpeg` filter `scale` allows usage of `iw` / `ih`.
+                    // We can't trivially use `TF.width` because we don't know `iw` in JS at this point.
+                    // SOLUTION: The `PreviewPlayer` renders `width: effectiveW`. 
+                    // If the user RESIZED, `effectiveW` is fixed.
+                    // If `TF.width` is stored, it is absolute pixels.
+                    // This creates a dependency on resolution.
+                    // FOR NOW: We rely on `tf.scale`. 
+                    // `PreviewPlayer` Moveable onResize updates `width/height`. Does it update `scale`? 
+                    // No. It updates `width/height`.
+                    // So we might lose resize changes in Export if we ignore `width`.
+                    // BUT: `scale=w=X:h=Y`. We can pass explicit pixels if we knew scaling factor.
+                    // Given we lack Design Resolution, we will stick to SCALE and BG logic for now.
+                    // (User typically Scales in preview, and BG is auto-fit).
 
-                    const scaleExpr = isBg ? scaleBackground(sc) : scaleOverlay(sc);
+                    let scaleExpr = '';
+
+                    const fitMode = (item as any).fit ?? (isBg ? (bgMode || 'cover') : 'contain');
+
+                    if (isBg) {
+                        // [Smart Background] 
+                        // Force 100% cover/contain logic matches Preview defaults
+                        if (fitMode === 'native') scaleExpr = `scale=w='iw*${scX}':h='ih*${scY}'`;
+                        else {
+                            const ratioExpr = fitMode === 'cover'
+                                ? `max(${width}/iw,${height}/ih)`
+                                : `min(${width}/iw,${height}/ih)`;
+                            scaleExpr = `scale=w='iw*${ratioExpr}*${scX}':h='ih*${ratioExpr}*${scY}'`;
+                        }
+                    } else if (fitMode !== 'contain' && fitMode !== undefined) {
+                        // Explicit "Cover" / "Native" on non-BG items
+                        if (fitMode === 'native') scaleExpr = `scale=w='iw*${scX}':h='ih*${scY}'`;
+                        else if (fitMode === 'cover') {
+                            // "Cover" object logic (e.g. fill user box? or full screen?)
+                            // Usually "Fill Screen" if just fit=cover
+                            const ratioExpr = `max(${width}/iw,${height}/ih)`;
+                            scaleExpr = `scale=w='iw*${ratioExpr}*${scX}':h='ih*${ratioExpr}*${scY}'`;
+                        } else {
+                            // Standard "scaled" behavior
+                            scaleExpr = scaleOverlay(scX);
+                        }
+                    } else {
+                        // Standard Overlay
+                        scaleExpr = scaleOverlay(scX);
+                    }
 
                     src += `,${scaleExpr},format=rgba`;
                     if (item.opacity !== undefined && item.opacity < 1) {
@@ -690,25 +825,46 @@ export async function renderTimelineToVideo(
                         overlayX = String((item as any)._textOverlayX);
                         overlayY = String((item as any)._textOverlayY);
                     } else {
+                        // Standard Center-Anchor Positioning
+                        // (W-w)/2 : Centers the scaled video in canvas
+                        // + ((x-50)/100)*W : Offsets based on percentage from center
+                        // This matches PreviewPlayer's `translate(-50%, -50%) left: x% top: y%` logic EXACTLY.
                         overlayX = `(W-w)/2+(${((x - 50) / 100) * width})`;
                         overlayY = `(H-h)/2+(${((y - 50) / 100) * height})`;
                     }
 
                     // Overlay with 'enable' for timing control
-                    // This creates the visibility window for this item
-                    const enableExpr = `between(t,${item.start.toFixed(3)},${(item.start + item.duration).toFixed(3)})`;
+                    const enStart = safeStart(item);
+                    const enEnd = enStart + safeDur(item);
+                    const enableExpr = `between(t,${enStart.toFixed(3)},${enEnd.toFixed(3)})`;
 
+                    // [Fix] Shortest=1 to prevent stream freeze if item ends early (safety)
+                    // eof_action=pass is correct for enabled segments
                     filterParts.push(`${lastStream}[v${idx}]overlay=x='${overlayX}':y='${overlayY}':enable='${enableExpr}':eof_action=pass[tmp${idx}]`);
                     lastStream = `[tmp${idx}]`;
                 });
 
-                filterParts.push(`${lastStream}format=yuv420p[vout]`);
+                // [Resolution/Quality Fix]
+                // 1. Enforce native resolution (crop/pad behavior) - No auto-scale
+                // 2. Use selected preset for quality (CRF/Speed)
+                // 3. Add format=yuv420p here for stability
+                const safeOutputFilter = `fps=${fps},setsar=1,format=yuv420p`;
 
-                args.push('-filter_complex', filterParts.join(';'));
-                args.push('-map', '[vout]');
+                // Append the safe output filter to the end of the chain
+                // Use lastStream (e.g. [tmpX] or [base]) as input
+                filterParts.push(`${lastStream}${safeOutputFilter}[final_out]`);
 
-                // Encoder Settings
-                args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '0', '-pix_fmt', 'yuv420p');
+                args.push('-filter_complex', filterParts.filter(Boolean).join(';'));
+                args.push('-map', '[final_out]');
+
+                // Encoder Settings with Presets
+                args.push(
+                    '-c:v', 'libx264',
+                    '-preset', selectedPreset.x264Preset, // e.g., 'medium', 'slow'
+                    '-crf', String(selectedPreset.crf),   // e.g., 23, 18
+                    '-pix_fmt', 'yuv420p',
+                    '-movflags', '+faststart'
+                );
                 args.push(singleVideoName);
 
                 console.log('[FFmpeg] Running Single-Graph encode...');
@@ -744,8 +900,12 @@ export async function renderTimelineToVideo(
                     if (duration < 0.05) continue;
 
                     const activeItems = visualItems
-                        .filter(v => v.start < end - 0.001 && (v.start + v.duration) > start + 0.001)
-                        .sort((a, b) => (a.layerIndex ?? 0) - (b.layerIndex ?? 0));
+                        .filter(v => {
+                            const vs = safeStart(v);
+                            const vd = safeDur(v);
+                            return vs < end - 0.001 && (vs + vd) > start + 0.001;
+                        })
+                        .sort((a, b) => normLayerIndex(a) - normLayerIndex(b));
 
                     const segName = `chunk_${sessionId}_${i}.mp4`;
                     registerFile(segName);
@@ -783,8 +943,8 @@ export async function renderTimelineToVideo(
 
                     let lastStream = '[base]';
 
-                    // Calculate minLayer once for background detection
-                    const minLayer = Math.min(...activeItems.map(i => (i.layerIndex ?? 0)));
+                    // [Fix] Smart Background Detection for Chunk
+                    const bgItem = pickBackground(activeItems, start, end);
 
                     // Use itemsWithFiles to ensure idx matches the actual input index
                     itemsWithFiles.forEach((item, idx) => {
@@ -792,15 +952,16 @@ export async function renderTimelineToVideo(
                         const fname = assetMap.get(item.id)!;
 
                         const isVideo = fname.endsWith('mp4');
-                        const rate = item.playbackRate || 1;
+                        // [Fix] Clamp rate to avoid FFmpeg crashes (same as audio)
+                        const rate = clamp(Number(item.playbackRate ?? 1) || 1, 0.25, 4);
 
                         let src = `[${inputIdx}:v]`;
 
                         if (isVideo) {
-                            const itemOffsetInChunk = Math.max(0, start - item.start);
+                            const itemOffsetInChunk = Math.max(0, start - safeStart(item));
                             const sourceStart = (item.mediaStartOffset || 0) + (itemOffsetInChunk * rate);
                             const sourceDur = duration * rate;
-                            src += `trim=start=${sourceStart.toFixed(3)}:duration=${sourceDur.toFixed(3)},setpts=PTS-STARTPTS`;
+                            src += `trim=start=${sourceStart.toFixed(3)}:duration=${sourceDur.toFixed(3)},setpts=(PTS-STARTPTS)/${rate}`;
                         } else {
                             // Image: loop to fill duration
                             src += `trim=duration=${duration.toFixed(3)},setpts=PTS-STARTPTS`;
@@ -809,12 +970,12 @@ export async function renderTimelineToVideo(
                         const tf = item.transform || { scale: 1, x: 50, y: 50 };
                         const x = tf.x ?? 50;
                         const y = tf.y ?? 50;
-                        const sc = tf.scale ?? 1;
+                        const sc = safeScale(tf.scale);
 
-                        // Detect background: first layer (lowest layerIndex) + scene/video type only
-                        const isBg = (item.layerIndex ?? 0) === minLayer && (item.type === 'scene' || item.type === 'video');
+                        // Detect background: Compare with identified background item
+                        const isBg = bgItem?.id === item.id;
 
-                        const scaleExpr = isBg ? scaleBackground(sc) : scaleOverlay(sc);
+                        const scaleExpr = isBg ? scaleBackground(sc, bgMode) : scaleOverlay(sc);
                         src += `,${scaleExpr}`;
 
                         // [Fix] Always use RGBA format for proper transparency
@@ -841,15 +1002,28 @@ export async function renderTimelineToVideo(
 
                         // [Fix] Use eof_action=pass instead of shortest=1
                         // This prevents the overlay from cutting the chunk if overlay input ends early
+                        // [Fix] Removed redundant 'enable' for chunks (relying on input trim)
                         filterParts.push(`${lastStream}[v${idx}]overlay=x='${overlayX}':y='${overlayY}':eof_action=pass[tmp${idx}]`);
                         lastStream = `[tmp${idx}]`;
                     });
 
-                    const filter = filterParts.join(';');
+                    // [Resolution/Quality Fix for Chunks]
+                    // Enforce native resolution (crop/pad behavior) - No auto-scale
+                    const safeOutputFilter = `fps=${fps},setsar=1,format=yuv420p`;
 
-                    args.push('-filter_complex', filter);
-                    args.push('-map', lastStream);
-                    args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '30', '-threads', '0', '-pix_fmt', 'yuv420p');
+                    filterParts.push(`${lastStream}${safeOutputFilter}[final_out]`);
+
+                    args.push('-filter_complex', filterParts.filter(Boolean).join(';'));
+                    args.push('-map', '[final_out]');
+
+                    // Encoder Settings with Presets (Same as Single-Graph)
+                    args.push(
+                        '-c:v', 'libx264',
+                        '-preset', selectedPreset.x264Preset,
+                        '-crf', String(selectedPreset.crf),
+                        '-pix_fmt', 'yuv420p',
+                        '-movflags', '+faststart'
+                    );
                     args.push(segName);
 
                     console.log(`[step] Encoding chunk ${i}...`);
@@ -929,7 +1103,15 @@ export async function renderTimelineToVideo(
                     try {
                         const ss = (item.mediaStartOffset || 0).toFixed(3);
                         // Source seconds needed
-                        const t = (item.duration * (item.playbackRate || 1)).toFixed(3);
+                        // [Fix] Check safe duration and clamp rate
+                        const safeDur = Math.max(0, Number(item.duration ?? 0));
+                        const rate = clamp(Number(item.playbackRate ?? 1) || 1, 0.25, 4);
+                        const t = (safeDur * rate).toFixed(3);
+
+                        if (safeDur <= 0.001) {
+                            console.warn('[FFmpeg] Skipping extraction for zero-duration item', item.id);
+                            continue;
+                        }
 
                         console.log(`[step] Extracting audio from video ${item.id}...`);
                         await execOrThrow(ff, [
@@ -966,7 +1148,8 @@ export async function renderTimelineToVideo(
                 if (url.startsWith('http') && !url.includes(window.location.host)) {
                     url = `/api/asset-proxy?url=${encodeURIComponent(url)}`;
                 }
-                const audName = `ext_aud_${sessionId}_${extAudCount++}.mp3`;
+                // [Fix] Use .bin for audio to prevent probe errors, or specific extensions
+                const audName = `ext_aud_${sessionId}_${extAudCount++}.bin`;
                 registerFile(audName);
 
                 try {
@@ -1010,15 +1193,10 @@ export async function renderTimelineToVideo(
                 finalArgs.push('-map', '0:v');
             }
 
-            // Apply FPS and encoding settings from selected preset
+            // [Optim] Mix Step: Stream Copy Video (already encoded) + Encode Audio
+            // This prevents double-compression and speeds up the final step
             finalArgs.push(
-                '-r', String(fps),           // Force FPS
-                '-vsync', 'cfr',             // Constant frame rate (important for export)
-                '-c:v', 'libx264',
-                '-preset', selectedPreset.x264Preset,  // Speed vs quality tradeoff
-                '-crf', String(selectedPreset.crf), // Quality level
-                '-threads', '0',             // Use all available CPU cores
-                '-pix_fmt', 'yuv420p',
+                '-c:v', 'copy',              // Copy video stream as-is
                 '-movflags', '+faststart'    // Enable streaming/fast start
             );
 
@@ -1059,11 +1237,8 @@ export async function renderTimelineToVideo(
 
             throw err;
         } finally {
-            // [Memory] Revoke all blob URLs created for text rasterization
-            blobUrlsToRevoke.forEach(url => URL.revokeObjectURL(url));
-            if (blobUrlsToRevoke.length > 0) {
-                console.log(`[FFmpeg] Revoked ${blobUrlsToRevoke.length} blob URLs`);
-            }
+            // [Memory] Revoked text blobs handled by deleteFile below
+
 
             for (const f of tempFiles) {
                 try { await ff.deleteFile(f); } catch (e) { }

@@ -21,7 +21,7 @@ interface PreviewPlayerProps {
     aspectRatio?: number;
     activeTransform?: { scale: number; x: number; y: number; rotation: number; width?: number; height?: number }; // x/y are percentages (0-100), Center=50,50
     onTransformUpdate?: (transform: { scale: number; x: number; y: number; rotation: number; width?: number; height?: number }) => void;
-    onEditItem?: (id: string, type: 'text' | 'media') => void;
+    onEditItem?: (id: string | null, type?: 'text' | 'media') => void;
 }
 
 // Helper to normalize transform (Fix Legacy 0,0 -> 50,50)
@@ -43,8 +43,10 @@ const MediaLayer: React.FC<{
     isPlaying: boolean;
     playbackRate: number;
     isActive: boolean;
+    isBackground?: boolean;
+    onMeta?: (id: string, meta: { w: number; h: number; dur?: number }) => void;
     isDraggingRef?: React.MutableRefObject<boolean>;
-}> = ({ item, currentTime, isPlaying, playbackRate, isActive, isDraggingRef }) => {
+}> = ({ item, currentTime, isPlaying, playbackRate, isActive, isDraggingRef, isBackground, onMeta }) => {
     const videoRef = useRef<HTMLVideoElement>(null);
 
     // Sync Logic for Video
@@ -53,7 +55,7 @@ const MediaLayer: React.FC<{
             const vid = videoRef.current;
             if (!vid) return;
 
-            // Handle play/pause state FIRST (before early returns)
+            // Handle play/pause state FIRST
             if (isPlaying && vid.paused) {
                 vid.playbackRate = playbackRate;
                 vid.play().catch(() => { });
@@ -61,25 +63,24 @@ const MediaLayer: React.FC<{
                 vid.pause();
             }
 
-            // Skip seeking during drag for smooth UI
             if (isDraggingRef?.current) return;
 
             const offset = item.mediaStartOffset || 0;
-            // Calculate raw target time based on timeline position
-            let rawTargetTime = currentTime - item.start + offset;
+            // [Fix] Revert seek math as per user request (relying on native playbackRate for speed)
+            const rawTargetTime = (currentTime - item.start) + offset;
 
-            // Phase 8.7: Media Hold Behavior (Freeze Last Frame)
+            // Phase 8.7: Media Hold Behavior
+            let finalTime = rawTargetTime;
             if (item.sourceDuration) {
                 const epsilon = 0.04;
-                if (rawTargetTime >= item.sourceDuration) {
-                    rawTargetTime = Math.max(0, item.sourceDuration - epsilon);
+                if (finalTime >= item.sourceDuration) {
+                    finalTime = Math.max(0, item.sourceDuration - epsilon);
                 }
             }
+            finalTime = Math.max(0, finalTime);
 
-            const targetTime = Math.max(0, rawTargetTime);
-
-            if (Math.abs(vid.currentTime - targetTime) > 0.25) {
-                vid.currentTime = targetTime;
+            if (Math.abs(vid.currentTime - finalTime) > 0.25) {
+                vid.currentTime = finalTime;
             }
 
             if (Math.abs(vid.playbackRate - playbackRate) > 0.01) {
@@ -90,20 +91,26 @@ const MediaLayer: React.FC<{
         }
     }, [item, currentTime, isPlaying, playbackRate]);
 
+    // Wrapper Style is handled by parent for positioning, but here we enforce 100% filling if BG
     const wrapperStyle: React.CSSProperties = {
-        position: 'relative', // Relative to Inner Box
+        position: 'relative',
         width: '100%',
         height: '100%',
-        pointerEvents: 'none', // Allow clicks to pass through to Container unless explicitly handled
+        pointerEvents: 'none',
         zIndex: item.layerIndex || 0,
-        opacity: item.type === 'text' ? 1 : (item.opacity ?? 1), // Text handles opacity internally usually, but consistent here
+        opacity: item.type === 'text' ? 1 : (item.opacity ?? 1),
     };
+
+    // [Fix] Background Defaults to Cover
+    const fit = item.fit ?? (isBackground ? 'cover' : 'contain');
+    const objectFit = fit === 'native' ? 'none' : (fit === 'contain' ? 'contain' : 'cover');
 
     const mediaStyle: React.CSSProperties = {
         width: '100%',
         height: '100%',
-        objectFit: item.fit ?? 'cover', // Default to cover for Editor-grade feel
-        pointerEvents: 'none', // Disable pointer events on inner media to allow Container to capture them robustly
+        objectFit: objectFit as any,
+        objectPosition: 'center', // Important for 'native' mode
+        pointerEvents: 'none',
         userSelect: 'none',
         filter: item.adjustments
             ? [
@@ -113,14 +120,13 @@ const MediaLayer: React.FC<{
                 `blur(${item.adjustments.blur ?? 0}px)`
             ].join(' ')
             : undefined,
-        opacity: item.adjustments?.opacity ?? item.opacity ?? 1,
+        // [Fix] Opacity removed here to avoid double-application (handled in wrapper)
     };
 
-    const src = item.audioUrl || item.url || (item.source);
+    // [Fix] Source Order: Prioritize visual URL over audioUrl
+    const src = item.url || item.source || item.audioUrl;
     const isBlob = src?.startsWith('blob:');
 
-    // Safety check for proxying
-    // If blob, use direct. If http, proxy.
     const proxySrc = isBlob
         ? src
         : (src ? `/api/asset-proxy?url=${encodeURIComponent(src)}` : '');
@@ -129,13 +135,17 @@ const MediaLayer: React.FC<{
         return (
             <div style={wrapperStyle}>
                 <video
-                    key={proxySrc} // Force remount on source change
+                    key={proxySrc}
                     ref={videoRef}
                     src={proxySrc}
                     style={mediaStyle}
                     muted={!isPlaying}
                     playsInline
                     preload="auto"
+                    onLoadedMetadata={(e) => {
+                        const v = e.currentTarget;
+                        onMeta?.(item.id, { w: v.videoWidth, h: v.videoHeight, dur: v.duration });
+                    }}
                 />
             </div>
         );
@@ -149,6 +159,10 @@ const MediaLayer: React.FC<{
                     alt="Layer"
                     style={mediaStyle}
                     draggable={false}
+                    onLoad={(e) => {
+                        const im = e.currentTarget;
+                        onMeta?.(item.id, { w: im.naturalWidth, h: im.naturalHeight });
+                    }}
                 />
             </div>
         );
@@ -205,6 +219,12 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
 
     // [SOLUTION B] STATE for visual drag offset in pixels - triggers React re-renders
     const [liveDragPos, setLiveDragPos] = useState<{ id: string; dx: number; dy: number } | null>(null);
+
+    // [Meta]
+    const [metaMap, setMetaMap] = useState<Record<string, { w: number; h: number; dur?: number }>>({});
+    const handleMeta = (id: string, meta: { w: number; h: number; dur?: number }) => {
+        setMetaMap(prev => ({ ...prev, [id]: meta }));
+    };
 
     // Normalized activeTransform to prevent legacy x=0 issues
     const normalizedActive = normalizeTransform(activeTransform);
@@ -269,8 +289,20 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
         onTransformUpdate({ ...activeTransform, scale: newScale });
     };
 
+    // [Background Logic] Find lowest index video/scene layer
+    const minLayerIndex = displayLayers.length > 0 ? Math.min(...displayLayers.map(l => l.layerIndex ?? 0)) : 0;
+
     return (
-        <div className="viewer-root flex-1 w-full bg-black/90 flex items-center justify-center p-8 overflow-hidden relative min-h-[400px]">
+        <div
+            className="viewer-root flex-1 w-full bg-black/90 flex items-center justify-center p-8 overflow-hidden relative min-h-[400px]"
+            onPointerDown={(e) => {
+                // [Fix] Click outside to deselect
+                // Only deselect if clicking the direct background buffers
+                if (e.target === e.currentTarget || e.target === containerRef.current) {
+                    onEditItem?.(null);
+                }
+            }}
+        >
             {/* Canvas Container: The Single Source of Truth for Dimensions */}
             <div
                 ref={containerRef}
@@ -286,6 +318,14 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                 }}
                 onWheel={handleWheel}
             >
+                {/* Meta Badge */}
+                {activeId && metaMap[activeId] && (
+                    <div className="absolute top-3 left-3 z-[60] px-3 py-1 rounded-full bg-black/60 backdrop-blur text-white text-xs border border-white/10 pointer-events-none select-none">
+                        {metaMap[activeId].w}×{metaMap[activeId].h}
+                        {metaMap[activeId].dur ? ` • ${metaMap[activeId].dur!.toFixed(2)}s` : ''}
+                    </div>
+                )}
+
                 {/* Safe Area / Content Wrapper */}
                 <div className="absolute inset-0 overflow-hidden w-full h-full">
                     {displayLayers.length > 0 ? (
@@ -299,6 +339,13 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                             // [SOLUTION B] Check if THIS layer is currently being dragged
                             const isBeingDragged = liveDragPos && liveDragPos.id === layer.id;
 
+                            const isMedia = layer.type === 'video' || layer.type === 'scene' || layer.type === 'image';
+                            const isBg = !!layer.isBackground || (
+                                isMedia &&
+                                (layer.layerIndex ?? 0) === minLayerIndex &&
+                                (layer.type === 'video' || layer.type === 'scene')
+                            );
+
                             // Base transform string (scale + rotate)
                             const baseTransform = `translate(-50%, -50%) scale(${tf.scale}) rotate(${tf.rotation}deg)`;
 
@@ -311,26 +358,35 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                             const effectiveW = isActive ? (activeTransform?.width ?? tf.width ?? layer.width) : (tf.width ?? layer.width);
                             const effectiveH = isActive ? (activeTransform?.height ?? tf.height ?? layer.height) : (tf.height ?? layer.height);
 
-                            // Default dimensions if not specified (prevents shrink-to-fit)
-                            const DEFAULT_W = 320;
-                            const DEFAULT_H = 180;
+                            // Modified Layer Style based on Background status
+                            // [Fix] Allow background to be transformed if Active (User wants control)
+                            // But default to covering canvas if not active/modified
+                            const isBgLocked = isBg && !isActive;
 
-                            // Unified Layer Style
                             const layerStyle: React.CSSProperties = {
                                 position: 'absolute',
-                                left: `${tf.x}%`,  // ALWAYS committed value
-                                top: `${tf.y}%`,   // ALWAYS committed value
-                                transform: visualTransform,
-                                // [FIX] Use stable dimensions to prevent shrink-to-fit
-                                width: effectiveW ? `${effectiveW}px` : `${DEFAULT_W}px`,
-                                height: effectiveH ? `${effectiveH}px` : `${DEFAULT_H}px`,
+                                // If BG is locked (inactive), use inset 0 to fill.
+                                // If BG is active/unlocked, use standard transform positioning.
+                                ...(isBgLocked ? {
+                                    top: 0,
+                                    left: 0,
+                                    width: '100%',
+                                    height: '100%',
+                                    transform: 'none',
+                                } : {
+                                    left: `${tf.x}%`,
+                                    top: `${tf.y}%`,
+                                    transform: visualTransform,
+                                    width: effectiveW ? `${effectiveW}px` : (isBg ? '100%' : '320px'),
+                                    height: effectiveH ? `${effectiveH}px` : (isBg ? '100%' : '180px'),
+                                }),
                                 maxWidth: '100%',
                                 maxHeight: '100%',
                                 zIndex: layer.layerIndex || (index + 10),
                                 visibility: (layer.visible === false) ? 'hidden' : 'visible',
                                 opacity: layer.opacity ?? 1,
                                 cursor: isActive ? (isBeingDragged ? 'grabbing' : 'grab') : 'pointer',
-                                pointerEvents: 'auto',
+                                pointerEvents: isActive ? 'auto' : (isBg ? 'auto' : 'auto'), // Always allow selection
                             };
 
                             // NOTE: Edge snap points are computed at dragStart using boundingClientRect (rotation-aware)
@@ -342,6 +398,13 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                     style={layerStyle}
                                     onPointerDown={(e) => {
                                         if (!containerRef.current) return;
+                                        if (isBg && !isActive) {
+                                            // For BG, click selects it?
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            onEditItem?.(layer.id, layer.type || 'media');
+                                            return;
+                                        }
 
                                         // [TOUCH FIX] Select layer if not active (works on mobile where onMouseDown may not fire)
                                         if (!isActive) {
@@ -536,6 +599,8 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                         playbackRate={layer.playbackRate || playbackRate}
                                         isActive={!!isActive}
                                         isDraggingRef={isDraggingRef}
+                                        isBackground={isBg}
+                                        onMeta={handleMeta}
                                     />
                                 </div>
                             );

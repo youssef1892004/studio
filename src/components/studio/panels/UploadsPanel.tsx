@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { UploadCloud, File, MoreVertical, Loader2, Image as ImageIcon, Music, Video, Trash2, Edit2, X, Check } from 'lucide-react';
 import toast from 'react-hot-toast';
 import GenericGridPanel from './GenericGridPanel';
-import { executeGraphQL } from '../../../lib/graphql';
+import { executeGraphQL, DELETE_ASSET } from '../../../lib/graphql';
 
 interface UploadsPanelProps {
     project?: any;
@@ -262,6 +262,14 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                 const item = assets.find(a => a.clientId === clientId);
                 if (item) revokeBlob(item.localUrl); // Cleanup
 
+                // Server-side Delete (DB)
+                if (item?.id) {
+                    await executeGraphQL({
+                        query: DELETE_ASSET,
+                        variables: { id: item.id }
+                    });
+                }
+
                 const newAssets = assets.filter(a => a.clientId !== clientId);
                 setAssets(newAssets);
 
@@ -272,8 +280,10 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                 onAssetsUpdated?.(serverSchemaList);
 
                 toast.success('Deleted', { id: toastId });
-            } catch (e) {
-                toast.error('Failed to delete', { id: toastId });
+            } catch (e: any) {
+                console.error("Delete failed:", e);
+                toast.error('Failed to delete: ' + (e.message || 'Unknown error'), { id: toastId });
+                // Revert optimistic update? (Optional, but safe to keep purely client-side if DB fail)
             }
         } else if (action === 'rename' && newNameValue) {
             const newAssets = assets.map(a =>
