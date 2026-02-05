@@ -17,9 +17,11 @@ export async function POST(req: Request) {
         const file = formData.get("file");
         const projectIdRaw = formData.get("project_id");
 
-        if (!(file instanceof File)) {
-            return NextResponse.json({ error: "Missing file" }, { status: 400 });
+        if (!file || typeof (file as any).arrayBuffer !== 'function' || !((file as any).name)) {
+            return NextResponse.json({ error: "Missing or invalid file" }, { status: 400 });
         }
+
+        const fileObj = file as File;
 
         const projectId = (typeof projectIdRaw === 'string' && projectIdRaw !== 'temp') ? projectIdRaw : null;
         if (!projectId) {
@@ -39,17 +41,20 @@ export async function POST(req: Request) {
         }
 
         // 1. Upload to Wasabi S3
+        console.log(`[Upload API] S3 Init: Endpoint=${WASABI_ENDPOINT}, Region=${AWS_REGION}, Bucket=${S3_BUCKET_NAME}`);
+
         const s3Client = new S3Client({
             region: AWS_REGION,
             endpoint: WASABI_ENDPOINT,
             credentials: {
                 accessKeyId: AWS_ACCESS_KEY_ID,
                 secretAccessKey: AWS_SECRET_ACCESS_KEY,
-            }
+            },
+            forcePathStyle: true // Wasabi often requires this
         });
 
-        const buffer = Buffer.from(await file.arrayBuffer());
-        const extension = file.name.split('.').pop() || 'bin';
+        const buffer = Buffer.from(await fileObj.arrayBuffer());
+        const extension = fileObj.name.split('.').pop() || 'bin';
 
         // Generate Key
         const uniqueId = uuidv4();
@@ -61,7 +66,7 @@ export async function POST(req: Request) {
             Bucket: S3_BUCKET_NAME,
             Key: objectKey,
             Body: buffer,
-            ContentType: file.type,
+            ContentType: fileObj.type,
             ACL: 'public-read' as any,
         };
 
@@ -81,11 +86,11 @@ export async function POST(req: Request) {
             // Map type to column            
             const urlPayload = [s3Url];
 
-            if (file.type.startsWith('image/')) {
+            if (fileObj.type.startsWith('image/')) {
                 imageUrl = urlPayload;
-            } else if (file.type.startsWith('video/')) {
+            } else if (fileObj.type.startsWith('video/')) {
                 videoUrl = urlPayload;
-            } else if (file.type.startsWith('audio/')) {
+            } else if (fileObj.type.startsWith('audio/')) {
                 voiceUrl = urlPayload;
             } else {
                 // Default handling? 
@@ -111,9 +116,9 @@ export async function POST(req: Request) {
                         return NextResponse.json({
                             id: dbAssetId,
                             url: s3Url,
-                            name: file.name,
-                            type: file.type,
-                            size: file.size,
+                            name: fileObj.name,
+                            type: fileObj.type,
+                            size: fileObj.size,
                             warning: "File uploaded but DB insert failed",
                             dbError: dbRes.errors
                         });
@@ -131,15 +136,15 @@ export async function POST(req: Request) {
                     return NextResponse.json({
                         id: dbAssetId,
                         url: s3Url,
-                        name: file.name,
-                        type: file.type,
-                        size: file.size,
+                        name: fileObj.name,
+                        type: fileObj.type,
+                        size: fileObj.size,
                         warning: "File uploaded but DB exception occurred",
                         dbError: dbErr?.message || dbErr
                     });
                 }
             } else {
-                console.warn("[Upload API] No suitable column found for type:", file.type);
+                console.warn("[Upload API] No suitable column found for type:", fileObj.type);
             }
         } else {
             console.warn("[Upload API] No project_id provided, skipping DB insert.");
@@ -148,9 +153,9 @@ export async function POST(req: Request) {
         return NextResponse.json({
             id: dbAssetId, // The DB ID (UUID)
             url: s3Url,
-            name: file.name,
-            type: file.type,
-            size: file.size,
+            name: fileObj.name,
+            type: fileObj.type,
+            size: fileObj.size,
             created_at: dbCreatedAt
         });
 

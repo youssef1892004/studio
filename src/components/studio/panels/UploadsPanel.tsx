@@ -342,7 +342,10 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                     body: formData
                 });
 
-                if (!res.ok) throw new Error('Upload failed');
+                if (!res.ok) {
+                    const errorData = await res.json().catch(() => ({}));
+                    throw new Error(errorData.error || errorData.message || `Upload failed with status ${res.status}`);
+                }
 
                 const data = await res.json();
 
