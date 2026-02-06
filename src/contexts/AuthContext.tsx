@@ -10,7 +10,7 @@ interface AuthContextType {
   token: string | null;
   subscription: Subscription | null;
   isLoading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, rememberMe?: boolean) => Promise<void>;
   logout: () => void;
   refreshSubscription: () => Promise<void>;
 }
@@ -73,7 +73,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     loadAuthData();
   }, [refreshSubscription]);
 
-  const login = useCallback(async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string, rememberMe: boolean = false) => {
     const response = await fetch('/api/auth/token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -106,7 +106,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     // 2. Set new cookie
     const isSecure = window.location.protocol === 'https:';
-    const newCookie = `token=${userToken}; path=/; max-age=604800; SameSite=Lax${isSecure ? '; Secure' : ''}`;
+
+    // Logic: If rememberMe is true, set max-age to 30 days. 
+    // If false, DO NOT set max-age/expires => Session Cookie (cleared on browser close)
+    const maxAgeAttribute = rememberMe ? '; max-age=2592000' : '';
+    const newCookie = `token=${userToken}; path=/${maxAgeAttribute}; SameSite=Lax${isSecure ? '; Secure' : ''}`;
+
     document.cookie = newCookie;
 
     // 3. Verify cookie was set

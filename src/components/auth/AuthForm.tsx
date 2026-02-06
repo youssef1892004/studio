@@ -1,0 +1,217 @@
+'use client'
+import React, { useState, useContext } from 'react'
+import { FaEye, FaEyeSlash } from 'react-icons/fa'
+
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import { AuthContext } from '../../contexts/AuthContext'
+import toast from 'react-hot-toast'
+
+type AuthMode = "login" | "signup"
+
+interface AuthFormProps {
+    mode: AuthMode
+}
+
+interface InputProps {
+    label: string
+    value: string
+    onChange: (val: string) => void
+    type?: string
+    placeholder?: string
+    required?: boolean
+}
+
+const GenericInput = ({ label, value, onChange, type = "text", placeholder, required = false }: InputProps) => {
+    return (
+        <div className="space-y-2">
+            <label className="block font-bold text-lg">{label}</label>
+            <input
+                type={type}
+                value={value}
+                onChange={(e) => onChange(e.target.value)}
+                placeholder={placeholder}
+                required={required}
+                className="w-full px-4 py-3 rounded-xl border border-gray-300 dark:border-gray-600 focus:outline-none focus:ring-2 focus:ring-[#082D47] dark:focus:ring-[#306C96] bg-white/80 backdrop-blur-sm transition-all text-[#0f2d44]"
+            />
+        </div>
+    )
+}
+
+const PasswordInput = ({ label, value, onChange }: { label: string, value: string, onChange: (val: string) => void }) => {
+    const [show, setShow] = useState(false)
+
+    return (
+        <div className="space-y-2">
+            <label className="block font-bold text-lg">{label}</label>
+            <div className="relative">
+                <input
+                    type={show ? 'text' : 'password'}
+                    value={value}
+                    onChange={(e) => onChange(e.target.value)}
+                    placeholder={`Enter your ${label.toLowerCase()}`}
+                    className="w-full px-4 py-3 rounded-xl border border-gray-300 dark:border-gray-600 focus:outline-none focus:ring-2 focus:ring-[#082D47] dark:focus:ring-[#306C96] bg-white/80 backdrop-blur-sm transition-all text-[#0f2d44]"
+                />
+                <button
+                    type="button"
+                    onClick={() => setShow(!show)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 dark:text-gray-400 hover:text-gray-700"
+                >
+                    {show ? <FaEyeSlash size={20} /> : <FaEye size={20} />}
+                </button>
+            </div>
+        </div>
+    )
+}
+
+const AuthForm = ({ mode }: AuthFormProps) => {
+    const isSignup = mode === "signup"
+    const router = useRouter()
+
+    // Auth Logic State
+    const authContext = useContext(AuthContext)
+    const [isLoading, setIsLoading] = useState(false)
+
+    // Form State
+    const [email, setEmail] = useState('')
+    const [password, setPassword] = useState('')
+    const [confirmPassword, setConfirmPassword] = useState('')
+    const [rememberMe, setRememberMe] = useState(false) // Remember Me State
+
+    // Extra fields for Signup (Required by backend)
+    const [displayName, setDisplayName] = useState('')
+    const [phoneNumber, setPhoneNumber] = useState('')
+
+    const handleSubmit = async (e: React.FormEvent) => {
+        e.preventDefault()
+        setIsLoading(true)
+
+        try {
+            if (isSignup) {
+                // ... signup logic ...
+                // ...
+                const response = await fetch('/api/register', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ displayName, email, password, phoneNumber }),
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.message || 'Registration failed.');
+                }
+
+                toast.success('Account created successfully! Please login.');
+                router.push('/login');
+            } else {
+                // Login Logic
+                if (!authContext) {
+                    throw new Error('AuthContext not available');
+                }
+                await authContext.login(email, password, rememberMe); // Pass rememberMe
+                toast.success('Logged in successfully!');
+                window.location.href = '/projects';
+            }
+        } catch (err: any) {
+            toast.error(err.message || 'An unexpected error occurred.');
+        } finally {
+            setIsLoading(false)
+        }
+    }
+
+    return (
+        <>
+            <form className="space-y-5" onSubmit={handleSubmit}>
+
+                {/* Extra Fields for Signup */}
+                {isSignup && (
+                    <>
+                        <GenericInput
+                            label="Full Name"
+                            value={displayName}
+                            onChange={setDisplayName}
+                            placeholder="John Doe"
+                            required
+                        />
+                        <GenericInput
+                            label="Phone Number"
+                            value={phoneNumber}
+                            onChange={setPhoneNumber}
+                            placeholder="+1234567890"
+                            required
+                        />
+                    </>
+                )}
+
+                {/* Email Field */}
+                <GenericInput
+                    label="Email"
+                    value={email}
+                    onChange={setEmail}
+                    type="email"
+                    placeholder="Enter your email"
+                    required
+                />
+
+                {/* Password & Confirm Password Fields */}
+                <PasswordInput label="Password" value={password} onChange={setPassword} />
+                {isSignup && (
+                    <PasswordInput
+                        label="Confirm Password"
+                        value={confirmPassword}
+                        onChange={setConfirmPassword}
+                    />
+                )}
+
+                {/* Remember Me + Forgot Password (Login Only) */}
+                {!isSignup && (
+                    <div className="flex items-center justify-between text-sm">
+                        {/* Remember Me */}
+                        <label className="flex items-center gap-2 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                className="w-4 h-4 accent-[#082D47]"
+                                checked={rememberMe}
+                                onChange={(e) => setRememberMe(e.target.checked)}
+                            />
+                            Remember me
+                        </label>
+
+                        {/* Forgot Password */}
+                        <Link href="/forgot-password" className="text-[#082D47] dark:text-[#306C96] font-semibold hover:underline">
+                            Forgot password?
+                        </Link>
+                    </div>
+                )}
+
+                {/* Action Buttons */}
+                <div className="pt-4 space-y-4 flex flex-col gap-2 text-center">
+                    <button
+                        type="submit"
+                        disabled={isLoading}
+                        className="w-full bg-[#082D47] border border-white text-white font-bold py-4 rounded-xl hover:bg-[#082D47B2] transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                        {isLoading ? "Processing..." : (isSignup ? "Sign up" : "Login")}
+                    </button>
+                </div>
+            </form>
+
+            <div className="mt-8 text-center text-sm">
+                {isSignup ? (
+                    <>
+                        Already have an account?{" "}
+                        <Link href="/login" className="font-bold hover:underline">Login</Link>
+                    </>
+                ) : (
+                    <>
+                        Don’t have an account?{" "}
+                        <Link href="/register" className="font-bold hover:underline">Sign up</Link>
+                    </>
+                )}
+            </div>
+        </>
+    )
+}
+
+export default AuthForm

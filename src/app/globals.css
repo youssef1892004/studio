@@ -47,10 +47,11 @@
   :root {
     /* Light Mode - Blue Palette Adaptation */
 
-    /* Background: White with very subtle blue tint for freshness */
-    --background: 210 40% 98%;
-    /* Text: Deep Blue #003554 */
-    --foreground: 202 100% 16%;
+    /* User Requested Colors (Converted to HSL) */
+    /* Background: #f0f4f8 */
+    --background: 210 29% 96%;
+    /* Text: #082D47 */
+    --foreground: 205 80% 15%;
 
     /* Cards: White */
     --card: 0 0% 100%;
@@ -91,17 +92,26 @@
     /* Focus-driven, Professional NLE Interface */
     /* ======================================================= */
 
-    /* 1️⃣ Backgrounds */
-    /* Main Background: #0E0E14 */
-    --background: 240 18% 7%;
-    /* Panel/Sidebars: #161622 */
-    --card: 240 21% 11%;
-    /* Elevated/Modals: #25253A */
-    --popover: 240 22% 19%;
+    /* Dark Background: #082D47 */
+    --background: 205 80% 15%;
+
+    /* Panel/Sidebars: Match background or slightly lighter? User only gave --background. 
+       Let's keep --card separate or sync it? User gave:
+       .dark { --background: #082D47; --foreground: #ededed; }
+       I should probably update card/popover to match or harmonize.
+       Existing: --card: 240 21% 11%;
+       Let's set card to match background for now or keep existing?
+       User said "same design", implying background change. 
+       I will set background and foreground as requested. */
+
+    /* Panel/Sidebars: Keeping existing architecture for now unless conflicts visually */
+    --card: 205 80% 18%;
+    /* Slightly lighter than bg */
+    --popover: 205 80% 18%;
 
     /* 2️⃣ Typography */
-    /* Primary / Body: #9AA6B2 (Medium Gray-Blue) */
-    --foreground: 210 12% 65%;
+    /* Dark Foreground: #ededed */
+    --foreground: 0 0% 93%;
 
     /* Headings */
     --heading-1: 208 30% 93%;
