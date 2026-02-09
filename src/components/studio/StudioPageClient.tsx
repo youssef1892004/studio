@@ -26,7 +26,7 @@ import Toolbar from '@/components/studio/Toolbar';
 import StudioToolbar from './StudioToolbar';
 import Timeline, { TimelineHandle, resolveMediaDimensions } from '@/components/Timeline';
 // [CREATOR MODE] Icons
-import { LayoutTemplate, Upload } from 'lucide-react';
+import { LayoutTemplate, Upload, SlidersHorizontal, LayoutGrid, Plus } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import CenteredLoader from '@/components/CenteredLoader';
 import PreviewPlayer from '@/components/studio/PreviewPlayer';
@@ -2531,11 +2531,11 @@ export default function StudioPageClient() {
                         onImportProject={handleImportProject}
                     />
 
-                    {/* Main Workspace - Flexible Middle Area */}
-                    <div className="flex-1 flex flex-row-reverse overflow-hidden relative">
+                    {/* Main Workspace - Flexible Middle Area (Forced LTR for correct Left/Right placement) */}
+                    <div className="flex-1 flex flex-row overflow-hidden relative bg-[#0a0a0a]" dir="ltr">
 
-                        {/* Left Side: Sidebar + Panel (Reversed for RTL) */}
-                        <div className="flex flex-row-reverse h-full z-20">
+                        {/* COLUMN A (LEFT): Sidebar + Panel */}
+                        <div className="flex flex-row h-full z-20">
                             {/* Narrow Sidebar Icons */}
                             <StudioSidebar
                                 activeItem={activeLeftTool}
@@ -2545,120 +2545,155 @@ export default function StudioPageClient() {
                                 }}
                             />
 
-                            {/* Panel Content (Fixed Width) */}
-                            <div ref={dynamicPanelRef} className={`w-[340px] flex-shrink-0 bg-card border-r border-border overflow-y-auto ${!isSidebarOpen ? 'hidden' : ''}`}>
-                                {activeLeftTool === 'properties' ? (
-                                    <PropertiesPanel
-                                        selectedItem={selectedItem as any}
-                                        currentGlobalSpeed={selectedItem?.playbackRate ?? playbackRate}
-                                        onUpdateVolume={handleUpdateVolume}
-                                        onUpdateSpeed={handleUpdateItemSpeed}
-                                        onDelete={handleDeleteSelection}
-                                        onUpdateText={handleUpdateText}
-                                        onUpdateTransform={(newTransform: any) => {
-                                            if (activeVideoId) {
-                                                setVideoTrackItems(prev => prev.map(item =>
-                                                    item.id === activeVideoId
-                                                        ? { ...item, transform: newTransform }
-                                                        : item
-                                                ));
-                                            }
-                                        }}
-                                        onUpdateVisibility={(visible: boolean) => {
-                                            if (activeVideoId) {
-                                                setVideoTrackItems(prev => prev.map(item =>
-                                                    item.id === activeVideoId
-                                                        ? { ...item, visible: visible }
-                                                        : item
-                                                ));
-                                            }
-                                        }}
-                                        onUpdateAnimation={handleUpdateAnimation}
-                                        onUpdateAdjustments={handleUpdateAdjustments}
-                                        onUpdateCrop={handleUpdateCrop}
-                                        onUpdateMute={(muted) => {
-                                            if (activeCardId) {
-                                                handleCardsUpdate(prev => prev.map(c => c.id === activeCardId ? { ...c, isMuted: muted } : c));
-                                            } else if (activeVideoId) {
-                                                handleVideoTrackUpdate(prev => prev.map(i => i.id === activeVideoId ? { ...i, isMuted: muted } : i));
-                                            }
-                                        }}
-                                        onUpdateFade={(fadeIn, fadeOut) => {
-                                            if (activeCardId) {
-                                                handleCardsUpdate(prev => prev.map(c => c.id === activeCardId ? { ...c, fadeIn, fadeOut } : c));
-                                            } else if (activeVideoId) {
-                                                handleVideoTrackUpdate(prev => prev.map(i => i.id === activeVideoId ? { ...i, fadeIn, fadeOut } : i));
-                                            }
-                                        }}
-                                        onUpdateTrimStart={(trimStart) => {
-                                            if (activeCardId) {
-                                                handleCardsUpdate(prev => prev.map(c => c.id === activeCardId ? { ...c, trimStart } : c));
-                                            } else if (activeVideoId) {
-                                                handleVideoTrackUpdate(prev => prev.map(i => i.id === activeVideoId ? { ...i, mediaStartOffset: trimStart } : i));
-                                            }
-                                        }}
-                                    />
-                                ) : (
-                                    <>
-                                        {/* Sub-Tabs for Add */}
-                                        {activeLeftTool === 'add' && (
-                                            <div className="flex p-2 gap-2 border-b border-border bg-muted/20">
-                                                {[
-                                                    { id: 'voice', label: 'صوت AI' },
-                                                    { id: 'text', label: 'نص' },
-                                                    { id: 'image', label: 'صورة' },
-                                                ].map(t => (
-                                                    <button
-                                                        key={t.id}
-                                                        onClick={() => setSubTool(t.id)}
-                                                        className={`flex-1 text-xs py-1.5 rounded-md transition-colors font-medium ${subTool === t.id ? 'bg-primary text-white shadow-sm' : 'hover:bg-muted text-muted-foreground'}`}
-                                                    >
-                                                        {t.label}
-                                                    </button>
-                                                ))}
-                                            </div>
+                            {/* Panel Content (Fixed Width 420px) */}
+                            <div
+                                ref={dynamicPanelRef}
+                                className={`w-[420px] flex-shrink-0 bg-card border-r border-border flex flex-col transition-all duration-300 ${!isSidebarOpen ? 'hidden' : ''}`}
+                            >
+                                {/* Panel Header */}
+                                <div className="h-12 border-b border-border flex items-center px-4 justify-between bg-muted/10 shrink-0">
+                                    <h2 className="text-sm font-semibold text-foreground flex items-center gap-2">
+                                        {activeLeftTool === 'properties' ? (
+                                            <>
+                                                <SlidersHorizontal className="w-4 h-4 text-primary" />
+                                                <span>Properties — {selectedItem ? (selectedItem.type === 'video' ? 'Video' : selectedItem.type === 'text' ? 'Text' : selectedItem.type === 'image' ? 'Image' : 'Item') : 'Selection'}</span>
+                                            </>
+                                        ) : activeLeftTool === 'library' ? (
+                                            <>
+                                                <LayoutGrid className="w-4 h-4 text-primary" />
+                                                <span>Library</span>
+                                            </>
+                                        ) : activeLeftTool === 'add' ? (
+                                            <>
+                                                <Plus className="w-4 h-4 text-primary" />
+                                                <span>Add Element</span>
+                                            </>
+                                        ) : (
+                                            <span>Studio</span>
                                         )}
+                                    </h2>
+                                </div>
 
-                                        {/* Sub-Tabs for Library */}
-                                        {activeLeftTool === 'library' && (
-                                            <div className="flex p-2 gap-2 border-b border-border bg-muted/20">
-                                                {[
-                                                    { id: 'uploads', label: 'الرفوعات' },
-                                                    { id: 'assets', label: 'المكتبة' },
-                                                    { id: 'templates', label: 'قوالب' },
-                                                ].map(t => (
-                                                    <button
-                                                        key={t.id}
-                                                        onClick={() => setLibrarySubTool(t.id)}
-                                                        className={`flex-1 text-xs py-1.5 rounded-md transition-colors font-medium ${librarySubTool === t.id ? 'bg-primary text-white shadow-sm' : 'hover:bg-muted text-muted-foreground'}`}
-                                                    >
-                                                        {t.label}
-                                                    </button>
-                                                ))}
-                                            </div>
-                                        )}
-
-                                        <DynamicPanel
-                                            voices={voices}
-                                            activeTool={currentDynamicToolName}
-                                            onGenerateVoice={handleCreateAndGenerateVoice}
-                                            activeBlock={activeCard}
-                                            onUpdateBlock={handleUpdateBlock}
-                                            onDeleteBlock={handleDeleteBlock}
-                                            onClearSelection={() => setActiveCardId(null)}
-                                            onAddGhostBlock={handleAddGhostBlock}
-                                            project={project}
-                                            onAssetsUpdated={handleAssetsUpdated}
-                                            onAddText={handleAddText}
-                                            onAddImage={handleAddAsset}
+                                {/* Panel Body - Scrollable */}
+                                <div className="flex-1 overflow-y-auto custom-scrollbar">
+                                    {activeLeftTool === 'properties' ? (
+                                        <PropertiesPanel
+                                            selectedItem={selectedItem as any}
+                                            currentGlobalSpeed={selectedItem?.playbackRate ?? playbackRate}
+                                            onUpdateVolume={handleUpdateVolume}
+                                            onUpdateSpeed={handleUpdateItemSpeed}
+                                            onDelete={handleDeleteSelection}
+                                            onUpdateText={handleUpdateText}
+                                            onUpdateTransform={(newTransform: any) => {
+                                                if (activeVideoId) {
+                                                    setVideoTrackItems(prev => prev.map(item =>
+                                                        item.id === activeVideoId
+                                                            ? { ...item, transform: newTransform }
+                                                            : item
+                                                    ));
+                                                }
+                                            }}
+                                            onUpdateVisibility={(visible: boolean) => {
+                                                if (activeVideoId) {
+                                                    setVideoTrackItems(prev => prev.map(item =>
+                                                        item.id === activeVideoId
+                                                            ? { ...item, visible: visible }
+                                                            : item
+                                                    ));
+                                                }
+                                            }}
+                                            onUpdateAnimation={handleUpdateAnimation}
+                                            onUpdateAdjustments={handleUpdateAdjustments}
+                                            onUpdateCrop={handleUpdateCrop}
+                                            onUpdateMute={(muted) => {
+                                                if (activeCardId) {
+                                                    handleCardsUpdate(prev => prev.map(c => c.id === activeCardId ? { ...c, isMuted: muted } : c));
+                                                } else if (activeVideoId) {
+                                                    handleVideoTrackUpdate(prev => prev.map(i => i.id === activeVideoId ? { ...i, isMuted: muted } : i));
+                                                }
+                                            }}
+                                            onUpdateFade={(fadeIn, fadeOut) => {
+                                                if (activeCardId) {
+                                                    handleCardsUpdate(prev => prev.map(c => c.id === activeCardId ? { ...c, fadeIn, fadeOut } : c));
+                                                } else if (activeVideoId) {
+                                                    handleVideoTrackUpdate(prev => prev.map(i => i.id === activeVideoId ? { ...i, fadeIn, fadeOut } : i));
+                                                }
+                                            }}
+                                            onUpdateTrimStart={(trimStart) => {
+                                                if (activeCardId) {
+                                                    handleCardsUpdate(prev => prev.map(c => c.id === activeCardId ? { ...c, trimStart } : c));
+                                                } else if (activeVideoId) {
+                                                    handleVideoTrackUpdate(prev => prev.map(i => i.id === activeVideoId ? { ...i, mediaStartOffset: trimStart } : i));
+                                                }
+                                            }}
                                         />
-                                    </>
-                                )}
+                                    ) : (
+                                        <>
+                                            {/* Sub-Tabs for Add */}
+                                            {activeLeftTool === 'add' && (
+                                                <div className="flex p-2 gap-2 border-b border-border bg-muted/20 shrink-0">
+                                                    {[
+                                                        { id: 'voice', label: 'صوت AI' },
+                                                        { id: 'text', label: 'نص' },
+                                                        { id: 'image', label: 'صورة' },
+                                                    ].map(t => (
+                                                        <button
+                                                            key={t.id}
+                                                            onClick={() => setSubTool(t.id)}
+                                                            className={`flex-1 text-xs py-1.5 rounded-md transition-colors font-medium ${subTool === t.id ? 'bg-primary text-white shadow-sm' : 'hover:bg-muted text-muted-foreground'}`}
+                                                        >
+                                                            {t.label}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            )}
+
+                                            {/* Sub-Tabs for Library */}
+                                            {activeLeftTool === 'library' && (
+                                                <div className="flex p-2 gap-2 border-b border-border bg-muted/20 shrink-0">
+                                                    {[
+                                                        { id: 'uploads', label: 'الرفوعات' },
+                                                        { id: 'assets', label: 'المكتبة' },
+                                                        { id: 'templates', label: 'قوالب' },
+                                                    ].map(t => (
+                                                        <button
+                                                            key={t.id}
+                                                            onClick={() => setLibrarySubTool(t.id)}
+                                                            className={`flex-1 text-xs py-1.5 rounded-md transition-colors font-medium ${librarySubTool === t.id ? 'bg-primary text-white shadow-sm' : 'hover:bg-muted text-muted-foreground'}`}
+                                                        >
+                                                            {t.label}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            )}
+
+                                            <div className="p-0">
+                                                <DynamicPanel
+                                                    voices={voices}
+                                                    activeTool={currentDynamicToolName}
+                                                    onGenerateVoice={handleCreateAndGenerateVoice}
+                                                    activeBlock={activeCard}
+                                                    onUpdateBlock={handleUpdateBlock}
+                                                    onDeleteBlock={handleDeleteBlock}
+                                                    onClearSelection={() => setActiveCardId(null)}
+                                                    onAddGhostBlock={handleAddGhostBlock}
+                                                    project={project}
+                                                    onAssetsUpdated={handleAssetsUpdated}
+                                                    onAddText={handleAddText}
+                                                    onAddImage={handleAddAsset}
+                                                />
+                                            </div>
+                                        </>
+                                    )}
+                                </div>
                             </div>
                         </div>
 
-                        {/* Center: Preview Player (Maximized) */}
-                        <div className="flex-1 bg-[#111] flex flex-col items-center justify-center relative overflow-hidden z-10">
+                        {/* COLUMN B (MIDDLE): Flexible Spacer */}
+                        <div className="flex-1 min-w-[20px] bg-background/5" />
+
+                        {/* COLUMN C (RIGHT): Preview Player (Pinned to Right) */}
+                        <div className="flex-[3] flex flex-col items-center justify-center relative overflow-hidden z-10 p-2 h-full">
                             <PreviewPlayer
                                 layers={activeVisualLayers}
                                 activeId={activeVideoId}
@@ -2733,10 +2768,12 @@ export default function StudioPageClient() {
                                             className="group flex flex-col items-center justify-center p-12 border-2 border-dashed border-border rounded-xl bg-card/50 hover:bg-card dark:hover:border-primary/50 transition-all cursor-pointer"
                                         >
                                             <div className="w-16 h-16 rounded-full bg-muted group-hover:bg-primary/10 flex items-center justify-center mb-4 transition-colors">
-                                                <Upload className="w-8 h-8 text-muted-foreground group-hover:text-primary transition-colors" />
+                                                <div className="w-16 h-16 rounded-full bg-muted group-hover:bg-primary/10 flex items-center justify-center mb-4 transition-colors">
+                                                    <Upload className="w-8 h-8 text-muted-foreground group-hover:text-primary transition-colors" />
+                                                </div>
+                                                <h3 className="text-xl font-bold text-foreground mb-2">Click to upload</h3>
+                                                <p className="text-sm text-muted-foreground">or drag and drop here</p>
                                             </div>
-                                            <h3 className="text-xl font-bold text-foreground mb-2">Click to upload</h3>
-                                            <p className="text-sm text-muted-foreground">or drag and drop here</p>
                                         </button>
                                     </div>
                                 </div>

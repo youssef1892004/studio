@@ -11,8 +11,9 @@ import Button from '@/components/ui/Button';
 import { usePerformance } from '@/contexts/PerformanceContext';
 
 // Import WaveformSegment dynamically
-const WaveformSegment = dynamic(() => import('./WaveformSegment').then(mod => mod.default), { ssr: false });
-const CreatorModeOverlay = dynamic(() => import('./timeline/CreatorModeOverlay').then(mod => mod.default), { ssr: false });
+// Import WaveformSegment dynamically
+const WaveformSegment = dynamic(() => import('./WaveformSegment'), { ssr: false });
+const CreatorModeOverlay = dynamic(() => import('./timeline/CreatorModeOverlay'), { ssr: false });
 
 const TRACK_HEIGHT = 80;
 
