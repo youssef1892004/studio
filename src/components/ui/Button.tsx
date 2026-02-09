@@ -16,19 +16,19 @@ const Button: React.FC<ButtonProps> = ({
     children,
     ...props
 }) => {
-    const baseStyles = 'font-semibold rounded-xl transition-all duration-300 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed';
+    const baseStyles = 'inline-flex items-center justify-center rounded-lg font-medium transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-50 disabled:cursor-not-allowed';
 
     const variantStyles = {
-        primary: 'bg-studio-accent hover:bg-studio-accent/90 text-white shadow-lg hover:shadow-xl',
-        secondary: 'bg-studio-panel dark:bg-studio-panel hover:bg-studio-panel/80 text-studio-text dark:text-studio-text border border-studio-border dark:border-studio-border',
-        danger: 'bg-red-600 hover:bg-red-700 text-white shadow-lg',
-        ghost: 'bg-transparent hover:bg-studio-panel/50 dark:hover:bg-studio-panel/50 text-studio-text dark:text-studio-text',
+        primary: 'bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm',
+        secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80 border border-white/5',
+        danger: 'bg-destructive text-destructive-foreground hover:bg-destructive/90 shadow-sm',
+        ghost: 'bg-transparent hover:bg-white/5 text-muted-foreground hover:text-foreground',
     };
 
     const sizeStyles = {
-        sm: 'px-4 py-2 text-sm',
-        md: 'px-6 py-3 text-base',
-        lg: 'px-8 py-4 text-lg',
+        sm: 'h-8 px-3 text-xs',
+        md: 'h-9 px-4 py-2 text-sm',
+        lg: 'h-10 px-6 text-base',
     };
 
     return (

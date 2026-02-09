@@ -32,22 +32,29 @@ export default function ClientLayout({ children }: ClientLayoutProps) {
         <CookieConsent />
 
         <Toaster
-          position="top-center"
+          position="bottom-center"
           containerStyle={{
+            bottom: 40,
             zIndex: 9999999,
           }}
           toastOptions={{
             className: 'z-[9999999]',
             style: {
-              background: '#3A3A3A',
-              color: '#fff',
-              border: '1px solid #4B5563',
-              padding: '12px',
+              background: '#1E1E1E',
+              color: '#EDEDED',
+              border: '1px solid #333',
+              borderRadius: '8px',
+              padding: '10px 16px',
+              fontSize: '14px',
+              boxShadow: '0 4px 12px rgba(0,0,0,0.5)',
             },
             success: {
               iconTheme: {
                 primary: '#22c55e',
                 secondary: '#fff',
+              },
+              style: {
+                borderLeft: '4px solid #22c55e',
               },
             },
             error: {
@@ -55,11 +62,18 @@ export default function ClientLayout({ children }: ClientLayoutProps) {
                 primary: '#ef4444',
                 secondary: '#fff',
               },
+              style: {
+                borderLeft: '4px solid #ef4444',
+              },
+              duration: 5000,
             },
             loading: {
               iconTheme: {
-                primary: '#F48969', // Orange accent
+                primary: '#0084FF',
                 secondary: '#fff',
+              },
+              style: {
+                borderLeft: '4px solid #0084FF',
               },
             },
           }}

@@ -88,82 +88,62 @@
 
   .dark {
     /* ======================================================= */
-    /* Muejam Studio - Dark UI Foundation */
+    /* Muejam Studio - Dark UI Foundation v1 */
     /* Focus-driven, Professional NLE Interface */
     /* ======================================================= */
 
-    /* Dark Background: #082D47 */
-    --background: 205 80% 15%;
-
-    /* Panel/Sidebars: Match background or slightly lighter? User only gave --background. 
-       Let's keep --card separate or sync it? User gave:
-       .dark { --background: #082D47; --foreground: #ededed; }
-       I should probably update card/popover to match or harmonize.
-       Existing: --card: 240 21% 11%;
-       Let's set card to match background for now or keep existing?
-       User said "same design", implying background change. 
-       I will set background and foreground as requested. */
-
-    /* Panel/Sidebars: Keeping existing architecture for now unless conflicts visually */
-    --card: 205 80% 18%;
-    /* Slightly lighter than bg */
-    --popover: 205 80% 18%;
-
-    /* 2️⃣ Typography */
-    /* Dark Foreground: #ededed */
+    /* 1️⃣ Backgrounds & Surfaces */
+    --background: 0 0% 4%;
+    /* #0A0A0A */
     --foreground: 0 0% 93%;
+    /* #EDEDED */
 
-    /* Headings */
-    --heading-1: 208 30% 93%;
-    /* #E6EDF3 */
-    --heading-2: 210 18% 82%;
-    /* #C7D1DB */
+    --card: 0 0% 7%;
+    /* #121212 - Slightly elevated */
+    --card-foreground: 0 0% 93%;
 
-    /* Secondary Text: #C7D1DB */
-    --card-foreground: 210 18% 82%;
-    --popover-foreground: 210 18% 82%;
+    --popover: 0 0% 7%;
+    --popover-foreground: 0 0% 93%;
 
-    /* Muted / Helper: #6B7280 */
-    --muted: 240 21% 15%;
-    /* Background for muted elements */
-    --muted-foreground: 220 9% 46%;
-
-    /* 3️⃣ Brand Colors */
-    /* Accent / Highlights: #4E5EC0 */
-    --primary: 232 47% 53%;
+    --primary: 209 100% 50%;
+    /* #0084FF - Vibrant Blue */
     --primary-foreground: 0 0% 100%;
 
-    /* Secondary / AI Accent: #9B5DE0 (Vivid Purple) */
-    --secondary: 268 68% 62%;
-    --secondary-foreground: 0 0% 100%;
+    --secondary: 0 0% 15%;
+    /* #262626 - Subtle interactive */
+    --secondary-foreground: 0 0% 93%;
 
-    /* Accent (Soft): #D78FEE */
-    --accent: 285 73% 75%;
-    --accent-foreground: 240 18% 7%;
+    --muted: 0 0% 12%;
+    /* #1F1F1F - Area dividers */
+    --muted-foreground: 0 0% 63%;
+    /* #A1A1A1 */
 
-    /* Destructive: #E5484D */
-    --destructive: 358 75% 59%;
-    --destructive-foreground: 0 0% 100%;
+    --accent: 209 100% 50%;
+    --accent-foreground: 0 0% 100%;
 
-    /* Borders & Inputs */
-    /* Border: #25253A (Elevated Color) or darker */
-    --border: 240 21% 15%;
-    --input: 240 21% 15%;
-    --ring: 236 47% 53%;
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 0 0% 98%;
 
-    /* 4️⃣ Muejam Custom Variables (Timeline Specific) */
-    --timeline-bg: #1E1E2E;
-    --timeline-grid: rgba(255, 255, 255, 0.06);
-    --timeline-grid-strong: rgba(255, 255, 255, 0.12);
-    --clip-normal: #9B5DE0;
-    --clip-hover: #D78FEE;
-    --clip-selected: #4E56C0;
-    --clip-disabled: rgba(155, 93, 224, 0.35);
-    --playhead: #4E56C0;
-    --snap-line: #FFD166;
-    --waveform-base: #475569;
-    --waveform-active: #00A6FB;
-    --waveform-progress: #00A6FB;
+    --border: 0 0% 16%;
+    /* #2A2A2A - Subtle borders */
+    --input: 0 0% 16%;
+    --ring: 209 100% 50%;
+
+    --radius: 0.5rem;
+
+    /* 4️⃣ Muejam Timeline Specifics */
+    --timeline-bg: #121212;
+    --timeline-grid: rgba(255, 255, 255, 0.05);
+    --timeline-grid-strong: rgba(255, 255, 255, 0.1);
+    --clip-normal: #3B82F6;
+    /* Blue-500 */
+    --clip-hover: #60A5FA;
+    /* Blue-400 */
+    --clip-selected: #2563EB;
+    /* Blue-600 */
+    --playhead: #0084FF;
+    --snap-line: #F59E0B;
+    /* Amber-500 */
   }
 
   /* === تأكد أن الـ body يستخدم هذه الألوان === */

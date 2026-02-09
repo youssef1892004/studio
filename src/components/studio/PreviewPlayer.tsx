@@ -268,7 +268,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
     useEffect(() => {
         if (moveableRef.current) {
             setTimeout(() => {
-                moveableRef.current.updateRect();
+                moveableRef.current?.updateRect();
             }, 50); // Small delay to allow DOM to settle
         }
     }, [activeTextItems, activeTransform, activeId]);
