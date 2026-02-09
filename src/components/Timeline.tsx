@@ -1,6 +1,7 @@
 'use client';
 
 import { Voice, StudioBlock, TimelineItem, TimelineLayer } from '@/lib/types';
+import { MAX_TIMELINE_DURATION } from '@/lib/constants';
 import { Play, Pause, ZoomIn, ZoomOut, Volume2, VolumeX, Eye, EyeOff, Lock, Unlock, Scissors, ChevronRight, ChevronLeft, Settings, SkipBack, SkipForward, Plus, Wand2, Trash2, Undo2, Redo2, MousePointer2, Layers } from 'lucide-react';
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { v4 as uuidv4 } from 'uuid';
@@ -11,6 +12,7 @@ import { usePerformance } from '@/contexts/PerformanceContext';
 
 // Import WaveformSegment dynamically
 const WaveformSegment = dynamic(() => import('./WaveformSegment').then(mod => mod.default), { ssr: false });
+const CreatorModeOverlay = dynamic(() => import('./timeline/CreatorModeOverlay').then(mod => mod.default), { ssr: false });
 
 const TRACK_HEIGHT = 80;
 
@@ -540,7 +542,10 @@ interface TimelineProps {
     onDeleteLayer?: (layerId: string) => void;
     onClearLayer?: (layerId: string) => void;
     onDuplicateLayer?: (layerId: string) => void;
-    onItemAdded?: (itemId: string) => void;
+    onItemAdded?: (id: string) => void;
+    // [CREATOR MODE] Props
+    isCreatorMode?: boolean;
+    creatorPlatform?: 'tiktok' | 'reels' | 'shorts';
 }
 
 export interface TimelineHandle {
@@ -604,7 +609,9 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     selectedItemIds = [], onVideoClick, onPlaybackRateChange, activeTool,
     onSplit, onToolChange, onDelete, onUndo, onRedo, canUndo, canRedo,
     zoomLevel = 50, manualLayerCount = 2, layers, onLayerUpdate, onRequestAddLayer, onLayerReorder,
-    onDeleteLayer, onClearLayer, onDuplicateLayer, onItemAdded
+    onDeleteLayer, onClearLayer, onDuplicateLayer, onItemAdded,
+    // [CREATOR MODE]
+    isCreatorMode = false, creatorPlatform = 'tiktok'
 }, ref) => {
 
     // [FIX] Centralized media URL helper - supports http, blob, relative paths
@@ -819,6 +826,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
     const [mouseTime, setMouseTime] = useState(0); // For razor cursor
 
+    // --- Refs ---
     const audioRef = useRef<HTMLAudioElement>(null);
     const musicAudioRef = useRef<HTMLAudioElement>(null); // NEW: Music Player Ref
     const activeVoiceIdRef = useRef<string | null>(null);
@@ -1210,6 +1218,18 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     ? parseInt(trackId.replace('t-video-', ''), 10)
                     : (layers?.length ? Math.max(...layers.map(l => l.order || 0)) : 0);
 
+            // [LIMIT] Check against MAX_TIMELINE_DURATION
+            // Default duration is 5s for images/scenes, variable for others.
+            // We'll assume 10s for video/audio if unknown, or clamp later.
+            let estimatedDuration = 5;
+            if (isVideo) estimatedDuration = 10;
+            if (isAudio) estimatedDuration = 10;
+
+            if (dropAt + estimatedDuration > MAX_TIMELINE_DURATION) {
+                toast.error(`Cannot place item beyond ${MAX_TIMELINE_DURATION} seconds.`);
+                return;
+            }
+
             // Visual add
             if ((isVideo || isImage || isScene) && onVideoTrackUpdate) {
                 const normalizedType: TimelineItem['type'] =
@@ -1380,6 +1400,12 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
                 // Use unified dropTime (Already includes Snap calculation)
                 const clampedTime = dropTime;
+
+                // [LIMIT] Check against MAX_TIMELINE_DURATION (Move)
+                if (clampedTime + movingItem.duration > MAX_TIMELINE_DURATION) {
+                    toast.error(`Cannot move item beyond ${MAX_TIMELINE_DURATION} seconds.`);
+                    return;
+                }
 
                 const layerItems = videoTrackItems.filter(i => {
                     const iLayer = i.layerIndex || 0;
@@ -1827,6 +1853,14 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
                     newDuration = Math.max(minDur, initialItemDuration + deltaX);
                     if (newDuration > sourceMaxDuration) newDuration = sourceMaxDuration;
+                    if (newDuration > sourceMaxDuration) newDuration = sourceMaxDuration;
+                }
+
+
+                // [LIMIT] Enforce MAX_TIMELINE_DURATION
+                // Only 'end' handle can typically extend beyond limit if start is valid.
+                if (newStart + newDuration > MAX_TIMELINE_DURATION) {
+                    newDuration = Math.max(minDur, MAX_TIMELINE_DURATION - newStart);
                 }
 
                 // ✅ collision for BOTH handles - [FIX] pass direction from resizeHandle
@@ -2227,17 +2261,34 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     onMouseLeave={() => setMouseTime(-1)}
                     onClick={handleContainerClick}
                 >
-                    {/* Time Ruler */}
-                    <div className="sticky top-0 z-10">
-                        <MemoTimeRuler
-                            duration={totalDuration}
-                            zoomLevel={zoomLevel}
-                            currentTime={currentTime}
-                            onSeek={handleSeek}
-                            scrollLeft={scrollLeft}
-                            scrollLeftRef={scrollLeftRef}
-                            viewportWidth={timelineScrollRef.current?.clientWidth ?? 0}
-                        />
+                    {/* Time Ruler and Overlay Wrapper */}
+                    <div className="sticky top-0 z-30 flex" style={{ width: `${Math.max((timelineScrollRef.current?.clientWidth || 1000), totalDuration * zoomLevel + 100)}px` }}>
+                        <div className="w-0 flex-shrink-0" /> {/* Spacer removed (using absolute) */}
+
+                        <div className="flex-1 relative">
+                            <MemoTimeRuler
+                                zoomLevel={zoomLevel}
+                                currentTime={currentTime}
+                                onSeek={handleSeek}
+                                duration={Math.max((timelineScrollRef.current?.clientWidth || 1000) / zoomLevel, totalDuration + 5)}
+                                scrollLeft={scrollLeft}
+                                scrollLeftRef={scrollLeftRef}
+                                viewportWidth={timelineScrollRef.current?.clientWidth ?? 0}
+                            />
+
+                            {/* Creator Mode Overlay */}
+                            {isCreatorMode && (
+                                <CreatorModeOverlay
+                                    totalDuration={Math.max(totalDuration, 30)}
+                                    zoomLevel={zoomLevel}
+                                    height={manualLayerCount * TRACK_HEIGHT + 200}
+                                    currentTime={currentTime}
+                                    onSeek={handleSeek}
+                                    scrollLeftRef={scrollLeftRef}
+                                    viewportWidth={timelineScrollRef.current?.clientWidth ?? 0}
+                                />
+                            )}
+                        </div>
                     </div>
 
                     {/* Tracks Container */}

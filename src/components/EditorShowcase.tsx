@@ -29,9 +29,8 @@ export default function EditorShowcase() {
                         <div className="space-y-4">
                             {[
                                 { icon: Video, text: "تعديل فيديوهات قصيرة للسوشيال ميديا (Reels & TikTok)" },
-                                { icon: Mic, text: "تحسين الصوت وإزالة الضوضاء بضغطة زر" },
                                 { icon: Layers, text: "طبقات غير محدودة من الصوت والصورة والمؤثرات" },
-                                { icon: Scissors, text: "قص ودمج ذكي للمشاهد تلقائياً" }
+                                { icon: Scissors, text: "قص ودمج دقيق للمشاهد" }
                             ].map((item, i) => (
                                 <div key={i} className="flex items-center gap-3">
                                     <div className="w-10 h-10 rounded-full bg-card border border-border flex items-center justify-center shrink-0">

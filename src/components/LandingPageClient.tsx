@@ -2,12 +2,12 @@
 
 import { useState, useContext, useEffect } from "react";
 import dynamic from 'next/dynamic';
-import { ArrowLeft, Mic, Code, Database, Shield, Download, DollarSign, Gift, Zap, Sparkles, Globe, Layers, Image as ImageIcon, Video, Clapperboard, Wand2, Cpu, Music, Settings, Rocket, Megaphone, Check, X, Youtube } from "lucide-react";
+import { ArrowLeft, Mic, Code, Database, Shield, Download, DollarSign, Gift, Zap, Sparkles, Globe, Layers, Image as ImageIcon, Video, Clapperboard, Wand2, Cpu, Music, Settings, Rocket, Megaphone, Check, X, Youtube, Brain, Coins } from "lucide-react";
 import Link from 'next/link';
 import Image from 'next/image';
 import { AuthContext } from '@/contexts/AuthContext';
 import { useRouter } from 'next/navigation';
-import HeroDemo from '@/components/HeroDemo';
+
 
 const FluidCta = dynamic(() => import('@/components/FluidCta'), {
   loading: () => <div className="h-96 w-full bg-muted/10 animate-pulse rounded-3xl container mx-auto" />,
@@ -93,64 +93,42 @@ export default function LandingPageClient() {
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,_var(--tw-gradient-stops))] from-primary/10 via-transparent to-transparent opacity-50" />
         </div>
 
-        <div className="w-full max-w-7xl mx-auto px-5 sm:px-8 relative z-10">
-          <div className="flex flex-col lg:grid lg:grid-cols-2 gap-16 lg:gap-20 items-center w-full">
+        <div className="w-full max-w-5xl mx-auto px-5 sm:px-8 relative z-10 text-center">
+          <div className="flex flex-col items-center w-full">
 
-            {/* Left Column: Text & CTA */}
-            <div className="flex flex-col items-start text-start space-y-5 sm:space-y-8 animate-in fade-in slide-in-from-bottom-10 duration-700 w-full max-w-full">
-              <div className="inline-flex items-center gap-2 bg-gradient-to-r from-blue-500/10 to-cyan-500/10 border border-primary/20 rounded-full px-3 py-1.5 sm:px-4 text-[10px] sm:text-sm font-medium text-primary mb-1 shadow-sm shadow-primary/10 backdrop-blur-sm ring-1 ring-primary/20 self-start">
+            {/* Hero Text & CTA */}
+            <div className="flex flex-col items-center text-center space-y-6 sm:space-y-8 animate-in fade-in slide-in-from-bottom-10 duration-700 w-full">
+              <div className="inline-flex items-center gap-2 bg-gradient-to-r from-blue-500/10 to-cyan-500/10 border border-primary/20 rounded-full px-3 py-1.5 sm:px-4 text-[10px] sm:text-sm font-medium text-primary mb-1 shadow-sm shadow-primary/10 backdrop-blur-sm ring-1 ring-primary/20">
                 <Rocket className="w-3 h-3 sm:w-4 sm:h-4 animate-pulse" />
                 <span>الإصدار الجديد 2.0 متاح الآن!</span>
               </div>
 
-              <h1 className="text-2xl xs:text-3xl sm:text-5xl lg:text-7xl font-extrabold tracking-tight text-white drop-shadow-sm flex flex-col gap-2 sm:gap-4 items-start leading-tight w-full max-w-full break-words">
-                <span>اصنع فيديوهاتك بـ</span>
-                <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary to-blue-400 relative px-1 leading-relaxed pb-1 self-start inline-block">
+              <h1 className="text-3xl xs:text-4xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight text-white drop-shadow-sm flex flex-col gap-2 sm:gap-4 items-center leading-tight w-full max-w-4xl mx-auto">
+                <span>اصنع محتواك بـ</span>
+                <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary to-blue-400 relative px-1 leading-relaxed pb-1 inline-block">
                   ذكاء وقوة لا مثيل لها
                   {/* Underline decoration */}
                   <svg className="absolute w-full h-2 sm:h-3 -bottom-1 right-0 text-primary opacity-50" viewBox="0 0 200 9" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M2.00025 6.99997C25.7509 2.49997 73.2509 1.49997 121.75 3.99997C153.383 5.63066 183.5 7.99997 198 7.99997" stroke="currentColor" strokeWidth="3" strokeLinecap="round" /></svg>
                 </span>
               </h1>
 
-              <p className="text-sm sm:text-xl text-muted-foreground/90 max-w-xl leading-relaxed font-light break-words whitespace-normal w-full">
-                استوديو MuejamStudio الجديد كلياً. هندسة صوتية دقيقة، خط زمن (Timeline) متعدد المسارات، وتصدير بجودة 1080p فوراً من متصفحك. كل ما تحتاجه لصناعة محتوى يبهر جمهورك.
+              <p className="text-base sm:text-xl md:text-2xl text-muted-foreground/90 max-w-3xl mx-auto leading-relaxed font-light">
+                استوديو MuejamStudio الشامل. حرر الفيديو، عدل الصور، وهندس الصوت في مكان واحد مع أدوات الذكاء الاصطناعي. تايم لاين متطور، وتصدير بجودة سينمائية فوراً من متصفحك.
               </p>
 
-              <div className="flex flex-col sm:flex-row items-center sm:items-start justify-start gap-4 sm:gap-6 pt-4 sm:pt-6 w-full">
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-6 pt-6 w-full">
                 <button
                   onClick={() => router.push(projectLink)}
-                  className="btn btn-primary text-base sm:text-lg px-6 sm:px-8 py-3 sm:py-4 w-full max-w-[280px] sm:max-w-xs sm:w-auto hover:scale-105 transition-all shadow-xl shadow-primary/25 ring-2 ring-transparent hover:ring-primary/50"
+                  className="btn btn-primary text-lg px-8 py-4 w-full sm:w-auto hover:scale-105 transition-all shadow-xl shadow-primary/25 ring-2 ring-transparent hover:ring-primary/50"
                 >
                   <span className="flex items-center justify-center gap-2 font-bold">
                     جرب الاستوديو مجاناً
-                    <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5" />
+                    <ArrowLeft className="w-5 h-5" />
                   </span>
                 </button>
 
-                {/* Social Proof - Visible on Mobile now */}
-                {/* Social Proof - Visible on Mobile now */}
-                <div className="flex flex-row items-center justify-start gap-2 sm:gap-3 text-sm text-muted-foreground bg-white/5 px-3 sm:px-4 py-1.5 sm:py-2 rounded-full border border-white/5 hover:bg-white/10 transition-colors cursor-default">
-                  <div className="flex -space-x-2 sm:-space-x-3">
-                    {[1, 2, 3].map(i => (
-                      <div key={i} className="w-6 h-6 sm:w-8 sm:h-8 rounded-full border-2 border-background overflow-hidden relative z-0 hover:z-10 transition-all hover:scale-110 shadow-sm">
-                        <Image
-                          src={`/avatars/user${i}.png`}
-                          alt={`User ${i}`}
-                          fill
-                          sizes="(max-width: 768px) 24px, 32px"
-                          className="object-cover"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                  <p className="font-medium whitespace-nowrap text-xs sm:text-sm">انضم لـ 10,000+ مبدع</p>
-                </div>
-              </div>
-            </div>
 
-            {/* Right Column: New Interactive Demo Player */}
-            <div className="w-full perspective-1000 animate-in fade-in slide-in-from-bottom-20 duration-1000 delay-200 lg:mt-0">
-              <HeroDemo />
+              </div>
             </div>
 
           </div>
@@ -167,43 +145,76 @@ export default function LandingPageClient() {
           </div>
 
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {/* Card 1: Multi-Track Timeline */}
+            {/* Card 1: All-in-One Tools */}
+            <div className="bg-card border border-border/50 p-8 rounded-2xl hover:bg-muted/50 transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl group relative overflow-hidden">
+              <div className="w-14 h-14 bg-gradient-to-br from-pink-500 to-rose-500 rounded-xl flex items-center justify-center text-white mb-6 shadow-lg shadow-pink-500/20 ring-1 ring-white/10">
+                <Layers className="w-7 h-7" />
+              </div>
+              <h3 className="text-xl font-bold mb-3 text-foreground">ستوديو شامل (فيديو، صور، صوت)</h3>
+              <p className="text-muted-foreground leading-relaxed mb-4">
+                منصة واحدة تجمع كل أدوات الإبداع. حرر الفيديو، عدل الصور، وهندس الصوت في مكان واحد دون الحاجة للتنقل بين البرامج.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <span className="text-xs bg-pink-500/10 text-pink-500 px-2 py-1 rounded-md font-medium">All-in-One</span>
+                <span className="text-xs bg-pink-500/10 text-pink-500 px-2 py-1 rounded-md font-medium">Seamless</span>
+              </div>
+            </div>
+
+            {/* Card 2: Creator Mode */}
             <div className="bg-card border border-border/50 p-8 rounded-2xl hover:bg-muted/50 transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl group relative overflow-hidden">
               <div className="absolute top-0 right-0 w-32 h-32 bg-gradient-to-br from-primary/20 to-transparent rounded-bl-[100px] -mr-8 -mt-8 transition-transform group-hover:scale-110"></div>
               <div className="w-14 h-14 bg-gradient-to-br from-blue-500 to-cyan-500 rounded-xl flex items-center justify-center text-white mb-6 shadow-lg shadow-blue-500/20 ring-1 ring-white/10">
-                <Layers className="w-7 h-7" />
+                <Sparkles className="w-7 h-7" />
               </div>
-              <h3 className="text-xl font-bold mb-3 text-foreground">Timeline متعدد المسارات</h3>
+              <h3 className="text-xl font-bold mb-3 text-foreground">وضع المبدعين (Creator Mode)</h3>
               <p className="text-muted-foreground leading-relaxed mb-4">
-                تحكم كامل في الفيديو: مسارات منفصلة للفيديو، النصوص، المؤثرات الصوتية، والموسيقى. رتب أفكارك بدقة المحترفين.
+                تايم لاين مخصص لصناع المحتوى. ينظم ويسرع عملك مع أدوات لترتيب الـ Hooks، وتقديم القيمة (Value)، لضمان محتوى ناجح وجذاب.
               </p>
               <div className="flex flex-wrap gap-2">
-                <span className="text-xs bg-blue-500/10 text-blue-500 px-2 py-1 rounded-md font-medium">Drag & Drop</span>
-                <span className="text-xs bg-blue-500/10 text-blue-500 px-2 py-1 rounded-md font-medium">Split & Trim</span>
+                <span className="text-xs bg-blue-500/10 text-blue-500 px-2 py-1 rounded-md font-medium">Viral Hooks</span>
+                <span className="text-xs bg-blue-500/10 text-blue-500 px-2 py-1 rounded-md font-medium">Structured</span>
               </div>
             </div>
 
-            {/* Card 2: Advanced Audio */}
+            {/* Card 3: AI Analysis */}
             <div className="bg-card border border-border/50 p-8 rounded-2xl hover:bg-muted/50 transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl group relative overflow-hidden">
-              <div className="w-14 h-14 bg-gradient-to-br from-blue-600 to-cyan-500 rounded-xl flex items-center justify-center text-white mb-6 shadow-lg shadow-blue-500/20 ring-1 ring-white/10">
-                <Music className="w-7 h-7" />
+              <div className="absolute top-4 left-4 bg-purple-500/10 text-purple-500 text-[10px] font-bold px-2 py-1 rounded-full border border-purple-500/20 flex items-center gap-1">
+                Beta
               </div>
-              <h3 className="text-xl font-bold mb-3 text-foreground">هندسة صوتية ذكية</h3>
+              <div className="w-14 h-14 bg-gradient-to-br from-violet-600 to-purple-500 rounded-xl flex items-center justify-center text-white mb-6 shadow-lg shadow-violet-500/20 ring-1 ring-white/10">
+                <Brain className="w-7 h-7" />
+              </div>
+              <h3 className="text-xl font-bold mb-3 text-foreground">المحلل الذكي (AI Analysis)</h3>
               <p className="text-muted-foreground leading-relaxed mb-4">
-                لا مزيد من تداخل الأصوات. نظام ذكي يفصل صوت التعليق عن الموسيقى الخلفية مع عرض الموجات الصوتية (Waveforms) للمزامنة الدقيقة.
+                مودل ذكي يحلل الفيديو لاكتشاف المشاكل والأخطاء. حالياً يحلل الصوت والمونتاج، وقريباً سيحلل الفيديو والصور ويقترح Hooks تناسب محتواك.
               </p>
               <div className="flex flex-wrap gap-2">
-                <span className="text-xs bg-blue-500/10 text-blue-500 px-2 py-1 rounded-md font-medium">Music Track</span>
-                <span className="text-xs bg-blue-500/10 text-blue-500 px-2 py-1 rounded-md font-medium">Auto-Duration</span>
+                <span className="text-xs bg-violet-500/10 text-violet-500 px-2 py-1 rounded-md font-medium">Smart Audit</span>
+                <span className="text-xs bg-violet-500/10 text-violet-500 px-2 py-1 rounded-md font-medium">Auto-Fix</span>
               </div>
             </div>
 
-            {/* Card 3: Video Export */}
+            {/* Card 4: Token System */}
+            <div className="bg-card border border-border/50 p-8 rounded-2xl hover:bg-muted/50 transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl group">
+              <div className="w-14 h-14 bg-gradient-to-br from-amber-400 to-orange-500 rounded-xl flex items-center justify-center text-white mb-6 shadow-lg shadow-amber-500/20 ring-1 ring-white/10">
+                <Coins className="w-7 h-7" />
+              </div>
+              <h3 className="text-xl font-bold mb-3 text-foreground">نظام الدفع بالتوكنات</h3>
+              <p className="text-muted-foreground leading-relaxed mb-4">
+                نظام مرن للشراء والدفع. اشحن رصيدك من التوكنات واستخدمها حسب حاجتك للميزات المدفوعة دون الحاجة لاشتراكات شهرية ملزمة.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <span className="text-xs bg-amber-500/10 text-amber-500 px-2 py-1 rounded-md font-medium">Pay-as-you-go</span>
+                <span className="text-xs bg-amber-500/10 text-amber-500 px-2 py-1 rounded-md font-medium">Flexible</span>
+              </div>
+            </div>
+
+            {/* Card 5: Cinema Export (Keep) */}
             <div className="bg-card border border-border/50 p-8 rounded-2xl hover:bg-muted/50 transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl group relative overflow-hidden">
               <div className="absolute top-4 left-4 bg-green-500/10 text-green-500 text-[10px] font-bold px-2 py-1 rounded-full border border-green-500/20 flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span> Live
               </div>
-              <div className="w-14 h-14 bg-gradient-to-br from-violet-600 to-purple-500 rounded-xl flex items-center justify-center text-white mb-6 shadow-lg shadow-violet-500/20 ring-1 ring-white/10">
+              <div className="w-14 h-14 bg-gradient-to-br from-green-500 to-emerald-600 rounded-xl flex items-center justify-center text-white mb-6 shadow-lg shadow-green-500/20 ring-1 ring-white/10">
                 <Download className="w-7 h-7" />
               </div>
               <h3 className="text-xl font-bold mb-3 text-foreground">تصدير بجودة سينمائية</h3>
@@ -211,43 +222,24 @@ export default function LandingPageClient() {
                 صدر فيديوهاتك بجودة تصل إلى 1080p و 60 إطار في الثانية (FPS). تحكم كامل في حجم الملف والجودة قبل التصدير.
               </p>
               <div className="flex flex-wrap gap-2">
-                <span className="text-xs bg-violet-500/10 text-violet-500 px-2 py-1 rounded-md font-medium">1080p FHD</span>
-                <span className="text-xs bg-violet-500/10 text-violet-500 px-2 py-1 rounded-md font-medium">60 FPS</span>
+                <span className="text-xs bg-green-500/10 text-green-500 px-2 py-1 rounded-md font-medium">1080p FHD</span>
+                <span className="text-xs bg-green-500/10 text-green-500 px-2 py-1 rounded-md font-medium">60 FPS</span>
               </div>
             </div>
 
-            {/* Card 4: Audio Engine (Original) */}
-            <div className="bg-card border border-border/50 p-8 rounded-2xl hover:bg-muted/50 transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl group">
-              <div className="w-14 h-14 bg-gradient-to-br from-purple-500 to-indigo-500 rounded-xl flex items-center justify-center text-white mb-6 shadow-lg shadow-purple-500/20">
+            {/* Card 6: Smart Audio (Keep/Updated) */}
+            <div className="bg-card border border-border/50 p-8 rounded-2xl hover:bg-muted/50 transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl group relative overflow-hidden">
+              <div className="w-14 h-14 bg-gradient-to-br from-cyan-500 to-blue-600 rounded-xl flex items-center justify-center text-white mb-6 shadow-lg shadow-cyan-500/20 ring-1 ring-white/10">
                 <Mic className="w-7 h-7" />
               </div>
               <h3 className="text-xl font-bold mb-3 text-foreground">أصوات عربية حصرية</h3>
-              <p className="text-muted-foreground leading-relaxed">
-                مكتبة ضخمة من الأصوات العربية والخليجية والمصرية المطورة بالذكاء الاصطناعي، تمنح محتواك هوية فريدة لا تتوفر في أي مكان آخر.
+              <p className="text-muted-foreground leading-relaxed mb-4">
+                مكتبة ضخمة من الأصوات العربية والخليجية والمصرية المطورة بالذكاء الاصطناعي، تمنح محتواك هوية فريدة.
               </p>
-            </div>
-
-            {/* Card 5: Performance & Privacy */}
-            <div className="bg-card border border-border/50 p-8 rounded-2xl hover:bg-muted/50 transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl group">
-              <div className="w-14 h-14 bg-zinc-800 rounded-xl flex items-center justify-center text-white mb-6 shadow-lg ring-1 ring-white/10">
-                <Shield className="w-7 h-7" />
+              <div className="flex flex-wrap gap-2">
+                <span className="text-xs bg-cyan-500/10 text-cyan-500 px-2 py-1 rounded-md font-medium">Natural TTS</span>
+                <span className="text-xs bg-cyan-500/10 text-cyan-500 px-2 py-1 rounded-md font-medium">Cloning</span>
               </div>
-              <h3 className="text-xl font-bold mb-3 text-foreground">سرعة وخصوصية قصوى</h3>
-              <p className="text-muted-foreground leading-relaxed">
-                تقنية WebAssembly (WASM) تسمح بمعالجة وتصدير الفيديو داخل جهازك مباشرة. ملفاتك لا تغادر متصفحك أبداً أثناء الدمج، لسرعة وأمان تام.
-              </p>
-            </div>
-
-            {/* Card 6: Image Gen */}
-            <div className="bg-card border border-border/50 p-8 rounded-2xl hover:bg-muted/50 transition-all duration-300 hover:-translate-y-2 hover:shadow-2xl group relative overflow-hidden">
-              <div className="absolute top-4 left-4 bg-zinc-800 text-white text-[10px] font-bold px-2 py-1 rounded-full border border-zinc-700">تحديث قادم</div>
-              <div className="w-14 h-14 bg-zinc-800 rounded-xl flex items-center justify-center text-white mb-6 shadow-lg">
-                <ImageIcon className="w-7 h-7" />
-              </div>
-              <h3 className="text-xl font-bold mb-3 text-foreground">توليد الصور بالذكاء الاصطناعي</h3>
-              <p className="text-muted-foreground leading-relaxed">
-                نعمل حالياً على دمج أقوى نماذج توليد الصور مباشرة داخل المحرر، لتبني هوية بصرية كاملة لمشروعك بضغطة زر.
-              </p>
             </div>
 
           </div>
@@ -341,7 +333,6 @@ export default function LandingPageClient() {
 
             {/* Mini Comparison Card */}
             <div className="bg-background rounded-3xl border border-border p-8 relative shadow-2xl">
-              <div className="absolute -top-4 -right-4 bg-green-500 text-black font-bold px-4 py-1 rounded-full text-sm transform rotate-12">وفر 70%</div>
               <div className="space-y-6">
                 <div className="flex justify-between items-center border-b border-border pb-4">
                   <span className="font-bold text-muted-foreground">الميزة</span>
@@ -411,7 +402,7 @@ export default function LandingPageClient() {
           </div>
           <div className="space-y-4">
             {[
-              { q: "ما هو MuejamStudio؟", a: "هو استوديو متكامل مدعوم بالذكاء الاصطناعي لإنشاء محتوى فيديو وصوت احترافي. يجمع بين تحويل النص إلى كلام (TTS)، استنساخ الأصوات، والمونتاج السحابي في واجهة واحدة." },
+              { q: "ما هو MuejamStudio؟", a: "هو ستوديو شامل لصناعة المحتوى. يوفر أدوات متكاملة لتحرير الفيديو، تعديل الصور، وهندسة الصوت، معززة بمحلل ذكي (AI Analysis) يساعدك على تحسين جودة محتواك." },
               { q: "هل تدعمون اللهجات العربية العامية؟", a: "نعم، هذا هو تخصصنا! ندعم أكثر من 30 لهجة محلية (مصرية، سعودية، إماراتية، شامية، مغاربية) بنطق طبيعي جداً يفهم السياق والتشكيل." },
               { q: "هل يحتاج البرنامج لمواصفات جهاز قوية؟", a: "لا، MuejamStudio يعمل بالكامل على المتصفح السحابي. يمكنك استخدامه من أي لابتوب أو حتى جهاز تابلت دون الحاجة لكرت شاشة قوي." },
               { q: "ما هي دقة استنساخ الصوت؟", a: "تصل الدقة إلى 95% من نبرة الصوت الأصلية. تحتاج فقط لتسجيل عينة قصيرة (30 ثانية) لإنشاء نسخة رقمية مطابقة لصوتك." },

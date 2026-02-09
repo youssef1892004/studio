@@ -3,6 +3,7 @@
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import { v4 as uuidv4 } from 'uuid';
+import { MAX_TIMELINE_DURATION } from '@/lib/constants';
 import { fetchVoices } from '@/lib/tts';
 import { Voice, StudioBlock, Project, ASPECT_RATIO_PRESETS, TimelineItem, TimelineLayer, ProjectDataV2 } from '@/lib/types';
 import { TEXT_PRESETS } from '@/lib/constants';
@@ -24,6 +25,9 @@ import StudioSidebar from '@/components/studio/Sidebar';
 import Toolbar from '@/components/studio/Toolbar';
 import StudioToolbar from './StudioToolbar';
 import Timeline, { TimelineHandle, resolveMediaDimensions } from '@/components/Timeline';
+// [CREATOR MODE] Icons
+import { LayoutTemplate } from 'lucide-react';
+import Button from '@/components/ui/Button';
 import CenteredLoader from '@/components/CenteredLoader';
 import PreviewPlayer from '@/components/studio/PreviewPlayer';
 import DynamicPanel from '@/components/studio/DynamicPanel';
@@ -84,6 +88,10 @@ export default function StudioPageClient() {
     const [manualLayerCount, setManualLayerCount] = useState(2);
 
     const [layersState, setLayersState] = useState<TimelineLayer[]>([]); // V2 Layer Metadata Tracker
+
+    // [CREATOR MODE] Lifted State
+    const [isCreatorMode, setIsCreatorMode] = useState(false);
+    const [creatorPlatform, setCreatorPlatform] = useState<'tiktok' | 'reels' | 'shorts'>('tiktok');
 
     // View Mode State replaced by activePresetId
 
@@ -1501,6 +1509,13 @@ export default function StudioPageClient() {
         }
 
         if (isNewBlock) {
+            // [LIMIT] Check total voice duration
+            const totalDuration = cards.reduce((acc, c) => acc + (c.duration || 0), 0);
+            if (totalDuration >= MAX_TIMELINE_DURATION) {
+                toast.error(`Cannot add more blocks. Timeline limit is ${MAX_TIMELINE_DURATION}s.`);
+                return;
+            }
+
             // Create initial card
             const newCard: StudioBlock = {
                 id: targetBlockId,
@@ -1841,6 +1856,13 @@ export default function StudioPageClient() {
     };
 
     const handleAddGhostBlock = (text: string, voice: Voice, provider: string, speed: number, pitch: number) => {
+        // [LIMIT] Check total voice duration
+        const totalDuration = cards.reduce((acc, c) => acc + (c.duration || 0), 0);
+        if (totalDuration >= MAX_TIMELINE_DURATION) {
+            toast.error(`Cannot add blocks. Timeline limit is ${MAX_TIMELINE_DURATION}s.`);
+            return;
+        }
+
         const newCardId = uuidv4();
         setCards(prevCards => {
             const newCard: StudioBlock = {
@@ -2000,12 +2022,19 @@ export default function StudioPageClient() {
 
         const isVideo = file.type?.startsWith('video/');
         const assetType = isVideo ? 'video' : 'image';
+        const defaultDur = isVideo ? 10 : 5;
+
+        // [LIMIT] Check against MAX_TIMELINE_DURATION
+        if (currentTime + defaultDur > MAX_TIMELINE_DURATION) {
+            toast.error(`Cannot add asset here. It would exceed ${MAX_TIMELINE_DURATION}s.`);
+            return;
+        }
 
         const newItem: TimelineItem = {
             id: uuidv4(),
             type: assetType, // Dynamic Type
             start: currentTime,
-            duration: isVideo ? 10 : 5, // Default video duration longer
+            duration: defaultDur, // Default video duration longer
             content: file.url,
             url: file.url, // Explicitly provide URL for PreviewPlayer
             transform: {
@@ -2252,13 +2281,20 @@ export default function StudioPageClient() {
 
         const url = URL.createObjectURL(file);
         const type = file.type.startsWith('video') ? 'video' : 'image';
+        const defaultDur = 5;
+
+        // [LIMIT] Check against MAX_TIMELINE_DURATION
+        if (currentTime + defaultDur > MAX_TIMELINE_DURATION) {
+            toast.error(`Cannot quick upload here. It would exceed ${MAX_TIMELINE_DURATION}s.`);
+            return;
+        }
 
         // Basic creation - simple duration for now
         const newItem: TimelineItem = {
             id: uuidv4(),
             type: type,
             start: currentTime,
-            duration: 5, // Default duration
+            duration: defaultDur, // Default duration
             content: url,
             transform: { x: 50, y: 50, scale: 1, rotation: 0 },
             opacity: 1,
@@ -2637,6 +2673,11 @@ export default function StudioPageClient() {
                             }}
                             onAddLayer={handleAddLayer}
                             currentTime={currentTime}
+                            // [CREATOR MODE]
+                            isCreatorMode={isCreatorMode}
+                            onToggleCreatorMode={() => setIsCreatorMode(!isCreatorMode)}
+                            creatorPlatform={creatorPlatform}
+                            onPlatformChange={setCreatorPlatform}
                         />
 
                         {/* Timeline Area (Fixed at bottom of main content) */}
@@ -2675,6 +2716,10 @@ export default function StudioPageClient() {
                                 onRequestAddLayer={handleRequestAddLayer}
                                 onLayerReorder={handleLayerReorder}
                                 onDeleteLayer={handleDeleteLayer}
+                                // [CREATOR MODE]
+                                isCreatorMode={isCreatorMode}
+                                creatorPlatform={creatorPlatform}
+
                                 onClearLayer={handleClearLayer}
                                 onDuplicateLayer={handleDuplicateLayer}
                                 onItemAdded={(id) => setSelectedItemIds([id])}

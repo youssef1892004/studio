@@ -4,7 +4,7 @@ import {
     Play, Pause, ZoomIn, ZoomOut,
     Scissors, MousePointer2, Trash2,
     Undo2, Redo2, Layers, Plus,
-    SkipBack, Settings
+    SkipBack, Settings, LayoutTemplate
 } from 'lucide-react';
 import Button from '@/components/ui/Button';
 
@@ -35,6 +35,12 @@ interface StudioToolbarProps {
 
     // Time Display
     currentTime: number;
+
+    // [CREATOR MODE]
+    isCreatorMode?: boolean;
+    onToggleCreatorMode?: () => void;
+    creatorPlatform?: 'tiktok' | 'reels' | 'shorts';
+    onPlatformChange?: (platform: 'tiktok' | 'reels' | 'shorts') => void;
 }
 
 const formatTimeFull = (time: number) => {
@@ -63,7 +69,13 @@ const StudioToolbar: React.FC<StudioToolbarProps> = ({
     canRedo,
     onDelete,
     onAddLayer,
-    currentTime
+    currentTime,
+
+    // Creator Mode
+    isCreatorMode,
+    onToggleCreatorMode,
+    creatorPlatform,
+    onPlatformChange
 }) => {
     return (
         <div className="h-12 bg-studio-bg dark:bg-[#151515] border-t border-b border-studio-border flex items-center justify-between px-4 z-30 select-none" dir="ltr">
@@ -140,6 +152,31 @@ const StudioToolbar: React.FC<StudioToolbarProps> = ({
                         <Plus size={10} />
                         <span>Add Track</span>
                     </button>
+                </div>
+
+                <div className="w-px h-6 bg-studio-border" />
+
+                {/* [CREATOR MODE] Toggle */}
+                <div className="flex items-center gap-2">
+                    <button
+                        onClick={onToggleCreatorMode}
+                        className={`p-1.5 rounded-md transition-colors flex items-center justify-center ${isCreatorMode ? 'bg-orange-500/20 text-orange-500' : 'text-gray-400 hover:text-white hover:bg-white/10'}`}
+                        title="Creator Mode"
+                    >
+                        <LayoutTemplate size={16} />
+                    </button>
+
+                    {isCreatorMode && (
+                        <select
+                            className="bg-black/40 text-[10px] text-white border border-white/10 rounded px-1 py-1 outline-none appearance-none cursor-pointer hover:bg-white/5"
+                            value={creatorPlatform}
+                            onChange={(e) => onPlatformChange?.(e.target.value as any)}
+                        >
+                            <option value="tiktok">TikTok</option>
+                            <option value="reels">Reels</option>
+                            <option value="shorts">Shorts</option>
+                        </select>
+                    )}
                 </div>
 
                 <div className="w-px h-6 bg-studio-border" />
