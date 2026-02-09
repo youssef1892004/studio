@@ -298,7 +298,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
 
     return (
         <div
-            className="viewer-root flex-1 w-full bg-black/90 flex items-center justify-center p-2 overflow-hidden relative min-h-[400px]"
+            className="viewer-root flex-1 w-full bg-[#050505] flex items-center justify-center p-4 overflow-hidden relative min-h-[400px]"
             onPointerDown={(e) => {
                 // [Fix] Click outside to deselect
                 // Only deselect if clicking the direct background buffers
@@ -310,7 +310,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
             {/* Canvas Container: The Single Source of Truth for Dimensions */}
             <div
                 ref={containerRef}
-                className="viewer-canvas relative shadow-2xl bg-black select-none group border-2 border-white/20 ring-1 ring-white/10 rounded-sm"
+                className="viewer-canvas relative shadow-2xl shadow-black/50 bg-black select-none group border border-white/5 mx-auto rounded-sm overflow-hidden"
                 style={{
                     aspectRatio: aspectRatio,
                     height: '100%',
@@ -319,6 +319,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                     maxWidth: '100%',
                     position: 'relative',
                     touchAction: 'none', // [MOBILE FIX] Prevent page scroll/zoom during drag
+                    boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)'
                 }}
                 onWheel={handleWheel}
             >

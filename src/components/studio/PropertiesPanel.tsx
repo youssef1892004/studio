@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Trash2, Volume2, VolumeX, Gauge, Maximize2, RotateCcw, Type, Heading1, Heading2, AlignLeft, AlignCenter, AlignRight, Check, Sparkles, MousePointerClick, Clock, Music2, Mic2 } from 'lucide-react';
-import { TEXT_PRESETS, TEXT_COLORS } from '@/lib/constants';
+import { Trash2, Volume2, VolumeX, Gauge, Maximize2, RotateCcw, Type, Heading1, AlignLeft, AlignCenter, AlignRight, Sparkles, MousePointerClick, Clock, Music2, Mic2, Bold, Italic, Underline, Palette, Crop as CropIcon } from 'lucide-react';
+import { TEXT_COLORS } from '@/lib/constants';
 
 const VIDEO_FILTERS = {
     cinematic: { contrast: 1.2, saturation: 1.1, brightness: 0.95 },
@@ -11,7 +11,7 @@ const VIDEO_FILTERS = {
 interface PropertiesPanelProps {
     selectedItem: {
         id: string;
-        type: 'video' | 'voice' | 'image' | 'text' | 'scene' | 'music'; // Added 'music' for audio
+        type: 'video' | 'voice' | 'image' | 'text' | 'scene' | 'music';
         volume?: number;
         playbackRate?: number;
         name?: string;
@@ -20,7 +20,7 @@ interface PropertiesPanelProps {
         transform?: { scale: number; x: number; y: number; rotation: number };
         opacity?: number;
         visible?: boolean;
-        animation?: { // Added for Phase 5
+        animation?: {
             in?: any;
             out?: any;
         };
@@ -28,16 +28,15 @@ interface PropertiesPanelProps {
             brightness?: number;
             contrast?: number;
             saturation?: number;
-            blur?: number; // Added blur
+            blur?: number;
             opacity?: number;
         };
-        crop?: { // Added for Phase C
+        crop?: {
             x: number;
             y: number;
             width: number;
             height: number;
         };
-        // [Audio Inspector] audio properties
         isMuted?: boolean;
         fadeIn?: number;
         fadeOut?: number;
@@ -48,50 +47,43 @@ interface PropertiesPanelProps {
     currentGlobalSpeed: number;
     onUpdateVolume: (val: number) => void;
     onUpdateSpeed: (val: number) => void;
-    onDelete: () => void;
+    onDelete: (id?: string) => void;
     onUpdateText?: (content: string, style: any) => void;
     onUpdateTransform?: (transform: { scale: number; x: number; y: number; rotation: number }) => void;
-    onUpdateVisibility?: (visible: boolean) => void; // Keeping in interface for now to avoid breaking usages in parent if any left, but effectively unused in UI
-
-
+    onUpdateVisibility?: (visible: boolean) => void;
     onUpdateAnimation?: (animationArg: { in?: any; out?: any }) => void;
-
-
     onUpdateAdjustments?: (adjustments: { brightness?: number; contrast?: number; saturation?: number; blur?: number; opacity?: number }) => void;
     onUpdateCrop?: (crop: { x: number; y: number; width: number; height: number }) => void;
-    // [Audio Inspector] callbacks
     onUpdateMute?: (muted: boolean) => void;
     onUpdateFade?: (fadeIn: number, fadeOut: number) => void;
     onUpdateTrimStart?: (trimStart: number) => void;
 }
 
-// Helper Accordion Component
 const AccordionItem = ({ title, isOpen, onToggle, children, icon: Icon }: any) => (
     <div className="border-b border-[#333]/50 last:border-0">
         <button
             onClick={onToggle}
-            className="w-full flex items-center justify-between py-3 px-1 hover:bg-white/5 transition-colors rounded-sm"
+            className="w-full flex items-center justify-between py-3 px-4 hover:bg-white/5 transition-colors"
         >
-            <div className="flex items-center gap-2 text-xs font-semibold text-gray-200 uppercase tracking-wider">
-                {Icon && <Icon size={14} className="text-gray-400 group-hover:text-primary transition-colors" />}
+            <div className="flex items-center gap-2 text-xs font-semibold text-gray-300 uppercase tracking-wider">
+                {Icon && <Icon size={14} className="text-gray-500" />}
                 <span>{title}</span>
             </div>
-            <div className={`transform transition-transform ${isOpen ? 'rotate-180' : ''}`}>
+            <div className={`transform transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}>
                 <svg width="10" height="6" viewBox="0 0 10 6" fill="none" className="text-gray-500">
                     <path d="M1 1L5 5L9 1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
             </div>
         </button>
         {isOpen && (
-            <div className="pb-4 pt-3 px-5 animate-in slide-in-from-top-1 duration-200">
+            <div className="pb-4 px-4 animate-in slide-in-from-top-1 duration-200">
                 {children}
             </div>
         )}
     </div>
 );
 
-// [FIX] NaN guard
-function num(s: string, fallback = 0): number {
+function num(s: string | number, fallback = 0): number {
     const v = Number(s);
     return Number.isFinite(v) ? v : fallback;
 }
@@ -102,12 +94,8 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
     onUpdateAnimation, onUpdateAdjustments, onUpdateCrop,
     onUpdateMute, onUpdateFade, onUpdateTrimStart
 }) => {
-
-    // Internal state
     const [animationTab, setAnimationTab] = React.useState<'in' | 'out'>('in');
-
-    // Accordion State
-    const [openSections, setOpenSections] = React.useState<string[]>(['content', 'typography', 'transform', 'crop', 'adjustments', 'audio']);
+    const [openSections, setOpenSections] = React.useState<string[]>(['transform', 'content', 'typography', 'crop', 'style', 'timing', 'audio', 'animation']);
 
     const toggleSection = (section: string) => {
         setOpenSections(prev =>
@@ -115,15 +103,12 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         );
     };
 
-    // --- CASE 1: EMPTY STATE (Inspector Mode) ---
-    // Focus Handler for Double Click
     useEffect(() => {
         const handleFocus = () => {
             const input = document.getElementById('properties-text-editor');
             if (input) {
                 input.focus();
                 (input as HTMLTextAreaElement).select();
-                // Ensure the accordion section is open
                 if (!openSections.includes('content')) {
                     setOpenSections(prev => [...prev, 'content']);
                 }
@@ -135,73 +120,70 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 
     if (!selectedItem) {
         return (
-            <div className="h-full w-full bg-[#1E1E1E] border-l border-[#333] flex flex-col items-center justify-center p-6 text-center">
-                <div className="w-16 h-16 rounded-full bg-[#2A2A2A] flex items-center justify-center mb-4">
-                    <MousePointerClick size={24} className="text-gray-500" />
+            <div className="h-full w-full bg-[#121212] flex flex-col items-center justify-center p-6 text-center text-gray-500 select-none">
+                <div className="w-16 h-16 rounded-2xl bg-white/5 flex items-center justify-center mb-4">
+                    <MousePointerClick size={32} className="opacity-50" />
                 </div>
-                <h3 className="text-gray-300 font-medium text-sm mb-2">No Selection</h3>
-                <p className="text-xs text-gray-600 max-w-[200px]">
-                    Select an item on the timeline or canvas to edit its properties.
-                </p>
+                <h3 className="text-gray-300 font-medium text-sm mb-2">No Properties</h3>
+                <p className="text-xs max-w-[200px]">Select an item and properties will appear here.</p>
             </div>
         );
     }
 
-    // --- CASE 2: EDIT MODE (Contextual) ---
     return (
-        <div className="h-full w-full bg-[#1E1E1E] border-l border-[#333] flex flex-col animate-in slide-in-from-right-5 duration-200">
+        <div className="h-full w-full bg-[#121212] flex flex-col text-gray-300 select-none border-l border-[#333]/30">
             {/* Header */}
-            <div className="h-12 border-b border-[#333] flex items-center px-4 justify-between bg-[#252525]">
-                <h3 className="text-white font-medium text-sm flex items-center gap-2">
-                    {selectedItem.type === 'text' ? <Type size={14} className="text-primary" />
-                        : selectedItem.type === 'voice' ? <Mic2 size={14} className="text-blue-400" />
-                            : selectedItem.type === 'music' ? <Music2 size={14} className="text-purple-400" />
-                                : <Maximize2 size={14} className="text-blue-500" />}
-                    Editor
-                </h3>
-                <span className="text-[10px] uppercase tracking-wider text-gray-500 border border-[#333] px-2 py-0.5 rounded">{selectedItem.type}</span>
+            <div className="h-14 flex items-center justify-between px-4 border-b border-[#333]/50 bg-[#121212]">
+                <div className="flex flex-col justify-center">
+                    <h2 className="text-sm font-semibold text-white tracking-wide">Properties</h2>
+                    <span className="text-[10px] text-gray-500 uppercase tracking-wider font-medium">
+                        {selectedItem.type} • {selectedItem.name || selectedItem.id.substring(0, 8)}
+                    </span>
+                </div>
+                <div className="flex items-center gap-2">
+                    <button
+                        onClick={() => onDelete(selectedItem.id)}
+                        className="p-1.5 hover:bg-red-500/10 text-gray-400 hover:text-red-400 rounded-md transition-colors"
+                        title="Delete Item"
+                    >
+                        <Trash2 size={16} />
+                    </button>
+                </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto flex flex-col">
-
-                {/* --- MEDIA TYPE SPECIFIC CONTROLS --- */}
+            {/* Content */}
+            <div className="flex-1 overflow-y-auto custom-scrollbar pb-8">
 
                 {/* 1. TEXT CONTROLS */}
                 {selectedItem.type === 'text' && onUpdateText && (
                     <>
-                        {/* Content Group */}
                         <AccordionItem
                             title="Content"
                             isOpen={openSections.includes('content')}
                             onToggle={() => toggleSection('content')}
                             icon={Type}
                         >
-                            <div className="space-y-3">
-                                <textarea
-                                    id="properties-text-editor"
-                                    value={selectedItem.content || ''}
-                                    onChange={(e) => onUpdateText(e.target.value, selectedItem.textStyle)}
-                                    className="w-full bg-[#1E1E1E] border border-[#333] rounded-lg p-3 text-sm text-gray-100 focus:outline-none focus:border-primary resize-none"
-                                    rows={3}
-                                    placeholder="Enter text..."
-                                />
-                            </div>
+                            <textarea
+                                id="properties-text-editor"
+                                value={selectedItem.content || ''}
+                                onChange={(e) => onUpdateText(e.target.value, selectedItem.textStyle)}
+                                className="w-full bg-[#1A1A1A] border border-white/10 rounded-lg p-3 text-sm text-gray-100 focus:outline-none focus:border-primary/50 resize-none placeholder-gray-600 transition-all font-sans"
+                                rows={3}
+                                placeholder="Edit text content..."
+                            />
                         </AccordionItem>
 
-                        {/* Typography Group */}
                         <AccordionItem
                             title="Typography"
                             isOpen={openSections.includes('typography')}
                             onToggle={() => toggleSection('typography')}
                             icon={Heading1}
                         >
-                            {/* ... Existing Typography Controls ... */}
-                            <div className="space-y-4">
-                                {/* Size */}
+                            <div className="space-y-4 pt-1">
                                 <div className="space-y-2">
-                                    <div className="flex justify-between text-xs text-gray-400">
-                                        <span>Size</span>
-                                        <span>{selectedItem.textStyle?.fontSize || 24}px</span>
+                                    <div className="flex justify-between items-center text-xs">
+                                        <span className="text-gray-400 font-medium">Size</span>
+                                        <span className="text-gray-500 font-mono text-[10px] bg-white/5 px-1.5 py-0.5 rounded">{selectedItem.textStyle?.fontSize || 24}px</span>
                                     </div>
                                     <input
                                         type="range"
@@ -209,26 +191,23 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                                         max="120"
                                         value={selectedItem.textStyle?.fontSize || 24}
                                         onChange={(e) => onUpdateText(selectedItem.content!, { ...selectedItem.textStyle, fontSize: parseInt(e.target.value) })}
-                                        className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
+                                        className="w-full h-1.5 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-primary hover:accent-primary/90 transition-all"
                                     />
                                 </div>
 
-                                {/* Weight & Align Row */}
-                                <div className="flex gap-2">
-                                    {/* Weight */}
-                                    <div className="flex-1 bg-[#1E1E1E] rounded-lg p-1 flex">
+                                <div className="grid grid-cols-2 gap-2">
+                                    <div className="flex bg-[#1A1A1A] rounded-md p-1 border border-white/5">
                                         {['normal', 'bold'].map((w) => (
                                             <button
                                                 key={w}
                                                 onClick={() => onUpdateText(selectedItem.content!, { ...selectedItem.textStyle, fontWeight: w })}
-                                                className={`flex-1 py-1.5 text-[10px] uppercase rounded-md transition-all ${selectedItem.textStyle?.fontWeight === w ? 'bg-primary text-white font-bold' : 'text-gray-500 hover:text-white'}`}
+                                                className={`flex-1 py-1.5 text-[10px] uppercase rounded transition-all ${selectedItem.textStyle?.fontWeight === w ? 'bg-primary text-white font-bold shadow-sm' : 'text-gray-500 hover:text-white'}`}
                                             >
                                                 {w === 'normal' ? 'Reg' : 'Bold'}
                                             </button>
                                         ))}
                                     </div>
-                                    {/* Align */}
-                                    <div className="flex-1 bg-[#1E1E1E] rounded-lg p-1 flex">
+                                    <div className="flex bg-[#1A1A1A] rounded-md p-1 border border-white/5">
                                         {[
                                             { val: 'left', icon: <AlignLeft size={14} /> },
                                             { val: 'center', icon: <AlignCenter size={14} /> },
@@ -237,27 +216,40 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                                             <button
                                                 key={opt.val}
                                                 onClick={() => onUpdateText(selectedItem.content!, { ...selectedItem.textStyle, textAlign: opt.val })}
-                                                className={`flex-1 flex justify-center items-center rounded-md transition-all ${selectedItem.textStyle?.textAlign === opt.val ? 'bg-primary text-white' : 'text-gray-500 hover:text-white'}`}
+                                                className={`flex-1 flex justify-center items-center rounded transition-all ${selectedItem.textStyle?.textAlign === opt.val ? 'bg-primary text-white shadow-sm' : 'text-gray-500 hover:text-white'}`}
                                             >
                                                 {opt.icon}
                                             </button>
                                         ))}
                                     </div>
                                 </div>
+                                <div className="flex gap-2">
+                                    <button
+                                        onClick={() => onUpdateText(selectedItem.content!, { ...selectedItem.textStyle, fontStyle: selectedItem.textStyle?.fontStyle === 'italic' ? 'normal' : 'italic' })}
+                                        className={`flex-1 py-1.5 rounded-md border text-xs transition-all flex justify-center items-center ${selectedItem.textStyle?.fontStyle === 'italic' ? 'bg-primary/20 border-primary text-primary' : 'bg-[#1A1A1A] border-white/5 text-gray-500 hover:border-white/10'}`}
+                                    >
+                                        <Italic size={14} />
+                                    </button>
+                                    <button
+                                        onClick={() => onUpdateText(selectedItem.content!, { ...selectedItem.textStyle, textDecoration: selectedItem.textStyle?.textDecoration === 'underline' ? 'none' : 'underline' })}
+                                        className={`flex-1 py-1.5 rounded-md border text-xs transition-all flex justify-center items-center ${selectedItem.textStyle?.textDecoration === 'underline' ? 'bg-primary/20 border-primary text-primary' : 'bg-[#1A1A1A] border-white/5 text-gray-500 hover:border-white/10'}`}
+                                    >
+                                        <Underline size={14} />
+                                    </button>
+                                </div>
 
-                                {/* Color */}
-                                <div className="space-y-2">
-                                    <span className="text-xs text-gray-400">Color</span>
+                                <div className="space-y-2 pt-2 border-t border-white/5">
+                                    <span className="text-[10px] uppercase text-gray-500 font-semibold tracking-wider">Color</span>
                                     <div className="flex flex-wrap gap-2">
                                         {TEXT_COLORS.map((color) => (
                                             <button
                                                 key={color}
                                                 onClick={() => onUpdateText(selectedItem.content!, { ...selectedItem.textStyle, color })}
-                                                className={`w-5 h-5 rounded-full border border-white/10 ${selectedItem.textStyle?.color === color ? 'ring-2 ring-primary ring-offset-1 ring-offset-[#2A2A2A]' : ''}`}
+                                                className={`w-6 h-6 rounded-md border border-white/10 transition-all ${selectedItem.textStyle?.color === color ? 'ring-2 ring-primary ring-offset-2 ring-offset-[#121212] scale-110' : 'hover:scale-105'}`}
                                                 style={{ backgroundColor: color }}
                                             />
                                         ))}
-                                        <div className="relative w-5 h-5 rounded-full overflow-hidden border border-white/10 cursor-pointer">
+                                        <div className="relative w-6 h-6 rounded-md overflow-hidden border border-white/10 cursor-pointer hover:scale-105 transition-all">
                                             <input
                                                 type="color"
                                                 value={selectedItem.textStyle?.color || '#ffffff'}
@@ -270,110 +262,13 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                                 </div>
                             </div>
                         </AccordionItem>
-
-                        {/* Animation Group (New) */}
-                        {onUpdateAnimation && (
-                            <AccordionItem
-                                title="Animations"
-                                isOpen={openSections.includes('animation')}
-                                onToggle={() => toggleSection('animation')}
-                                icon={Sparkles} // Assuming Lucide icon
-                            >
-                                <div className="space-y-4">
-                                    <div className="flex bg-[#1E1E1E] rounded-lg p-1">
-                                        {(['in', 'out'] as const).map((tab) => (
-                                            <button
-                                                key={tab}
-                                                onClick={() => setAnimationTab(tab)}
-                                                className={`flex-1 py-1.5 text-xs rounded-md transition-all capitalize ${animationTab === tab ? 'bg-primary text-white font-medium' : 'text-gray-400 hover:text-white'}`}
-                                            >
-                                                {tab}
-                                            </button>
-                                        ))}
-                                    </div>
-
-                                    {/* Animation Controls (Reuse logic) */}
-                                    <div className="space-y-3">
-                                        {/* Type */}
-                                        <div className="space-y-1">
-                                            <span className="text-[10px] text-gray-500 uppercase">Type</span>
-                                            <select
-                                                value={selectedItem.animation?.[animationTab]?.type || 'none'}
-                                                onChange={(e) => {
-                                                    const newType = e.target.value as any;
-                                                    if (newType === 'none') {
-                                                        onUpdateAnimation({
-                                                            ...selectedItem.animation,
-                                                            [animationTab]: { type: 'none' }
-                                                        });
-                                                    } else {
-                                                        const currentAnim = selectedItem.animation?.[animationTab] || { duration: 0.5 };
-                                                        onUpdateAnimation({
-                                                            ...selectedItem.animation,
-                                                            [animationTab]: { ...currentAnim, type: newType }
-                                                        });
-                                                    }
-                                                }}
-                                                className="w-full bg-[#1E1E1E] border border-[#333] text-xs text-gray-200 rounded p-2 outline-none"
-                                            >
-                                                <option value="none">None</option>
-                                                <option value="fade">Fade</option>
-                                                <option value="slide">Slide</option>
-                                                <option value="scale">Scale</option>
-                                                <option value="pop">Pop</option>
-                                            </select>
-                                        </div>
-
-                                        {/* Dynamic Controls */}
-                                        {selectedItem.animation?.[animationTab]?.type && selectedItem.animation?.[animationTab]?.type !== 'none' && (
-                                            <div className="space-y-3 pt-2 border-t border-[#333]/50">
-                                                {/* Direction */}
-                                                {(selectedItem.animation?.[animationTab]?.type === 'slide') && (
-                                                    <div className="space-y-1">
-                                                        <span className="text-[10px] text-gray-500 uppercase">Direction</span>
-                                                        <div className="grid grid-cols-4 gap-1">
-                                                            {['up', 'down', 'left', 'right'].map((dir) => (
-                                                                <button
-                                                                    key={dir}
-                                                                    onClick={() => onUpdateAnimation({ ...selectedItem.animation, [animationTab]: { ...selectedItem.animation?.[animationTab], direction: dir } })}
-                                                                    className={`py-1 text-[10px] rounded border ${selectedItem.animation?.[animationTab]?.direction === dir ? 'bg-primary/20 border-primary text-primary' : 'bg-[#1E1E1E] border-[#333] text-gray-500'}`}
-                                                                >
-                                                                    {dir}
-                                                                </button>
-                                                            ))}
-                                                        </div>
-                                                    </div>
-                                                )}
-
-                                                {/* Duration */}
-                                                <div className="space-y-1">
-                                                    <div className="flex justify-between text-[10px] text-gray-500">
-                                                        <span>Duration</span>
-                                                        <span>{selectedItem.animation?.[animationTab]?.duration || 0.5}s</span>
-                                                    </div>
-                                                    <input
-                                                        type="range"
-                                                        min="0.1"
-                                                        max="2"
-                                                        step="0.1"
-                                                        value={selectedItem.animation?.[animationTab]?.duration || 0.5}
-                                                        onChange={(e) => onUpdateAnimation({ ...selectedItem.animation, [animationTab]: { ...selectedItem.animation?.[animationTab], duration: parseFloat(e.target.value) } })}
-                                                        className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
-                                                    />
-                                                </div>
-                                            </div>
-                                        )}
-                                    </div>
-                                </div>
-                            </AccordionItem>
-                        )}
                     </>
                 )}
 
-                {/* 2. MEDIA CONTROLS (Video/Image/Scene) */}
+                {/* 2. MEDIA CONTROLS (Video, Image, Scene) */}
                 {(selectedItem.type === 'video' || selectedItem.type === 'image' || selectedItem.type === 'scene') && (
                     <>
-                        {/* Transform Group */}
+                        {/* Transform */}
                         {onUpdateTransform && (
                             <AccordionItem
                                 title="Transform"
@@ -381,12 +276,11 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                                 onToggle={() => toggleSection('transform')}
                                 icon={Maximize2}
                             >
-                                <div className="space-y-4">
-                                    {/* Scale */}
+                                <div className="space-y-4 pt-1">
                                     <div className="space-y-2">
-                                        <div className="flex justify-between text-xs text-gray-400">
-                                            <span>Scale</span>
-                                            <span>{Math.round((selectedItem.transform?.scale || 1) * 100)}%</span>
+                                        <div className="flex justify-between items-center text-xs">
+                                            <span className="text-gray-400 font-medium">Scale</span>
+                                            <span className="text-gray-500 font-mono text-[10px] bg-white/5 px-1.5 py-0.5 rounded">{Math.round((selectedItem.transform?.scale || 1) * 100)}%</span>
                                         </div>
                                         <input
                                             type="range"
@@ -395,164 +289,107 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                                             step="0.1"
                                             value={selectedItem.transform?.scale || 1}
                                             onChange={(e) => onUpdateTransform({ ...(selectedItem.transform || { x: 0, y: 0, rotation: 0 }), scale: parseFloat(e.target.value) })}
-                                            className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
+                                            className="w-full h-1.5 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-primary hover:accent-primary/90 transition-all"
                                         />
                                     </div>
+
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <div className="space-y-1.5">
+                                            <label className="text-[10px] uppercase text-gray-500 font-semibold tracking-wider px-0.5">X Pos</label>
+                                            <input
+                                                type="number"
+                                                value={Math.round(selectedItem.transform?.x || 0)}
+                                                onChange={(e) => onUpdateTransform({ ...(selectedItem.transform || { scale: 1, y: 0, rotation: 0 }), x: parseFloat(e.target.value) })}
+                                                className="w-full bg-[#1A1A1A] border border-white/5 focus:border-primary/50 text-xs text-white rounded-md py-1.5 px-2 outline-none transition-all font-mono"
+                                            />
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <label className="text-[10px] uppercase text-gray-500 font-semibold tracking-wider px-0.5">Y Pos</label>
+                                            <input
+                                                type="number"
+                                                value={Math.round(selectedItem.transform?.y || 0)}
+                                                onChange={(e) => onUpdateTransform({ ...(selectedItem.transform || { scale: 1, x: 0, rotation: 0 }), y: parseFloat(e.target.value) })}
+                                                className="w-full bg-[#1A1A1A] border border-white/5 focus:border-primary/50 text-xs text-white rounded-md py-1.5 px-2 outline-none transition-all font-mono"
+                                            />
+                                        </div>
+                                    </div>
+
                                     <button
                                         onClick={() => onUpdateTransform({ ...(selectedItem.transform || { x: 50, y: 50, rotation: 0 }), scale: 1, x: 50, y: 50, rotation: 0 })}
-                                        className="w-full py-1.5 text-xs text-gray-400 bg-[#1E1E1E] border border-[#333] rounded hover:text-white"
+                                        className="w-full py-1.5 text-[10px] font-medium text-gray-400 bg-white/5 hover:bg-white/10 border border-transparent hover:border-white/10 rounded-md transition-all flex items-center justify-center gap-1.5 mt-2"
                                     >
-                                        Reset Position
+                                        <RotateCcw size={10} /> Reset Position
                                     </button>
                                 </div>
                             </AccordionItem>
                         )}
 
-                        {/* Crop Group (Phase C) */}
-                        {onUpdateCrop && (
+                        {/* Crop */}
+                        {onUpdateCrop && (selectedItem.type === 'video' || selectedItem.type === 'image') && (
                             <AccordionItem
                                 title="Crop"
                                 isOpen={openSections.includes('crop')}
                                 onToggle={() => toggleSection('crop')}
-                                icon={Maximize2} // Using Maximize2 for Crop
+                                icon={CropIcon}
                             >
-                                <div className="space-y-4">
+                                <div className="space-y-4 pt-1">
                                     <div className="grid grid-cols-2 gap-3">
-                                        {/* Top */}
-                                        <div className="space-y-1">
-                                            <span className="text-[10px] text-gray-500 uppercase">Top</span>
-                                            <input
-                                                type="number"
-                                                min="0"
-                                                max="80"
-                                                value={Math.round(selectedItem.crop?.y || 0)}
-                                                onChange={(e) => {
-                                                    const top = Math.min(80, Math.max(0, parseInt(e.target.value) || 0));
-                                                    // y = top
-                                                    // height = 100 - top - bottom
-                                                    const bottom = 100 - (selectedItem.crop?.y || 0) - (selectedItem.crop?.height || 100);
-                                                    onUpdateCrop({
-                                                        ...(selectedItem.crop || { x: 0, width: 100 }),
-                                                        y: top,
-                                                        height: 100 - top - bottom
-                                                    });
-                                                }}
-                                                className="w-full bg-[#252525] border border-[#333] text-xs text-gray-200 rounded p-1.5 focus:border-primary outline-none"
-                                            />
-                                        </div>
-                                        {/* Bottom */}
-                                        <div className="space-y-1">
-                                            <span className="text-[10px] text-gray-500 uppercase">Bottom</span>
-                                            <input
-                                                type="number"
-                                                min="0"
-                                                max="80"
-                                                value={Math.round(100 - (selectedItem.crop?.y || 0) - (selectedItem.crop?.height || 100))}
-                                                onChange={(e) => {
-                                                    const bottom = Math.min(80, Math.max(0, parseInt(e.target.value) || 0));
-                                                    // y = top (unchanged)
-                                                    // height = 100 - top - bottom
-                                                    const top = selectedItem.crop?.y || 0;
-                                                    onUpdateCrop({
-                                                        ...(selectedItem.crop || { x: 0, width: 100 }),
-                                                        y: top,
-                                                        height: 100 - top - bottom
-                                                    });
-                                                }}
-                                                className="w-full bg-[#252525] border border-[#333] text-xs text-gray-200 rounded p-1.5 focus:border-primary outline-none"
-                                            />
-                                        </div>
-                                        {/* Left */}
-                                        <div className="space-y-1">
-                                            <span className="text-[10px] text-gray-500 uppercase">Left</span>
-                                            <input
-                                                type="number"
-                                                min="0"
-                                                max="80"
-                                                value={Math.round(selectedItem.crop?.x || 0)}
-                                                onChange={(e) => {
-                                                    const left = Math.min(80, Math.max(0, parseInt(e.target.value) || 0));
-                                                    // x = left
-                                                    // width = 100 - left - right
-                                                    const right = 100 - (selectedItem.crop?.x || 0) - (selectedItem.crop?.width || 100);
-                                                    onUpdateCrop({
-                                                        ...(selectedItem.crop || { y: 0, height: 100 }),
-                                                        x: left,
-                                                        width: 100 - left - right
-                                                    });
-                                                }}
-                                                className="w-full bg-[#252525] border border-[#333] text-xs text-gray-200 rounded p-1.5 focus:border-primary outline-none"
-                                            />
-                                        </div>
-                                        {/* Right */}
-                                        <div className="space-y-1">
-                                            <span className="text-[10px] text-gray-500 uppercase">Right</span>
-                                            <input
-                                                type="number"
-                                                min="0"
-                                                max="80"
-                                                value={Math.round(100 - (selectedItem.crop?.x || 0) - (selectedItem.crop?.width || 100))}
-                                                onChange={(e) => {
-                                                    const right = Math.min(80, Math.max(0, parseInt(e.target.value) || 0));
-                                                    // x = left (unchanged)
-                                                    // width = 100 - left - right
-                                                    const left = selectedItem.crop?.x || 0;
-                                                    onUpdateCrop({
-                                                        ...(selectedItem.crop || { y: 0, height: 100 }),
-                                                        x: left,
-                                                        width: 100 - left - right
-                                                    });
-                                                }}
-                                                className="w-full bg-[#252525] border border-[#333] text-xs text-gray-200 rounded p-1.5 focus:border-primary outline-none"
-                                            />
-                                        </div>
+                                        {(['top', 'bottom', 'left', 'right'] as const).map((side) => {
+                                            const getValue = () => {
+                                                if (side === 'top') return selectedItem.crop?.y || 0;
+                                                if (side === 'bottom') return 100 - (selectedItem.crop?.y || 0) - (selectedItem.crop?.height || 100);
+                                                if (side === 'left') return selectedItem.crop?.x || 0;
+                                                if (side === 'right') return 100 - (selectedItem.crop?.x || 0) - (selectedItem.crop?.width || 100);
+                                                return 0;
+                                            };
+                                            const updateCrop = (val: number) => {
+                                                const value = Math.min(80, Math.max(0, val));
+                                                const current = selectedItem.crop || { x: 0, y: 0, width: 100, height: 100 };
+                                                let next = { ...current };
+                                                if (side === 'top') { next.y = value; next.height = 100 - value - (100 - current.y - current.height); }
+                                                else if (side === 'bottom') { next.height = 100 - current.y - value; }
+                                                else if (side === 'left') { next.x = value; next.width = 100 - value - (100 - current.x - current.width); }
+                                                else if (side === 'right') { next.width = 100 - current.x - value; }
+                                                onUpdateCrop(next);
+                                            };
+                                            return (
+                                                <div key={side} className="space-y-1.5">
+                                                    <label className="text-[10px] uppercase text-gray-500 font-semibold tracking-wider px-0.5">{side}</label>
+                                                    <input
+                                                        type="number"
+                                                        min="0"
+                                                        max="80"
+                                                        value={Math.round(getValue())}
+                                                        onChange={(e) => updateCrop(parseInt(e.target.value) || 0)}
+                                                        className="w-full bg-[#1A1A1A] border border-white/5 focus:border-primary/50 text-xs text-white rounded-md py-1.5 px-2 outline-none transition-all font-mono"
+                                                    />
+                                                </div>
+                                            );
+                                        })}
                                     </div>
                                     <button
                                         onClick={() => onUpdateCrop({ x: 0, y: 0, width: 100, height: 100 })}
-                                        className="w-full py-1.5 text-xs text-gray-400 bg-[#1E1E1E] border border-[#333] rounded hover:text-white"
+                                        className="w-full py-1.5 text-[10px] font-medium text-gray-400 bg-white/5 hover:bg-white/10 border border-transparent hover:border-white/10 rounded-md transition-all flex items-center justify-center gap-1.5"
                                     >
-                                        Reset Crop
+                                        <RotateCcw size={10} /> Reset Crop
                                     </button>
                                 </div>
                             </AccordionItem>
                         )}
 
-                        {/* Adjustments Group */}
-                        <AccordionItem
-                            title="Color & Effects"
-                            isOpen={openSections.includes('adjustments')}
-                            onToggle={() => toggleSection('adjustments')}
-                            icon={Gauge}
-                        >
-                            <div className="space-y-4">
-
-                                {/* Filter Presets */}
-                                {onUpdateAdjustments && (
-                                    <div className="space-y-2 pb-2 border-b border-[#333]/50">
-                                        <span className="text-xs text-gray-400">Filters</span>
-                                        <div className="grid grid-cols-3 gap-2">
-                                            {(['cinematic', 'vintage', 'bw'] as const).map(filter => (
-                                                <button
-                                                    key={filter}
-                                                    onClick={() => onUpdateAdjustments({
-                                                        ...selectedItem.adjustments,
-                                                        ...VIDEO_FILTERS[filter]
-                                                    })}
-                                                    className="px-2 py-1.5 bg-[#252525] border border-[#333] rounded text-[10px] uppercase text-gray-400 hover:text-white hover:border-primary transition-all"
-                                                >
-                                                    {filter}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </div>
-                                )}
-                                {/* Opacity (Moved to Adjustments) */}
-                                {onUpdateAdjustments && (
+                        {/* Style */}
+                        {onUpdateAdjustments && (
+                            <AccordionItem
+                                title="Style"
+                                isOpen={openSections.includes('style')}
+                                onToggle={() => toggleSection('style')}
+                                icon={Palette} // Changed to Palette for "Style"
+                            >
+                                <div className="space-y-5 pt-1">
                                     <div className="space-y-2">
-                                        <div className="flex justify-between text-xs text-gray-400">
-                                            <span>Opacity</span>
-                                            {/* Fallback to legacy opacity if adjustments.opacity is missing */}
-                                            <span>{Math.round((selectedItem.adjustments?.opacity ?? selectedItem.opacity ?? 1) * 100)}%</span>
+                                        <div className="flex justify-between items-center text-xs">
+                                            <span className="text-gray-400 font-medium">Opacity</span>
+                                            <span className="text-gray-500 font-mono text-[10px] bg-white/5 px-1.5 py-0.5 rounded">{Math.round((selectedItem.adjustments?.opacity ?? selectedItem.opacity ?? 1) * 100)}%</span>
                                         </div>
                                         <input
                                             type="range"
@@ -561,105 +398,89 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                                             step="0.01"
                                             value={selectedItem.adjustments?.opacity ?? selectedItem.opacity ?? 1}
                                             onChange={(e) => onUpdateAdjustments({ ...selectedItem.adjustments, opacity: parseFloat(e.target.value) })}
-                                            className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
+                                            className="w-full h-1.5 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-primary hover:accent-primary/90 transition-all"
                                         />
                                     </div>
-                                )}
 
-                                {/* Color Adjustments (Brightness, Contrast, Saturation) */}
-                                {onUpdateAdjustments && (
-                                    <>
-                                        {/* Brightness */}
-                                        <div className="space-y-2">
-                                            <div className="flex justify-between text-xs text-gray-400">
-                                                <span>Brightness</span>
-                                                <span>{Math.round((selectedItem.adjustments?.brightness ?? 1) * 100)}%</span>
-                                            </div>
-                                            <input
-                                                type="range"
-                                                min="0.5"
-                                                max="1.5"
-                                                step="0.05"
-                                                value={selectedItem.adjustments?.brightness ?? 1}
-                                                onChange={(e) => onUpdateAdjustments({ ...selectedItem.adjustments, brightness: parseFloat(e.target.value) })}
-                                                className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
-                                            />
+                                    <div className="h-px bg-white/5" />
+
+                                    <div className="space-y-2">
+                                        <span className="text-[10px] uppercase text-gray-500 font-semibold tracking-wider">Filters</span>
+                                        <div className="grid grid-cols-3 gap-2">
+                                            {(['cinematic', 'vintage', 'bw'] as const).map(filter => (
+                                                <button
+                                                    key={filter}
+                                                    onClick={() => onUpdateAdjustments({ ...selectedItem.adjustments, ...VIDEO_FILTERS[filter] })}
+                                                    className="px-2 py-2 bg-[#1A1A1A] hover:bg-[#252525] border border-white/5 hover:border-primary/30 rounded-md text-[10px] uppercase text-gray-400 hover:text-white transition-all text-center"
+                                                >
+                                                    {filter}
+                                                </button>
+                                            ))}
                                         </div>
+                                    </div>
 
-                                        {/* Contrast */}
-                                        <div className="space-y-2">
-                                            <div className="flex justify-between text-xs text-gray-400">
-                                                <span>Contrast</span>
-                                                <span>{Math.round((selectedItem.adjustments?.contrast ?? 1) * 100)}%</span>
-                                            </div>
-                                            <input
-                                                type="range"
-                                                min="0.5"
-                                                max="1.5"
-                                                step="0.05"
-                                                value={selectedItem.adjustments?.contrast ?? 1}
-                                                onChange={(e) => onUpdateAdjustments({ ...selectedItem.adjustments, contrast: parseFloat(e.target.value) })}
-                                                className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
-                                            />
-                                        </div>
+                                    <div className="space-y-4">
+                                        {['Brightness', 'Contrast', 'Saturation', 'Blur'].map((key) => {
+                                            const lowerKey = key.toLowerCase() as keyof typeof selectedItem.adjustments;
+                                            const val = selectedItem.adjustments?.[lowerKey] ?? (lowerKey === 'blur' ? 0 : 1);
+                                            const min = lowerKey === 'blur' ? 0 : (lowerKey === 'saturation' ? 0 : 0.5);
+                                            const max = lowerKey === 'blur' ? 10 : (lowerKey === 'saturation' ? 2 : 1.5);
+                                            const step = lowerKey === 'blur' ? 0.5 : 0.05;
 
-                                        {/* Saturation */}
-                                        <div className="space-y-2">
-                                            <div className="flex justify-between text-xs text-gray-400">
-                                                <span>Saturation</span>
-                                                <span>{Math.round((selectedItem.adjustments?.saturation ?? 1) * 100)}%</span>
-                                            </div>
-                                            <input
-                                                type="range"
-                                                min="0"
-                                                max="2"
-                                                step="0.1"
-                                                value={selectedItem.adjustments?.saturation ?? 1}
-                                                onChange={(e) => onUpdateAdjustments({ ...selectedItem.adjustments, saturation: parseFloat(e.target.value) })}
-                                                className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
-                                            />
-                                        </div>
+                                            return (
+                                                <div key={key} className="space-y-2">
+                                                    <div className="flex justify-between items-center text-xs">
+                                                        <span className="text-gray-400">{key}</span>
+                                                        <span className="text-[10px] text-gray-500 font-mono">
+                                                            {lowerKey === 'blur' ? `${val}px` : `${Math.round(val * 100)}%`}
+                                                        </span>
+                                                    </div>
+                                                    <input
+                                                        type="range"
+                                                        min={min}
+                                                        max={max}
+                                                        step={step}
+                                                        value={val}
+                                                        onChange={(e) => onUpdateAdjustments({ ...selectedItem.adjustments, [lowerKey]: parseFloat(e.target.value) })}
+                                                        className="w-full h-1.5 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-primary"
+                                                    />
+                                                </div>
+                                            );
+                                        })}
+                                        <button
+                                            onClick={() => onUpdateAdjustments({ brightness: 1, contrast: 1, saturation: 1, blur: 0, opacity: 1 })}
+                                            className="w-full py-1.5 text-[10px] font-medium text-gray-400 bg-white/5 hover:bg-white/10 border border-transparent hover:border-white/10 rounded-md transition-all flex items-center justify-center gap-1.5"
+                                        >
+                                            <RotateCcw size={10} /> Reset Color
+                                        </button>
+                                    </div>
+                                </div>
+                            </AccordionItem>
+                        )}
 
-                                        {/* Blur */}
-                                        <div className="space-y-2">
-                                            <div className="flex justify-between text-xs text-gray-400">
-                                                <span>Blur</span>
-                                                <span>{selectedItem.adjustments?.blur ?? 0}px</span>
-                                            </div>
-                                            <input
-                                                type="range"
-                                                min="0"
-                                                max="10"
-                                                step="0.5"
-                                                value={selectedItem.adjustments?.blur ?? 0}
-                                                onChange={(e) => onUpdateAdjustments({ ...selectedItem.adjustments, blur: parseFloat(e.target.value) })}
-                                                className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
-                                            />
-                                        </div>
-
-                                        {/* Reset Button */}
-                                        <div className="pt-2">
-                                            <button
-                                                onClick={() => onUpdateAdjustments({ brightness: 1, contrast: 1, saturation: 1, blur: 0, opacity: 1 })}
-                                                className="w-full py-1.5 text-xs text-gray-400 bg-[#1E1E1E] border border-[#333] rounded hover:text-white flex items-center justify-center gap-2"
-                                            >
-                                                <RotateCcw size={10} />
-                                                Reset Colors
-                                            </button>
-                                        </div>
-                                    </>
-                                )}
-
-                                {/* Speed (Video/Scene Only) */}
+                        {/* Timing */}
+                        <AccordionItem
+                            title="Timing"
+                            isOpen={openSections.includes('timing')}
+                            onToggle={() => toggleSection('timing')}
+                            icon={Clock}
+                        >
+                            <div className="space-y-5 pt-1">
                                 {(selectedItem.type === 'video' || selectedItem.type === 'scene') && (
-                                    <div className="space-y-2 pt-2 border-t border-[#333]/50">
-                                        <span className="text-xs text-gray-400">Speed</span>
-                                        <div className="flex bg-[#1E1E1E] rounded-lg p-1">
+                                    <div className="space-y-2">
+                                        <div className="flex justify-between items-center text-xs">
+                                            <span className="text-gray-400 font-medium">Speed</span>
+                                            <span className="text-gray-500 font-mono text-[10px] bg-white/5 px-1.5 py-0.5 rounded">{(selectedItem.playbackRate ?? currentGlobalSpeed ?? 1)}x</span>
+                                        </div>
+                                        <div className="flex bg-[#1A1A1A] rounded-md p-1 border border-white/5">
                                             {[0.5, 1, 1.5, 2].map(rate => (
                                                 <button
                                                     key={rate}
                                                     onClick={() => onUpdateSpeed(rate)}
-                                                    className={`flex-1 text-[10px] py-1.5 rounded transition-all ${currentGlobalSpeed === rate ? 'bg-primary text-white' : 'text-gray-500 hover:text-white'}`}
+                                                    className={`flex-1 text-[10px] py-1.5 rounded-md transition-all font-medium ${(selectedItem.playbackRate === rate || (!selectedItem.playbackRate && rate === 1))
+                                                            ? 'bg-primary text-white shadow-sm'
+                                                            : 'text-gray-500 hover:text-white hover:bg-white/5'
+                                                        }`}
                                                 >
                                                     {rate}x
                                                 </button>
@@ -668,21 +489,20 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                                     </div>
                                 )}
 
-                                {/* Volume (Video/Scene Only) */}
-                                {(selectedItem.type === 'video' || selectedItem.type === 'scene') && onUpdateVolume && (
-                                    <div className="space-y-2 pt-2 border-t border-[#333]/50">
-                                        <div className="flex justify-between text-xs text-gray-400">
-                                            <span>Volume</span>
-                                            <span>{Math.round((selectedItem.volume ?? 1) * 100)}%</span>
+                                {onUpdateVolume && (typeof selectedItem.volume !== 'undefined') && (
+                                    <div className="space-y-2">
+                                        <div className="flex justify-between items-center text-xs">
+                                            <span className="text-gray-400 font-medium">Volume</span>
+                                            <span className="text-gray-500 font-mono text-[10px] bg-white/5 px-1.5 py-0.5 rounded">{Math.round((selectedItem.volume ?? 1) * 100)}%</span>
                                         </div>
                                         <input
                                             type="range"
                                             min="0"
                                             max="1"
-                                            step="0.1"
+                                            step="0.05"
                                             value={selectedItem.volume ?? 1}
                                             onChange={(e) => onUpdateVolume(parseFloat(e.target.value))}
-                                            className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
+                                            className="w-full h-1.5 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-primary"
                                         />
                                     </div>
                                 )}
@@ -691,7 +511,7 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                     </>
                 )}
 
-                {/* 3. VOICE / MUSIC AUDIO CONTROLS */}
+                {/* 3. AUDIO ONLY (Voice/Music) */}
                 {(selectedItem.type === 'voice' || selectedItem.type === 'music') && (
                     <AccordionItem
                         title="Audio Settings"
@@ -699,136 +519,172 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                         onToggle={() => toggleSection('audio')}
                         icon={selectedItem.type === 'voice' ? Mic2 : Music2}
                     >
-                        <div className="space-y-4">
-                            {/* Mute Toggle */}
+                        <div className="space-y-5 pt-1">
                             <div className="flex items-center justify-between">
                                 <span className="text-xs text-gray-400 flex items-center gap-2">
                                     {selectedItem.isMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-                                    Mute
+                                    Mute Track
                                 </span>
                                 <button
                                     onClick={() => onUpdateMute?.(!selectedItem.isMuted)}
-                                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${selectedItem.isMuted
-                                        ? 'bg-red-500/20 text-red-300'
-                                        : 'bg-white/5 text-white/70 hover:bg-white/10'
-                                        }`}
+                                    className={`h-5 w-9 rounded-full transition-colors relative ${selectedItem.isMuted ? 'bg-red-500/80' : 'bg-[#333]'}`}
                                 >
-                                    {selectedItem.isMuted ? 'Muted' : 'Mute'}
+                                    <div className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform shadow-sm ${selectedItem.isMuted ? 'translate-x-4' : 'translate-x-0.5'}`} />
                                 </button>
                             </div>
 
-                            {/* Volume */}
                             <div className="space-y-2">
-                                <div className="flex justify-between text-xs text-gray-400">
-                                    <span>Volume</span>
-                                    <span>{Math.round((selectedItem.volume ?? 1) * 100)}%</span>
+                                <div className="flex justify-between items-center text-xs">
+                                    <span className="text-gray-400 font-medium">Volume</span>
+                                    <span className="text-gray-500 font-mono text-[10px] bg-white/5 px-1.5 py-0.5 rounded">{Math.round((selectedItem.volume ?? 1) * 100)}%</span>
                                 </div>
                                 <input
                                     type="range"
                                     min="0"
                                     max="1"
-                                    step="0.01"
+                                    step="0.05"
                                     value={selectedItem.volume ?? 1}
                                     onChange={(e) => onUpdateVolume(parseFloat(e.target.value))}
-                                    className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
+                                    className="w-full h-1.5 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-primary"
                                 />
                             </div>
 
-                            {/* Speed (Voice only) */}
                             {selectedItem.type === 'voice' && (
                                 <div className="space-y-2">
-                                    <div className="flex justify-between text-xs text-gray-400">
-                                        <span className="flex items-center gap-1.5"><Clock size={12} /> Speed</span>
-                                        <span>{(selectedItem.playbackRate ?? 1).toFixed(2)}x</span>
+                                    <div className="flex justify-between items-center text-xs">
+                                        <span className="text-gray-400 font-medium">Speed</span>
+                                        <span className="text-gray-500 font-mono text-[10px] bg-white/5 px-1.5 py-0.5 rounded">{(selectedItem.playbackRate ?? 1).toFixed(1)}x</span>
                                     </div>
                                     <input
                                         type="range"
                                         min="0.5"
                                         max="2"
-                                        step="0.05"
+                                        step="0.1"
                                         value={selectedItem.playbackRate ?? 1}
                                         onChange={(e) => onUpdateSpeed(parseFloat(e.target.value))}
-                                        className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
+                                        className="w-full h-1.5 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-primary"
                                     />
-                                    <div className="flex justify-between text-[10px] text-gray-600">
-                                        <span>0.5x</span>
-                                        <span>1x</span>
-                                        <span>2x</span>
-                                    </div>
                                 </div>
                             )}
 
-                            {/* Trim Start */}
-                            <div className="space-y-2">
-                                <div className="flex justify-between text-xs text-gray-400">
-                                    <span>Trim Start</span>
-                                    <span>{(selectedItem.type === 'voice' ? (selectedItem.trimStart ?? 0) : (selectedItem.mediaStartOffset ?? 0)).toFixed(1)}s</span>
-                                </div>
-                                <input
-                                    type="number"
-                                    min="0"
-                                    step="0.1"
-                                    value={selectedItem.type === 'voice' ? (selectedItem.trimStart ?? 0) : (selectedItem.mediaStartOffset ?? 0)}
-                                    onChange={(e) => onUpdateTrimStart?.(num(e.target.value) || 0)}
-                                    className="w-full bg-[#1E1E1E] border border-[#333] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-primary"
-                                />
-                            </div>
-
                             {/* Fade In/Out */}
-                            <div className="grid grid-cols-2 gap-3">
-                                <div className="space-y-2">
-                                    <div className="flex justify-between text-xs text-gray-400">
-                                        <span>Fade In</span>
-                                        <span>{(selectedItem.fadeIn ?? 0).toFixed(1)}s</span>
+                            <div className="space-y-3 pt-2 border-t border-white/5">
+                                <span className="text-[10px] uppercase text-gray-500 font-semibold tracking-wider">Fades</span>
+                                <div className="grid grid-cols-2 gap-3">
+                                    <div className="space-y-1.5">
+                                        <label className="text-[10px] text-gray-400">In (sec)</label>
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            max={Math.max(0, (selectedItem.duration ?? 30) - 0.05)}
+                                            step="0.1"
+                                            value={selectedItem.fadeIn ?? 0}
+                                            onChange={(e) => onUpdateFade?.(num(e.target.value) || 0, selectedItem.fadeOut ?? 0)}
+                                            className="w-full bg-[#1A1A1A] border border-white/5 text-xs text-white rounded-md py-1.5 px-2 outline-none"
+                                        />
                                     </div>
-                                    <input
-                                        type="number"
-                                        min="0"
-                                        max={Math.max(0, (selectedItem.duration ?? 30) - 0.05)}
-                                        step="0.1"
-                                        value={selectedItem.fadeIn ?? 0}
-                                        onChange={(e) => onUpdateFade?.(num(e.target.value) || 0, selectedItem.fadeOut ?? 0)}
-                                        className="w-full bg-[#1E1E1E] border border-[#333] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-primary"
-                                    />
-                                </div>
-                                <div className="space-y-2">
-                                    <div className="flex justify-between text-xs text-gray-400">
-                                        <span>Fade Out</span>
-                                        <span>{(selectedItem.fadeOut ?? 0).toFixed(1)}s</span>
+                                    <div className="space-y-1.5">
+                                        <label className="text-[10px] text-gray-400">Out (sec)</label>
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            max={Math.max(0, (selectedItem.duration ?? 30) - 0.05)}
+                                            step="0.1"
+                                            value={selectedItem.fadeOut ?? 0}
+                                            onChange={(e) => onUpdateFade?.(selectedItem.fadeIn ?? 0, num(e.target.value) || 0)}
+                                            className="w-full bg-[#1A1A1A] border border-white/5 text-xs text-white rounded-md py-1.5 px-2 outline-none"
+                                        />
                                     </div>
-                                    <input
-                                        type="number"
-                                        min="0"
-                                        max={Math.max(0, (selectedItem.duration ?? 30) - 0.05)}
-                                        step="0.1"
-                                        value={selectedItem.fadeOut ?? 0}
-                                        onChange={(e) => onUpdateFade?.(selectedItem.fadeIn ?? 0, num(e.target.value) || 0)}
-                                        className="w-full bg-[#1E1E1E] border border-[#333] rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-primary"
-                                    />
                                 </div>
-                            </div>
-
-                            {/* Info */}
-                            <div className="text-[10px] text-gray-600 pt-2 border-t border-[#333]/50">
-                                {selectedItem.type === 'voice'
-                                    ? 'Adjust voice audio settings. Speed affects spoken pace.'
-                                    : 'Adjust music audio settings. Fade smooths transitions.'
-                                }
                             </div>
                         </div>
                     </AccordionItem>
                 )}
 
-                {/* DELETE ACTION - BOTTOM */}
-                <div className="mt-auto pt-6">
-                    <button
-                        onClick={onDelete}
-                        className="w-full py-2.5 flex items-center justify-center gap-2 text-destructive border border-destructive/20 bg-destructive/5 hover:bg-destructive/10 rounded-lg transition-colors text-xs font-medium"
+                {/* 4. ANIMATION (Generic) */}
+                {onUpdateAnimation && (
+                    <AccordionItem
+                        title="Animations"
+                        isOpen={openSections.includes('animation')}
+                        onToggle={() => toggleSection('animation')}
+                        icon={Sparkles}
                     >
-                        <Trash2 size={14} />
-                        Delete Item
-                    </button>
-                </div>
+                        <div className="space-y-4 pt-1">
+                            <div className="flex bg-[#1A1A1A] rounded-md p-1 border border-white/5">
+                                {(['in', 'out'] as const).map((tab) => (
+                                    <button
+                                        key={tab}
+                                        onClick={() => setAnimationTab(tab)}
+                                        className={`flex-1 py-1.5 text-xs rounded-md transition-all capitalize font-medium ${animationTab === tab ? 'bg-primary text-white shadow-sm' : 'text-gray-500 hover:text-white'}`}
+                                    >
+                                        {tab}
+                                    </button>
+                                ))}
+                            </div>
+
+                            <div className="space-y-3">
+                                <div className="space-y-1.5">
+                                    <label className="text-[10px] uppercase text-gray-500 font-semibold tracking-wider px-0.5">Type</label>
+                                    <select
+                                        value={selectedItem.animation?.[animationTab]?.type || 'none'}
+                                        onChange={(e) => {
+                                            const newType = e.target.value as any;
+                                            const currentAnim = selectedItem.animation?.[animationTab] || { duration: 0.5 };
+                                            onUpdateAnimation({
+                                                ...selectedItem.animation,
+                                                [animationTab]: newType === 'none' ? { type: 'none' } : { ...currentAnim, type: newType }
+                                            });
+                                        }}
+                                        className="w-full bg-[#1A1A1A] border border-white/5 focus:border-primary/50 text-xs text-gray-200 rounded-md p-2 outline-none transition-all cursor-pointer"
+                                    >
+                                        <option value="none">None</option>
+                                        <option value="fade">Fade</option>
+                                        <option value="slide">Slide</option>
+                                        <option value="scale">Scale</option>
+                                        <option value="pop">Pop</option>
+                                    </select>
+                                </div>
+
+                                {selectedItem.animation?.[animationTab]?.type && selectedItem.animation?.[animationTab]?.type !== 'none' && (
+                                    <div className="space-y-3 pt-3 border-t border-white/5 animate-in fade-in slide-in-from-top-1 duration-200">
+                                        {(selectedItem.animation?.[animationTab]?.type === 'slide') && (
+                                            <div className="space-y-1.5">
+                                                <label className="text-[10px] uppercase text-gray-500 font-semibold tracking-wider px-0.5">Direction</label>
+                                                <div className="grid grid-cols-4 gap-2">
+                                                    {['up', 'down', 'left', 'right'].map((dir) => (
+                                                        <button
+                                                            key={dir}
+                                                            onClick={() => onUpdateAnimation({ ...selectedItem.animation, [animationTab]: { ...selectedItem.animation?.[animationTab], direction: dir } })}
+                                                            className={`py-1.5 text-[10px] rounded-md border transition-all uppercase ${selectedItem.animation?.[animationTab]?.direction === dir ? 'bg-primary/20 border-primary text-primary font-medium' : 'bg-[#1A1A1A] border-white/5 text-gray-500 hover:border-white/10 hover:text-gray-300'}`}
+                                                        >
+                                                            {dir}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        <div className="space-y-2">
+                                            <div className="flex justify-between items-center text-xs">
+                                                <span className="text-gray-400 font-medium">Duration</span>
+                                                <span className="text-gray-500 font-mono text-[10px] bg-white/5 px-1.5 py-0.5 rounded">{selectedItem.animation?.[animationTab]?.duration || 0.5}s</span>
+                                            </div>
+                                            <input
+                                                type="range"
+                                                min="0.1"
+                                                max="2"
+                                                step="0.1"
+                                                value={selectedItem.animation?.[animationTab]?.duration || 0.5}
+                                                onChange={(e) => onUpdateAnimation({ ...selectedItem.animation, [animationTab]: { ...selectedItem.animation?.[animationTab], duration: parseFloat(e.target.value) } })}
+                                                className="w-full h-1.5 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-primary hover:accent-primary/90 transition-all"
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </AccordionItem>
+                )}
 
             </div>
         </div>

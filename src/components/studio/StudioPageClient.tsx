@@ -2556,7 +2556,7 @@ export default function StudioPageClient() {
                                         {activeLeftTool === 'properties' ? (
                                             <>
                                                 <SlidersHorizontal className="w-4 h-4 text-primary" />
-                                                <span>Properties — {selectedItem ? (selectedItem.type === 'video' ? 'Video' : selectedItem.type === 'text' ? 'Text' : selectedItem.type === 'image' ? 'Image' : 'Item') : 'Selection'}</span>
+                                                <span>Properties — {selectedItem ? `${selectedItem.type.charAt(0).toUpperCase() + selectedItem.type.slice(1)}: ${(selectedItem as any).name || selectedItem.id.slice(0, 8)}` : 'Selection'}</span>
                                             </>
                                         ) : activeLeftTool === 'library' ? (
                                             <>
@@ -2689,11 +2689,9 @@ export default function StudioPageClient() {
                             </div>
                         </div>
 
-                        {/* COLUMN B (MIDDLE): Flexible Spacer */}
-                        <div className="flex-1 min-w-[20px] bg-background/5" />
 
-                        {/* COLUMN C (RIGHT): Preview Player (Pinned to Right) */}
-                        <div className="flex-[3] flex flex-col items-center justify-center relative overflow-hidden z-10 p-2 h-full">
+                        {/* COLUMN C (RIGHT): Preview Player (Centered in remaining space) */}
+                        <div className="flex-1 flex flex-col items-center justify-center relative overflow-hidden z-10 h-full">
                             <PreviewPlayer
                                 layers={activeVisualLayers}
                                 activeId={activeVideoId}
