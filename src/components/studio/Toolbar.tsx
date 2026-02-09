@@ -20,6 +20,7 @@ interface ToolbarProps {
     onImportProject?: (file: File) => void;
     onExportProject?: () => void;
     onExportHover?: () => void;
+    projectTitle?: string;
 }
 
 import { ASPECT_RATIO_PRESETS } from '@/lib/types';
@@ -41,7 +42,8 @@ const Toolbar: React.FC<ToolbarProps> = ({
     handleSave,
     onImportProject,
     onExportProject,
-    onExportHover
+    onExportHover,
+    projectTitle
 }) => {
     const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -81,137 +83,148 @@ const Toolbar: React.FC<ToolbarProps> = ({
     return (
         <div className="h-14 bg-card border-b border-border flex items-center justify-between px-4 shadow-sm z-10">
             {/* Left Tools */}
-            <div className="flex items-center gap-1">
-                <button
-                    onClick={onBack}
-                    className="p-2 mr-2 rounded-md text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel hover:text-studio-accent transition-all"
-                    title="العودة للمشاريع"
-                >
-                    <ArrowRight className="w-5 h-5" />
-                </button>
+            <div className="flex items-center gap-4">
+                {/* Project Title */}
+                <div className="flex flex-col">
+                    <h1 className="text-sm font-bold text-foreground max-w-[200px] truncate" title={projectTitle}>
+                        {projectTitle || "Untitled Project"}
+                    </h1>
+                </div>
+
                 <div className="w-px h-6 bg-studio-border-light dark:bg-studio-border mx-2"></div>
 
-                {onImportProject && (
-                    <>
-                        <input
-                            type="file"
-                            accept=".muejam"
-                            ref={fileInputRef}
-                            className="hidden"
-                            onChange={handleFileChange}
-                        />
+                <div className="flex items-center gap-1">
+                    <button
+                        onClick={onBack}
+                        className="p-2 mr-2 rounded-md text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel hover:text-studio-accent transition-all"
+                        title="العودة للمشاريع"
+                    >
+                        <ArrowRight className="w-5 h-5" />
+                    </button>
+                    <div className="w-px h-6 bg-studio-border-light dark:bg-studio-border mx-2"></div>
+
+                    {onImportProject && (
+                        <>
+                            <input
+                                type="file"
+                                accept=".muejam"
+                                ref={fileInputRef}
+                                className="hidden"
+                                onChange={handleFileChange}
+                            />
+                            <button
+                                onClick={() => fileInputRef.current?.click()}
+                                className="p-2 rounded-md text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel hover:text-studio-accent transition-all"
+                                title="استيراد مشروع (.muejam)"
+                            >
+                                <FolderUp className="w-5 h-5" />
+                            </button>
+                        </>
+                    )}
+
+                    {onExportProject && (
                         <button
-                            onClick={() => fileInputRef.current?.click()}
+                            onClick={onExportProject}
                             className="p-2 rounded-md text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel hover:text-studio-accent transition-all"
-                            title="استيراد مشروع (.muejam)"
+                            title="تصدير مشروع (.muejam)"
                         >
-                            <FolderUp className="w-5 h-5" />
+                            <FileDown className="w-5 h-5" />
                         </button>
-                    </>
-                )}
+                    )}
 
-                {onExportProject && (
-                    <button
-                        onClick={onExportProject}
-                        className="p-2 rounded-md text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel hover:text-studio-accent transition-all"
-                        title="تصدير مشروع (.muejam)"
-                    >
-                        <FileDown className="w-5 h-5" />
-                    </button>
-                )}
+                    <div className="w-px h-6 bg-studio-border-light dark:bg-studio-border mx-2"></div>
 
-                <div className="w-px h-6 bg-studio-border-light dark:bg-studio-border mx-2"></div>
+                    <div className="flex items-center bg-studio-panel-light dark:bg-studio-panel/50 rounded-lg p-1">
+                        <button
+                            onClick={onUndo}
+                            disabled={!canUndo}
+                            className="p-2 rounded-md text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+                            title="تراجع (Undo)"
+                        >
+                            <Undo className="w-4 h-4" />
+                        </button>
 
-                <div className="flex items-center bg-studio-panel-light dark:bg-studio-panel/50 rounded-lg p-1">
-                    <button
-                        onClick={onUndo}
-                        disabled={!canUndo}
-                        className="p-2 rounded-md text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel disabled:opacity-30 disabled:cursor-not-allowed transition-all"
-                        title="تراجع (Undo)"
-                    >
-                        <Undo className="w-4 h-4" />
-                    </button>
+                        <button
+                            onClick={onRedo}
+                            disabled={!canRedo}
+                            className="p-2 rounded-md text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+                            title="إعادة (Redo)"
+                        >
+                            <Redo className="w-4 h-4" />
+                        </button>
+                    </div>
 
-                    <button
-                        onClick={onRedo}
-                        disabled={!canRedo}
-                        className="p-2 rounded-md text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel disabled:opacity-30 disabled:cursor-not-allowed transition-all"
-                        title="إعادة (Redo)"
-                    >
-                        <Redo className="w-4 h-4" />
-                    </button>
-                </div>
+                    <div className="w-px h-6 bg-studio-border-light dark:bg-studio-border mx-2"></div>
 
-                <div className="w-px h-6 bg-studio-border-light dark:bg-studio-border mx-2"></div>
+                    <div className="flex items-center gap-1">
+                        <button
+                            onClick={() => onToolChange?.(activeTool === 'razor' ? 'select' : 'razor')}
+                            className={`p-2 rounded-md transition-all ${activeTool === 'razor'
+                                ? 'bg-studio-accent text-white shadow-inner'
+                                : 'text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel hover:text-studio-accent'
+                                }`}
+                            title="قص / تقسيم (Split/Cut) [C]"
+                        >
+                            <Scissors className="w-4 h-4" />
+                        </button>
 
-                <div className="flex items-center gap-1">
-                    <button
-                        onClick={() => onToolChange?.(activeTool === 'razor' ? 'select' : 'razor')}
-                        className={`p-2 rounded-md transition-all ${activeTool === 'razor'
-                            ? 'bg-studio-accent text-white shadow-inner'
-                            : 'text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel hover:text-studio-accent'
-                            }`}
-                        title="قص / تقسيم (Split/Cut) [C]"
-                    >
-                        <Scissors className="w-4 h-4" />
-                    </button>
+                        <button
+                            className="p-2 rounded-md text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel hover:text-studio-accent transition-all"
+                            title="تكبير الجدول الزمني (Zoom Timeline)"
+                        >
+                            <ZoomIn className="w-4 h-4" />
+                        </button>
+                    </div>
 
-                    <button
-                        className="p-2 rounded-md text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel hover:text-studio-accent transition-all"
-                        title="تكبير الجدول الزمني (Zoom Timeline)"
-                    >
-                        <ZoomIn className="w-4 h-4" />
-                    </button>
-                </div>
+                    <div className="w-px h-6 bg-studio-border-light dark:bg-studio-border mx-2"></div>
 
-                <div className="w-px h-6 bg-studio-border-light dark:bg-studio-border mx-2"></div>
+                    <div className="flex items-center gap-1">
+                        {/* Tashkeel Toggle */}
+                        <button
+                            onClick={onToggleTashkeel}
+                            className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium transition-all ${enableTashkeel
+                                ? 'bg-studio-accent/10 text-studio-accent border border-studio-accent/20'
+                                : 'text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel'
+                                }`}
+                            title="تشكيل تلقائي (Auto Tashkeel)"
+                        >
+                            <span className="text-lg leading-none">ً</span>
+                            <span className="hidden xl:inline">تشكيل</span>
+                        </button>
 
-                <div className="flex items-center gap-1">
-                    {/* Tashkeel Toggle */}
-                    <button
-                        onClick={onToggleTashkeel}
-                        className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium transition-all ${enableTashkeel
-                            ? 'bg-studio-accent/10 text-studio-accent border border-studio-accent/20'
-                            : 'text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel'
-                            }`}
-                        title="تشكيل تلقائي (Auto Tashkeel)"
-                    >
-                        <span className="text-lg leading-none">ً</span>
-                        <span className="hidden xl:inline">تشكيل</span>
-                    </button>
+                        <button
+                            onClick={() => showComingSoon("توليد الصور")}
+                            className="flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel hover:text-studio-accent transition-all"
+                            title="توليد صور (AI Image Gen)"
+                        >
+                            <ImageIcon className="w-4 h-4" />
+                            <span className="hidden xl:inline">صور AI</span>
+                        </button>
 
-                    <button
-                        onClick={() => showComingSoon("توليد الصور")}
-                        className="flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel hover:text-studio-accent transition-all"
-                        title="توليد صور (AI Image Gen)"
-                    >
-                        <ImageIcon className="w-4 h-4" />
-                        <span className="hidden xl:inline">صور AI</span>
-                    </button>
+                        <button
+                            className="flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel hover:text-studio-accent transition-all"
+                            title="تعديلات الصورة (Image Adjustments)"
+                        >
+                            <Sliders className="w-4 h-4" />
+                            <span className="hidden xl:inline">صورة</span>
+                        </button>
 
-                    <button
-                        className="flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel hover:text-studio-accent transition-all"
-                        title="تعديلات الصورة (Image Adjustments)"
-                    >
-                        <Sliders className="w-4 h-4" />
-                        <span className="hidden xl:inline">صورة</span>
-                    </button>
+                        <button
+                            className="flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel hover:text-studio-accent transition-all"
+                            title="تعديلات الصوت (Audio Adjustments)"
+                        >
+                            <Volume2 className="w-4 h-4" />
+                            <span className="hidden xl:inline">صوت</span>
+                        </button>
 
-                    <button
-                        className="flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel hover:text-studio-accent transition-all"
-                        title="تعديلات الصوت (Audio Adjustments)"
-                    >
-                        <Volume2 className="w-4 h-4" />
-                        <span className="hidden xl:inline">صوت</span>
-                    </button>
-
-                    <button
-                        className="flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel hover:text-studio-accent transition-all"
-                        title="فلاتر (Filters)"
-                    >
-                        <Filter className="w-4 h-4" />
-                        <span className="hidden xl:inline">فلاتر</span>
-                    </button>
+                        <button
+                            className="flex items-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium text-studio-text-light dark:text-studio-text hover:bg-studio-panel-light dark:hover:bg-studio-panel hover:text-studio-accent transition-all"
+                            title="فلاتر (Filters)"
+                        >
+                            <Filter className="w-4 h-4" />
+                            <span className="hidden xl:inline">فلاتر</span>
+                        </button>
+                    </div>
                 </div>
             </div>
 

@@ -22,6 +22,7 @@ interface PreviewPlayerProps {
     activeTransform?: { scale: number; x: number; y: number; rotation: number; width?: number; height?: number }; // x/y are percentages (0-100), Center=50,50
     onTransformUpdate?: (transform: { scale: number; x: number; y: number; rotation: number; width?: number; height?: number }) => void;
     onEditItem?: (id: string | null, type?: 'text' | 'media') => void;
+    onMediaMetaUpdate?: (id: string, meta: { w: number; h: number; dur?: number }) => void;
 }
 
 // Helper to normalize transform (Fix Legacy 0,0 -> 50,50)
@@ -137,7 +138,7 @@ const MediaLayer: React.FC<{
                 <video
                     key={proxySrc}
                     ref={videoRef}
-                    src={proxySrc}
+                    src={proxySrc || undefined}
                     style={mediaStyle}
                     muted={!isPlaying}
                     playsInline
@@ -189,6 +190,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
     playbackRate = 1,
     activeTextItems = [],
     onTextUpdate,
+    onMediaMetaUpdate, // [Fix] Destructure new prop,
     aspectRatio = 16 / 9,
     activeTransform = { scale: 1, x: 50, y: 50, rotation: 0 },
     onTransformUpdate,
@@ -224,6 +226,8 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
     const [metaMap, setMetaMap] = useState<Record<string, { w: number; h: number; dur?: number }>>({});
     const handleMeta = (id: string, meta: { w: number; h: number; dur?: number }) => {
         setMetaMap(prev => ({ ...prev, [id]: meta }));
+        // [Fix] Bubble up
+        onMediaMetaUpdate?.(id, meta);
     };
 
     // Normalized activeTransform to prevent legacy x=0 issues

@@ -26,7 +26,7 @@ import Toolbar from '@/components/studio/Toolbar';
 import StudioToolbar from './StudioToolbar';
 import Timeline, { TimelineHandle, resolveMediaDimensions } from '@/components/Timeline';
 // [CREATOR MODE] Icons
-import { LayoutTemplate } from 'lucide-react';
+import { LayoutTemplate, Upload } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import CenteredLoader from '@/components/CenteredLoader';
 import PreviewPlayer from '@/components/studio/PreviewPlayer';
@@ -423,7 +423,16 @@ export default function StudioPageClient() {
     const [isCriticalLoading, setIsCriticalLoading] = useState(true);
     const pendingDeletionsRef = useRef<Set<string>>(new Set());
     const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-    const [activeLeftTool, setActiveLeftTool] = useState('voice');
+    const [activeLeftTool, setActiveLeftTool] = useState('library');
+    const [subTool, setSubTool] = useState('voice'); // For Add Tab
+    const [librarySubTool, setLibrarySubTool] = useState('uploads'); // For Library Tab
+
+    // Compute which tool to show in DynamicPanel
+    const currentDynamicToolName = useMemo(() => {
+        if (activeLeftTool === 'add') return subTool;
+        if (activeLeftTool === 'library') return librarySubTool;
+        return activeLeftTool; // fallback
+    }, [activeLeftTool, subTool, librarySubTool]);
     const [activeCardId, setActiveCardId] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [activeTool, setActiveTool] = useState<'select' | 'razor'>('select');
@@ -2256,7 +2265,11 @@ export default function StudioPageClient() {
         if (!activeVideoId) return;
         setVideoTrackItems(prev => prev.map(item =>
             item.id === activeVideoId
-                ? { ...item, adjustments: newAdjustments }
+                ? {
+                    ...item,
+                    adjustments: newAdjustments,
+                    opacity: newAdjustments.opacity // Sync top-level opacity for PreviewPlayer
+                }
                 : item
         ));
     }, [activeVideoId]);
@@ -2269,6 +2282,19 @@ export default function StudioPageClient() {
                 : item
         ));
     }, [activeVideoId]);
+
+    // [Fix] Handle Metadata Update from PreviewPlayer (Duration Fix)
+    const handleMediaMetaUpdate = useCallback((id: string, meta: { w: number; h: number; dur?: number }) => {
+        setVideoTrackItems(prev => prev.map(item => {
+            if (item.id === id) {
+                // Only update if duration is different and valid
+                if (meta.dur && Math.abs((item.duration || 0) - meta.dur) > 0.1) {
+                    return { ...item, duration: meta.dur, sourceDuration: meta.dur }; // Update sourceDuration too for correct clamping
+                }
+            }
+            return item;
+        }));
+    }, []);
 
     // Fast Quick Upload Handlers (Phase 6)
     const handleQuickUpload = useCallback(() => {
@@ -2290,16 +2316,20 @@ export default function StudioPageClient() {
         }
 
         // Basic creation - simple duration for now
+        // [Fix] Basic creation - Ensure URL is passed for PreviewPlayer
         const newItem: TimelineItem = {
             id: uuidv4(),
             type: type,
             start: currentTime,
             duration: defaultDur, // Default duration
             content: url,
+            url: url, // [Fix] Missing URL property causing black screen
             transform: { x: 50, y: 50, scale: 1, rotation: 0 },
             opacity: 1,
             visible: true,
-            layerIndex: 0
+            layerIndex: Math.max(0, manualLayerCount - 1), // Put on top
+            sourceDuration: type === 'video' ? 10 : undefined,
+            volume: type === 'video' ? 1 : undefined
         };
 
         setVideoTrackItems(prev => [...prev, newItem]);
@@ -2478,94 +2508,176 @@ export default function StudioPageClient() {
             )}
 
             {project && (
-                <div className="flex h-screen bg-background font-sans overflow-hidden text-foreground flex-row">
-                    {/* Left Sidebar - Always Visible */}
-                    <StudioSidebar
-                        activeItem={activeLeftTool}
-                        onItemClick={setActiveLeftTool}
+                <div className="flex h-screen bg-background font-sans overflow-hidden flex-col">
+                    {/* Top Toolbar - Full Width */}
+                    <Toolbar
+                        projectTitle={projectTitle}
+                        onExport={handleDownloadAll}
+                        onExportVideo={handleExportClick}
+                        onExportHover={warmupExportEngine}
+                        onUndo={handleUndo}
+                        onRedo={handleRedo}
+                        canUndo={canUndo}
+                        canRedo={canRedo}
+                        enableTashkeel={enableTashkeel}
+                        onToggleTashkeel={() => setEnableTashkeel(!enableTashkeel)}
+                        activeTool={activeTool}
+                        onToolChange={setActiveTool}
+                        onBack={() => router.push('/projects')}
+                        activePresetId={activePresetId}
+                        onPresetChange={setActivePresetId}
+                        handleSave={handleManualSave}
+                        onExportProject={handleExportProject}
+                        onImportProject={handleImportProject}
                     />
 
-                    {/* Main Content Area */}
-                    <div className="flex-1 flex flex-col overflow-hidden">
-                        {/* Top Toolbar */}
-                        {/* Top Toolbar */}
-                        <Toolbar
-                            onExport={handleDownloadAll}
-                            onExportVideo={handleExportClick}
-                            onExportHover={warmupExportEngine}
-                            onUndo={handleUndo}
-                            onRedo={handleRedo}
-                            canUndo={canUndo}
-                            canRedo={canRedo}
-                            enableTashkeel={enableTashkeel}
-                            onToggleTashkeel={() => setEnableTashkeel(!enableTashkeel)}
-                            activeTool={activeTool}
-                            onToolChange={setActiveTool}
-                            onBack={() => router.push('/projects')}
-                            activePresetId={activePresetId}
-                            onPresetChange={setActivePresetId}
-                            handleSave={handleManualSave}
-                            onExportProject={handleExportProject}
-                            onImportProject={handleImportProject}
-                        />
+                    {/* Main Workspace - Row (Reversed for RTL) */}
+                    <div className="flex-1 flex flex-row-reverse overflow-hidden">
 
-                        {/* Middle Area: Split View (Properties + Center + Dynamic) */}
-                        <div className="flex-1 flex flex-col lg:flex-row overflow-hidden relative">
+                        {/* Left Side: Sidebar + Panel (Reversed for RTL) */}
+                        <div className="flex flex-row-reverse h-full">
+                            {/* Narrow Sidebar Icons */}
+                            <StudioSidebar
+                                activeItem={activeLeftTool}
+                                onItemClick={(id) => {
+                                    setActiveLeftTool(id);
+                                    if (!isSidebarOpen) setIsSidebarOpen(true);
+                                }}
+                            />
 
-                            {/* Right: Dynamic Panel (Reordered: First in DOM -> Right in RTL) */}
-                            {/* This puts the Library/Tools NEXT to the Sidebar which is exactly what we want */}
-                            <div ref={dynamicPanelRef} className={`w-full lg:w-[340px] flex-shrink-0 bg-card border-l border-border z-10 overflow-y-auto ${!activeLeftTool ? 'hidden' : ''}`}>
-                                <DynamicPanel
-                                    voices={voices}
-                                    activeTool={activeLeftTool}
-                                    onGenerateVoice={handleCreateAndGenerateVoice}
-                                    activeBlock={activeCard}
-                                    onUpdateBlock={handleUpdateBlock}
-                                    onDeleteBlock={handleDeleteBlock}
-                                    onClearSelection={() => setActiveCardId(null)}
-                                    onAddGhostBlock={handleAddGhostBlock}
-                                    project={project}
-                                    onAssetsUpdated={handleAssetsUpdated}
-                                    onAddText={handleAddText}
-                                    onAddImage={handleAddAsset}
-                                />
+                            {/* Panel Content (Fixed Width) */}
+                            <div ref={dynamicPanelRef} className={`w-[340px] flex-shrink-0 bg-card border-r border-border z-10 overflow-y-auto ${!isSidebarOpen ? 'hidden' : ''}`}>
+                                {activeLeftTool === 'properties' ? (
+                                    <PropertiesPanel
+                                        selectedItem={selectedItem as any}
+                                        currentGlobalSpeed={selectedItem?.playbackRate ?? playbackRate}
+                                        onUpdateVolume={handleUpdateVolume}
+                                        onUpdateSpeed={handleUpdateItemSpeed}
+                                        onDelete={handleDeleteSelection}
+                                        onUpdateText={handleUpdateText}
+                                        onUpdateTransform={(newTransform: any) => {
+                                            if (activeVideoId) {
+                                                setVideoTrackItems(prev => prev.map(item =>
+                                                    item.id === activeVideoId
+                                                        ? { ...item, transform: newTransform }
+                                                        : item
+                                                ));
+                                            }
+                                        }}
+                                        onUpdateVisibility={(visible: boolean) => {
+                                            if (activeVideoId) {
+                                                setVideoTrackItems(prev => prev.map(item =>
+                                                    item.id === activeVideoId
+                                                        ? { ...item, visible: visible }
+                                                        : item
+                                                ));
+                                            }
+                                        }}
+                                        onUpdateAnimation={handleUpdateAnimation}
+                                        onUpdateAdjustments={handleUpdateAdjustments}
+                                        onUpdateCrop={handleUpdateCrop}
+                                        onUpdateMute={(muted) => {
+                                            if (activeCardId) {
+                                                handleCardsUpdate(prev => prev.map(c => c.id === activeCardId ? { ...c, isMuted: muted } : c));
+                                            } else if (activeVideoId) {
+                                                handleVideoTrackUpdate(prev => prev.map(i => i.id === activeVideoId ? { ...i, isMuted: muted } : i));
+                                            }
+                                        }}
+                                        onUpdateFade={(fadeIn, fadeOut) => {
+                                            if (activeCardId) {
+                                                handleCardsUpdate(prev => prev.map(c => c.id === activeCardId ? { ...c, fadeIn, fadeOut } : c));
+                                            } else if (activeVideoId) {
+                                                handleVideoTrackUpdate(prev => prev.map(i => i.id === activeVideoId ? { ...i, fadeIn, fadeOut } : i));
+                                            }
+                                        }}
+                                        onUpdateTrimStart={(trimStart) => {
+                                            if (activeCardId) {
+                                                handleCardsUpdate(prev => prev.map(c => c.id === activeCardId ? { ...c, trimStart } : c));
+                                            } else if (activeVideoId) {
+                                                handleVideoTrackUpdate(prev => prev.map(i => i.id === activeVideoId ? { ...i, mediaStartOffset: trimStart } : i));
+                                            }
+                                        }}
+                                    />
+                                ) : (
+                                    <>
+                                        {/* Sub-Tabs for Add */}
+                                        {activeLeftTool === 'add' && (
+                                            <div className="flex p-2 gap-2 border-b border-border bg-muted/20">
+                                                {[
+                                                    { id: 'voice', label: 'صوت AI' },
+                                                    { id: 'text', label: 'نص' },
+                                                    { id: 'image', label: 'صورة' },
+                                                ].map(t => (
+                                                    <button
+                                                        key={t.id}
+                                                        onClick={() => setSubTool(t.id)}
+                                                        className={`flex-1 text-xs py-1.5 rounded-md transition-colors font-medium ${subTool === t.id ? 'bg-primary text-white shadow-sm' : 'hover:bg-muted text-muted-foreground'}`}
+                                                    >
+                                                        {t.label}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+
+                                        {/* Sub-Tabs for Library */}
+                                        {activeLeftTool === 'library' && (
+                                            <div className="flex p-2 gap-2 border-b border-border bg-muted/20">
+                                                {[
+                                                    { id: 'uploads', label: 'الرفوعات' },
+                                                    { id: 'assets', label: 'المكتبة' },
+                                                    { id: 'templates', label: 'قوالب' },
+                                                ].map(t => (
+                                                    <button
+                                                        key={t.id}
+                                                        onClick={() => setLibrarySubTool(t.id)}
+                                                        className={`flex-1 text-xs py-1.5 rounded-md transition-colors font-medium ${librarySubTool === t.id ? 'bg-primary text-white shadow-sm' : 'hover:bg-muted text-muted-foreground'}`}
+                                                    >
+                                                        {t.label}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+
+                                        <DynamicPanel
+                                            voices={voices}
+                                            activeTool={currentDynamicToolName}
+                                            onGenerateVoice={handleCreateAndGenerateVoice}
+                                            activeBlock={activeCard}
+                                            onUpdateBlock={handleUpdateBlock}
+                                            onDeleteBlock={handleDeleteBlock}
+                                            onClearSelection={() => setActiveCardId(null)}
+                                            onAddGhostBlock={handleAddGhostBlock}
+                                            project={project}
+                                            onAssetsUpdated={handleAssetsUpdated}
+                                            onAddText={handleAddText}
+                                            onAddImage={handleAddAsset}
+                                        />
+                                    </>
+                                )}
                             </div>
+                        </div>
 
-                            {/* Center: Preview Player */}
-                            <div className="flex-1 bg-[#111] flex flex-col items-center justify-center relative border-r border-[#333] overflow-hidden">
+                        {/* Center + Bottom: Preview & Timeline */}
+                        <div className="flex-1 flex flex-col overflow-hidden relative">
 
-                                {/* View Mode Switcher (Unified with Presets) */}
-                                <div className="absolute top-4 left-1/2 -translate-x-1/2 z-20 flex gap-2 p-1 bg-[#1E1E1E]/80 backdrop-blur rounded-lg border border-[#333]">
-                                    {ASPECT_RATIO_PRESETS.map((preset) => (
-                                        <button
-                                            key={preset.id}
-                                            onClick={() => setActivePresetId(preset.id)}
-                                            className={`px-3 py-1 text-[10px] font-medium rounded transition-colors ${activePresetId === preset.id
-                                                ? 'bg-primary text-white'
-                                                : 'text-gray-400 hover:text-white hover:bg-[#333]'
-                                                }`}
-                                        >
-                                            {preset.name.split(' ')[0]}
-                                        </button>
-                                    ))}
-                                </div>
+                            {/* Preview Area (Expanded) */}
+                            <div className="flex-1 bg-[#111] flex flex-col items-center justify-center relative overflow-hidden">
+
+
 
                                 <PreviewPlayer
                                     layers={activeVisualLayers}
                                     activeId={activeVideoId}
-                                    activeMedia={activeMedia} // Keep for legacy or specific audio logic if any
-
+                                    activeMedia={activeMedia}
                                     isPlaying={isPlaying}
                                     currentTime={currentTime}
                                     playbackRate={playbackRate}
                                     onPlayPause={() => timelineRef.current?.togglePlayPause()}
                                     onSeek={(t) => timelineRef.current?.seek(t)}
-                                    // Media Volume
                                     onVolumeChange={handleUpdateVolume}
                                     activeTextItems={activeTextItems}
                                     onTextUpdate={handleTextUpdate}
-                                    aspectRatio={(ASPECT_RATIO_PRESETS.find(p => p.id === activePresetId) || ASPECT_RATIO_PRESETS[0]).ratio} // Unified Aspect Ratio
-                                    // Visual Transform - PREFER SELECTED ITEM
+                                    aspectRatio={(ASPECT_RATIO_PRESETS.find(p => p.id === activePresetId) || ASPECT_RATIO_PRESETS[0]).ratio}
                                     activeTransform={
                                         activeVideoId
                                             ? (videoTrackItems.find(i => i.id === activeVideoId)?.transform || normalizeTransform(undefined))
@@ -2574,13 +2686,13 @@ export default function StudioPageClient() {
                                     onEditItem={(id, type) => {
                                         if (id) {
                                             setSelectedItemIds([id]);
+                                            setActiveLeftTool('properties'); // Auto-switch to properties
                                         } else {
                                             setSelectedItemIds([]);
                                         }
                                         if (type === 'text') window.dispatchEvent(new Event('studio:focus-text'));
                                     }}
                                     onTransformUpdate={(newTransform) => {
-                                        // Update the SELECTED item (activeVideoId) if available, otherwise activeMedia
                                         const targetId = activeVideoId || activeMedia?.id;
                                         if (targetId) {
                                             handleVideoTrackUpdate(prev => prev.map(item =>
@@ -2590,149 +2702,140 @@ export default function StudioPageClient() {
                                             ));
                                         }
                                     }}
+                                    onMediaMetaUpdate={handleMediaMetaUpdate}
                                 />
+
+                                {/* Empty Project Overlay */}
+                                {videoTrackItems.length === 0 && cards.length === 0 && (
+                                    <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-background/80 backdrop-blur-sm">
+                                        <div className="flex flex-col items-center gap-8">
+                                            {/* Aspect Ratio Selection */}
+                                            <div className="flex gap-4">
+                                                {ASPECT_RATIO_PRESETS.map((preset) => (
+                                                    <button
+                                                        key={preset.id}
+                                                        onClick={() => setActivePresetId(preset.id)}
+                                                        className={`flex flex-col items-center gap-2 p-3 rounded-xl border-2 transition-all ${activePresetId === preset.id
+                                                            ? 'border-primary bg-primary/10 text-primary'
+                                                            : 'border-transparent hover:bg-muted text-muted-foreground'
+                                                            }`}
+                                                    >
+                                                        <div
+                                                            className="border-2 border-current rounded-md"
+                                                            style={{
+                                                                width: '32px',
+                                                                height: `${32 / preset.ratio}px`,
+                                                                maxHeight: '32px'
+                                                            }}
+                                                        />
+                                                        <span className="text-xs font-semibold">{preset.name}</span>
+                                                    </button>
+                                                ))}
+                                            </div>
+
+                                            {/* Upload Trigger */}
+                                            <button
+                                                onClick={() => fileInputRef.current?.click()}
+                                                className="group flex flex-col items-center justify-center p-12 border-2 border-dashed border-border rounded-xl bg-card/50 hover:bg-card dark:hover:border-primary/50 transition-all cursor-pointer"
+                                            >
+                                                <div className="w-16 h-16 rounded-full bg-muted group-hover:bg-primary/10 flex items-center justify-center mb-4 transition-colors">
+                                                    <Upload className="w-8 h-8 text-muted-foreground group-hover:text-primary transition-colors" />
+                                                </div>
+                                                <h3 className="text-xl font-bold text-foreground mb-2">Click to upload</h3>
+                                                <p className="text-sm text-muted-foreground">or drag and drop here</p>
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
                             </div>
 
-                            {/* Left: Properties Panel (Reordered: Last in DOM -> Left in RTL) */}
-                            <div className="w-full lg:w-[400px] flex-shrink-0 bg-[#1E1E1E] border-r border-studio-border z-10 overflow-y-auto">
-                                <PropertiesPanel
-                                    selectedItem={selectedItem as any}
-                                    currentGlobalSpeed={selectedItem?.playbackRate ?? playbackRate}
-                                    onUpdateVolume={handleUpdateVolume}
-                                    onUpdateSpeed={handleUpdateItemSpeed}
+                            {/* Timeline Section */}
+                            <div className="flex-shrink-0 border-t border-border bg-muted/30 backdrop-blur-md z-20">
+                                <StudioToolbar
+                                    isPlaying={isPlaying}
+                                    onPlayPause={() => timelineRef.current?.togglePlayPause()}
+                                    onSeekStart={() => timelineRef.current?.seek(0)}
+                                    zoomLevel={zoomLevel}
+                                    onZoomIn={handleZoomIn}
+                                    onZoomOut={handleZoomOut}
+                                    activeTool={activeTool}
+                                    onToolChange={setActiveTool}
+                                    onUndo={handleUndo}
+                                    onRedo={handleRedo}
+                                    canUndo={canUndo}
+                                    canRedo={canRedo}
                                     onDelete={handleDeleteSelection}
-                                    onUpdateText={handleUpdateText}
-                                    onUpdateTransform={(newTransform: any) => {
-                                        // Update transform for the selected item (activeVideoId)
-                                        if (activeVideoId) {
-                                            setVideoTrackItems(prev => prev.map(item =>
-                                                item.id === activeVideoId
-                                                    ? { ...item, transform: newTransform }
-                                                    : item
-                                            ));
-                                        }
-                                    }}
-
-                                    onUpdateVisibility={(visible: boolean) => {
-                                        if (activeVideoId) {
-                                            setVideoTrackItems(prev => prev.map(item =>
-                                                item.id === activeVideoId
-                                                    ? { ...item, visible: visible }
-                                                    : item
-                                            ));
-                                        }
-                                    }}
-                                    onUpdateAnimation={handleUpdateAnimation}
-                                    onUpdateAdjustments={handleUpdateAdjustments}
-                                    onUpdateCrop={handleUpdateCrop}
-                                    // [Audio Inspector] handlers
-                                    onUpdateMute={(muted) => {
-                                        if (activeCardId) {
-                                            handleCardsUpdate(prev => prev.map(c => c.id === activeCardId ? { ...c, isMuted: muted } : c));
-                                        } else if (activeVideoId) {
-                                            handleVideoTrackUpdate(prev => prev.map(i => i.id === activeVideoId ? { ...i, isMuted: muted } : i));
-                                        }
-                                    }}
-                                    onUpdateFade={(fadeIn, fadeOut) => {
-                                        if (activeCardId) {
-                                            handleCardsUpdate(prev => prev.map(c => c.id === activeCardId ? { ...c, fadeIn, fadeOut } : c));
-                                        } else if (activeVideoId) {
-                                            handleVideoTrackUpdate(prev => prev.map(i => i.id === activeVideoId ? { ...i, fadeIn, fadeOut } : i));
-                                        }
-                                    }}
-                                    onUpdateTrimStart={(trimStart) => {
-                                        if (activeCardId) {
-                                            handleCardsUpdate(prev => prev.map(c => c.id === activeCardId ? { ...c, trimStart } : c));
-                                        } else if (activeVideoId) {
-                                            handleVideoTrackUpdate(prev => prev.map(i => i.id === activeVideoId ? { ...i, mediaStartOffset: trimStart } : i));
-                                        }
-                                    }}
+                                    onSplit={() => { }}
+                                    onAddLayer={handleAddLayer}
+                                    currentTime={currentTime}
+                                    isCreatorMode={isCreatorMode}
+                                    onToggleCreatorMode={() => setIsCreatorMode(!isCreatorMode)}
+                                    creatorPlatform={creatorPlatform}
+                                    onPlatformChange={setCreatorPlatform}
                                 />
 
+                                <div className="h-[280px]">
+                                    <Timeline
+                                        ref={timelineRef}
+                                        cards={cards}
+                                        voices={voices}
+                                        onCardsUpdate={(updater: any) => handleCardsUpdate(updater, true)}
+                                        isBlocksProcessing={isGenerating}
+                                        onBlockClick={(id) => {
+                                            handleBlockClick(id);
+                                            setActiveLeftTool('add'); // Voice block edits are in 'add' > 'voice'
+                                            setSubTool('voice');
+                                        }}
+                                        onAddBlock={addNewBlock}
+                                        onGenerateAll={handleGenerateAll}
+                                        videoTrackItems={videoTrackItems}
+                                        onVideoTrackUpdate={handleVideoTrackUpdate}
+                                        activeBlockId={activeCardId}
+                                        onActiveMediaChange={setActiveMedia}
+                                        onTimeUpdate={setCurrentTime}
+                                        onIsPlayingChange={setIsPlaying}
+                                        selectedItemIds={selectedItemIds}
+                                        onVideoClick={(id) => {
+                                            handleVideoClick(id);
+                                            setActiveLeftTool('properties');
+                                        }}
+                                        onPlaybackRateChange={setPlaybackRate}
+                                        activeTool={activeTool}
+                                        onSplit={handleSplit}
+                                        onToolChange={setActiveTool}
+                                        onDelete={handleDeleteSelection}
+                                        onUndo={handleUndo}
+                                        onRedo={handleRedo}
+                                        canUndo={canUndo}
+                                        canRedo={canRedo}
+                                        zoomLevel={zoomLevel}
+                                        manualLayerCount={manualLayerCount}
+                                        layers={layersState}
+                                        onLayerUpdate={handleLayerUpdate}
+                                        onRequestAddLayer={handleRequestAddLayer}
+                                        onLayerReorder={handleLayerReorder}
+                                        onDeleteLayer={handleDeleteLayer}
+                                        isCreatorMode={isCreatorMode}
+                                        creatorPlatform={creatorPlatform}
+                                        onClearLayer={handleClearLayer}
+                                        onDuplicateLayer={handleDuplicateLayer}
+                                        onItemAdded={(id) => {
+                                            setSelectedItemIds([id]);
+                                            setActiveLeftTool('properties');
+                                        }}
+                                    />
+                                </div>
                             </div>
-                        </div>
 
-                        {/* Middle Action Bar (CapCut Style) */}
-                        <StudioToolbar
-                            isPlaying={isPlaying}
-                            onPlayPause={() => timelineRef.current?.togglePlayPause()}
-                            onSeekStart={() => timelineRef.current?.seek(0)}
-                            zoomLevel={zoomLevel}
-                            onZoomIn={handleZoomIn}
-                            onZoomOut={handleZoomOut}
-                            activeTool={activeTool}
-                            onToolChange={setActiveTool}
-                            onUndo={handleUndo}
-                            onRedo={handleRedo}
-                            canUndo={canUndo}
-                            canRedo={canRedo}
-                            onDelete={handleDeleteSelection}
-                            onSplit={() => {
-                                // We can trigger split logic here if needed, or keeping tool selection is often enough
-                                // For now, the razor tool is selected via onToolChange
-                            }}
-                            onAddLayer={handleAddLayer}
-                            currentTime={currentTime}
-                            // [CREATOR MODE]
-                            isCreatorMode={isCreatorMode}
-                            onToggleCreatorMode={() => setIsCreatorMode(!isCreatorMode)}
-                            creatorPlatform={creatorPlatform}
-                            onPlatformChange={setCreatorPlatform}
-                        />
-
-                        {/* Timeline Area (Fixed at bottom of main content) */}
-                        <div className="h-[280px] flex-shrink-0 border-t border-border bg-muted/30 backdrop-blur-md z-20">
-                            <Timeline
-                                ref={timelineRef}
-                                cards={cards}
-                                voices={voices}
-                                onCardsUpdate={(updater: any) => handleCardsUpdate(updater, true)}
-                                isBlocksProcessing={isGenerating}
-                                onBlockClick={handleBlockClick}
-                                onAddBlock={addNewBlock}
-                                onGenerateAll={handleGenerateAll}
-                                videoTrackItems={videoTrackItems}
-                                onVideoTrackUpdate={handleVideoTrackUpdate}
-                                activeBlockId={activeCardId}
-                                onActiveMediaChange={setActiveMedia}
-                                onTimeUpdate={setCurrentTime}
-                                onIsPlayingChange={setIsPlaying}
-                                selectedItemIds={selectedItemIds}
-                                onVideoClick={handleVideoClick}
-                                onPlaybackRateChange={setPlaybackRate}
-                                activeTool={activeTool}
-                                onSplit={handleSplit}
-                                onToolChange={setActiveTool}
-                                onDelete={handleDeleteSelection}
-                                onUndo={handleUndo}
-                                onRedo={handleRedo}
-                                canUndo={canUndo}
-                                canRedo={canRedo}
-                                // Lifted Props
-                                zoomLevel={zoomLevel}
-                                manualLayerCount={manualLayerCount}
-                                layers={layersState}
-                                onLayerUpdate={handleLayerUpdate}
-                                onRequestAddLayer={handleRequestAddLayer}
-                                onLayerReorder={handleLayerReorder}
-                                onDeleteLayer={handleDeleteLayer}
-                                // [CREATOR MODE]
-                                isCreatorMode={isCreatorMode}
-                                creatorPlatform={creatorPlatform}
-
-                                onClearLayer={handleClearLayer}
-                                onDuplicateLayer={handleDuplicateLayer}
-                                onItemAdded={(id) => setSelectedItemIds([id])}
+                            {/* Hidden Input for Quick Upload */}
+                            <input
+                                type="file"
+                                ref={fileInputRef}
+                                onChange={handleFileChange}
+                                className="hidden"
+                                accept="image/*,video/*"
                             />
                         </div>
-                        {/* Hidden Input for Quick Upload */}
-                        <input
-                            type="file"
-                            ref={fileInputRef}
-                            onChange={handleFileChange}
-                            className="hidden"
-                            accept="image/*,video/*"
-                        />
                     </div>
                 </div>
             )}

@@ -1,7 +1,7 @@
 import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import { getS3BaseUrl } from '../../../lib/s3-url-action';
 import { createPortal } from 'react-dom';
-import { UploadCloud, File, MoreVertical, Loader2, Image as ImageIcon, Music, Video, Trash2, Edit2, X, Check } from 'lucide-react';
+import { UploadCloud, File, MoreVertical, Loader2, Image as ImageIcon, Music, Video, Trash2, Edit2, X, Check, Plus } from 'lucide-react';
 import toast from 'react-hot-toast';
 import GenericGridPanel from './GenericGridPanel';
 import { executeGraphQL, DELETE_ASSET } from '../../../lib/graphql';
@@ -494,25 +494,9 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                                                 e.dataTransfer.effectAllowed = 'copy';
                                             }}
                                             onClick={() => {
+                                                // [Mod] Click now only previews, does NOT add to timeline
                                                 if (!isReady) return;
-
-                                                if (file.type?.startsWith('image/') && onAddAsset) {
-                                                    const img = new Image();
-                                                    // For blobs, direct. For remotes, proxy.
-                                                    const src = fullUrl.startsWith('blob:') ? fullUrl : `/api/asset-proxy?url=${encodeURIComponent(fullUrl)}`;
-
-                                                    img.src = src;
-                                                    img.onload = () => {
-                                                        onAddAsset({ ...file, url: fullUrl, width: img.naturalWidth, height: img.naturalHeight });
-                                                    };
-                                                    img.onerror = () => {
-                                                        onAddAsset({ ...file, url: fullUrl }); // Fallback
-                                                    };
-                                                } else if (onAddAsset) {
-                                                    onAddAsset({ ...file, url: fullUrl });
-                                                } else {
-                                                    setPreviewAsset(file);
-                                                }
+                                                setPreviewAsset(file);
                                             }}
                                             className={`flex items-center gap-3 p-3 bg-muted rounded-lg border border-border group hover:border-primary/50 transition-colors relative ${isReady ? 'cursor-pointer active:scale-[0.98]' : 'opacity-70 cursor-wait'}`}
                                             style={{ zIndex: activeMenuId === file.clientId ? 50 : 1 }}
@@ -569,7 +553,27 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                                             )}
 
                                             {isReady && (
-                                                <div className="relative">
+                                                <div className="relative flex items-center gap-1">
+                                                    {/* [Mod] Add to Timeline Button */}
+                                                    <button
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            if (file.type?.startsWith('image/') && onAddAsset) {
+                                                                const img = new Image();
+                                                                const src = fullUrl.startsWith('blob:') ? fullUrl : `/api/asset-proxy?url=${encodeURIComponent(fullUrl)}`;
+                                                                img.src = src;
+                                                                img.onload = () => onAddAsset({ ...file, url: fullUrl, width: img.naturalWidth, height: img.naturalHeight });
+                                                                img.onerror = () => onAddAsset({ ...file, url: fullUrl });
+                                                            } else if (onAddAsset) {
+                                                                onAddAsset({ ...file, url: fullUrl });
+                                                            }
+                                                        }}
+                                                        className="p-2 bg-primary/10 text-primary hover:bg-primary hover:text-white rounded-full transition-colors mr-1"
+                                                        title="Add to Timeline"
+                                                    >
+                                                        <Plus className="w-4 h-4" />
+                                                    </button>
+
                                                     <button
                                                         onClick={(e) => {
                                                             e.stopPropagation();
@@ -627,77 +631,80 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                 </>
             )}
 
-            {/* Preview Modal */}
-            {previewAsset && typeof document !== 'undefined' && createPortal(
-                <div
-                    className="fixed inset-0 z-[9999] bg-black/80 flex items-center justify-center p-4 backdrop-blur-sm"
-                    onClick={() => setPreviewAsset(null)}
-                >
-                    <div
-                        className="bg-studio-panel-light dark:bg-studio-panel rounded-xl overflow-hidden w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl relative mx-4 animate-in fade-in zoom-in duration-200"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <div className="flex items-center justify-between p-4 border-b border-studio-border-light dark:border-studio-border">
-                            <h3 className="font-medium text-studio-text-light dark:text-studio-text truncate max-w-md">
-                                {previewAsset.name}
-                            </h3>
-                            <button
-                                onClick={() => setPreviewAsset(null)}
-                                className="p-1 hover:bg-black/5 dark:hover:bg-white/5 rounded-full transition-colors"
-                            >
-                                <X className="w-6 h-6 text-studio-text-light dark:text-studio-text" />
-                            </button>
-                        </div>
-                        <div className="p-8 flex-1 overflow-auto flex items-center justify-center bg-black/5 dark:bg-black/20 min-h-[400px]">
-                            {(() => {
-                                const url = resolveAssetUrl(previewAsset);
-                                const proxyUrl = url.startsWith('blob:') ? url : `/api/asset-proxy?url=${encodeURIComponent(url)}`;
 
-                                if (previewAsset.type?.startsWith('image/')) {
-                                    return (
-                                        <img
-                                            src={proxyUrl}
-                                            alt={previewAsset.name}
-                                            className="max-w-full max-h-[70vh] object-contain rounded"
-                                        />
-                                    );
-                                }
-                                if (previewAsset.type?.startsWith('video/')) {
-                                    return (
-                                        <video
-                                            src={proxyUrl}
-                                            controls
-                                            className="max-w-full max-h-[70vh] rounded"
-                                        />
-                                    );
-                                }
-                                if (previewAsset.type?.startsWith('audio/')) {
-                                    return (
-                                        <div className="w-full max-w-md flex flex-col items-center gap-4">
-                                            <div className="w-20 h-20 bg-purple-500/20 rounded-full flex items-center justify-center">
-                                                <Music className="w-10 h-10 text-purple-500" />
-                                            </div>
-                                            <audio
+            {/* Preview Modal */}
+            {
+                previewAsset && typeof document !== 'undefined' && createPortal(
+                    <div
+                        className="fixed inset-0 z-[9999] bg-black/80 flex items-center justify-center p-4 backdrop-blur-sm"
+                        onClick={() => setPreviewAsset(null)}
+                    >
+                        <div
+                            className="bg-studio-panel-light dark:bg-studio-panel rounded-xl overflow-hidden w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl relative mx-4 animate-in fade-in zoom-in duration-200"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <div className="flex items-center justify-between p-4 border-b border-studio-border-light dark:border-studio-border">
+                                <h3 className="font-medium text-studio-text-light dark:text-studio-text truncate max-w-md">
+                                    {previewAsset.name}
+                                </h3>
+                                <button
+                                    onClick={() => setPreviewAsset(null)}
+                                    className="p-1 hover:bg-black/5 dark:hover:bg-white/5 rounded-full transition-colors"
+                                >
+                                    <X className="w-6 h-6 text-studio-text-light dark:text-studio-text" />
+                                </button>
+                            </div>
+                            <div className="p-8 flex-1 overflow-auto flex items-center justify-center bg-black/5 dark:bg-black/20 min-h-[400px]">
+                                {(() => {
+                                    const url = resolveAssetUrl(previewAsset);
+                                    const proxyUrl = url.startsWith('blob:') ? url : `/api/asset-proxy?url=${encodeURIComponent(url)}`;
+
+                                    if (previewAsset.type?.startsWith('image/')) {
+                                        return (
+                                            <img
+                                                src={proxyUrl}
+                                                alt={previewAsset.name}
+                                                className="max-w-full max-h-[70vh] object-contain rounded"
+                                            />
+                                        );
+                                    }
+                                    if (previewAsset.type?.startsWith('video/')) {
+                                        return (
+                                            <video
                                                 src={proxyUrl}
                                                 controls
-                                                className="w-full"
+                                                className="max-w-full max-h-[70vh] rounded"
                                             />
+                                        );
+                                    }
+                                    if (previewAsset.type?.startsWith('audio/')) {
+                                        return (
+                                            <div className="w-full max-w-md flex flex-col items-center gap-4">
+                                                <div className="w-20 h-20 bg-purple-500/20 rounded-full flex items-center justify-center">
+                                                    <Music className="w-10 h-10 text-purple-500" />
+                                                </div>
+                                                <audio
+                                                    src={proxyUrl}
+                                                    controls
+                                                    className="w-full"
+                                                />
+                                            </div>
+                                        );
+                                    }
+                                    return (
+                                        <div className="flex flex-col items-center gap-2 text-studio-text-light/50 dark:text-studio-text/50">
+                                            <File className="w-16 h-16" />
+                                            <p>Preview not available</p>
                                         </div>
                                     );
-                                }
-                                return (
-                                    <div className="flex flex-col items-center gap-2 text-studio-text-light/50 dark:text-studio-text/50">
-                                        <File className="w-16 h-16" />
-                                        <p>Preview not available</p>
-                                    </div>
-                                );
-                            })()}
+                                })()}
+                            </div>
                         </div>
-                    </div>
-                </div>,
-                document.body
-            )}
-        </div>
+                    </div>,
+                    document.body
+                )
+            }
+        </div >
     );
 };
 

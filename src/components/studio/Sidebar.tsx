@@ -1,6 +1,5 @@
 import React from 'react';
-import { Image, Mic, Upload, FolderOpen, Type } from 'lucide-react';
-import { toast } from 'react-hot-toast';
+import { Plus, Library, SlidersHorizontal, Image, Mic, Upload, FolderOpen, Type } from 'lucide-react';
 
 interface SidebarItem {
     id: string;
@@ -9,10 +8,9 @@ interface SidebarItem {
 }
 
 const sidebarItems: SidebarItem[] = [
-    { id: 'image', label: 'توليد صورة', icon: Image },
-    { id: 'voice', label: 'توليد صوت', icon: Mic },
-    { id: 'text', label: 'نصوص', icon: Type },
-    { id: 'uploads', label: 'الرفوعات', icon: Upload },
+    { id: 'add', label: 'إضافة', icon: Plus },
+    { id: 'library', label: 'المكتبة', icon: Library },
+    { id: 'properties', label: 'الخصائص', icon: SlidersHorizontal },
 ];
 
 interface StudioSidebarProps {
@@ -21,7 +19,7 @@ interface StudioSidebarProps {
 }
 
 const StudioSidebar: React.FC<StudioSidebarProps> = ({
-    activeItem = 'voice',
+    activeItem = 'add',
     onItemClick
 }) => {
     return (
@@ -31,30 +29,6 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
                 const isActive = activeItem === item.id;
 
                 const handleClick = () => {
-                    if (item.id === 'image') {
-                        toast((t) => (
-                            <div className="flex flex-col gap-1 min-w-[200px]">
-                                <span className="font-bold text-base flex items-center gap-2">
-                                    🚧 قريباً جداً
-                                </span>
-                                <span className="text-sm opacity-90">
-                                    ميزة توليد الصور قيد التطوير حالياً وستكون متاحة في التحديث القادم!
-                                </span>
-                            </div>
-                        ), {
-                            style: {
-                                background: '#1E1E1E',
-                                color: '#fff',
-                                border: '1px solid var(--primary)',
-                                padding: '16px',
-                            },
-                            iconTheme: {
-                                primary: 'var(--primary)',
-                                secondary: '#FFFAEE',
-                            },
-                        });
-                        return;
-                    }
                     onItemClick?.(item.id);
                 };
 
