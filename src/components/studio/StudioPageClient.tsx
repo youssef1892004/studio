@@ -2828,7 +2828,7 @@ export default function StudioPageClient() {
                             canUndo={canUndo}
                             canRedo={canRedo}
                             onDelete={handleDeleteSelection}
-                            onSplit={() => { }}
+                            onSplit={() => timelineRef.current?.split()}
                             onAddLayer={handleAddLayer}
                             currentTime={currentTime}
                             isCreatorMode={isCreatorMode}

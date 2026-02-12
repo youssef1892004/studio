@@ -554,7 +554,11 @@ export interface TimelineHandle {
     pause: () => void;
     seek: (time: number) => void;
     togglePlayPause: () => void;
+    split: () => void; // [FIX] Expose split
 }
+
+// ... (in useImperativeHandle)
+
 
 const calculateDropTime = (
     e: React.DragEvent,
@@ -815,13 +819,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     const lastActiveVolumeRef = useRef<number | undefined>(undefined);
     const lastTimestampRef = useRef<number>(0);
 
-    // Imperative Handle
-    React.useImperativeHandle(ref, () => ({
-        play: () => setIsPlaying(true),
-        pause: () => setIsPlaying(false),
-        seek: (time) => handleSeek(time),
-        togglePlayPause: () => setIsPlaying(prev => !prev)
-    }));
+
 
     const [draggingItemId, setDraggingItemId] = useState<string | null>(null);
     const [dragTargetIndex, setDragTargetIndex] = useState<number | null>(null);
@@ -1758,15 +1756,17 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             const clickTime = Math.max(0, x / zoomLevel);
 
             // Find which item was clicked
-            for (const track of tracks) {
+            for (const track of videoTrackItems ? [...(voiceTrackItems ? [{ id: 'voice', type: 'voice', items: voiceTrackItems }] : []), { id: 'music', type: 'music', items: videoTrackItems.filter(i => i.type === 'music') }, ...layers?.map(l => ({ id: `layer-${l.id}`, type: 'video', items: videoTrackItems.filter(i => i.layerIndex === l.order && i.type !== 'music') })) || []] : []) {
+                // @ts-ignore
                 for (const item of track.items) {
                     if (clickTime >= item.start && clickTime <= item.start + item.duration) {
                         // Only split if the item is currently selected
-                        const isSelected = (track.type === 'voice' && activeBlockId === item.blockId) ||
+                        const isSelected = (track.type === 'voice' && activeBlockId === (item as any).blockId) ||
                             (track.type !== 'voice' && selectedItemIds.includes(item.id));
 
                         if (isSelected) {
-                            onSplit(item.blockId || item.id, clickTime, track.type);
+                            onSplit((item as any).blockId || item.id, clickTime, track.type as any);
+                            onToolChange?.('select'); // [FIX] Auto-revert to select
                             return;
                         }
                     }
@@ -2147,6 +2147,41 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             }
         }
     };
+
+    // --- Render ---
+
+    // [FIX] Moved useImperativeHandle here to access all closured variables
+    React.useImperativeHandle(ref, () => ({
+        play: () => setIsPlaying(true),
+        pause: () => setIsPlaying(false),
+        seek: (time) => handleSeek(time),
+        togglePlayPause: () => setIsPlaying(prev => !prev),
+        split: () => {
+            // Logic to split active item at current time
+            const time = currentTime;
+
+            // 1. Check Voice Track
+            if (activeBlockId) {
+                const item = voiceTrackItems.find(i => i.blockId === activeBlockId);
+                if (item && time >= item.start && time < item.start + item.duration) {
+                    onSplit?.(item.blockId as string, time, 'voice');
+                    onToolChange?.('select'); // Auto-revert
+                    return;
+                }
+            }
+
+            // 2. Check Video/Other Tracks
+            if (selectedItemIds.length > 0) {
+                const id = selectedItemIds[0];
+                const item = videoTrackItems.find(i => i.id === id);
+                if (item && time >= item.start && time < item.start + item.duration) {
+                    onSplit?.(item.id, time, item.type as any);
+                    onToolChange?.('select'); // Auto-revert
+                    return;
+                }
+            }
+        }
+    }));
 
     // --- Render ---
 

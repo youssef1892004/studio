@@ -5,6 +5,7 @@ import SceneBuilderPanel from './panels/SceneBuilderPanel';
 import GenericGridPanel from './panels/GenericGridPanel';
 import UploadsPanel from './panels/UploadsPanel';
 import TextPanel from './panels/TextPanel';
+import EffectsPanel from './panels/EffectsPanel';
 
 interface DynamicPanelProps {
     activeTool: string;
@@ -49,7 +50,8 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
             case 'assets':
                 return <GenericGridPanel title="Assets" description="Manage your project assets" itemName="asset" projectId={project?.id} />;
             case 'templates':
-                return <GenericGridPanel title="Templates" description="Start with a pre-made template" itemName="template" />;
+                // [FIX] Use dedicated EffectsPanel for sound effects
+                return <EffectsPanel />;
             default:
                 return (
                     <div className="h-full flex items-center justify-center text-studio-text-light/50 dark:text-studio-text/50">

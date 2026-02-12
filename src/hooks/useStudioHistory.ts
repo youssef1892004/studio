@@ -23,47 +23,43 @@ export function useStudioHistory<T>(initialPresent: T) {
      * Undoes the last action, moving current state to future and popping from past.
      * Returns the new present state to be applied.
      */
+    /**
+     * Undoes the last action, moving current state to future and popping from past.
+     * Returns the new present state to be applied.
+     */
     const undo = useCallback((): T | null => {
-        let result: T | null = null;
-        setHistory(currentState => {
-            if (currentState.past.length === 0) return currentState;
+        if (history.past.length === 0) return null;
 
-            const previous = currentState.past[currentState.past.length - 1];
-            const newPast = currentState.past.slice(0, currentState.past.length - 1);
+        const previous = history.past[history.past.length - 1];
+        const newPast = history.past.slice(0, history.past.length - 1);
 
-            result = previous;
-
-            return {
-                past: newPast,
-                present: previous,
-                future: [currentState.present, ...currentState.future]
-            };
+        setHistory({
+            past: newPast,
+            present: previous,
+            future: [history.present, ...history.future]
         });
-        return result;
-    }, []);
+
+        return previous;
+    }, [history]);
 
     /**
      * Redoes the last undone action.
      * Returns the new present state to be applied.
      */
     const redo = useCallback((): T | null => {
-        let result: T | null = null;
-        setHistory(currentState => {
-            if (currentState.future.length === 0) return currentState;
+        if (history.future.length === 0) return null;
 
-            const next = currentState.future[0];
-            const newFuture = currentState.future.slice(1);
+        const next = history.future[0];
+        const newFuture = history.future.slice(1);
 
-            result = next;
-
-            return {
-                past: [...currentState.past, currentState.present],
-                present: next,
-                future: newFuture
-            };
+        setHistory({
+            past: [...history.past, history.present],
+            present: next,
+            future: newFuture
         });
-        return result;
-    }, []);
+
+        return next;
+    }, [history]);
 
     /**
      * Pushes a new state to history.

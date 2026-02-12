@@ -344,6 +344,37 @@ export const GET_ASSETS = `
 }
 `;
 
+export const GET_EFFECTS = `
+  query GetEffects {
+    Voice_Studio_effects {
+      id
+      name
+      kind
+      tags
+      s3_bucket
+      s3_key
+      cdn_url
+      mime_type
+      file_ext
+      size_bytes
+      duration_ms
+      width
+      height
+      fps
+      sample_rate
+      channels
+      is_public
+      license_name
+      license_url
+      attribution
+      created_at
+      updated_at
+      created_by
+      asset_id
+    }
+  }
+`;
+
 export const DELETE_UNUSED_BLOCKS = `
   mutation DeleteUnusedBlocks($projectId: uuid!, $activeBlockIds: [uuid!]!) {
   delete_Voice_Studio_blocks(
