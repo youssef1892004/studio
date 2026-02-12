@@ -17,6 +17,7 @@ interface StudioToolbarProps {
     zoomLevel: number;
     onZoomIn: () => void;
     onZoomOut: () => void;
+    onZoomChange: (level: number) => void;
 
     // Tools
     activeTool: 'select' | 'razor';
@@ -61,6 +62,7 @@ const StudioToolbar: React.FC<StudioToolbarProps> = ({
     zoomLevel,
     onZoomIn,
     onZoomOut,
+    onZoomChange,
     activeTool,
     onToolChange,
     onUndo,
@@ -68,6 +70,7 @@ const StudioToolbar: React.FC<StudioToolbarProps> = ({
     canUndo,
     canRedo,
     onDelete,
+    onSplit, // Added onSplit here
     onAddLayer,
     currentTime,
 
@@ -78,126 +81,117 @@ const StudioToolbar: React.FC<StudioToolbarProps> = ({
     onPlatformChange
 }) => {
     return (
-        <div className="h-12 bg-studio-bg dark:bg-[#151515] border-t border-b border-studio-border flex items-center justify-between px-4 z-30 select-none" dir="ltr">
+        <div className="h-12 bg-studio-bg dark:bg-[#0A0A0A] border-t border-b border-studio-border flex items-center justify-between px-4 z-30 select-none relative" dir="ltr">
 
-            {/* Left: Edit Tools & History */}
-            <div className="flex items-center gap-4">
-                {/* History */}
-                <div className="flex items-center gap-1">
+            {/* LEFT: History & Creation Tools */}
+            <div className="flex items-center gap-2">
+                <div className="flex items-center bg-[#151515] rounded-lg p-0.5 border border-white/5">
                     <button onClick={onUndo} disabled={!canUndo} className="p-1.5 text-gray-400 hover:text-white hover:bg-white/10 rounded-md disabled:opacity-30 transition-colors" title="Undo">
-                        <Undo2 size={16} />
+                        <Undo2 size={15} />
                     </button>
                     <button onClick={onRedo} disabled={!canRedo} className="p-1.5 text-gray-400 hover:text-white hover:bg-white/10 rounded-md disabled:opacity-30 transition-colors" title="Redo">
-                        <Redo2 size={16} />
+                        <Redo2 size={15} />
                     </button>
                 </div>
 
-                <div className="w-px h-6 bg-studio-border" />
+                <div className="w-px h-4 bg-white/10 mx-1" />
 
-                {/* Main Tools (Split / Select) */}
-                <div className="flex items-center gap-1">
+                <div className="flex items-center bg-[#151515] rounded-lg p-0.5 border border-white/5">
                     <button
-                        onClick={() => onToolChange('select')}
-                        className={`p-1.5 rounded-md transition-all flex items-center justify-center ${activeTool === 'select' || !activeTool ? 'bg-primary/20 text-primary' : 'text-gray-400 hover:text-white hover:bg-white/10'}`}
-                        title="Select Tool (V)"
+                        onClick={onSplit}
+                        className="p-1.5 text-gray-400 hover:text-white hover:bg-white/10 rounded-md transition-colors"
+                        title="Split (S)"
                     >
-                        <MousePointer2 size={18} />
+                        <Scissors size={15} />
                     </button>
                     <button
-                        onClick={() => onToolChange('razor')}
-                        className={`p-1.5 rounded-md transition-all flex items-center justify-center ${activeTool === 'razor' ? 'bg-primary text-primary-foreground shadow-sm' : 'text-gray-400 hover:text-white hover:bg-white/10'}`}
-                        title="Split Tool (C)"
+                        onClick={onDelete}
+                        className="p-1.5 text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded-md transition-colors"
+                        title="Delete (Del)"
                     >
-                        <Scissors size={18} />
-                    </button>
-                    <button onClick={onDelete} className="p-1.5 text-gray-400 hover:text-red-400 hover:bg-red-400/10 rounded-md transition-colors flex items-center justify-center" title="Delete (Del)">
-                        <Trash2 size={18} />
+                        <Trash2 size={15} />
                     </button>
                 </div>
+
+                <div className="w-px h-4 bg-white/10 mx-1" />
+
+                {/* Add Layer Button */}
+                <button
+                    onClick={onAddLayer}
+                    className="flex items-center gap-1.5 px-2 py-1 bg-primary/10 hover:bg-primary/20 text-primary rounded-md text-xs font-medium transition-colors border border-primary/20"
+                    title="Add Track"
+                >
+                    <Plus size={14} />
+                    <span className="hidden sm:inline">Track</span>
+                </button>
             </div>
 
-            {/* Center: Playback Controls */}
-            <div className="flex items-center gap-3 absolute left-1/2 transform -translate-x-1/2">
-                <button
-                    onClick={onSeekStart}
-                    className="p-2 text-gray-400 hover:text-white hover:bg-white/10 rounded-full transition-colors"
-                    title="Go to Start"
-                >
-                    <SkipBack size={18} />
-                </button>
+            {/* CENTER: Floating Play Controls & Timecode */}
+            <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-3">
 
+                {/* Play Button */}
                 <button
                     onClick={onPlayPause}
-                    className="h-8 w-8 flex items-center justify-center rounded-full bg-primary hover:bg-primary/90 text-primary-foreground shadow-lg transition-transform hover:scale-105 active:scale-95"
+                    className="w-10 h-10 rounded-full bg-primary flex items-center justify-center text-white shadow-lg hover:bg-primary/90 transition-all hover:scale-105 active:scale-95"
                 >
-                    {isPlaying ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" className="ml-0.5" />}
+                    {isPlaying ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" className="ml-0.5" />}
                 </button>
 
-                {/* Time Display */}
-                <div className="bg-[#252525] px-2 py-1 rounded text-xs font-mono text-primary min-w-[80px] text-center tracking-widest border border-white/5">
-                    {formatTimeFull(currentTime)}
+                {/* Timecode */}
+                <div className="flex items-center gap-3 bg-[#151515] border border-white/10 px-4 py-1.5 rounded-full shadow-lg">
+                    <div className="font-mono text-xl font-medium tracking-wider text-primary tabular-nums">
+                        {formatTimeFull(currentTime)}
+                    </div>
                 </div>
             </div>
 
-            {/* Right: Zoom & Layers */}
+            {/* RIGHT: Zoom Slider & Settings */}
             <div className="flex items-center gap-4">
-                {/* Layer Tools */}
-                <div className="flex items-center gap-1">
-                    <button
-                        onClick={onAddLayer}
-                        className="p-1.5 text-gray-400 hover:text-white hover:bg-white/10 rounded-md transition-colors flex items-center justify-center gap-1.5 text-xs font-medium"
-                        title="Add Layer"
-                    >
-                        <Layers size={14} />
-                        <Plus size={10} />
-                        <span>Add Track</span>
-                    </button>
+                {/* Zoom Slider */}
+                <div className="flex items-center gap-2 bg-[#151515] px-3 py-1.5 rounded-full border border-white/5 w-40">
+                    <ZoomOut size={14} className="text-gray-500" />
+                    <input
+                        type="range"
+                        min="10"
+                        max="200"
+                        step="10"
+                        value={zoomLevel}
+                        onChange={(e) => onZoomChange(Number(e.target.value))}
+                        className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
+                    />
+                    <ZoomIn size={14} className="text-gray-500" />
                 </div>
 
-                <div className="w-px h-6 bg-studio-border" />
+                <div className="w-px h-4 bg-white/10" />
 
                 {/* [CREATOR MODE] Toggle */}
-                <div className="flex items-center gap-2">
-                    <button
-                        onClick={onToggleCreatorMode}
-                        className={`p-1.5 rounded-md transition-colors flex items-center justify-center ${isCreatorMode ? 'bg-orange-500/20 text-orange-500' : 'text-gray-400 hover:text-white hover:bg-white/10'}`}
-                        title="Creator Mode"
-                    >
-                        <LayoutTemplate size={16} />
-                    </button>
-
-                    {isCreatorMode && (
-                        <select
-                            className="bg-black/40 text-[10px] text-white border border-white/10 rounded px-1 py-1 outline-none appearance-none cursor-pointer hover:bg-white/5"
-                            value={creatorPlatform}
-                            onChange={(e) => onPlatformChange?.(e.target.value as any)}
+                {onToggleCreatorMode && (
+                    <div className="flex items-center gap-2">
+                        <button
+                            onClick={onToggleCreatorMode}
+                            className={`p-1.5 rounded-md transition-colors flex items-center justify-center ${isCreatorMode ? 'bg-orange-500/20 text-orange-500' : 'text-gray-400 hover:text-white hover:bg-white/10'}`}
+                            title="Creator Mode"
                         >
-                            <option value="tiktok">TikTok</option>
-                            <option value="reels">Reels</option>
-                            <option value="shorts">Shorts</option>
-                        </select>
-                    )}
-                </div>
+                            <LayoutTemplate size={16} />
+                        </button>
 
-                <div className="w-px h-6 bg-studio-border" />
+                        {isCreatorMode && (
+                            <select
+                                className="bg-black/40 text-[10px] text-white border border-white/10 rounded px-1 py-1 outline-none appearance-none cursor-pointer hover:bg-white/5"
+                                value={creatorPlatform}
+                                onChange={(e) => onPlatformChange?.(e.target.value as any)}
+                            >
+                                <option value="tiktok">TikTok</option>
+                                <option value="reels">Reels</option>
+                                <option value="shorts">Shorts</option>
+                            </select>
+                        )}
+                    </div>
+                )}
 
-                <div className="flex items-center gap-1">
-                    <button
-                        className="p-1.5 text-gray-400 hover:text-white hover:bg-white/10 rounded-md transition-all flex items-center justify-center"
-                        onClick={onZoomOut}
-                        title="Zoom Out"
-                    >
-                        <ZoomOut size={16} />
-                    </button>
-                    <span className="text-xs w-8 text-center text-gray-500 font-medium select-none">{Math.round(zoomLevel)}%</span>
-                    <button
-                        className="p-1.5 text-gray-400 hover:text-white hover:bg-white/10 rounded-md transition-all flex items-center justify-center"
-                        onClick={onZoomIn}
-                        title="Zoom In"
-                    >
-                        <ZoomIn size={16} />
-                    </button>
-                </div>
+                <button className="p-1.5 text-gray-400 hover:text-white hover:bg-white/10 rounded-md transition-colors">
+                    <Settings size={18} />
+                </button>
             </div>
         </div>
     );

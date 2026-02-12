@@ -485,12 +485,14 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                                                     e.preventDefault();
                                                     return;
                                                 }
-                                                e.dataTransfer.setData('application/json', JSON.stringify({
+                                                const payload = JSON.stringify({
                                                     action: 'add',
                                                     url: fullUrl,
                                                     name: file.name,
-                                                    type: file.type
-                                                }));
+                                                    type: file.type.startsWith('image/') ? 'image' : file.type.startsWith('video/') ? 'video' : 'audio'
+                                                });
+                                                e.dataTransfer.setData('application/json', payload);
+                                                e.dataTransfer.setData('text/plain', payload);
                                                 e.dataTransfer.effectAllowed = 'copy';
                                             }}
                                             onClick={() => {

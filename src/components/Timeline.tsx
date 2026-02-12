@@ -966,8 +966,13 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         const layerCount = Math.max(maxLayer + 1, manualLayerCount);
 
         const videoTracks: Track[] = [];
-        // Loop is 0-indexed. If layerCount is 2, we want loops for 1 and 0.
-        for (let i = layerCount - 1; i >= 0; i--) {
+        // Loop is 0-indexed. Standard NLE: Track 0 (Top/Bottom depending on UI) = Background?
+        // User expects: Layer 2 covers Layer 1. 
+        // If Layer 1 is Row 0. Layer 2 is Row 1.
+        // We want Row 1 > Row 0.
+        // So Row 0 = Index 0. Row 1 = Index 1.
+        // Loop from 0 to layerCount - 1.
+        for (let i = 0; i < layerCount; i++) {
             // Match layer by order (which equals index)
             const layer = layers?.find(l => l.order === i);
             videoTracks.push({
@@ -1063,9 +1068,13 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
         // 2. Determine Action Type
         // Internal Move: draggingItemId set
-        // External Add: No draggingItemId but 'application/json' in types
+        // External Add: No draggingItemId but 'application/json' OR 'Files' OR 'text/plain'
         const isInternalMove = !!draggingItemId;
-        const isExternalAdd = !draggingItemId && e.dataTransfer.types.includes('application/json');
+        const isExternalAdd = !draggingItemId && (
+            e.dataTransfer.types.includes('application/json') ||
+            e.dataTransfer.types.includes('Files') ||
+            e.dataTransfer.types.includes('text/plain')
+        );
 
         if (!isInternalMove && !isExternalAdd) {
             setSnapLineTime(null);
@@ -1160,7 +1169,95 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
         lastDragComputedDropRef.current = null;
 
-        const dataStr = e.dataTransfer.getData('application/json');
+        // --- 1. Handle OS File Drags ---
+        if (!draggingItemId && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+            const files = Array.from(e.dataTransfer.files);
+            const supportedFiles = files.filter(f => f.type.startsWith('image/') || f.type.startsWith('video/') || f.type.startsWith('audio/'));
+
+            if (supportedFiles.length === 0) {
+                toast.error('Unsupported file type');
+                return;
+            }
+
+            const file = supportedFiles[0];
+            const url = URL.createObjectURL(file);
+            const type = file.type.startsWith('image/') ? 'image' : file.type.startsWith('video/') ? 'video' : 'audio';
+
+            if (type === 'audio') {
+                if (onVideoTrackUpdate) {
+                    const newItem: TimelineItem = {
+                        id: uuidv4(),
+                        start: dropTime,
+                        duration: 10,
+                        type: 'music',
+                        audioUrl: url,
+                        content: file.name,
+                        volume: 1,
+                        isDurationResolved: false,
+                        sourceDuration: 0
+                    };
+                    onVideoTrackUpdate(prev => [...prev, newItem]);
+                    resolveMediaDuration(url, 'audio').then(d => {
+                        onVideoTrackUpdate(prev => prev.map(i => i.id === newItem.id ? { ...i, duration: d, sourceDuration: d, isDurationResolved: true } : i));
+                    });
+                    toast.success('Added locally. Upload to library to save.');
+                }
+            } else {
+                if (trackType === 'music') {
+                    // Smart Convert Video->Music
+                    if (onVideoTrackUpdate) {
+                        const newItem: TimelineItem = {
+                            id: uuidv4(),
+                            start: dropTime,
+                            duration: 5,
+                            type: 'music', // Converted
+                            audioUrl: url,
+                            content: file.name,
+                            volume: 1,
+                            isDurationResolved: false,
+                            sourceDuration: 0
+                        };
+                        onVideoTrackUpdate(prev => [...prev, newItem]);
+                        resolveMediaDuration(url, 'audio').then(d => {
+                            onVideoTrackUpdate(prev => prev.map(i => i.id === newItem.id ? { ...i, duration: d, sourceDuration: d, isDurationResolved: true } : i));
+                        });
+                        toast.success('Converted to Audio (Local)');
+                    }
+                } else {
+                    if (onVideoTrackUpdate) {
+                        let targetLayer = 0;
+                        if (trackId && trackId.startsWith('t-video-')) {
+                            targetLayer = parseInt(trackId.replace('t-video-', ''));
+                        }
+                        const newItem: TimelineItem = {
+                            id: uuidv4(),
+                            start: dropTime,
+                            duration: 5,
+                            type: type as 'video' | 'image',
+                            content: file.name,
+                            layerIndex: targetLayer,
+                            audioUrl: url,
+                            volume: 1,
+                            isDurationResolved: false
+                        };
+                        onVideoTrackUpdate(prev => [...prev, newItem]);
+                        if (type === 'video') {
+                            resolveMediaDuration(url, 'video').then(d => {
+                                onVideoTrackUpdate(prev => prev.map(i => i.id === newItem.id ? { ...i, duration: d, sourceDuration: d, isDurationResolved: true } : i));
+                            });
+                        }
+                        toast.success('Added locally');
+                    }
+                }
+            }
+            return;
+        }
+
+        let dataStr = e.dataTransfer.getData('application/json');
+        if (!dataStr) {
+            dataStr = e.dataTransfer.getData('text/plain');
+        }
+        console.log('[Timeline] handleDrop dataStr:', dataStr);
 
         // Finalize Reorder (Voice)
         if (draggingItemId && onCardsUpdate && dragTargetIndex !== null) {
@@ -1174,16 +1271,15 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
                     const newCards = [...prev];
                     const [removed] = newCards.splice(activeCardIndex, 1);
-                    console.log(activeCardIndex);
+                    // console.log(activeCardIndex);
                     let insertIndex = dragTargetIndex;
                     if (activeCardIndex < insertIndex) insertIndex--;
                     insertIndex = Math.max(0, Math.min(insertIndex, newCards.length));
-                    console.log(insertIndex);
+                    // console.log(insertIndex);
                     newCards.splice(insertIndex, 0, removed);
                     return newCards.map((c, i) => ({ ...c, block_index: i.toString() }));
                 });
 
-                // [FIX] Early return after voice reorder - don't continue to parse/validate
                 setDraggingItemId(null);
                 setDragTargetIndex(null);
                 return;
@@ -1193,12 +1289,16 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         setDraggingItemId(null);
         setDragTargetIndex(null);
 
-        if (!dataStr) return;
+        if (!dataStr) {
+            console.warn('[Timeline] No JSON/Text data in drop');
+            return;
+        }
 
         let data: any = {};
         try {
             data = JSON.parse(dataStr);
             if (data.payload) data = { ...data, ...data.payload };
+            console.log('[Timeline] Parsed drop data:', data);
         } catch (e) {
             console.error("Failed to parse drop data", e);
             return;
@@ -1320,84 +1420,85 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     }
                 }
                 // If in-flight, sanitizer will batch-apply when resolved
+            } // Close Visual Add Block
 
-                // Audio add -> music track only
-                if (isAudio && trackType === 'music' && onVideoTrackUpdate) {
-                    const newItem: TimelineItem = {
-                        id: uuidv4(),
-                        start: dropAt,
-                        duration: 5,
-                        type: 'music',
-                        audioUrl: data.url,
-                        content: data.name || 'Audio',
-                        volume: 1,
-                        isDurationResolved: false,
-                        sourceDuration: 0
-                    };
+            // Audio add -> music track (Auto-route if dropped on video/main)
+            if (isAudio && trackType !== 'voice' && onVideoTrackUpdate) {
+                const newItem: TimelineItem = {
+                    id: uuidv4(),
+                    start: dropAt,
+                    duration: 5,
+                    type: 'music',
+                    audioUrl: data.url,
+                    content: data.url || data.name || 'Audio',
+                    volume: 1,
+                    isDurationResolved: false,
+                    sourceDuration: 0
+                };
 
-                    onVideoTrackUpdate(prev => [...prev, newItem]);
+                onVideoTrackUpdate(prev => [...prev, newItem]);
 
-                    if (data.url) {
-                        resolveMediaDuration(data.url, 'audio')
-                            .then(duration => {
-                                onVideoTrackUpdate(prev => prev.map(i =>
-                                    i.id === newItem.id
-                                        ? { ...i, duration, sourceDuration: duration, isDurationResolved: true }
-                                        : i
-                                ));
-                            })
-                            .catch((err) => {
-                                onVideoTrackUpdate(prev => prev.map(i =>
-                                    i.id === newItem.id
-                                        ? { ...i, duration: 5, sourceDuration: 5, isDurationResolved: true, durationFallback: true }
-                                        : i
-                                ));
-                            });
-                    }
-                    return;
-                }
-
-                // Audio add -> voice track (as a card)
-                if (isAudio && trackType === 'voice' && onCardsUpdate) {
-                    let currentDuration = 0;
-                    let insertIndex = voiceTrackItems?.length || 0;
-                    if (voiceTrackItems) {
-                        for (let i = 0; i < voiceTrackItems.length; i++) {
-                            const itemDuration = voiceTrackItems[i].duration;
-                            if (dropTime < currentDuration + itemDuration / 2) {
-                                insertIndex = i;
-                                break;
-                            }
-                            currentDuration += itemDuration;
-                        }
-                    }
-
-                    const newCard: any = {
-                        id: uuidv4(),
-                        content: { blocks: [{ type: 'paragraph', data: { text: `Audio: ${data.name}` } }] },
-                        voice: 'Imported',
-                        provider: 'audio-file',
-                        audioUrl: data.url,
-                        duration: 5,
-                        block_index: insertIndex.toString(),
-                        created_at: new Date().toISOString(),
-                        isGenerating: false,
-                        project_id: 'temp'
-                    };
-
-                    onCardsUpdate(prev => {
-                        const newCards = [...prev];
-                        newCards.splice(insertIndex, 0, newCard);
-                        return newCards.map((c, i) => ({ ...c, block_index: i.toString() }));
-                    });
-                    return;
+                if (data.url) {
+                    resolveMediaDuration(data.url, 'audio')
+                        .then(duration => {
+                            onVideoTrackUpdate(prev => prev.map(i =>
+                                i.id === newItem.id
+                                    ? { ...i, duration, sourceDuration: duration, isDurationResolved: true }
+                                    : i
+                            ));
+                        })
+                        .catch((err) => {
+                            onVideoTrackUpdate(prev => prev.map(i =>
+                                i.id === newItem.id
+                                    ? { ...i, duration: 5, sourceDuration: 5, isDurationResolved: true, durationFallback: true }
+                                    : i
+                            ));
+                        });
                 }
                 return;
             }
+
+            // Audio add -> voice track (as a card)
+            if (isAudio && trackType === 'voice' && onCardsUpdate) {
+                let currentDuration = 0;
+                let insertIndex = voiceTrackItems?.length || 0;
+                if (voiceTrackItems) {
+                    for (let i = 0; i < voiceTrackItems.length; i++) {
+                        const itemDuration = voiceTrackItems[i].duration;
+                        if (dropTime < currentDuration + itemDuration / 2) {
+                            insertIndex = i;
+                            break;
+                        }
+                        currentDuration += itemDuration;
+                    }
+                }
+
+                const newCard: any = {
+                    id: uuidv4(),
+                    content: { blocks: [{ type: 'paragraph', data: { text: `Audio: ${data.name}` } }] },
+                    voice: 'Imported',
+                    provider: 'audio-file',
+                    audioUrl: data.url,
+                    duration: 5,
+                    block_index: insertIndex.toString(),
+                    created_at: new Date().toISOString(),
+                    isGenerating: false,
+                    project_id: 'temp'
+                };
+
+                onCardsUpdate(prev => {
+                    const newCards = [...prev];
+                    newCards.splice(insertIndex, 0, newCard);
+                    return newCards.map((c, i) => ({ ...c, block_index: i.toString() }));
+                });
+                return;
+            }
+            return;
         } else if (data.type === 'move-video' && onVideoTrackUpdate) {
             const movingItem = videoTrackItems.find(i => i.id === data.id);
             if (movingItem) {
-                const targetLayer = (trackId && trackId.startsWith('t-video-')) ? parseInt(trackId.replace('t-video-', '')) : (movingItem.layerIndex || 0);
+                const isTargetMusic = trackId === 't-music';
+                const targetLayer = (!isTargetMusic && trackId && trackId.startsWith('t-video-')) ? parseInt(trackId.replace('t-video-', '')) : (movingItem.layerIndex || 0);
 
                 // Use unified dropTime (Already includes Snap calculation)
                 const clampedTime = dropTime;
@@ -1415,25 +1516,25 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 });
 
                 // STRICT COLLISION CHECK (Rejection Strategy)
-                // If the desired time causes an overlap, we REJECT the move entirely.
-                // We do NOT clamp or shift. This ensures "What You See Is What You Get".
-                // Text items can overlap anything. Video/Image cannot overlap other Video/Image.
-                const isMovingCollidable = isCollidableVisual(movingItem.type);
-                const hasOverlap = isMovingCollidable && layerItems.some(item => {
-                    const itemEnd = item.start + item.duration;
-                    const thisEnd = clampedTime + movingItem.duration;
-                    return (clampedTime < itemEnd && thisEnd > item.start);
-                });
+                // Skip collision check if we are moving TO the music track (it becomes music)
+                if (!isTargetMusic) {
+                    const isMovingCollidable = isCollidableVisual(movingItem.type);
+                    const hasOverlap = isMovingCollidable && layerItems.some(item => {
+                        const itemEnd = item.start + item.duration;
+                        const thisEnd = clampedTime + movingItem.duration;
+                        return (clampedTime < itemEnd && thisEnd > item.start);
+                    });
 
-                if (hasOverlap) {
-                    toast.error('Cannot overlap clips');
-                    return;
+                    if (hasOverlap) {
+                        toast.error('Cannot overlap clips');
+                        return;
+                    }
                 }
 
                 // [FIX] Check Track Lock
                 // Find the layer/track by index to check lock status
                 // We know layers map to order: l.order == targetLayer
-                if (layers) {
+                if (layers && !isTargetMusic) {
                     const targetTrackLayer = layers.find(l => l.order === targetLayer);
                     if (targetTrackLayer && targetTrackLayer.isLocked) {
                         toast.error('Unique track is locked'); // Or generic message
@@ -1446,7 +1547,9 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 // [FIX] Use functional update + commit=true for history
                 onVideoTrackUpdate(prev => prev.map(item => {
                     if (item.id === data.id) {
-                        return { ...item, start: safeTime, layerIndex: targetLayer };
+                        // If moving to music track, Force Type Conversion
+                        const newType = isTargetMusic ? 'music' : item.type;
+                        return { ...item, start: safeTime, layerIndex: targetLayer, type: newType };
                     }
                     return item;
                 }), true);
@@ -2293,7 +2396,12 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     </div>
 
                     {/* Tracks Container */}
-                    <div className="relative min-h-full" style={{ width: `${Math.max(totalDuration * zoomLevel, 1000)}px`, minWidth: '100%' }}>
+                    <div
+                        className="relative min-h-full"
+                        style={{ width: `${Math.max(totalDuration * zoomLevel, 1000)}px`, minWidth: '100%' }}
+                        onDragOver={(e) => handleDragOver(e)}
+                        onDrop={(e) => handleDrop(e)}
+                    >
 
                         {/* Global Playhead Line */}
                         <div

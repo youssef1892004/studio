@@ -188,9 +188,21 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({ title, description,
                             {displayedAssets.map((item, i) => (
                                 <div
                                     key={item.id || i}
-                                    draggable={true}
+                                    draggable={!!item.url}
                                     onDragStart={(e) => {
-                                        e.dataTransfer.setData('application/json', JSON.stringify(item));
+                                        if (!item.url) {
+                                            e.preventDefault();
+                                            return;
+                                        }
+                                        const payload = JSON.stringify({
+                                            action: 'add',
+                                            id: item.id,
+                                            name: item.name,
+                                            type: item.type,
+                                            url: item.url
+                                        });
+                                        e.dataTransfer.setData('application/json', payload);
+                                        e.dataTransfer.setData('text/plain', payload); // Fallback
                                         e.dataTransfer.effectAllowed = 'copy';
                                     }}
                                     className="group relative aspect-square bg-muted rounded-xl border border-border overflow-hidden hover:border-primary/50 transition-all cursor-move focus:outline-none focus:ring-2 focus:ring-primary"

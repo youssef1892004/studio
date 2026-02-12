@@ -363,12 +363,30 @@ export default function StudioPageClient() {
                     };
                 })
                 .sort((a, b) => {
-                    const la = (a.layerIndex ?? 0) + typePriority(a);
-                    const lb = (b.layerIndex ?? 0) + typePriority(b);
-                    if (la !== lb) return la - lb;
-                    // Secondary sort by time to prevent Z-fighting glitches
-                    if (a.start !== b.start) return a.start - b.start;
-                    return a.id.localeCompare(b.id);
+                    // [Fix] Strictly adhere to layer index first
+                    // Higher layer index = rendered on top (later in array)
+                    const layerA = a.layerIndex ?? 0;
+                    const layerB = b.layerIndex ?? 0;
+                    if (layerA !== layerB) {
+                        return layerA - layerB;
+                    }
+
+                    // Secondary sort: Type Priority (Text > Image > Video)
+                    const typePriority = (type: string) => {
+                        switch (type) {
+                            case 'text': return 100;
+                            case 'image': return 50;
+                            case 'video': return 10;
+                            default: return 0;
+                        }
+                    };
+
+                    const pA = typePriority(a.type);
+                    const pB = typePriority(b.type);
+                    if (pA !== pB) return pA - pB;
+
+                    // Tertiary sort: Start time (to avoid z-fighting)
+                    return a.start - b.start;
                 });
 
             // [Debug] Verify Export Items
@@ -497,9 +515,25 @@ export default function StudioPageClient() {
                 currentTime >= item.start && currentTime < (item.start + item.duration) &&
                 (item.visible ?? true)
             )
-            .sort((a, b) => (a.layerIndex || 0) - (b.layerIndex || 0));
+            .sort((a, b) => {
+                // [Fix] Strictly adhere to layer index first
+                const layerA = a.layerIndex ?? 0;
+                const layerB = b.layerIndex ?? 0;
+                if (layerA !== layerB) return layerA - layerB;
 
-        // Strict Fallback: If no layers are playing, showcase the selected item (for editing properties)
+                // Secondary: Type Priority
+                const typePriority = (type: string) => {
+                    switch (type) {
+                        case 'text': return 100;
+                        case 'image': return 50;
+                        case 'video': return 10;
+                        default: return 0;
+                    }
+                };
+                return typePriority(a.type) - typePriority(b.type);
+            });
+
+        // Strict Fallback: If no layers are playing, showcase the selected item
         if (layers.length === 0 && activeVideoId && !isPlaying) {
             const selected = videoTrackItems.find(i => i.id === activeVideoId);
             if (selected && (selected.type === 'video' || selected.type === 'image' || selected.type === 'scene')) {
@@ -2786,6 +2820,7 @@ export default function StudioPageClient() {
                             zoomLevel={zoomLevel}
                             onZoomIn={handleZoomIn}
                             onZoomOut={handleZoomOut}
+                            onZoomChange={setZoomLevel}
                             activeTool={activeTool}
                             onToolChange={setActiveTool}
                             onUndo={handleUndo}
