@@ -5,7 +5,6 @@ import Script from 'next/script';
 import ClientLayout from '@/components/ClientLayout';
 import EnvInjector from '@/components/EnvInjector';
 import { ThemeProvider } from "@/components/Providers/ThemeProvider";
-import ThemeToggle from '@/components/ThemeToggle';
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -112,9 +111,6 @@ export default function RootLayout({
     <html lang="ar" dir="rtl" suppressHydrationWarning>
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased duration-300 transition-colors bg-background text-foreground`}>
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
-          <div className="fixed bottom-6 left-6 z-50">
-            <ThemeToggle />
-          </div>
 
           <EnvInjector
             env={{

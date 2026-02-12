@@ -7,6 +7,7 @@ import Footer from '@/components/Footer';
 import { Toaster } from 'react-hot-toast';
 import { PHProvider, PostHogPageview } from '@/components/Providers';
 import { usePathname } from 'next/navigation';
+import ThemeToggle from '@/components/ThemeToggle';
 
 import CookieConsent from '@/components/CookieConsent';
 
@@ -29,7 +30,14 @@ export default function ClientLayout({ children }: ClientLayoutProps) {
         {children}
         {!isStudio && !isAuthPage && <Footer />}
 
+
         <CookieConsent />
+
+        {!isStudio && (
+          <div className="fixed bottom-6 left-6 z-50">
+            <ThemeToggle />
+          </div>
+        )}
 
         <Toaster
           position="bottom-center"

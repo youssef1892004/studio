@@ -147,6 +147,11 @@
   }
 
   /* === تأكد أن الـ body يستخدم هذه الألوان === */
+  html {
+    font-size: 13px;
+    /* ~80% scale (default is 16px) */
+  }
+
   body {
     color: hsl(var(--foreground));
     background-color: hsl(var(--background));

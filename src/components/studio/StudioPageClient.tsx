@@ -22,7 +22,7 @@ import ProjectHeader from '@/components/studio/ProjectHeader';
 // import EditorCanvas from '@/components/studio/EditorCanvas'; // Removed
 // import RightSidebar from '@/components/studio/RightSidebar'; // Removed
 import StudioSidebar from '@/components/studio/Sidebar';
-import Toolbar from '@/components/studio/Toolbar';
+// import Toolbar from '@/components/studio/Toolbar'; // Removed
 import StudioToolbar from './StudioToolbar';
 import Timeline, { TimelineHandle, resolveMediaDimensions } from '@/components/Timeline';
 // [CREATOR MODE] Icons
@@ -2510,26 +2510,7 @@ export default function StudioPageClient() {
             {project && (
                 <div className="flex h-screen bg-background font-sans overflow-hidden flex-col">
                     {/* Top Toolbar - Full Width */}
-                    <Toolbar
-                        projectTitle={projectTitle}
-                        onExport={handleDownloadAll}
-                        onExportVideo={handleExportClick}
-                        onExportHover={warmupExportEngine}
-                        onUndo={handleUndo}
-                        onRedo={handleRedo}
-                        canUndo={canUndo}
-                        canRedo={canRedo}
-                        enableTashkeel={enableTashkeel}
-                        onToggleTashkeel={() => setEnableTashkeel(!enableTashkeel)}
-                        activeTool={activeTool}
-                        onToolChange={setActiveTool}
-                        onBack={() => router.push('/projects')}
-                        activePresetId={activePresetId}
-                        onPresetChange={setActivePresetId}
-                        handleSave={handleManualSave}
-                        onExportProject={handleExportProject}
-                        onImportProject={handleImportProject}
-                    />
+                    {/* Top Toolbar - Removed and moved to Sidebar */}
 
                     {/* Main Workspace - Flexible Middle Area (Forced LTR for correct Left/Right placement) */}
                     <div className="flex-1 flex flex-row overflow-hidden relative bg-[#0a0a0a]" dir="ltr">
@@ -2543,6 +2524,14 @@ export default function StudioPageClient() {
                                     setActiveLeftTool(id);
                                     if (!isSidebarOpen) setIsSidebarOpen(true);
                                 }}
+                                // Actions moved from Top Toolbar
+                                onUndo={handleUndo}
+                                onRedo={handleRedo}
+                                canUndo={canUndo}
+                                canRedo={canRedo}
+                                onExportVideo={handleExportClick}
+                                onBack={() => router.push('/projects')}
+                                onSave={handleManualSave}
                             />
 
                             {/* Panel Content (Fixed Width 420px) */}

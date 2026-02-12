@@ -1,5 +1,5 @@
 import React from 'react';
-import { Plus, Library, SlidersHorizontal, Image, Mic, Upload, FolderOpen, Type } from 'lucide-react';
+import { Plus, Library, SlidersHorizontal, Image, Mic, Upload, FolderOpen, Type, Undo2, Redo2, Download, LogOut, Save } from 'lucide-react';
 
 interface SidebarItem {
     id: string;
@@ -16,11 +16,26 @@ const sidebarItems: SidebarItem[] = [
 interface StudioSidebarProps {
     activeItem?: string;
     onItemClick?: (itemId: string) => void;
+    // Actions
+    onUndo?: () => void;
+    onRedo?: () => void;
+    canUndo?: boolean;
+    canRedo?: boolean;
+    onExportVideo?: () => void;
+    onBack?: () => void;
+    onSave?: () => void;
 }
 
 const StudioSidebar: React.FC<StudioSidebarProps> = ({
     activeItem = 'add',
-    onItemClick
+    onItemClick,
+    onUndo,
+    onRedo,
+    canUndo,
+    canRedo,
+    onExportVideo,
+    onBack,
+    onSave
 }) => {
     return (
         <div className="w-20 bg-card border-r border-border flex flex-col items-center py-6 gap-4 z-20 shadow-xl shrink-0">
@@ -62,6 +77,63 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
                     </button>
                 );
             })}
+
+            {/* Bottom Actions */}
+            <div className="mt-auto flex flex-col gap-2">
+                <div className="w-10 h-px bg-border mx-auto my-1" />
+
+                {onUndo && (
+                    <button
+                        onClick={onUndo}
+                        disabled={!canUndo}
+                        className="w-10 h-10 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                        title="Undo"
+                    >
+                        <Undo2 className="w-5 h-5" />
+                    </button>
+                )}
+
+                {onRedo && (
+                    <button
+                        onClick={onRedo}
+                        disabled={!canRedo}
+                        className="w-10 h-10 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                        title="Redo"
+                    >
+                        <Redo2 className="w-5 h-5" />
+                    </button>
+                )}
+
+                {onSave && (
+                    <button
+                        onClick={onSave}
+                        className="w-10 h-10 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition-colors"
+                        title="Save Project"
+                    >
+                        <Save className="w-5 h-5" />
+                    </button>
+                )}
+
+                {onExportVideo && (
+                    <button
+                        onClick={onExportVideo}
+                        className="w-10 h-10 flex items-center justify-center text-primary hover:bg-primary/10 rounded-lg transition-colors mt-1"
+                        title="Export Video"
+                    >
+                        <Download className="w-5 h-5" />
+                    </button>
+                )}
+
+                {onBack && (
+                    <button
+                        onClick={onBack}
+                        className="w-10 h-10 flex items-center justify-center text-red-400 hover:bg-red-400/10 rounded-lg transition-colors mt-2"
+                        title="Exit / Back"
+                    >
+                        <LogOut className="w-5 h-5" />
+                    </button>
+                )}
+            </div>
         </div>
     );
 };
