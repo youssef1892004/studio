@@ -632,9 +632,40 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     // Legacy alias for compatibility
     const getItemUrl = getMediaUrl;
 
+
     const getKind = (item: TimelineItem): 'audio' | 'video' => {
         return item.type === 'music' ? 'audio' : 'video';
     };
+
+    const getDurationCached = useCallback(async (url: string | null, kind: 'audio' | 'video'): Promise<number> => {
+        if (!url) return 5;
+        const key = normalizeCacheKey(url);
+
+        // 1. Check verified cache
+        const cached = durationCacheRef.current.get(key);
+        if (cached !== undefined && Number.isFinite(cached) && cached > 0 && cached < 36000) {
+            return cached;
+        }
+
+        // 2. Check pending
+        if (pendingResolvesRef.current.has(key)) {
+            return pendingResolvesRef.current.get(key)!;
+        }
+
+        // 3. Resolve
+        const p = resolveMediaDuration(url, kind)
+            .then(d => {
+                durationCacheRef.current.set(key, d);
+                return d;
+            })
+            .catch(() => 5)
+            .finally(() => {
+                pendingResolvesRef.current.delete(key);
+            });
+
+        pendingResolvesRef.current.set(key, p);
+        return p;
+    }, []);
 
     const [isPlaying, setIsPlaying] = useState(false);
 
@@ -699,83 +730,26 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
             if (!url) continue;
 
-            // 1) Cache hit - [FIX] Batch into patchById instead of updating inside loop
-            const cacheKey = normalizeCacheKey(url);
-            const cached = durationCacheRef.current.get(cacheKey);
+            // 1) Use centralized cache helper
+            // If already resolved/cached, this returns immediately.
+            // If pending, it returns the existing promise.
+            // If new, it starts a resolve.
+            getDurationCached(url, kind).then((dur) => {
+                onVideoTrackUpdate(prev => {
+                    const current = prev.find(i => i.id === item.id);
+                    if (!current) return prev; // Item removed
 
-            if (cached !== undefined && Number.isFinite(cached) && cached > 0 && cached < 36000) {
-                if (brokenDuration || needsResolve) {
-                    patchById.set(item.id, {
-                        duration: cached,
-                        sourceDuration: cached,
-                        isDurationResolved: true,
-                    });
-                }
-                continue;
-            }
-
-            // 2) In-flight exists: leave it
-            // Use cacheKey for pending checks too
-            if (pendingResolvesRef.current.has(cacheKey)) continue;
-
-            // 3) Start resolve (Token)
-            const token = uuidv4();
-            itemResolveTokenRef.current.set(item.id, token);
-
-            const p = resolveMediaDuration(url, kind)
-                .then(dur => {
-                    durationCacheRef.current.set(cacheKey, dur);
-                    onVideoTrackUpdate(prev => {
-                        const current = prev.find(i => i.id === item.id);
-                        if (!current) return prev;
-
-                        // token check (stale guard)
-                        const currentToken = itemResolveTokenRef.current.get(item.id);
-                        if (currentToken !== token) return prev;
-
-                        // url check (using normalized key)
-                        const currentUrl = getItemUrl(current);
-                        if (!currentUrl || normalizeCacheKey(currentUrl) !== cacheKey) return prev;
-
-                        return prev.map(i => {
-                            const iUrl = getItemUrl(i);
-                            // Verify normalized match for update
-                            if (iUrl && normalizeCacheKey(iUrl) === cacheKey) {
-                                return { ...i, duration: dur, sourceDuration: dur, isDurationResolved: true };
-                            }
-                            return i;
-                        });
-                    });
-                    return dur;
-                })
-                .catch(() => {
-                    onVideoTrackUpdate(prev => {
-                        const current = prev.find(i => i.id === item.id);
-                        if (!current) return prev;
-
-                        const currentToken = itemResolveTokenRef.current.get(item.id);
-                        if (currentToken !== token) return prev;
-
-                        const safeDur =
-                            Number.isFinite(current.duration) && current.duration > 0 && current.duration < 36000
-                                ? current.duration
-                                : 5;
-
-                        return prev.map(i => {
-                            const iUrl = getItemUrl(i);
-                            if (iUrl && normalizeCacheKey(iUrl) === cacheKey) {
-                                return { ...i, duration: safeDur, sourceDuration: safeDur, isDurationResolved: true };
-                            }
-                            return i;
-                        });
-                    });
-                    return 5;
-                })
-                .finally(() => {
-                    pendingResolvesRef.current.delete(cacheKey);
+                    // Update if duration changed or was not resolved
+                    if (current.duration !== dur || !current.isDurationResolved) {
+                        return prev.map(i => i.id === item.id ? { ...i, duration: dur, sourceDuration: dur, isDurationResolved: true } : i);
+                    }
+                    return prev;
                 });
+            });
+            // We don't need complex token/url checks here because getDurationCached handles the promise stability
+            // and the setState functional update checks if item still exists.
+            continue;
 
-            pendingResolvesRef.current.set(cacheKey, p);
         }
 
         // [FIX] Apply batched sync fixes in one update
@@ -1197,7 +1171,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                         sourceDuration: 0
                     };
                     onVideoTrackUpdate(prev => [...prev, newItem]);
-                    resolveMediaDuration(url, 'audio').then(d => {
+                    getDurationCached(url, 'audio').then(d => {
                         onVideoTrackUpdate(prev => prev.map(i => i.id === newItem.id ? { ...i, duration: d, sourceDuration: d, isDurationResolved: true } : i));
                     });
                     toast.success('Added locally. Upload to library to save.');
@@ -1218,7 +1192,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                             sourceDuration: 0
                         };
                         onVideoTrackUpdate(prev => [...prev, newItem]);
-                        resolveMediaDuration(url, 'audio').then(d => {
+                        getDurationCached(url, 'audio').then(d => {
                             onVideoTrackUpdate(prev => prev.map(i => i.id === newItem.id ? { ...i, duration: d, sourceDuration: d, isDurationResolved: true } : i));
                         });
                         toast.success('Converted to Audio (Local)');
@@ -1242,7 +1216,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                         };
                         onVideoTrackUpdate(prev => [...prev, newItem]);
                         if (type === 'video') {
-                            resolveMediaDuration(url, 'video').then(d => {
+                            getDurationCached(url, 'video').then(d => {
                                 onVideoTrackUpdate(prev => prev.map(i => i.id === newItem.id ? { ...i, duration: d, sourceDuration: d, isDurationResolved: true } : i));
                             });
                         }
@@ -1383,41 +1357,14 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 if (onItemAdded) onItemAdded(newItem.id);
 
                 if (data.url && (normalizedType === 'video' || normalizedType === 'scene')) {
-                    // [FIX] Normalize cache key to match sanitizer
-                    const key = normalizeCacheKey(data.url);
-
-                    const cached = durationCacheRef.current.get(key);
-                    if (cached !== undefined && Number.isFinite(cached) && cached > 0 && cached < 36000) {
-                        // Use cached duration immediately
+                    getDurationCached(data.url, 'video').then(dur => {
                         onVideoTrackUpdate(prev =>
                             prev.map(i => i.id === newItem.id
-                                ? { ...i, duration: cached, sourceDuration: cached, isDurationResolved: true }
+                                ? { ...i, duration: dur, sourceDuration: dur, isDurationResolved: true }
                                 : i
                             )
                         );
-                    } else if (!pendingResolvesRef.current.has(key)) {
-                        // Start resolve if not pending
-                        const p = resolveMediaDuration(data.url, 'video')
-                            .then(dur => {
-                                durationCacheRef.current.set(key, dur);
-                                onVideoTrackUpdate(prev =>
-                                    prev.map(i => i.id === newItem.id
-                                        ? { ...i, duration: dur, sourceDuration: dur, isDurationResolved: true }
-                                        : i
-                                    )
-                                );
-                                return dur;
-                            })
-                            .catch(() => {
-                                toast.error('Could not load video duration');
-                                return 5;
-                            })
-                            .finally(() => {
-                                pendingResolvesRef.current.delete(key);
-                            });
-
-                        pendingResolvesRef.current.set(key, p);
-                    }
+                    });
                 }
                 // If in-flight, sanitizer will batch-apply when resolved
             } // Close Visual Add Block
@@ -1439,18 +1386,11 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 onVideoTrackUpdate(prev => [...prev, newItem]);
 
                 if (data.url) {
-                    resolveMediaDuration(data.url, 'audio')
+                    getDurationCached(data.url, 'audio')
                         .then(duration => {
                             onVideoTrackUpdate(prev => prev.map(i =>
                                 i.id === newItem.id
                                     ? { ...i, duration, sourceDuration: duration, isDurationResolved: true }
-                                    : i
-                            ));
-                        })
-                        .catch((err) => {
-                            onVideoTrackUpdate(prev => prev.map(i =>
-                                i.id === newItem.id
-                                    ? { ...i, duration: 5, sourceDuration: 5, isDurationResolved: true, durationFallback: true }
                                     : i
                             ));
                         });
