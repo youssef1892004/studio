@@ -143,7 +143,7 @@ export const getProjectsByUserId = async (userId: string, token: string): Promis
         id
         name
         description
-        crated_at
+        created_at: crated_at
         user_id
       }
     }
@@ -238,7 +238,7 @@ export const insertProject = async (name: string, description: string, userId: s
             id
             name
             description
-            crated_at
+            created_at: crated_at
             user_id
           }
         }
@@ -272,7 +272,7 @@ export const UPDATE_PROJECT_BLOCKS = `
       _set: {blocks_json: $blocks_json}
     ) {
       id
-      crated_at 
+      created_at: crated_at 
     }
   }
 `;
@@ -296,7 +296,7 @@ export const getProjectById = async (projectId: string): Promise<Project | null>
           id
           name
           description
-          crated_at
+          created_at: crated_at
           user_id
           blocks_json
         }
@@ -371,8 +371,31 @@ export const GET_EFFECTS = `
       updated_at
       created_by
       asset_id
+  }
+}
+`;
+
+export const INSERT_EFFECTS_MUTATION = `
+mutation InsertEffects($name: String, $kind: String, $s3_bucket: String, $s3_key: String, $cdn_url: String, $mime_type: String, $file_ext: String, $size_bytes: Int, $duration_ms: Int, $width: Int, $height: Int, $fps: Float, $sample_rate: Int, $channels: Int, $license_name: String, $license_url: String, $attribution: String, $created_by: String, $asset_id: String) {
+  insert_Voice_Studio_effects(objects: {name: $name, kind: $kind, s3_bucket: $s3_bucket, s3_key: $s3_key, cdn_url: $cdn_url, mime_type: $mime_type, file_ext: $file_ext, size_bytes: $size_bytes, duration_ms: $duration_ms, width: $width, height: $height, fps: $fps, sample_rate: $sample_rate, channels: $channels, license_name: $license_name, license_url: $license_url, attribution: $attribution, created_by: $created_by, asset_id: $asset_id}) {
+    affected_rows
+    returning {
+      id
+      name
+      kind
+      tags
+      s3_bucket
+      s3_key
+      cdn_url
+      mime_type
+      file_ext
+      size_bytes
+      duration_ms
+      is_public
+      created_at
     }
   }
+}
 `;
 
 export const DELETE_UNUSED_BLOCKS = `

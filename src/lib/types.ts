@@ -66,7 +66,7 @@ export interface Project {
   id: string;
   name: string;
   description: string;
-  crated_at: string;
+  created_at: string;
   user_id: string;
   blocks_json?: any;
   image_url?: any;

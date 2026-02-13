@@ -115,7 +115,9 @@ export async function POST(req: Request) {
                         // Return this error to the client to debug why persistence failed
                         return NextResponse.json({
                             id: dbAssetId,
-                            url: s3Url,
+                            url: fileObj.type.startsWith('audio/') ? `/api/audio?key=${objectKey}` : s3Url,
+                            key: objectKey,
+                            bucket: S3_BUCKET_NAME,
                             name: fileObj.name,
                             type: fileObj.type,
                             size: fileObj.size,
@@ -136,6 +138,8 @@ export async function POST(req: Request) {
                     return NextResponse.json({
                         id: dbAssetId,
                         url: s3Url,
+                        key: objectKey,
+                        bucket: S3_BUCKET_NAME,
                         name: fileObj.name,
                         type: fileObj.type,
                         size: fileObj.size,
@@ -152,7 +156,9 @@ export async function POST(req: Request) {
 
         return NextResponse.json({
             id: dbAssetId, // The DB ID (UUID)
-            url: s3Url,
+            url: fileObj.type.startsWith('audio/') ? `/api/audio?key=${objectKey}` : s3Url,
+            key: objectKey,
+            bucket: S3_BUCKET_NAME,
             name: fileObj.name,
             type: fileObj.type,
             size: fileObj.size,

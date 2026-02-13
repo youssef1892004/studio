@@ -2,6 +2,7 @@
 'use client';
 
 import React, { createContext, useState, useEffect, ReactNode, useContext, useCallback, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
 import { User, Subscription } from '@/lib/types';
 
 // --- START: Define the shape of the context data ---
@@ -132,13 +133,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     await refreshSubscription();
   }, [refreshSubscription]);
 
+  const router = useRouter();
+
   const logout = useCallback(() => {
     localStorage.removeItem('user');
     document.cookie = 'token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
     setUser(null);
     setToken(null);
     setSubscription(null);
-  }, []);
+    router.push('/login');
+  }, [router]);
 
   const value = useMemo(() => ({
     user,

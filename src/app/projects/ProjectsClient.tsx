@@ -2,10 +2,8 @@
 import { useState, useEffect, MouseEvent } from 'react';
 import { useAuth } from "@/contexts/AuthContext";
 import { getProjectsByUserId, insertProject, deleteProject, updateProject, getUserUsage } from "@/lib/graphql";
-import {
-    FilePlus, LoaderCircle, Trash2, Edit, Zap, Users, Image as ImageIcon, Video, Mic,
-    Folder, Clock, Gift, Sparkles, X, Search, MoreVertical, LayoutGrid, List, Plus, TrendingUp, DollarSign
-} from "lucide-react";
+import { Album, Folder, Grid, LayoutGrid, List, Plus, Search, Settings, Share2, Sidebar, Trash2, X, Music, Video, Image as ImageIcon, FileText, MoreVertical, Edit, Mic, Youtube, Instagram, Linkedin, Twitter, Facebook, Upload, Clock, AlertCircle, CheckCircle2, ChevronDown, Bell, User, Users, Sparkles, Home, DollarSign, HelpCircle, FilePlus, Zap, LoaderCircle, UserPlus, Sun, TrendingUp, LogOut } from 'lucide-react'
+    ;
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
@@ -56,6 +54,8 @@ export default function ProjectsClient() {
     const [searchQuery, setSearchQuery] = useState("");
     const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
     const [usageStats, setUsageStats] = useState<{ charsUsed: number, projectsCount: number }>({ charsUsed: 0, projectsCount: 0 });
+    const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+    const [visibleCount, setVisibleCount] = useState(8);
 
     const authContext = useAuth();
     const router = useRouter();
@@ -74,10 +74,9 @@ export default function ProjectsClient() {
                 .then(setUsageStats)
                 .catch(err => console.error("Failed to fetch usage stats", err));
         } else if (!authContext.isLoading) {
-        } else if (!authContext.isLoading) {
-            setIsLoading(false);
+            router.push('/');
         }
-    }, [authContext.user, authContext.isLoading, authContext.token]);
+    }, [authContext.user, authContext.isLoading, authContext.token, router]);
 
     const openCreateModal = () => {
         setProjectToEdit(null);
@@ -172,187 +171,210 @@ export default function ProjectsClient() {
     }
 
     return (
-        <div className="min-h-screen bg-background text-foreground pt-16 flex">
-            {/* Sidebar (Tablet/Desktop) */}
-            <aside className="w-64 border-l border-border bg-card/30 hidden md:flex flex-col sticky top-16 h-[calc(100vh-4rem)] overflow-y-auto">
-                <div className="p-6">
-                    <button
-                        onClick={openCreateModal}
-                        className="w-full py-3 bg-primary hover:bg-primary/90 text-primary-foreground font-bold rounded-xl shadow-lg shadow-primary/20 flex items-center justify-center gap-2 transition-all hover:scale-[1.02] active:scale-95"
-                    >
-                        <Plus className="w-5 h-5" />
-                        <span>مشروع جديد</span>
+        <div className="min-h-screen bg-[#020617] text-[#F8FAFC] flex flex-row font-sans" dir="ltr" style={{ zoom: '120%' }}>
+            {/* Sidebar */}
+            {/* Mobile Overlay */}
+            <AnimatePresence>
+                {isMobileMenuOpen && (
+                    <motion.div
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0 }}
+                        onClick={() => setIsMobileMenuOpen(false)}
+                        className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm lg:hidden"
+                    />
+                )}
+            </AnimatePresence>
+
+            {/* Sidebar Component */}
+            <aside className={`fixed inset-y-0 left-0 z-50 w-64 bg-[#0F172A] border-r border-[#1E293B] transform transition-transform duration-300 lg:translate-x-0 lg:sticky lg:top-0 lg:flex flex-col h-screen overflow-y-auto custom-scrollbar ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+                {/* User Workspace Selector */}
+                <div className="p-4 border-b border-[#1E293B] shrink-0">
+                    <button className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-[#1E293B] transition-colors">
+                        <div className="flex items-center gap-3">
+                            <div className="w-8 h-8 rounded bg-teal-500/20 text-teal-400 flex items-center justify-center font-bold text-lg">
+                                {authContext.user?.displayName?.[0]?.toUpperCase() || "U"}
+                            </div>
+                            <span className="font-semibold text-sm truncate max-w-[120px] text-slate-200">
+                                {authContext.user?.displayName || "User"}'s Workspace
+                            </span>
+                        </div>
+                        <ChevronDown className="w-4 h-4 text-slate-500" />
                     </button>
                 </div>
 
-                <nav className="flex-1 px-4 space-y-1">
-                    <SidebarItem icon={LayoutGrid} label="الرئيسية" active />
-                    <SidebarItem icon={Folder} label="مشاريعي" />
-                    <SidebarItem icon={Sparkles} label="أدوات الذكاء الاصطناعي" />
-                    <div className="pt-4 pb-2">
-                        <p className="px-4 text-xs font-bold text-muted-foreground uppercase tracking-wider">الأدوات</p>
+                {/* Banner */}
+                <div className="px-4 py-2 shrink-0">
+                    <Link href="/pricing" className="block relative overflow-hidden rounded-xl transition-transform hover:scale-[1.02] active:scale-95">
+                        <img
+                            src="/assets/banner_bg.png"
+                            alt="Upgrade to Pro"
+                            className="w-full h-auto object-cover rounded-xl shadow-lg"
+                        />
+                    </Link>
+                </div>
+
+                {/* Main Nav */}
+                <nav className="px-3 space-y-1">
+                    <SidebarItem icon={Home} label="Home" active />
+                    <SidebarItem icon={Search} label="Search" />
+                    <SidebarItem icon={Sparkles} label="AI tools" />
+                    <SidebarItem icon={Settings} label="Settings" href="/settings" />
+                    <SidebarItem icon={DollarSign} label="Pricing" href="/pricing" />
+                    <SidebarItem icon={FileText} label="Documentation" href="/docs" />
+
+                    <div className="pt-6 pb-2">
+                        <p className="px-3 text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Team Folders</p>
+                        <SidebarItem icon={FilePlus} label="New Folder" />
                     </div>
-                    <SidebarItem icon={Mic} label="تحويل النص لكلام" />
-                    <SidebarItem icon={Video} label="محرر الفيديو" />
-                    <SidebarItem icon={Users} label="استنساخ الصوت" badge="قريباً" />
-                    <SidebarItem icon={ImageIcon} label="توليد الصور" badge="قريباً" />
+
+                    <div className="pt-4 pb-2">
+                        <p className="px-3 text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Private Folders</p>
+                        <p className="px-3 text-[10px] text-slate-600 mb-2">Projects in these folders are only accessible by you.</p>
+                        <SidebarItem icon={Folder} label="My Projects" />
+                    </div>
                 </nav>
 
-                <div className="p-4 mt-auto">
-                    <div className="bg-gradient-to-br from-primary/10 to-purple-500/10 rounded-xl p-4 border border-primary/20">
-                        <h4 className="font-bold text-sm mb-1">Muejam Pro</h4>
-                        <p className="text-xs text-muted-foreground mb-3">احصل على المزيد من الأصوات والميزات.</p>
-                        <button className="text-xs font-bold text-primary hover:underline">ترقية الخطة &larr;</button>
+                {/* Footer Nav */}
+                <div className="p-3 border-t border-[#1E293B] shrink-0">
+                    <SidebarItem icon={Users} label="Shared with Me" />
+                    <SidebarItem icon={HelpCircle} label="Help and Resources" />
+                    <SidebarItem icon={LogOut} label="Log Out" onClick={() => authContext.logout()} />
+                    <div className="mt-2 flex items-center gap-2 p-1.5 rounded-lg hover:bg-[#1E293B] transition-colors cursor-pointer">
+                        <div className="w-7 h-7 rounded-md bg-teal-500 text-white flex items-center justify-center font-bold text-xs">
+                            {authContext.user?.displayName?.[0]?.toUpperCase() || "U"}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                            <p className="text-xs font-medium truncate text-slate-200">{authContext.user?.displayName}</p>
+                            <p className="text-[9px] text-blue-400 font-bold">User_email@gmail.com</p>
+                        </div>
                     </div>
-
-                    <UsageWidget stats={usageStats} />
                 </div>
             </aside>
 
-            {/* Main Content Area */}
-            <main className="flex-1 min-w-0">
-                <div className="container mx-auto px-4 sm:px-6 py-8 max-w-7xl">
+            {/* Main Content */}
+            <main className="flex-1 min-w-0 overflow-y-auto relative">
+                {/* Top Header */}
+                <header className="sticky top-0 z-30 bg-[#020617]/80 backdrop-blur-md border-b border-[#1E293B] px-6 py-4 flex items-center justify-between">
+                    <div className="lg:hidden flex items-center gap-4">
+                        <button onClick={() => setIsMobileMenuOpen(true)} className="text-slate-200">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-menu"><line x1="4" x2="20" y1="12" /><line x1="4" x2="20" y1="6" /><line x1="4" x2="20" y1="18" /></svg>
+                        </button>
+                        <span className="font-bold">Muejam Studio</span>
+                    </div>
+                    <div className="hidden lg:block"></div> {/* Spacer */}
 
-                    {/* Hero Banner with Modern Gradient */}
-                    <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-primary via-secondary to-accent p-8 sm:p-12 mb-10 text-white shadow-2xl">
-                        <div className="absolute inset-0 bg-[url('https://grainy-gradients.vercel.app/noise.svg')] opacity-20 mix-blend-overlay"></div>
-                        <div className="absolute top-0 right-0 w-64 h-64 bg-white/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2"></div>
-                        <div className="absolute bottom-0 left-0 w-48 h-48 bg-black/10 rounded-full blur-3xl translate-y-1/2 -translate-x-1/2"></div>
+                    <div className="flex items-center gap-4">
+                        <button className="px-5 py-1.5 bg-gradient-to-r from-[#1F4C6B] to-[#2A658A] text-white text-xs font-bold rounded-full border border-[#38BDF8]/20 hover:opacity-90 transition-opacity flex items-center gap-1.5 shadow-lg shadow-blue-900/20">
+                            UPGRADE <Sparkles className="w-3 h-3 text-yellow-300" />
+                        </button>
+                        <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Search className="w-5 h-5" /></button>
+                        <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Bell className="w-5 h-5" /></button>
+                        <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Settings className="w-5 h-5" /></button>
+                        <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><UserPlus className="w-5 h-5" /></button>
+                        <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Users className="w-5 h-5" /></button>
 
-                        <div className="relative z-10 max-w-2xl">
-                            <h1 className="text-3xl sm:text-4xl md:text-5xl font-black mb-4 leading-tight">
-                                اصنع محتواك <br />
-                                <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-300 to-orange-200">بالذكاء الاصطناعي</span>
-                            </h1>
-                            <p className="text-white/90 text-lg mb-8 max-w-lg leading-relaxed">
-                                استوديو متكامل يجمع بين قوة الصوت والفيديو. حول نصوصك إلى قصص مرئية مذهلة في ثوانٍ.
-                            </p>
-                            <div className="flex flex-wrap gap-4">
-                                <button onClick={openCreateModal} className="px-6 py-3 bg-white text-primary font-bold rounded-xl shadow-lg hover:bg-gray-50 transition-colors flex items-center gap-2">
-                                    <Video className="w-5 h-5" />
-                                    <span>إنشاء فيديو</span>
-                                </button>
-                                <button className="px-6 py-3 bg-white/20 backdrop-blur-md text-white/70 font-bold rounded-xl border border-white/30 cursor-not-allowed flex items-center gap-2">
-                                    <Mic className="w-5 h-5" />
-                                    <span>استنساخ صوت (قريباً)</span>
-                                </button>
-                            </div>
+                        {/* Theme Toggle Mockup */}
+                        <div className="flex items-center bg-[#334155] rounded-full p-1 w-12 h-6 relative cursor-pointer">
+                            <div className="absolute right-1 w-4 h-4 bg-black rounded-full shadow-md z-10"></div>
+                            <Sun className="w-3 h-3 text-yellow-400 ml-1" />
                         </div>
                     </div>
+                </header>
 
-                    {/* Templates Section - NEW */}
-                    <div className="mb-10">
-                        <div className="flex items-center justify-between mb-4">
-                            <h2 className="text-xl font-bold flex items-center gap-2">
-                                <LayoutGrid className="w-5 h-5 text-purple-500" />
-                                <span>ابدأ بقالب جاهز</span>
-                            </h2>
-                            <button className="text-sm text-primary hover:underline">عرض الكل</button>
-                        </div>
-                        <div className="flex gap-4 overflow-x-auto pb-4 custom-scrollbar">
-                            {[
-                                { title: "فيديو تيك توك", color: "from-pink-500 to-rose-500", icon: Video },
-                                { title: "إعلان يوتيوب", color: "from-red-500 to-orange-500", icon: Video },
-                                { title: "بودكاست", color: "from-violet-500 to-purple-500", icon: Mic },
-                                { title: "قصة انستجرام", color: "from-purple-500 to-pink-500", icon: ImageIcon },
-                            ].map((template, idx) => (
-                                <button key={idx} onClick={openCreateModal} className="min-w-[160px] h-24 rounded-2xl relative overflow-hidden group hover:scale-105 transition-all duration-300 shadow-sm hover:shadow-lg">
-                                    <div className={`absolute inset-0 bg-gradient-to-br ${template.color} opacity-90`}></div>
-                                    <div className="absolute inset-0 flex flex-col items-center justify-center text-white z-10">
-                                        <template.icon className="w-6 h-6 mb-2 opacity-80 group-hover:opacity-100 group-hover:scale-110 transition-all" />
-                                        <span className="font-bold text-sm shadow-black/20 drop-shadow-md">{template.title}</span>
-                                    </div>
-                                </button>
-                            ))}
-                        </div>
-                    </div>
+                <div className="container mx-auto px-4 sm:px-8 py-12 max-w-6xl">
 
-                    {/* Quick Tools Grid (Magic Tools) */}
-                    <div className="mb-12">
-                        <h2 className="text-xl font-bold mb-6 flex items-center gap-2">
-                            <Sparkles className="w-5 h-5 text-amber-500" />
-                            <span>أدوات سحرية</span>
-                        </h2>
-                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                            <QuickToolCard
-                                icon={Video}
-                                title="محرر الفيديو"
-                                desc="مونتاج احترافي"
-                                color="bg-blue-500"
+                    {/* Hero Section */}
+                    {/* Hero Section */}
+                    <div className="text-center mb-16">
+                        <h1 className="text-4xl md:text-5xl font-bold mb-12 text-slate-100">What are you creating today?</h1>
+
+                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 max-w-4xl mx-auto">
+                            <QuickActionCard
+                                icon={Instagram}
+                                label="Instagram"
+                                className="bg-[#B83E78] hover:bg-[#C94F8A]"
                                 onClick={openCreateModal}
                             />
-                            <QuickToolCard
+                            <QuickActionCard
                                 icon={Mic}
-                                title="النص إلى كلام"
-                                desc="أصوات عربية واضحة"
-                                color="bg-orange-500"
-                                onClick={() => { }}
+                                label="Podcasts"
+                                className="bg-[#A74E9E] hover:bg-[#B95FAF]"
+                                onClick={openCreateModal}
                             />
-                            <QuickToolCard
-                                icon={Users}
-                                title="استنساخ الصوت"
-                                desc="قريباً"
-                                color="bg-purple-500"
-                                isComingSoon
-                                onClick={() => { }}
+                            <QuickActionCard
+                                icon={Youtube}
+                                label="YouTube"
+                                className="bg-[#B83E78] hover:bg-[#C94F8A]"
+                                onClick={openCreateModal}
                             />
-                            <QuickToolCard
-                                icon={ImageIcon}
-                                title="توليد الصور"
-                                desc="قريباً"
-                                color="bg-rose-500"
-                                isComingSoon
-                                onClick={() => { }}
+                            <QuickActionCard
+                                icon={Music}
+                                label="TikTok"
+                                className="bg-[#B83E78] hover:bg-[#C94F8A]"
+                                onClick={openCreateModal}
                             />
                         </div>
                     </div>
 
-                    {/* Recent Projects Section */}
-                    <div>
-                        <div className="flex items-center justify-between mb-6">
-                            <h2 className="text-xl font-bold flex items-center gap-2">
-                                <Clock className="w-5 h-5 text-primary" />
-                                <span>المشاريع الأخيرة</span>
-                            </h2>
-                            <div className="flex items-center gap-2">
-                                {/* Search - Smaller version */}
-                                <div className="relative group hidden sm:block">
-                                    <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground group-focus-within:text-primary transition-colors" />
-                                    <input
-                                        type="text"
-                                        placeholder="بحث..."
-                                        value={searchQuery}
-                                        onChange={(e) => setSearchQuery(e.target.value)}
-                                        className="w-48 bg-muted/50 border border-border rounded-lg py-2 pr-9 pl-4 text-sm focus:outline-none focus:ring-1 focus:ring-primary/20 focus:border-primary transition-all"
-                                    />
-                                </div>
-                                <div className="flex bg-muted p-1 rounded-lg">
-                                    <button
-                                        onClick={() => setViewMode('grid')}
-                                        className={`p-1.5 rounded-md transition-all ${viewMode === 'grid' ? 'bg-background shadow text-primary' : 'text-muted-foreground'}`}
-                                    >
-                                        <LayoutGrid className="w-4 h-4" />
-                                    </button>
+                    {/* Recent Projects Toolbar */}
+                    {/* Recent Projects Toolbar */}
+                    <div className="mb-6">
+                        <h2 className="text-xl font-bold mb-4 text-slate-100">Recent Projects</h2>
+                        <div className="flex flex-col sm:flex-row gap-4 items-end sm:items-center justify-between">
+                            <div className="flex gap-3 w-full sm:w-auto">
+                                <button
+                                    onClick={openCreateModal}
+                                    className="px-5 py-2.5 bg-[#1F4C6B] text-white font-semibold rounded-lg hover:bg-[#2A658A] transition-colors flex items-center gap-2 text-sm shadow-lg shadow-blue-900/20"
+                                >
+                                    <Plus className="w-4 h-4" />
+                                    <span>Create new</span>
+                                </button>
+                                <button className="px-5 py-2.5 bg-[#334155] text-slate-200 font-semibold rounded-lg hover:bg-[#475569] transition-colors flex items-center gap-2 text-sm">
+                                    <Zap className="w-4 h-4 text-purple-400" />
+                                    <span>Voice cloning</span>
+                                </button>
+                            </div>
+
+                            <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
+                                <div className="flex bg-[#1E293B] p-1 rounded-lg border border-[#334155]">
                                     <button
                                         onClick={() => setViewMode('list')}
-                                        className={`p-1.5 rounded-md transition-all ${viewMode === 'list' ? 'bg-background shadow text-primary' : 'text-muted-foreground'}`}
+                                        className={`p-1.5 rounded transition-all ${viewMode === 'list' ? 'bg-[#334155] text-slate-100 shadow' : 'text-slate-400 hover:text-slate-100'}`}
                                     >
                                         <List className="w-4 h-4" />
                                     </button>
+                                    <button
+                                        onClick={() => setViewMode('grid')}
+                                        className={`p-1.5 rounded transition-all ${viewMode === 'grid' ? 'bg-[#334155] text-slate-100 shadow' : 'text-slate-400 hover:text-slate-100'}`}
+                                    >
+                                        <LayoutGrid className="w-4 h-4" />
+                                    </button>
+                                </div>
+
+                                <div className="relative w-full sm:w-64">
+                                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                                    <input
+                                        type="text"
+                                        placeholder="search"
+                                        value={searchQuery}
+                                        onChange={(e) => setSearchQuery(e.target.value)}
+                                        className="w-full bg-[#1E293B] border border-[#334155] text-slate-200 text-sm rounded-lg py-2 pl-9 pr-4 focus:outline-none focus:border-blue-500 placeholder-slate-500"
+                                    />
                                 </div>
                             </div>
                         </div>
+                    </div>
 
-                        {filteredProjects.length > 0 ? (
-                            <motion.div
-                                layout
-                                className={viewMode === 'grid'
-                                    ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6"
-                                    : "flex flex-col gap-3"
-                                }
-                            >
+                    {/* Projects List */}
+                    {filteredProjects.length > 0 ? (
+                        <>
+                            <div className={viewMode === 'grid'
+                                ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6"
+                                : "flex flex-col gap-3"
+                            }>
                                 <AnimatePresence>
-                                    {filteredProjects.map((project, index) => (
+                                    {filteredProjects.slice(0, visibleCount).map((project, index) => (
                                         <ProjectCard
                                             key={project.id}
                                             project={project}
@@ -363,22 +385,34 @@ export default function ProjectsClient() {
                                         />
                                     ))}
                                 </AnimatePresence>
-                            </motion.div>
-                        ) : (
-                            <div className="text-center py-20 bg-muted/20 rounded-3xl border border-dashed border-border">
-                                <Folder className="w-16 h-16 text-muted-foreground/30 mx-auto mb-4" />
-                                <h3 className="text-lg font-bold text-muted-foreground mb-2">لا توجد مشاريع</h3>
-                                <button onClick={openCreateModal} className="text-primary font-bold hover:underline">ابدأ مشروعك الأول</button>
                             </div>
-                        )}
-                    </div>
+
+                            {filteredProjects.length > visibleCount && (
+                                <div className="mt-8 flex justify-center">
+                                    <button
+                                        onClick={() => setVisibleCount(prev => prev + 8)}
+                                        className="px-6 py-2 bg-[#1E293B] hover:bg-[#334155] text-slate-200 text-sm font-medium rounded-full transition-colors flex items-center gap-2"
+                                    >
+                                        Show More <ChevronDown className="w-4 h-4" />
+                                    </button>
+                                </div>
+                            )}
+                        </>
+                    ) : (
+                        <div className="text-center py-20 bg-[#0F172A]/50 rounded-2xl border border-dashed border-[#1E293B]">
+                            <Folder className="w-16 h-16 text-slate-700 mx-auto mb-4" />
+                            <h3 className="text-lg font-bold text-slate-500 mb-2">No projects found</h3>
+                            <button onClick={openCreateModal} className="text-[#00A6FB] font-bold hover:underline">Start your first project</button>
+                        </div>
+                    )}
+
                 </div>
             </main>
 
             {/* Mobile FAB */}
             <button
                 onClick={openCreateModal}
-                className="md:hidden fixed bottom-6 left-6 z-50 w-14 h-14 bg-primary text-white rounded-full shadow-2xl flex items-center justify-center hover:scale-110 active:scale-90 transition-all"
+                className="md:hidden fixed bottom-6 right-6 z-50 w-14 h-14 bg-[#00A6FB] text-white rounded-full shadow-2xl flex items-center justify-center hover:scale-110 active:scale-90 transition-all"
             >
                 <Plus className="w-7 h-7" />
             </button>
@@ -391,45 +425,45 @@ export default function ProjectsClient() {
                             initial={{ opacity: 0 }}
                             animate={{ opacity: 1 }}
                             exit={{ opacity: 0 }}
-                            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+                            className="absolute inset-0 bg-black/80 backdrop-blur-sm"
                             onClick={() => setShowCreateOrEditModal(false)}
                         />
                         <motion.div
                             initial={{ opacity: 0, scale: 0.9, y: 20 }}
                             animate={{ opacity: 1, scale: 1, y: 0 }}
                             exit={{ opacity: 0, scale: 0.9, y: 20 }}
-                            className="relative bg-card w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden border border-border"
+                            className="relative bg-[#0F172A] w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden border border-[#334155]"
                             onClick={e => e.stopPropagation()}
                         >
-                            <div className="p-6 border-b border-border flex items-center justify-between bg-muted/20">
-                                <h2 className="text-xl font-bold flex items-center gap-2 text-foreground">
-                                    {projectToEdit ? <Edit className="w-5 h-5 text-primary" /> : <Sparkles className="w-5 h-5 text-primary" />}
-                                    {projectToEdit ? "تعديل بيانات المشروع" : "إنشاء مشروع جديد"}
+                            <div className="p-6 border-b border-[#334155] flex items-center justify-between">
+                                <h2 className="text-xl font-bold flex items-center gap-2 text-slate-100">
+                                    {projectToEdit ? <Edit className="w-5 h-5 text-[#00A6FB]" /> : <Sparkles className="w-5 h-5 text-[#00A6FB]" />}
+                                    {projectToEdit ? "Edit Project" : "New Project"}
                                 </h2>
-                                <button onClick={() => setShowCreateOrEditModal(false)} className="text-muted-foreground hover:text-foreground transition-colors">
+                                <button onClick={() => setShowCreateOrEditModal(false)} className="text-slate-400 hover:text-slate-100 transition-colors">
                                     <X className="w-5 h-5" />
                                 </button>
                             </div>
 
                             <form onSubmit={projectToEdit ? handleUpdateProject : handleCreateProject} className="p-6 space-y-6">
                                 <div className="space-y-2">
-                                    <label className="text-sm font-medium text-foreground">اسم المشروع</label>
+                                    <label className="text-sm font-medium text-slate-200">Project Name</label>
                                     <input
                                         type="text"
                                         value={newProjectName}
                                         onChange={(e) => setNewProjectName(e.target.value)}
-                                        placeholder="مثال: الحملة الإعلانية لشهر رمضان"
-                                        className="w-full px-4 py-3 bg-background border border-input rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all outline-none"
+                                        placeholder="e.g. My Awesome Video"
+                                        className="w-full px-4 py-3 bg-[#020617] border border-[#334155] rounded-xl text-slate-100 focus:ring-2 focus:ring-[#00A6FB]/20 focus:border-[#00A6FB] transition-all outline-none"
                                         autoFocus
                                     />
                                 </div>
                                 <div className="space-y-2">
-                                    <label className="text-sm font-medium text-foreground">وصف المشروع <span className="text-muted-foreground text-xs font-normal">(اختياري)</span></label>
+                                    <label className="text-sm font-medium text-slate-200">Description <span className="text-slate-500 text-xs font-normal">(Optional)</span></label>
                                     <textarea
                                         value={newProjectDescription}
                                         onChange={(e) => setNewProjectDescription(e.target.value)}
-                                        placeholder="أضف ملاحظات سريعة عن المشروع..."
-                                        className="w-full px-4 py-3 bg-background border border-input rounded-xl focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all outline-none resize-none h-24"
+                                        placeholder="Add some notes..."
+                                        className="w-full px-4 py-3 bg-[#020617] border border-[#334155] rounded-xl text-slate-100 focus:ring-2 focus:ring-[#00A6FB]/20 focus:border-[#00A6FB] transition-all outline-none resize-none h-24"
                                     />
                                 </div>
 
@@ -437,16 +471,16 @@ export default function ProjectsClient() {
                                     <button
                                         type="button"
                                         onClick={() => setShowCreateOrEditModal(false)}
-                                        className="flex-1 px-4 py-3 rounded-xl border border-input hover:bg-muted font-medium transition-colors"
+                                        className="flex-1 px-4 py-3 rounded-xl border border-[#334155] text-slate-200 hover:bg-[#334155] font-medium transition-colors"
                                     >
-                                        إلغاء
+                                        Cancel
                                     </button>
                                     <button
                                         type="submit"
                                         disabled={isSubmitting || !newProjectName.trim()}
-                                        className="flex-1 px-4 py-3 rounded-xl bg-primary text-primary-foreground font-bold hover:bg-primary/90 flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-lg shadow-primary/20"
+                                        className="flex-1 px-4 py-3 rounded-xl bg-[#00A6FB] text-white font-bold hover:bg-[#0095e0] flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-lg shadow-[#00A6FB]/20"
                                     >
-                                        {isSubmitting ? <LoaderCircle className="w-5 h-5 animate-spin" /> : (projectToEdit ? "حفظ التغييرات" : "إنشاء الآن")}
+                                        {isSubmitting ? <LoaderCircle className="w-5 h-5 animate-spin" /> : (projectToEdit ? "Save Changes" : "Create Now")}
                                     </button>
                                 </div>
                             </form>
@@ -469,29 +503,29 @@ export default function ProjectsClient() {
                             initial={{ opacity: 0, scale: 0.95 }}
                             animate={{ opacity: 1, scale: 1 }}
                             exit={{ opacity: 0, scale: 0.95 }}
-                            className="relative bg-card w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden border border-border"
+                            className="relative bg-[#0F172A] w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden border border-[#334155]"
                         >
                             <div className="p-6 text-center">
-                                <div className="w-16 h-16 bg-red-100 dark:bg-red-900/30 text-red-600 rounded-full flex items-center justify-center mx-auto mb-4">
+                                <div className="w-16 h-16 bg-red-900/20 text-red-500 rounded-full flex items-center justify-center mx-auto mb-4">
                                     <Trash2 className="w-8 h-8" />
                                 </div>
-                                <h3 className="text-xl font-bold text-foreground mb-2">حذف المشروع؟</h3>
-                                <p className="text-muted-foreground mb-6">
-                                    هل أنت متأكد من حذف <span className="font-bold text-foreground">"{projectToDelete.name}"</span>؟ لا يمكن التراجع عن هذا الإجراء.
+                                <h3 className="text-xl font-bold text-slate-100 mb-2">Delete Project?</h3>
+                                <p className="text-slate-400 mb-6">
+                                    Are you sure you want to delete <span className="font-bold text-slate-100">"{projectToDelete.name}"</span>? This action cannot be undone.
                                 </p>
                                 <div className="flex gap-3">
                                     <button
                                         onClick={() => setProjectToDelete(null)}
-                                        className="flex-1 py-3 border border-border rounded-xl hover:bg-muted font-medium transition-colors"
+                                        className="flex-1 py-3 border border-[#334155] text-slate-200 rounded-xl hover:bg-[#334155] font-medium transition-colors"
                                     >
-                                        إلغاء
+                                        Cancel
                                     </button>
                                     <button
                                         onClick={confirmDelete}
                                         disabled={isDeleting}
                                         className="flex-1 py-3 bg-red-600 text-white rounded-xl hover:bg-red-700 font-bold flex items-center justify-center gap-2"
                                     >
-                                        {isDeleting ? <LoaderCircle className="w-5 h-5 animate-spin" /> : "نعم، حذف"}
+                                        {isDeleting ? <LoaderCircle className="w-5 h-5 animate-spin" /> : "Yes, Delete"}
                                     </button>
                                 </div>
                             </div>
@@ -505,20 +539,33 @@ export default function ProjectsClient() {
 
 // --- Helper Components ---
 
-function SidebarItem({ icon: Icon, label, active, badge }: { icon: any, label: string, active?: boolean, badge?: string }) {
+function SidebarItem({ icon: Icon, label, active, badge, onClick, href }: { icon: any, label: string, active?: boolean, badge?: string, onClick?: () => void, href?: string }) {
+    const baseClasses = `w-full flex items-center justify-between px-3 py-2 rounded-lg transition-all duration-200 group text-sm font-medium ${active ? 'bg-[#1E293B] text-[#00A6FB]' : 'text-slate-400 hover:bg-[#1E293B] hover:text-slate-200'}`;
+
+    if (href) {
+        return (
+            <Link href={href} className={baseClasses}>
+                <div className="flex items-center gap-3">
+                    <Icon className={`w-4 h-4 ${active ? 'text-[#00A6FB]' : 'text-slate-400 group-hover:text-slate-200'}`} />
+                    <span>{label}</span>
+                </div>
+                {badge && (
+                    <span className="text-[10px] bg-[#00A6FB]/20 text-[#00A6FB] px-1.5 py-0.5 rounded font-bold">
+                        {badge}
+                    </span>
+                )}
+            </Link>
+        )
+    }
+
     return (
-        <button className={`w-full flex items-center justify-between px-4 py-3 rounded-xl transition-all duration-200 group
-            ${active
-                ? 'bg-primary/10 text-primary font-bold'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-            }`
-        }>
+        <button onClick={onClick} className={baseClasses}>
             <div className="flex items-center gap-3">
-                <Icon className={`w-5 h-5 ${active ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground'}`} />
+                <Icon className={`w-4 h-4 ${active ? 'text-[#00A6FB]' : 'text-slate-400 group-hover:text-slate-200'}`} />
                 <span>{label}</span>
             </div>
             {badge && (
-                <span className="text-[10px] bg-primary/20 text-primary px-2 py-0.5 rounded-full font-bold">
+                <span className="text-[10px] bg-[#00A6FB]/20 text-[#00A6FB] px-1.5 py-0.5 rounded font-bold">
                     {badge}
                 </span>
             )}
@@ -526,20 +573,17 @@ function SidebarItem({ icon: Icon, label, active, badge }: { icon: any, label: s
     )
 }
 
-function QuickToolCard({ icon: Icon, title, desc, color, onClick, isComingSoon }: any) {
+function QuickActionCard({ icon: Icon, label, className, onClick }: any) {
     return (
-        <div
-            onClick={!isComingSoon ? onClick : undefined}
-            className={`relative p-5 bg-card border border-border/50 rounded-2xl hover:shadow-xl hover:border-primary/30 transition-all duration-300 group cursor-pointer ${isComingSoon ? 'opacity-70 grayscale' : ''}`}
+        <button
+            onClick={onClick}
+            className={`flex flex-col items-center justify-center p-6 rounded-xl transition-all group hover:scale-[1.02] hover:shadow-xl ${className}`}
         >
-            <div className={`w-12 h-12 ${color} bg-opacity-20 rounded-xl flex items-center justify-center mb-4 text-white relative overflow-hidden`}>
-                <div className={`absolute inset-0 ${color} opacity-20`}></div>
-                <Icon className={`w-6 h-6 relative z-10 ${color.replace('bg-', 'text-')}`} />
+            <div className={`mb-3 text-white`}>
+                <Icon className="w-8 h-8" strokeWidth={1.5} />
             </div>
-            <h3 className="font-bold text-lg mb-1">{title}</h3>
-            <p className="text-sm text-muted-foreground">{desc}</p>
-            {isComingSoon && <span className="absolute top-3 right-3 text-[10px] font-bold bg-muted text-muted-foreground px-2 py-0.5 rounded-full">قريباً</span>}
-        </div>
+            <span className="font-medium text-white text-sm">{label}</span>
+        </button>
     )
 }
 
@@ -553,51 +597,70 @@ function ProjectCard({ project, viewMode, onEdit, onDelete, index }: any) {
         >
             <Link
                 href={`/studio/${project.id}`}
-                className={`group relative flex bg-card border border-border/40 rounded-2xl overflow-hidden hover:shadow-2xl hover:shadow-primary/10 transition-all duration-300
+                className={`group relative flex flex-col bg-[#2A2B2F] rounded-lg overflow-hidden transition-all duration-300 hover:ring-2 hover:ring-[#00A6FB]/50
                     ${viewMode === 'grid'
-                        ? 'flex-col h-full hover:-translate-y-1'
-                        : 'flex-row h-auto items-center hover:translate-x-[-2px]'
+                        ? 'h-full hover:-translate-y-1 hover:shadow-xl'
+                        : 'flex-row h-24 items-center hover:bg-[#34353a]'
                     }`}
             >
                 {/* Visual Header */}
-                <div className={`relative overflow-hidden shrink-0 bg-secondary
-                    ${viewMode === 'grid' ? 'h-40 w-full' : 'w-24 h-24 m-2 rounded-xl'}`}
+                <div className={`relative overflow-hidden shrink-0 bg-[#000000]
+                    ${viewMode === 'grid' ? 'aspect-video w-full' : 'w-32 h-full'}`}
                 >
-                    {/* Placeholder Gradient */}
-                    <div className="absolute inset-0 bg-gradient-to-br from-primary/5 to-primary/20"></div>
-                    <div className="absolute inset-0 flex items-center justify-center text-primary/20">
-                        <Folder className="w-10 h-10" />
+                    {/* Placeholder Gradient/Image */}
+                    {/* <div className="absolute inset-0 bg-gradient-to-br from-[#1F2937] to-[#111827]"></div> */}
+                    <img
+                        src="/assets/project_thumb.png"
+                        alt="Project Thumbnail"
+                        className="absolute inset-0 w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity"
+                    />
+
+                    {/* Centered Thumbnail Icon */}
+                    <div className="absolute inset-0 flex items-center justify-center text-gray-600 group-hover:text-[#00A6FB] transition-colors">
+                        {/* <Film className="w-8 h-8 opacity-50" /> */}
+                        {/* Mock UI for thumbnail - Keeping as overlay if needed, or remove if image is sufficient */}
+                        {/* <div className="w-3/4 h-3/4 bg-[#1a1b1e] rounded flex items-center justify-center border border-white/5">
+                            <div className="w-full h-full relative opacity-50">
+                                <div className="absolute top-2 left-2 right-2 h-2 bg-white/10 rounded-full"></div>
+                                <div className="absolute top-6 left-2 right-10 h-2 bg-white/10 rounded-full"></div>
+                                <div className="absolute bottom-2 left-2 w-8 h-8 bg-blue-500/20 rounded-full"></div>
+                            </div>
+                         </div> */}
                     </div>
                 </div>
 
                 {/* Content */}
-                <div className={`flex-1 p-4 flex
+                <div className={`flex-1 p-3 flex
                     ${viewMode === 'grid' ? 'flex-col justify-between' : 'flex-row items-center justify-between px-4'}`}
                 >
-                    <div className="min-w-0">
-                        <h3 className="font-bold text-foreground text-lg mb-1 truncate">{project.name}</h3>
-                        <p className="text-xs text-muted-foreground line-clamp-2 mb-2">{project.description || "لا يوجد وصف"}</p>
-                        <div className="flex items-center gap-2 text-[10px] text-muted-foreground/70">
+                    <div className="min-w-0 flex-1 relative">
+                        {/* Action Buttons (Absolute in grid) */}
+                        <div className={`absolute -top-12 right-0 flex gap-2 transition-opacity duration-200 ${viewMode === 'grid' ? 'opacity-0 group-hover:opacity-100' : 'hidden'}`}>
+                            {/* Note: moved these inside the card for better UX in grid */}
+                        </div>
+
+                        <div className="flex items-start justify-between">
+                            <div>
+                                <h3 className="font-bold text-[#E4EBF0] text-sm mb-1 truncate pr-2">{project.name}</h3>
+                                <p className="text-xs text-[#9CA3AF] line-clamp-1 mb-2">{project.description || "No description"}</p>
+                            </div>
+
+                            <div className={`flex gap-1 ${viewMode === 'grid' ? '' : 'hidden'}`}>
+                                <button onClick={onEdit} className="text-[#9CA3AF] hover:text-white p-1 hover:bg-white/10 rounded"><Edit className="w-3.5 h-3.5" /></button>
+                                <button onClick={onDelete} className="text-[#9CA3AF] hover:text-red-400 p-1 hover:bg-white/10 rounded"><Trash2 className="w-3.5 h-3.5" /></button>
+                            </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 text-[10px] text-[#6F777B]">
                             <Clock className="w-3 h-3" />
-                            {new Date(project.crated_at).toLocaleDateString('ar-EG')}
+                            <span>{new Date(project.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span>
                         </div>
                     </div>
 
-                    <div className={`flex items-center gap-1 
-                         ${viewMode === 'grid' ? 'mt-4 pt-3 border-t border-border/40 justify-end' : ''}`}
-                    >
-                        <button
-                            onClick={onEdit}
-                            className="p-2 hover:bg-secondary rounded-lg text-muted-foreground hover:text-primary transition-colors"
-                        >
-                            <Edit className="w-4 h-4" />
-                        </button>
-                        <button
-                            onClick={onDelete}
-                            className="p-2 hover:bg-red-500/10 rounded-lg text-muted-foreground hover:text-red-500 transition-colors"
-                        >
-                            <Trash2 className="w-4 h-4" />
-                        </button>
+                    {/* List View Actions */}
+                    <div className={`flex items-center gap-2 ${viewMode === 'grid' ? 'hidden' : ''}`}>
+                        <button onClick={onEdit} className="p-2 hover:bg-white/10 rounded-full text-[#9CA3AF] hover:text-[#00A6FB]"><Edit className="w-4 h-4" /></button>
+                        <button onClick={onDelete} className="p-2 hover:bg-white/10 rounded-full text-[#9CA3AF] hover:text-red-500"><Trash2 className="w-4 h-4" /></button>
                     </div>
                 </div>
             </Link>

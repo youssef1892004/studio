@@ -55,7 +55,7 @@ export default function Navbar() {
         };
     }, [profileMenuRef]);
 
-    if (pathname.startsWith('/studio/')) {
+    if (pathname.startsWith('/studio/') || pathname.startsWith('/projects')) {
         return null;
     }
 

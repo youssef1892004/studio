@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Music, Play, Pause, Search } from 'lucide-react';
-import { executeGraphQL, GET_EFFECTS } from '../../../lib/graphql';
+import { Music, Play, Pause, Search, Plus, Loader2 } from 'lucide-react';
+import { executeGraphQL, GET_EFFECTS, INSERT_EFFECTS_MUTATION } from '../../../lib/graphql';
 import toast from 'react-hot-toast';
 
 interface EffectAsset {
@@ -11,7 +11,10 @@ interface EffectAsset {
     s3_key?: string; // Fallback
     duration_ms?: number;
     tags?: string[];
+    created_at?: string;
 }
+
+type SortOrder = 'newest' | 'oldest' | 'az';
 
 const EffectsPanel: React.FC = () => {
     const [effects, setEffects] = useState<EffectAsset[]>([]);
@@ -19,6 +22,13 @@ const EffectsPanel: React.FC = () => {
     const [searchQuery, setSearchQuery] = useState('');
     const [playingId, setPlayingId] = useState<string | null>(null);
     const audioRef = useRef<HTMLAudioElement | null>(null);
+
+    // Upload State
+    const [isUploading, setIsUploading] = useState(false);
+    const fileInputRef = useRef<HTMLInputElement>(null);
+    const [isAdminMode, setIsAdminMode] = useState(false);
+
+    const [sortOrder, setSortOrder] = useState<SortOrder>('newest');
 
     useEffect(() => {
         const fetchEffects = async () => {
@@ -62,38 +72,172 @@ const EffectsPanel: React.FC = () => {
         };
     }, []);
 
-    const filteredEffects = effects.filter(effect =>
-        effect.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        effect.tags?.some(tag => tag.toLowerCase().includes(searchQuery.toLowerCase()))
-    );
+    const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        if (!e.target.files?.length) return;
+        const files = Array.from(e.target.files);
+        setIsUploading(true);
+        const toastId = toast.loading(`Uploading ${files.length} effects...`);
+
+        try {
+            for (const file of files) {
+                // 1. Get Duration
+                const duration = await new Promise<number>((resolve) => {
+                    const audio = new Audio(URL.createObjectURL(file));
+                    audio.onloadedmetadata = () => resolve(audio.duration * 1000); // ms
+                    audio.onerror = () => resolve(0);
+                });
+
+                // 2. Upload to S3
+                const formData = new FormData();
+                formData.append('file', file);
+                formData.append('project_id', 'global_effects'); // Special folder
+
+                const uploadRes = await fetch('/api/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                if (!uploadRes.ok) throw new Error('Upload failed');
+                const uploadData = await uploadRes.json();
+
+                // 3. Insert into DB
+                const variables = {
+                    name: file.name.replace(/\.[^/.]+$/, ""), // Remove extension
+                    kind: 'sfx', // Default kind
+                    s3_bucket: uploadData.bucket,
+                    s3_key: uploadData.key,
+                    cdn_url: uploadData.url,
+                    mime_type: file.type,
+                    file_ext: file.name.split('.').pop(),
+                    size_bytes: file.size,
+                    duration_ms: Math.round(duration),
+                    is_public: true,
+                    created_by: 'admin' // Or current user if available
+                };
+
+                await executeGraphQL({
+                    query: INSERT_EFFECTS_MUTATION,
+                    variables
+                });
+            }
+
+            toast.success('Effects uploaded!', { id: toastId });
+            // Refresh
+            const data = await executeGraphQL<any>({ query: GET_EFFECTS });
+            if (data.data?.Voice_Studio_effects) {
+                setEffects(data.data.Voice_Studio_effects);
+            }
+        } catch (error) {
+            console.error(error);
+            toast.error('Failed to upload effects', { id: toastId });
+        } finally {
+            setIsUploading(false);
+            if (fileInputRef.current) fileInputRef.current.value = '';
+        }
+    };
+
+    const filteredEffects = effects
+        .filter(effect =>
+            effect.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+            effect.tags?.some(tag => tag.toLowerCase().includes(searchQuery.toLowerCase()))
+        )
+        .sort((a, b) => {
+            if (sortOrder === 'newest') {
+                return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+            } else if (sortOrder === 'oldest') {
+                return new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime();
+            } else if (sortOrder === 'az') {
+                return a.name.localeCompare(b.name);
+            }
+            return 0;
+        });
 
     const getUrl = (effect: EffectAsset) => {
         // Return valid URL or fallback
         return effect.cdn_url || (effect.s3_key ? `https://pub-2f782c5e53304a08af7e201c107be618.r2.dev/${effect.s3_key}` : '');
     };
 
+    const cycleSort = () => {
+        setSortOrder(prev => {
+            if (prev === 'newest') return 'oldest';
+            if (prev === 'oldest') return 'az';
+            return 'newest';
+        });
+    };
+
+    const getSortIcon = () => {
+        // We can reuse Lucide icons, simple text, or custom logic
+        // Let's use text for clarity + icon
+        return <div className="flex items-center gap-1 text-xs font-medium">
+            {sortOrder === 'newest' && <span>Newest</span>}
+            {sortOrder === 'oldest' && <span>Oldest</span>}
+            {sortOrder === 'az' && <span>A-Z</span>}
+        </div>
+    };
+
     return (
         <div className="h-full flex flex-col bg-card overflow-hidden">
             {/* Header */}
             <div className="p-4 border-b border-border space-y-4">
-                <div>
-                    <h2 className="text-xl font-bold text-foreground">Sound Effects</h2>
-                    <p className="text-sm text-muted-foreground">Drag and drop sounds to your timeline</p>
-                </div>
-                <div className="relative">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                <div className="flex items-center justify-between">
+                    <div>
+                        <h2
+                            className="text-xl font-bold text-foreground cursor-pointer select-none"
+                            onDoubleClick={() => {
+                                setIsAdminMode(prev => {
+                                    const newState = !prev;
+                                    toast(newState ? "Admin Upload Mode: ON" : "Admin Upload Mode: OFF", { icon: newState ? '🔓' : '🔒' });
+                                    return newState;
+                                });
+                            }}
+                            title="Double click to toggle Admin Upload"
+                        >
+                            Sound Effects
+                        </h2>
+                        <p className="text-sm text-muted-foreground">Drag and drop sounds to your timeline</p>
+                    </div>
+                    {isAdminMode && (
+                        <button
+                            onClick={() => fileInputRef.current?.click()}
+                            disabled={isUploading}
+                            className="p-2 bg-primary text-primary-foreground rounded-full hover:bg-primary/90 transition-colors disabled:opacity-50"
+                            title="Upload Effect"
+                        >
+                            {isUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                        </button>
+                    )}
                     <input
-                        type="text"
-                        placeholder="Search effects..."
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        className="w-full pl-9 pr-4 py-2 bg-muted rounded-lg border border-border focus:border-primary/50 focus:outline-none text-sm"
+                        type="file"
+                        ref={fileInputRef}
+                        onChange={handleFileUpload}
+                        className="hidden"
+                        accept="audio/*"
+                        multiple
                     />
+                </div>
+                <div className="flex gap-2">
+                    <div className="relative flex-1">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                        <input
+                            type="text"
+                            placeholder="Search effects..."
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            className="w-full pl-9 pr-4 py-2 bg-muted rounded-lg border border-border focus:border-primary/50 focus:outline-none text-sm"
+                        />
+                    </div>
+                    <button
+                        onClick={cycleSort}
+                        className="px-3 py-2 bg-muted hover:bg-muted/80 rounded-lg border border-border transition-colors min-w-[80px]"
+                        title="Change Sort Order"
+                    >
+                        {getSortIcon()}
+                    </button>
                 </div>
             </div>
 
             {/* List */}
-            <div className="flex-1 overflow-y-auto p-4">
+            <div className="flex-1 overflow-y-auto p-4 custom-scrollbar">
                 {loading ? (
                     <div className="flex items-center justify-center h-40">
                         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
@@ -122,6 +266,7 @@ const EffectsPanel: React.FC = () => {
                                             url: url,
                                             duration: effect.duration_ms ? effect.duration_ms / 1000 : 5 // Convert ms to s or default
                                         });
+                                        // Standard formats
                                         e.dataTransfer.setData('application/json', payload);
                                         e.dataTransfer.effectAllowed = 'copy';
                                     }}
