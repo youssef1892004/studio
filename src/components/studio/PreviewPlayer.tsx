@@ -395,7 +395,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 }),
                                 maxWidth: '100%',
                                 maxHeight: '100%',
-                                zIndex: layer.layerIndex || (index + 10),
+                                zIndex: layer.layerIndex ?? (index + 10),
                                 visibility: (layer.visible === false) ? 'hidden' : 'visible',
                                 opacity: layer.opacity ?? 1,
                                 cursor: isActive ? (isBeingDragged ? 'grabbing' : 'grab') : 'pointer',

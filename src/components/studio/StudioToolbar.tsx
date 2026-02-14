@@ -81,65 +81,65 @@ const StudioToolbar: React.FC<StudioToolbarProps> = ({
     onPlatformChange
 }) => {
     return (
-        <div className="h-12 bg-studio-bg dark:bg-[#0A0A0A] border-t border-b border-studio-border flex items-center justify-between px-4 z-30 select-none relative" dir="ltr">
+        <div className="h-14 bg-[#0A0A0A] border-t border-b border-white/10 flex items-center justify-between px-6 z-30 select-none relative shadow-sm" dir="ltr">
 
             {/* LEFT: History & Creation Tools */}
-            <div className="flex items-center gap-2">
-                <div className="flex items-center bg-[#151515] rounded-lg p-0.5 border border-white/5">
-                    <button onClick={onUndo} disabled={!canUndo} className="p-1.5 text-gray-400 hover:text-white hover:bg-white/10 rounded-md disabled:opacity-30 transition-colors" title="Undo">
-                        <Undo2 size={15} />
+            <div className="flex items-center gap-3">
+                <div className="flex items-center bg-[#1A1A1A] rounded-xl p-1 border border-white/10 shadow-sm">
+                    <button onClick={onUndo} disabled={!canUndo} className="p-2 text-white hover:text-primary hover:bg-white/10 rounded-lg disabled:opacity-30 disabled:hover:bg-transparent transition-all" title="Undo">
+                        <Undo2 size={18} />
                     </button>
-                    <button onClick={onRedo} disabled={!canRedo} className="p-1.5 text-gray-400 hover:text-white hover:bg-white/10 rounded-md disabled:opacity-30 transition-colors" title="Redo">
-                        <Redo2 size={15} />
+                    <button onClick={onRedo} disabled={!canRedo} className="p-2 text-white hover:text-primary hover:bg-white/10 rounded-lg disabled:opacity-30 disabled:hover:bg-transparent transition-all" title="Redo">
+                        <Redo2 size={18} />
                     </button>
                 </div>
 
-                <div className="w-px h-4 bg-white/10 mx-1" />
+                <div className="w-px h-6 bg-white/10 mx-1" />
 
-                <div className="flex items-center bg-[#151515] rounded-lg p-0.5 border border-white/5">
+                <div className="flex items-center bg-[#1A1A1A] rounded-xl p-1 border border-white/10 shadow-sm">
                     <button
                         onClick={onSplit}
-                        className="p-1.5 text-gray-400 hover:text-white hover:bg-white/10 rounded-md transition-colors"
+                        className="p-2 text-white hover:text-primary hover:bg-white/10 rounded-lg transition-all"
                         title="Split (S)"
                     >
-                        <Scissors size={15} />
+                        <Scissors size={18} />
                     </button>
                     <button
                         onClick={onDelete}
-                        className="p-1.5 text-gray-400 hover:text-red-400 hover:bg-red-500/10 rounded-md transition-colors"
+                        className="p-2 text-white hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-all"
                         title="Delete (Del)"
                     >
-                        <Trash2 size={15} />
+                        <Trash2 size={18} />
                     </button>
                 </div>
 
-                <div className="w-px h-4 bg-white/10 mx-1" />
+                <div className="w-px h-6 bg-white/10 mx-1" />
 
                 {/* Add Layer Button */}
                 <button
                     onClick={onAddLayer}
-                    className="flex items-center gap-1.5 px-2 py-1 bg-primary/10 hover:bg-primary/20 text-primary rounded-md text-xs font-medium transition-colors border border-primary/20"
+                    className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary/90 text-white rounded-xl text-sm font-bold transition-all hover:scale-105 active:scale-95 shadow-md shadow-primary/20"
                     title="Add Track"
                 >
-                    <Plus size={14} />
-                    <span className="hidden sm:inline">Track</span>
+                    <Plus size={18} />
+                    <span className="hidden sm:inline">Add Track</span>
                 </button>
             </div>
 
             {/* CENTER: Floating Play Controls & Timecode */}
-            <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-3">
+            <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-4">
 
                 {/* Play Button */}
                 <button
                     onClick={onPlayPause}
-                    className="w-10 h-10 rounded-full bg-primary flex items-center justify-center text-white shadow-lg hover:bg-primary/90 transition-all hover:scale-105 active:scale-95"
+                    className="w-12 h-12 rounded-full bg-primary flex items-center justify-center text-white shadow-xl shadow-primary/30 hover:bg-primary/90 transition-all hover:scale-110 active:scale-95 border border-white/10"
                 >
-                    {isPlaying ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" className="ml-0.5" />}
+                    {isPlaying ? <Pause size={24} fill="currentColor" /> : <Play size={24} fill="currentColor" className="ml-1" />}
                 </button>
 
                 {/* Timecode */}
-                <div className="flex items-center gap-3 bg-[#151515] border border-white/10 px-4 py-1.5 rounded-full shadow-lg">
-                    <div className="font-mono text-xl font-medium tracking-wider text-primary tabular-nums">
+                <div className="flex items-center gap-3 bg-[#1A1A1A] border border-white/10 px-6 py-2.5 rounded-full shadow-lg">
+                    <div className="font-mono text-xl font-bold tracking-wider text-white tabular-nums min-w-[110px] text-center">
                         {formatTimeFull(currentTime)}
                     </div>
                 </div>
@@ -148,8 +148,8 @@ const StudioToolbar: React.FC<StudioToolbarProps> = ({
             {/* RIGHT: Zoom Slider & Settings */}
             <div className="flex items-center gap-4">
                 {/* Zoom Slider */}
-                <div className="flex items-center gap-2 bg-[#151515] px-3 py-1.5 rounded-full border border-white/5 w-40">
-                    <ZoomOut size={14} className="text-gray-500" />
+                <div className="flex items-center gap-2 bg-[#1A1A1A] px-4 py-2 rounded-full border border-white/10 w-48 shadow-sm">
+                    <ZoomOut size={16} className="text-gray-400" />
                     <input
                         type="range"
                         min="10"
@@ -157,41 +157,37 @@ const StudioToolbar: React.FC<StudioToolbarProps> = ({
                         step="10"
                         value={zoomLevel}
                         onChange={(e) => onZoomChange(Number(e.target.value))}
-                        className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary"
+                        className="w-full h-1.5 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary hover:accent-primary/80 transition-all"
                     />
-                    <ZoomIn size={14} className="text-gray-500" />
+                    <ZoomIn size={16} className="text-gray-400" />
                 </div>
 
-                <div className="w-px h-4 bg-white/10" />
+                <div className="w-px h-6 bg-white/10" />
 
                 {/* [CREATOR MODE] Toggle */}
                 {onToggleCreatorMode && (
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 bg-[#1A1A1A] p-1 rounded-xl border border-white/10">
                         <button
                             onClick={onToggleCreatorMode}
-                            className={`p-1.5 rounded-md transition-colors flex items-center justify-center ${isCreatorMode ? 'bg-orange-500/20 text-orange-500' : 'text-gray-400 hover:text-white hover:bg-white/10'}`}
+                            className={`p-2 rounded-lg transition-all flex items-center justify-center ${isCreatorMode ? 'bg-orange-500 text-white shadow-sm' : 'text-gray-400 hover:text-white hover:bg-white/10'}`}
                             title="Creator Mode"
                         >
-                            <LayoutTemplate size={16} />
+                            <LayoutTemplate size={18} />
                         </button>
 
                         {isCreatorMode && (
                             <select
-                                className="bg-black/40 text-[10px] text-white border border-white/10 rounded px-1 py-1 outline-none appearance-none cursor-pointer hover:bg-white/5"
+                                className="bg-transparent text-xs font-bold text-white border-none px-2 py-1 outline-none cursor-pointer hover:text-primary transition-colors"
                                 value={creatorPlatform}
                                 onChange={(e) => onPlatformChange?.(e.target.value as any)}
                             >
-                                <option value="tiktok">TikTok</option>
-                                <option value="reels">Reels</option>
-                                <option value="shorts">Shorts</option>
+                                <option value="tiktok" className="text-black">TikTok</option>
+                                <option value="reels" className="text-black">Reels</option>
+                                <option value="shorts" className="text-black">Shorts</option>
                             </select>
                         )}
                     </div>
                 )}
-
-                <button className="p-1.5 text-gray-400 hover:text-white hover:bg-white/10 rounded-md transition-colors">
-                    <Settings size={18} />
-                </button>
             </div>
         </div>
     );

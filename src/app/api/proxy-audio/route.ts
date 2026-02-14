@@ -11,37 +11,27 @@ export async function GET(request: NextRequest) {
     }
 
     try {
-        // Extract bucket and key from URL
-        // Expected format: https://s3.eu-south-1.wasabisys.com/BUCKET_NAME/KEY
-        // Or similar. We need to parse it robustly.
+        // [Universal Fix] Use standard fetch instead of S3 client
+        // This supports ANY public URL (S3, Cloudinary, Localhost, etc.)
 
-        const urlObj = new URL(url);
-        const pathParts = urlObj.pathname.split('/').filter(p => p);
+        let targetUrl = url;
 
-        // Assuming path is /BUCKET/KEY...
-        if (pathParts.length < 2) {
-            return NextResponse.json({ error: 'Invalid S3 URL format' }, { status: 400 });
+        // Handle relative URLs (e.g. /api/audio?key=...) by resolving against the request origin
+        if (url.startsWith('/')) {
+            targetUrl = new URL(url, request.url).toString();
         }
 
-        const bucket = pathParts[0];
-        const key = pathParts.slice(1).join('/');
+        const response = await fetch(targetUrl);
 
-        const command = new GetObjectCommand({
-            Bucket: bucket,
-            Key: key,
-        });
-
-        const response = await s3Client.send(command);
-
-        if (!response.Body) {
-            return NextResponse.json({ error: 'File not found' }, { status: 404 });
+        if (!response.ok) {
+            console.error(`Proxy upstream error: ${response.status} ${response.statusText}`);
+            return NextResponse.json({ error: 'Upstream file not found' }, { status: response.status });
         }
 
-        // Convert stream to Web Response
-        // @ts-ignore - AWS SDK stream type compatibility
-        return new NextResponse(response.Body.transformToWebStream(), {
+        // Return the stream directly
+        return new NextResponse(response.body, {
             headers: {
-                'Content-Type': response.ContentType || 'audio/mpeg',
+                'Content-Type': response.headers.get('Content-Type') || 'audio/mpeg',
                 'Cache-Control': 'public, max-age=31536000, immutable',
             },
         });
