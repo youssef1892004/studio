@@ -93,57 +93,58 @@
     /* ======================================================= */
 
     /* 1️⃣ Backgrounds & Surfaces */
-    --background: 0 0% 4%;
-    /* #0A0A0A */
-    --foreground: 0 0% 93%;
-    /* #EDEDED */
+    --background: 206 82% 7%;
+    /* #03131F - Main BG */
+    --foreground: 206 30% 92%;
+    /* #E4EBF0 - Main Text */
 
-    --card: 0 0% 7%;
-    /* #121212 - Slightly elevated */
-    --card-foreground: 0 0% 93%;
+    --card: 205 61% 10%;
+    /* #0A1C29 - Surface/Panel */
+    --card-foreground: 206 30% 92%;
 
-    --popover: 0 0% 7%;
-    --popover-foreground: 0 0% 93%;
+    --popover: 205 61% 10%;
+    /* #0A1C29 */
+    --popover-foreground: 206 30% 92%;
 
-    --primary: 209 100% 50%;
-    /* #0084FF - Vibrant Blue */
-    --primary-foreground: 0 0% 100%;
+    --primary: 206 75% 16%;
+    /* #0A2D47 - Active/Accent */
+    --primary-foreground: 206 30% 92%;
 
-    --secondary: 0 0% 15%;
-    /* #262626 - Subtle interactive */
-    --secondary-foreground: 0 0% 93%;
+    --secondary: 200 5% 46%;
+    /* #6F777B - Muted/Inactive */
+    --secondary-foreground: 206 30% 92%;
 
-    --muted: 0 0% 12%;
-    /* #1F1F1F - Area dividers */
-    --muted-foreground: 0 0% 63%;
-    /* #A1A1A1 */
+    --muted: 205 61% 10%;
+    /* #0A1C29 - Muted BG */
+    --muted-foreground: 200 5% 46%;
+    /* #6F777B - Muted Text */
 
-    --accent: 209 100% 50%;
-    --accent-foreground: 0 0% 100%;
+    --accent: 206 75% 16%;
+    /* #0A2D47 - Hover/Active */
+    --accent-foreground: 206 30% 92%;
 
     --destructive: 0 84.2% 60.2%;
     --destructive-foreground: 0 0% 98%;
 
-    --border: 0 0% 16%;
-    /* #2A2A2A - Subtle borders */
-    --input: 0 0% 16%;
-    --ring: 209 100% 50%;
+    --border: 205 61% 10%;
+    /* #0A1C29 - Border */
+    --input: 205 61% 10%;
+    /* #0A1C29 - Input */
+    --ring: 206 75% 16%;
+    /* #0A2D47 - Ring */
 
     --radius: 0.5rem;
 
-    /* 4️⃣ Muejam Timeline Specifics */
-    --timeline-bg: #121212;
-    --timeline-grid: rgba(255, 255, 255, 0.05);
-    --timeline-grid-strong: rgba(255, 255, 255, 0.1);
-    --clip-normal: #3B82F6;
-    /* Blue-500 */
-    --clip-hover: #60A5FA;
-    /* Blue-400 */
-    --clip-selected: #2563EB;
-    /* Blue-600 */
-    --playhead: #0084FF;
+    /* 4️⃣ Muejam Timeline Specifics Updated */
+    --timeline-bg: #03131F;
+    --timeline-grid: rgba(228, 235, 240, 0.05);
+    /* #E4EBF0 with opacity */
+    --timeline-grid-strong: rgba(228, 235, 240, 0.1);
+    --clip-normal: #0A2D47;
+    --clip-hover: #0d3859;
+    --clip-selected: #11456b;
+    --playhead: #E4EBF0;
     --snap-line: #F59E0B;
-    /* Amber-500 */
   }
 
   /* === تأكد أن الـ body يستخدم هذه الألوان === */

@@ -1,61 +1,209 @@
 import React from 'react';
-import { Heading1, Heading2, AlignLeft } from 'lucide-react';
+import { Type, Palette, LayoutTemplate } from 'lucide-react';
 
 interface TextPanelProps {
-    onAddText?: (type: 'heading' | 'subheading' | 'body') => void;
+    onAddText?: (type: string, customStyle?: any, customContent?: string) => void;
 }
 
 const TextPanel: React.FC<TextPanelProps> = ({ onAddText }) => {
+
+    const basicPresets = [
+        {
+            type: 'heading',
+            label: 'Add Heading',
+            content: 'Heading',
+            style: { fontSize: 60, fontWeight: '900', color: '#ffffff' },
+            previewStyle: { fontSize: '24px', fontWeight: '900', color: '#ffffff' }
+        },
+        {
+            type: 'subheading',
+            label: 'Add Subheading',
+            content: 'Subheading',
+            style: { fontSize: 40, fontWeight: '700', color: '#E4EBF0' },
+            previewStyle: { fontSize: '18px', fontWeight: '700', color: '#E4EBF0' }
+        },
+        {
+            type: 'body',
+            label: 'Add Body Text',
+            content: 'Body text goes here',
+            style: { fontSize: 24, fontWeight: '400', color: '#94A3B8' },
+            previewStyle: { fontSize: '14px', fontWeight: '400', color: '#94A3B8' }
+        }
+    ];
+
+    const creativePresets = [
+        {
+            label: 'Neon',
+            content: 'NEON',
+            style: {
+                fontSize: 60,
+                fontWeight: '900',
+                color: '#00ffcc',
+                textShadow: '0 0 10px #00ffcc, 0 0 20px #00ffcc, 0 0 40px #00ffcc'
+            },
+            previewStyle: {
+                fontSize: '20px',
+                fontWeight: '900',
+                color: '#00ffcc',
+                textShadow: '0 0 5px #00ffcc'
+            }
+        },
+        {
+            label: 'Gradient',
+            content: 'Gradient',
+            style: {
+                fontSize: 60,
+                fontWeight: '900',
+                color: 'transparent',
+                backgroundClip: 'text',
+                backgroundImage: 'linear-gradient(to right, #ec4899, #8b5cf6)',
+                WebkitBackgroundClip: 'text'
+            },
+            previewStyle: {
+                fontSize: '20px',
+                fontWeight: '900',
+                color: 'transparent',
+                backgroundClip: 'text',
+                backgroundImage: 'linear-gradient(to right, #ec4899, #8b5cf6)',
+                WebkitBackgroundClip: 'text'
+            }
+        },
+        {
+            label: 'Retro',
+            content: 'RETRO',
+            style: {
+                fontSize: 60,
+                fontWeight: 'bold',
+                color: '#fca311',
+                fontFamily: 'Courier New',
+                letterSpacing: '4px'
+            },
+            previewStyle: {
+                fontSize: '18px',
+                fontWeight: 'bold',
+                color: '#fca311',
+                fontFamily: 'Courier New',
+                letterSpacing: '2px'
+            }
+        },
+        {
+            label: 'Glitch',
+            content: 'GLITCH',
+            style: {
+                fontSize: 60,
+                fontWeight: '900',
+                color: '#ffffff',
+                textShadow: '2px 2px #ff0000, -2px -2px #0000ff'
+            },
+            previewStyle: {
+                fontSize: '20px',
+                fontWeight: '900',
+                color: '#ffffff',
+                textShadow: '1px 1px #ff0000, -1px -1px #0000ff'
+            }
+        }
+    ];
+
+    const socialPresets = [
+        {
+            label: 'Subscribe',
+            content: 'SUBSCRIBE',
+            style: {
+                fontSize: 48,
+                fontWeight: 'bold',
+                color: '#ffffff',
+                backgroundColor: '#ef4444',
+                padding: '10px 20px',
+                borderRadius: '8px'
+            },
+            previewStyle: {
+                fontSize: '14px',
+                fontWeight: 'bold',
+                color: '#ffffff',
+                backgroundColor: '#ef4444',
+                padding: '4px 8px',
+                borderRadius: '4px'
+            }
+        },
+        {
+            label: 'Follow',
+            content: '@Handle',
+            style: {
+                fontSize: 40,
+                fontWeight: '600',
+                color: '#000000',
+                backgroundColor: '#ffffff',
+                padding: '8px 16px',
+                borderRadius: '20px',
+                boxShadow: '0 4px 6px rgba(0,0,0,0.1)'
+            },
+            previewStyle: {
+                fontSize: '14px',
+                fontWeight: '600',
+                color: '#000000',
+                backgroundColor: '#ffffff',
+                padding: '4px 8px',
+                borderRadius: '8px'
+            }
+        }
+    ]
+
     return (
-        <div className="h-full flex flex-col p-4 gap-6">
-            <h2 className="text-xl font-bold text-primary">
-                Text & Titles
-            </h2>
-
-            <div className="grid gap-3">
-                <button
-                    onClick={() => onAddText?.('heading')}
-                    className="w-full flex items-center justify-start gap-4 h-16 bg-muted hover:bg-muted/80 border border-border rounded-xl group transition-all"
-                >
-                    <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center text-primary group-hover:bg-primary group-hover:text-primary-foreground transition-colors">
-                        <Heading1 size={24} />
-                    </div>
-                    <div className="flex flex-col items-start gap-0.5">
-                        <span className="text-lg font-bold text-foreground">Add Heading</span>
-                        <span className="text-xs text-muted-foreground">Large, bold title text</span>
-                    </div>
-                </button>
-
-                <button
-                    onClick={() => onAddText?.('subheading')}
-                    className="w-full flex items-center justify-start gap-4 h-14 bg-muted hover:bg-muted/80 border border-border rounded-xl group transition-all"
-                >
-                    <div className="w-9 h-9 rounded-lg bg-blue-500/10 flex items-center justify-center text-blue-500 group-hover:bg-blue-500 group-hover:text-white transition-colors">
-                        <Heading2 size={20} />
-                    </div>
-                    <div className="flex flex-col items-start gap-0.5">
-                        <span className="text-base font-semibold text-foreground">Add Subheading</span>
-                        <span className="text-xs text-muted-foreground">Medium sized secondary text</span>
-                    </div>
-                </button>
-
-                <button
-                    onClick={() => onAddText?.('body')}
-                    className="w-full flex items-center justify-start gap-4 h-12 bg-muted hover:bg-muted/80 border border-border rounded-xl group transition-all"
-                >
-                    <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-500 group-hover:bg-emerald-500 group-hover:text-white transition-colors">
-                        <AlignLeft size={18} />
-                    </div>
-                    <div className="flex flex-col items-start gap-0.5">
-                        <span className="text-sm font-medium text-foreground">Add Body Text</span>
-                        <span className="text-xs text-muted-foreground">Small paragraph text</span>
-                    </div>
-                </button>
+        <div className="h-full flex flex-col p-4 gap-6 overflow-y-auto custom-scrollbar">
+            <div>
+                <h2 className="text-sm font-semibold text-[#94A3B8] uppercase tracking-wider mb-4 flex items-center gap-2">
+                    <Type className="w-4 h-4" /> Basics
+                </h2>
+                <div className="grid gap-3">
+                    {basicPresets.map((preset, idx) => (
+                        <button
+                            key={idx}
+                            onClick={() => onAddText?.(preset.type, preset.style, preset.content)}
+                            className="w-full h-24 bg-[#0A1C29] hover:bg-[#0A2D47] border border-[#0A2D47] hover:border-[#38BDF8]/50 rounded-xl transition-all flex flex-col items-center justify-center gap-2 group"
+                        >
+                            <span style={preset.previewStyle as any}>{preset.label}</span>
+                        </button>
+                    ))}
+                </div>
             </div>
 
-            <div className="mt-4 p-4 bg-muted/50 rounded-xl border border-dashed border-border text-center">
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                    💡 Tip: Select a text item on the timeline to edit its properties in the left sidebar.
+            <div>
+                <h2 className="text-sm font-semibold text-[#94A3B8] uppercase tracking-wider mb-4 flex items-center gap-2">
+                    <Palette className="w-4 h-4" /> Creative
+                </h2>
+                <div className="grid grid-cols-2 gap-3">
+                    {creativePresets.map((preset, idx) => (
+                        <button
+                            key={idx}
+                            onClick={() => onAddText?.('custom', preset.style, preset.content)}
+                            className="w-full aspect-square bg-[#0A1C29] hover:bg-[#0A2D47] border border-[#0A2D47] hover:border-[#38BDF8]/50 rounded-xl transition-all flex items-center justify-center overflow-hidden"
+                        >
+                            <span style={preset.previewStyle as any}>{preset.content}</span>
+                        </button>
+                    ))}
+                </div>
+            </div>
+
+            <div>
+                <h2 className="text-sm font-semibold text-[#94A3B8] uppercase tracking-wider mb-4 flex items-center gap-2">
+                    <LayoutTemplate className="w-4 h-4" /> Social
+                </h2>
+                <div className="grid grid-cols-2 gap-3">
+                    {socialPresets.map((preset, idx) => (
+                        <button
+                            key={idx}
+                            onClick={() => onAddText?.('custom', preset.style, preset.content)}
+                            className="w-full h-16 bg-[#0A1C29] hover:bg-[#0A2D47] border border-[#0A2D47] hover:border-[#38BDF8]/50 rounded-xl transition-all flex items-center justify-center overflow-hidden"
+                        >
+                            <span style={preset.previewStyle as any}>{preset.content}</span>
+                        </button>
+                    ))}
+                </div>
+            </div>
+
+            <div className="mt-auto pt-4 border-t border-[#0A2D47]">
+                <p className="text-[10px] text-[#6F777B] text-center">
+                    More text styles available in the styles tab after selection.
                 </p>
             </div>
         </div>

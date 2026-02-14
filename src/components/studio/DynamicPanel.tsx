@@ -4,8 +4,10 @@ import VoiceGenerationPanel from './panels/VoiceGenerationPanel';
 import SceneBuilderPanel from './panels/SceneBuilderPanel';
 import GenericGridPanel from './panels/GenericGridPanel';
 import UploadsPanel from './panels/UploadsPanel';
+import MediaPanel from './panels/MediaPanel';
 import TextPanel from './panels/TextPanel';
 import EffectsPanel from './panels/EffectsPanel';
+import FiltersPanel from './panels/FiltersPanel';
 
 interface DynamicPanelProps {
     activeTool: string;
@@ -19,11 +21,13 @@ interface DynamicPanelProps {
     onAssetsUpdated?: (newAssets: any[]) => void;
     blockIndex?: number;
     voices?: any[]; // Pass voices array
-    onAddText?: (type: 'heading' | 'subheading' | 'body') => void;
+    onAddText?: (type: string, customStyle?: any, customContent?: string) => void;
     onAddImage?: (file: { url: string; width?: number; height?: number; type: string }) => void;
+    activeGlobalFilter?: string;
+    onUpdateGlobalFilter?: (filter: string) => void;
 }
 
-const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice, activeBlock, onUpdateBlock, onDeleteBlock, onClearSelection, onAddGhostBlock, project, onAssetsUpdated, blockIndex, voices = [], onAddText, onAddImage }) => {
+const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice, activeBlock, onUpdateBlock, onDeleteBlock, onClearSelection, onAddGhostBlock, project, onAssetsUpdated, blockIndex, voices = [], onAddText, onAddImage, activeGlobalFilter, onUpdateGlobalFilter }) => {
     const renderPanel = () => {
         switch (activeTool) {
             case 'image':
@@ -52,6 +56,48 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
             case 'templates':
                 // [FIX] Use dedicated EffectsPanel for sound effects
                 return <EffectsPanel />;
+            case 'filter':
+                return <FiltersPanel activeFilter={activeGlobalFilter || 'none'} onUpdateFilter={onUpdateGlobalFilter || (() => { })} />;
+            case 'media':
+            case 'uploads':
+                return <MediaPanel project={project} onAssetsUpdated={onAssetsUpdated} onAddAsset={onAddImage} />;
+            case 'edit_photo':
+            case 'ai_photo':
+                return <ImageGenerationPanel />;
+            case 'audio':
+                // [FIX] Use EffectsPanel for global sound effects library
+                return <EffectsPanel />;
+            case 'ai_voice':
+                return <VoiceGenerationPanel
+                    onGenerate={onGenerateVoice || (async () => { })}
+                    activeBlock={activeBlock}
+                    blockIndex={blockIndex}
+                    voices={voices}
+                    onUpdateBlock={onUpdateBlock}
+                    onDeleteBlock={onDeleteBlock}
+                    onClearSelection={onClearSelection}
+                    onAddGhostBlock={onAddGhostBlock}
+                />;
+            case 'harakat':
+                return (
+                    <div className="h-full flex flex-col items-center justify-center text-studio-text-light/50 dark:text-studio-text/50 gap-4 p-8 text-center">
+                        <div className="p-4 bg-muted/10 rounded-full mb-2">
+                            <div className="text-4xl">ً</div>
+                        </div>
+                        <h3 className="text-lg font-medium text-foreground">Harakat Editor</h3>
+                        <p className="text-sm max-w-xs">Auto-tashkeel and diacritics editing coming soon.</p>
+                    </div>
+                );
+            case 'layers':
+                return (
+                    <div className="h-full flex flex-col items-center justify-center text-studio-text-light/50 dark:text-studio-text/50 gap-4 p-8 text-center">
+                        <div className="p-4 bg-muted/10 rounded-full mb-2">
+                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-layers w-8 h-8"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z" /><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65" /><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65" /></svg>
+                        </div>
+                        <h3 className="text-lg font-medium text-foreground">Layers</h3>
+                        <p className="text-sm max-w-xs">Manage timeline layers and stacking order here.</p>
+                    </div>
+                );
             default:
                 return (
                     <div className="h-full flex items-center justify-center text-studio-text-light/50 dark:text-studio-text/50">

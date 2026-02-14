@@ -1,9 +1,9 @@
 // src/components/studio/ProjectHeader.tsx
 'use client';
 
-import { ArrowRight, Download, Play, LoaderCircle, Save } from 'lucide-react';
+import { ArrowRight, Download, Play, LoaderCircle, Save, ChevronDown } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { Subscription } from '@/lib/types';
+import { Subscription, ASPECT_RATIO_PRESETS } from '@/lib/types';
 import SubscriptionStatus from '@/components/SubscriptionStatus';
 
 interface ProjectHeaderProps {
@@ -17,10 +17,12 @@ interface ProjectHeaderProps {
   handleDownloadAll: () => void;
   handleSave?: () => void;
   subscription: Subscription | null;
+  activePresetId: string;
+  setActivePresetId: (id: string) => void;
 }
 
 export default function ProjectHeader({
-  projectTitle, setProjectTitle, projectDescription, setProjectDescription, isGenerating, isGenerateDisabled, handleGenerate, handleDownloadAll, handleSave, subscription
+  projectTitle, setProjectTitle, projectDescription, setProjectDescription, isGenerating, isGenerateDisabled, handleGenerate, handleDownloadAll, handleSave, subscription, activePresetId, setActivePresetId
 }: ProjectHeaderProps) {
   const router = useRouter();
 
@@ -45,6 +47,22 @@ export default function ProjectHeader({
             className="text-helper bg-transparent focus:outline-none focus:ring-0 border-0 p-0"
             placeholder="Project description..."
           />
+        </div>
+
+        {/* Canvas Size Dropdown */}
+        <div className="relative group ml-4">
+          <select
+            value={activePresetId}
+            onChange={(e) => setActivePresetId(e.target.value)}
+            className="appearance-none bg-[#0A1C29] text-[#E4EBF0] border border-[#0A2D47]/30 pl-3 pr-9 py-1.5 rounded-lg text-sm font-medium focus:outline-none focus:border-[#38BDF8]/50 hover:bg-[#0A2D47]/50 transition-all cursor-pointer"
+          >
+            {ASPECT_RATIO_PRESETS.map(preset => (
+              <option key={preset.id} value={preset.id} className="bg-[#03131F] text-[#E4EBF0]">
+                {preset.name}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="w-4 h-4 text-[#94A3B8] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none group-hover:text-[#E4EBF0] transition-colors" />
         </div>
       </div>
 

@@ -1,5 +1,9 @@
 import React from 'react';
-import { Plus, Library, SlidersHorizontal, Image, Mic, Upload, FolderOpen, Type, Undo2, Redo2, Download, LogOut, Save } from 'lucide-react';
+import {
+    Cloud, Type, SlidersHorizontal, Filter,
+    Image as ImageIcon, Wand2, Music, Mic,
+    Undo2, Redo2, LogOut, Save, Download
+} from 'lucide-react';
 
 interface SidebarItem {
     id: string;
@@ -8,9 +12,14 @@ interface SidebarItem {
 }
 
 const sidebarItems: SidebarItem[] = [
-    { id: 'add', label: 'إضافة', icon: Plus },
-    { id: 'library', label: 'المكتبة', icon: Library },
-    { id: 'properties', label: 'الخصائص', icon: SlidersHorizontal },
+    { id: 'media', label: 'Media', icon: Cloud },
+    { id: 'text', label: 'Text', icon: Type },
+    { id: 'properties', label: 'Properties', icon: SlidersHorizontal },
+    { id: 'filter', label: 'Filter', icon: Filter },
+    { id: 'edit_photo', label: 'Edit photo', icon: Wand2 },
+    { id: 'ai_photo', label: 'AI Photo', icon: ImageIcon },
+    { id: 'audio', label: 'Audio', icon: Music },
+    { id: 'ai_voice', label: 'AI voice', icon: Mic },
 ];
 
 interface StudioSidebarProps {
@@ -27,7 +36,7 @@ interface StudioSidebarProps {
 }
 
 const StudioSidebar: React.FC<StudioSidebarProps> = ({
-    activeItem = 'add',
+    activeItem = 'media',
     onItemClick,
     onUndo,
     onRedo,
@@ -38,7 +47,7 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
     onSave
 }) => {
     return (
-        <div className="w-20 bg-card border-r border-border flex flex-col items-center py-6 gap-4 z-20 shadow-xl shrink-0">
+        <div className="w-[84px] bg-[#03131F] border-r border-[#0A1C29] flex flex-col items-center py-4 gap-3 z-20 shadow-xl shrink-0 overflow-y-auto custom-scrollbar">
             {sidebarItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeItem === item.id;
@@ -52,41 +61,32 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
                         key={item.id}
                         onClick={handleClick}
                         className={`
-              group relative w-12 h-12 rounded-xl flex flex-col items-center justify-center gap-1
-              transition-all duration-300 ease-out
-              hover:scale-105 active:scale-95
+              group relative w-[68px] h-[72px] rounded-xl flex flex-col items-center justify-center gap-1.5
+              transition-all duration-200 ease-out
               ${isActive
-                                ? 'bg-primary text-white shadow-[0_4px_20px_rgba(0,166,251,0.5)] scale-105 ring-2 ring-primary/20'
-                                : 'text-gray-500 dark:text-gray-400 hover:bg-secondary dark:hover:bg-secondary hover:text-primary hover:shadow-[0_4px_12px_rgba(0,0,0,0.1)]'
+                                ? 'text-[#E4EBF0] bg-[#0A2D47]/50'
+                                : 'text-[#94A3B8] hover:text-[#E4EBF0] hover:bg-[#0A2D47]/30'
                             }
             `}
                         title={item.label}
                     >
-                        <Icon className="w-6 h-6" strokeWidth={1.5} />
-
-                        {/* Tooltip */}
-                        <div className={`
-              absolute left-full ml-4 px-3 py-2 bg-studio-panel-light dark:bg-studio-panel 
-              text-studio-text-light dark:text-studio-text text-sm rounded-lg shadow-lg
-              border border-studio-border-light dark:border-studio-border
-              whitespace-nowrap opacity-0 group-hover:opacity-100 pointer-events-none
-              transition-opacity duration-200 z-50
-            `}>
-                            {item.label}
+                        <div className={`p-1.5 rounded-lg transition-all duration-200 ${isActive ? 'bg-[#0A2D47] shadow-lg shadow-black/20' : ''}`}>
+                            <Icon className="w-6 h-6" strokeWidth={2} />
                         </div>
+                        <span className="text-[11px] font-semibold tracking-wide text-center leading-tight">{item.label}</span>
                     </button>
                 );
             })}
 
             {/* Bottom Actions */}
             <div className="mt-auto flex flex-col gap-2">
-                <div className="w-10 h-px bg-border mx-auto my-1" />
+                <div className="w-10 h-px bg-[#0A1C29] mx-auto my-1" />
 
                 {onUndo && (
                     <button
                         onClick={onUndo}
                         disabled={!canUndo}
-                        className="w-10 h-10 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                        className="w-10 h-10 flex items-center justify-center text-[#6F777B] hover:text-[#E4EBF0] hover:bg-[#0A1C29] rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                         title="Undo"
                     >
                         <Undo2 className="w-5 h-5" />
@@ -97,7 +97,7 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
                     <button
                         onClick={onRedo}
                         disabled={!canRedo}
-                        className="w-10 h-10 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                        className="w-10 h-10 flex items-center justify-center text-[#6F777B] hover:text-[#E4EBF0] hover:bg-[#0A1C29] rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                         title="Redo"
                     >
                         <Redo2 className="w-5 h-5" />
@@ -107,7 +107,7 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
                 {onSave && (
                     <button
                         onClick={onSave}
-                        className="w-10 h-10 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted rounded-lg transition-colors"
+                        className="w-10 h-10 flex items-center justify-center text-[#6F777B] hover:text-[#E4EBF0] hover:bg-[#0A1C29] rounded-lg transition-colors"
                         title="Save Project"
                     >
                         <Save className="w-5 h-5" />
@@ -117,7 +117,7 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
                 {onExportVideo && (
                     <button
                         onClick={onExportVideo}
-                        className="w-10 h-10 flex items-center justify-center text-primary hover:bg-primary/10 rounded-lg transition-colors mt-1"
+                        className="w-10 h-10 flex items-center justify-center text-[#0A2D47] hover:bg-[#0A2D47]/10 rounded-lg transition-colors mt-1"
                         title="Export Video"
                     >
                         <Download className="w-5 h-5" />

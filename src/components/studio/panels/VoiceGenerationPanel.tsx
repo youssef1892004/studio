@@ -136,15 +136,15 @@ const VoiceGenerationPanel: React.FC<VoiceGenerationPanelProps> = ({
     };
 
     return (
-        <div className="h-full flex flex-col bg-card p-6 space-y-6 overflow-y-auto custom-scrollbar">
+        <div className="h-full flex flex-col bg-[#03131F] p-6 space-y-6 overflow-y-auto custom-scrollbar">
             {/* Header */}
             <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
-                    <div className="p-2.5 bg-primary/20 rounded-xl">
-                        <Mic className="w-6 h-6 text-primary" />
+                    <div className="p-2.5 bg-[#0A2D47]/50 rounded-xl">
+                        <Mic className="w-6 h-6 text-[#38BDF8]" />
                     </div>
                     <div>
-                        <h2 className="text-xl font-bold text-foreground flex items-center gap-2">
+                        <h2 className="text-xl font-bold text-[#E4EBF0] flex items-center gap-2">
                             {activeBlock ? (
                                 <>
                                     تعديل الصوت
@@ -154,7 +154,7 @@ const VoiceGenerationPanel: React.FC<VoiceGenerationPanelProps> = ({
                                 </>
                             ) : 'توليد الصوت'}
                         </h2>
-                        <p className="text-sm text-muted-foreground">
+                        <p className="text-sm text-[#94A3B8]">
                             {activeBlock ? 'Edit Voice Block' : 'Voice Generation'}
                         </p>
                     </div>
@@ -227,16 +227,16 @@ const VoiceGenerationPanel: React.FC<VoiceGenerationPanelProps> = ({
                 <>
                     {/* Provider Selection */}
                     <div className="space-y-2">
-                        <label className="block text-sm font-bold text-foreground">
+                        <label className="block text-sm font-bold text-[#E4EBF0]">
                             المزود (Provider)
                         </label>
                         <select
                             value={provider}
                             onChange={(e) => setProvider(e.target.value)}
-                            className="w-full px-4 py-3 bg-muted border border-border rounded-xl text-foreground focus:outline-none focus:ring-2 focus:ring-primary capitalize appearance-none cursor-pointer"
+                            className="w-full px-4 py-3 bg-[#0A1C29] border border-[#0A2D47]/30 rounded-xl text-[#E4EBF0] focus:outline-none focus:ring-2 focus:ring-[#0A2D47] capitalize appearance-none cursor-pointer hover:border-[#38BDF8]/50 transition-colors"
                         >
                             {providers.map(p => (
-                                <option key={p} value={p} className="bg-muted text-foreground">
+                                <option key={p} value={p} className="bg-[#03131F] text-[#E4EBF0]">
                                     {p}
                                 </option>
                             ))}
@@ -245,7 +245,7 @@ const VoiceGenerationPanel: React.FC<VoiceGenerationPanelProps> = ({
 
                     {/* Voice Selection UI */}
                     <div className={`space-y-2 flex flex-col ${isVoiceListOpen ? 'flex-1 min-h-0' : ''}`}>
-                        <label className="block text-sm font-bold text-studio-text-light dark:text-studio-text">
+                        <label className="block text-sm font-bold text-[#E4EBF0]">
                             الصوت (Voice)
                         </label>
 
@@ -253,24 +253,24 @@ const VoiceGenerationPanel: React.FC<VoiceGenerationPanelProps> = ({
                             // Collapsed View (Selected Voice)
                             <button
                                 onClick={() => setIsVoiceListOpen(true)}
-                                className="w-full flex items-center justify-between p-4 bg-muted border border-border rounded-2xl shadow-sm hover:border-primary transition-all group"
+                                className="w-full flex items-center justify-between p-4 bg-[#0A1C29] border border-[#0A2D47]/30 rounded-2xl shadow-sm hover:border-[#38BDF8]/50 transition-all group"
                             >
                                 <div className="flex items-center gap-4">
-                                    <div className="w-10 h-10 rounded-full bg-card flex items-center justify-center text-xl shadow-inner border border-border">
-                                        {selectedVoice ? getCountryFlag(selectedVoice.countryCode) : <User className="w-5 h-5 text-muted-foreground/50" />}
+                                    <div className="w-10 h-10 rounded-full bg-[#03131F] flex items-center justify-center text-xl shadow-inner border border-[#0A2D47]">
+                                        {selectedVoice ? getCountryFlag(selectedVoice.countryCode) : <User className="w-5 h-5 text-[#94A3B8]" />}
                                     </div>
                                     <div className="flex flex-col items-start gap-0.5">
-                                        <span className="text-base font-bold text-foreground" dir="ltr">
+                                        <span className="text-base font-bold text-[#E4EBF0] group-hover:text-white transition-colors" dir="ltr">
                                             {selectedVoice ? (selectedVoice.characterName || selectedVoice.name) : 'Select a voice'}
                                         </span>
                                         {selectedVoice && (
-                                            <span className="text-xs text-muted-foreground/60">
+                                            <span className="text-xs text-[#94A3B8]">
                                                 {selectedVoice.gender === 'Male' ? 'Male' : 'Female'} • {selectedVoice.languageName}
                                             </span>
                                         )}
                                     </div>
                                 </div>
-                                <div className="text-muted-foreground/50 group-hover:text-primary transition-colors">
+                                <div className="text-[#94A3B8] group-hover:text-[#E4EBF0] transition-colors">
                                     <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                         <path d="m9 18 6-6-6-6" />
                                     </svg>
@@ -278,18 +278,18 @@ const VoiceGenerationPanel: React.FC<VoiceGenerationPanelProps> = ({
                             </button>
                         ) : (
                             // Expanded View (Voice List)
-                            <div className="flex-1 flex flex-col bg-muted border border-border rounded-2xl shadow-lg overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+                            <div className="flex-1 flex flex-col bg-[#0A1C29] border border-[#0A2D47] rounded-2xl shadow-lg overflow-hidden animate-in fade-in zoom-in-95 duration-200">
                                 {/* List Header */}
-                                <div className="p-3 border-b border-border bg-card/50 flex items-center gap-2">
+                                <div className="p-3 border-b border-[#0A2D47] bg-[#03131F]/50 flex items-center gap-2">
                                     <button
                                         onClick={() => setIsVoiceListOpen(false)}
-                                        className="p-1.5 hover:bg-primary/10 text-foreground rounded-lg transition-colors"
+                                        className="p-1.5 hover:bg-[#0A2D47] text-[#E4EBF0] rounded-lg transition-colors"
                                     >
                                         <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                             <path d="m15 18-6-6 6-6" />
                                         </svg>
                                     </button>
-                                    <span className="flex-1 font-bold text-sm text-foreground">
+                                    <span className="flex-1 font-bold text-sm text-[#E4EBF0]">
                                         Select Voice ({availableVoices.length})
                                     </span>
                                 </div>
@@ -304,27 +304,27 @@ const VoiceGenerationPanel: React.FC<VoiceGenerationPanelProps> = ({
                                                 setIsVoiceListOpen(false);
                                             }}
                                             className={`w-full flex items-center gap-3 p-3 rounded-xl text-start transition-all ${selectedVoice?.voiceId === voice.voiceId
-                                                ? 'bg-primary/10 border border-primary/20'
-                                                : 'hover:bg-card border border-transparent'
+                                                ? 'bg-[#0A2D47] border border-[#38BDF8]/50'
+                                                : 'hover:bg-[#03131F]/50 border border-transparent'
                                                 }`}
                                         >
-                                            <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 text-xl shadow-sm border border-border ${selectedVoice?.voiceId === voice.voiceId ? 'bg-muted' : 'bg-card'
+                                            <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 text-xl shadow-sm border border-[#0A2D47]/30 ${selectedVoice?.voiceId === voice.voiceId ? 'bg-[#03131F]' : 'bg-[#03131F]'
                                                 }`}>
                                                 {getCountryFlag(voice.countryCode)}
                                             </div>
                                             <div className="flex flex-col gap-0.5 flex-1 min-w-0">
                                                 <span
-                                                    className={`text-sm font-bold truncate ${selectedVoice?.voiceId === voice.voiceId ? 'text-primary' : 'text-foreground'}`}
+                                                    className={`text-sm font-bold truncate ${selectedVoice?.voiceId === voice.voiceId ? 'text-[#38BDF8]' : 'text-[#E4EBF0]'}`}
                                                     dir="ltr"
                                                 >
                                                     {voice.characterName || voice.name}
                                                 </span>
-                                                <span className="text-xs text-muted-foreground/60 truncate">
+                                                <span className="text-xs text-[#94A3B8] truncate">
                                                     {voice.gender === 'Male' ? 'Male' : 'Female'} • {voice.languageName}
                                                 </span>
                                             </div>
                                             {selectedVoice?.voiceId === voice.voiceId && (
-                                                <div className="text-primary">
+                                                <div className="text-[#38BDF8]">
                                                     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
                                                         <polyline points="20 6 9 17 4 12" />
                                                     </svg>
@@ -342,14 +342,14 @@ const VoiceGenerationPanel: React.FC<VoiceGenerationPanelProps> = ({
                     {/* Text Input */}
                     {!isVoiceListOpen && (
                         <div className="space-y-2 animate-in fade-in slide-in-from-top-4 duration-300 delay-75">
-                            <label className="block text-sm font-semibold text-foreground">
+                            <label className="block text-sm font-semibold text-[#E4EBF0]">
                                 النص (Text)
                             </label>
                             <textarea
                                 value={text}
                                 onChange={(e) => setText(e.target.value)}
                                 placeholder="اكتب النص هنا..."
-                                className="w-full min-h-[100px] px-4 py-3 bg-muted border border-border rounded-xl text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary resize-none"
+                                className="w-full min-h-[100px] px-4 py-3 bg-[#0A1C29] border border-[#0A2D47]/30 rounded-xl text-[#E4EBF0] placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-[#0A2D47] resize-none"
                             />
                         </div>
                     )}
@@ -361,7 +361,7 @@ const VoiceGenerationPanel: React.FC<VoiceGenerationPanelProps> = ({
                                 <button
                                     onClick={handleGenerate}
                                     disabled={!text || !selectedVoice || isGenerating}
-                                    className={`w-full flex items-center justify-center gap-2 px-6 py-4 bg-primary hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded-xl transition-all duration-300 shadow-lg hover:shadow-xl`}
+                                    className={`w-full flex items-center justify-center gap-2 px-6 py-4 bg-[#0A2D47] hover:bg-[#0A2D47]/90 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold rounded-xl transition-all duration-300 shadow-lg hover:shadow-xl`}
                                 >
                                     {isGenerating ? <Loader2 className="w-5 h-5 animate-spin" /> : <Mic className="w-5 h-5" />}
                                     {isGenerating ? 'جاري التوليد...' : (activeBlock && (activeBlock.audioUrl || activeBlock.s3_url) ? 'تحديث الصوت' : 'توليد الصوت')}

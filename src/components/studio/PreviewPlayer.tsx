@@ -23,6 +23,7 @@ interface PreviewPlayerProps {
     onTransformUpdate?: (transform: { scale: number; x: number; y: number; rotation: number; width?: number; height?: number }) => void;
     onEditItem?: (id: string | null, type?: 'text' | 'media') => void;
     onMediaMetaUpdate?: (id: string, meta: { w: number; h: number; dur?: number }) => void;
+    globalFilter?: string;
 }
 
 // Helper to normalize transform (Fix Legacy 0,0 -> 50,50)
@@ -194,7 +195,8 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
     aspectRatio = 16 / 9,
     activeTransform = { scale: 1, x: 50, y: 50, rotation: 0 },
     onTransformUpdate,
-    onEditItem
+    onEditItem,
+    globalFilter
 }) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const moveableRef = useRef<any>(null); // Ref for Moveable to force updateRect
@@ -207,6 +209,9 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
     // [rAF THROTTLE] Single scheduled frame pattern with pending coords
     const rafRef = useRef<number | null>(null);
     const pendingMoveRef = useRef<{ x: number; y: number } | null>(null);
+
+    // [Global Filter]
+    const activeGlobalFilter = layers.find(l => false) ? 'none' : (globalFilter || 'none');
 
     // [ROTATION-AWARE SNAPPING] Store edge snap points computed at dragStart using element boundingClientRect
     const dragEdgeSnapRef = useRef<{ halfWPct: number; halfHPct: number } | null>(null);
@@ -310,7 +315,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
             {/* Canvas Container: The Single Source of Truth for Dimensions */}
             <div
                 ref={containerRef}
-                className="viewer-canvas relative shadow-2xl shadow-black/50 bg-black select-none group border border-white/5 mx-auto rounded-sm overflow-hidden"
+                className="viewer-canvas relative shadow-2xl shadow-black/50 bg-black select-none group border-2 border-[#0A2D47] mx-auto rounded-xl overflow-hidden"
                 style={{
                     aspectRatio: aspectRatio,
                     height: '100%',
@@ -332,7 +337,10 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                 )}
 
                 {/* Safe Area / Content Wrapper */}
-                <div className="absolute inset-0 overflow-hidden w-full h-full">
+                <div
+                    className="absolute inset-0 overflow-hidden w-full h-full"
+                    style={{ filter: globalFilter !== 'none' ? globalFilter : undefined }}
+                >
                     {displayLayers.length > 0 ? (
                         displayLayers.map((layer, index) => {
                             const isActive = activeId && layer.id === activeId;

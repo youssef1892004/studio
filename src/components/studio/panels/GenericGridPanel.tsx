@@ -121,23 +121,23 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({ title, description,
     };
 
     return (
-        <div className="h-full flex flex-col bg-card p-6 space-y-6 overflow-y-auto">
+        <div className="h-full flex flex-col bg-transparent p-6 space-y-6 overflow-y-auto">
             {/* Header */}
             <div className="flex items-center justify-between">
                 <div className="flex items-center gap-3">
                     {activeFolder && (
                         <button
                             onClick={() => setActiveFolderId(null)}
-                            className="p-2 hover:bg-muted rounded-lg transition-colors"
+                            className="p-2 hover:bg-[#0A2D47]/30 rounded-lg transition-colors"
                         >
-                            <ArrowLeft className="w-5 h-5 text-foreground" />
+                            <ArrowLeft className="w-5 h-5 text-[#E4EBF0]" />
                         </button>
                     )}
                     <div>
-                        <h2 className="text-xl font-bold text-foreground">
+                        <h2 className="text-xl font-bold text-[#E4EBF0]">
                             {activeFolder ? activeFolder.name : title}
                         </h2>
-                        <p className="text-sm text-muted-foreground">
+                        <p className="text-sm text-[#94A3B8]">
                             {activeFolder ? `${displayedAssets.length} items` : description}
                         </p>
                     </div>
@@ -159,15 +159,15 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({ title, description,
                         <div
                             key={folder.id}
                             onClick={() => setActiveFolderId(folder.id)}
-                            className="group p-4 bg-muted rounded-xl border border-border hover:border-primary/50 transition-all cursor-pointer flex flex-col items-center justify-center gap-3 aspect-square"
+                            className="group p-4 bg-[#0A1C29] rounded-xl border border-[#0A2D47] hover:border-[#38BDF8]/50 transition-all cursor-pointer flex flex-col items-center justify-center gap-4 aspect-square shadow-sm hover:shadow-md"
                         >
-                            {folder.type === 'video' ? <Film className="w-8 h-8 text-blue-400" /> :
-                                folder.type === 'image' ? <ImageIcon className="w-8 h-8 text-green-400" /> :
-                                    folder.type === 'audio' ? <Music className="w-8 h-8 text-orange-400" /> :
-                                        <Folder className="w-8 h-8 text-primary" />}
+                            {folder.type === 'video' ? <Film className="w-10 h-10 text-[#60A5FA]" strokeWidth={1.5} /> :
+                                folder.type === 'image' ? <ImageIcon className="w-10 h-10 text-[#4ADE80]" strokeWidth={1.5} /> :
+                                    folder.type === 'audio' ? <Music className="w-10 h-10 text-[#F97316]" strokeWidth={1.5} /> :
+                                        <Folder className="w-10 h-10 text-[#0EA5E9]" strokeWidth={1.5} />}
 
-                            <span className="font-medium text-foreground text-center text-sm">{folder.name}</span>
-                            <span className="text-xs text-muted-foreground">
+                            <span className="font-semibold text-[#E4EBF0] text-center text-sm tracking-wide">{folder.name}</span>
+                            <span className="text-[11px] text-[#94A3B8]">
                                 {getFolderAssets(folder.id).length} items
                             </span>
                         </div>
@@ -205,7 +205,7 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({ title, description,
                                         e.dataTransfer.setData('text/plain', payload); // Fallback
                                         e.dataTransfer.effectAllowed = 'copy';
                                     }}
-                                    className="group relative aspect-square bg-muted rounded-xl border border-border overflow-hidden hover:border-primary/50 transition-all cursor-move focus:outline-none focus:ring-2 focus:ring-primary"
+                                    className="group relative aspect-square bg-[#0A1C29] rounded-xl border border-[#0A2D47]/30 overflow-hidden hover:border-[#0A2D47] transition-all cursor-move focus:outline-none focus:ring-2 focus:ring-[#0A2D47]"
                                 >
                                     {item.type === 'image' && item.url ? (
                                         <img

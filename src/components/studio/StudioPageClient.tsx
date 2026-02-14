@@ -504,6 +504,7 @@ export default function StudioPageClient() {
     const [timelineLoaded, setTimelineLoaded] = useState(false);
     const dynamicPanelRef = useRef<HTMLDivElement>(null);
     const [playbackRate, setPlaybackRate] = useState(1);
+    const [globalFilter, setGlobalFilter] = useState('none');
 
     const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
     const activeVideoId = selectedItemIds.length > 0 ? selectedItemIds[0] : null; // Computed for compatibility
@@ -2006,9 +2007,9 @@ export default function StudioPageClient() {
         });
     };
 
-    const handleAddText = useCallback((type: 'heading' | 'subheading' | 'body') => {
-        let textContent = 'New Text';
-        let style = {
+    const handleAddText = useCallback((type: 'heading' | 'subheading' | 'body' | string, customStyle?: any, customContent?: string) => {
+        let textContent = customContent || 'New Text';
+        let style = customStyle || {
             fontSize: 24,
             fontWeight: 'normal',
             color: '#ffffff',
@@ -2016,15 +2017,17 @@ export default function StudioPageClient() {
             textAlign: 'center'
         };
 
-        if (type === 'heading') {
-            textContent = 'Heading';
-            style = { ...style, fontSize: 48, fontWeight: 'bold', color: '#ffffff' };
-        } else if (type === 'subheading') {
-            textContent = 'Subheading';
-            style = { ...style, fontSize: 32, fontWeight: 'bold', color: '#e0e0e0' };
-        } else {
-            textContent = 'Body Text';
-            style = { ...style, fontSize: 24, color: '#cccccc' };
+        if (!customStyle) {
+            if (type === 'heading') {
+                textContent = 'Heading';
+                style = { ...style, fontSize: 48, fontWeight: 'bold', color: '#ffffff' };
+            } else if (type === 'subheading') {
+                textContent = 'Subheading';
+                style = { ...style, fontSize: 32, fontWeight: 'bold', color: '#e0e0e0' };
+            } else if (type === 'body') {
+                textContent = 'Body Text';
+                style = { ...style, fontSize: 24, color: '#cccccc' };
+            }
         }
 
         const newItem: TimelineItem = {
@@ -2048,7 +2051,7 @@ export default function StudioPageClient() {
             recordHistory(undefined, next); // Use ref for cards, pass new items
             return next;
         });
-        toast.success(`Text added: ${type}`);
+        toast.success(`Text added`);
     }, [currentTime, recordHistory]);
 
     const handleAddAsset = useCallback((file: { url: string; width?: number; height?: number; type: string }) => {
@@ -2544,7 +2547,22 @@ export default function StudioPageClient() {
             {project && (
                 <div className="flex h-screen bg-background font-sans overflow-hidden flex-col">
                     {/* Top Toolbar - Full Width */}
-                    {/* Top Toolbar - Removed and moved to Sidebar */}
+                    <div className="h-16 border-b border-border bg-card z-40 shrink-0">
+                        <ProjectHeader
+                            projectTitle={projectTitle}
+                            setProjectTitle={setProjectTitle}
+                            projectDescription={projectDescription}
+                            setProjectDescription={setProjectDescription}
+                            isGenerating={isGenerating}
+                            isGenerateDisabled={isExporting}
+                            handleGenerate={handleGenerate}
+                            handleDownloadAll={handleExportClick}
+                            handleSave={handleManualSave}
+                            subscription={subscription}
+                            activePresetId={activePresetId}
+                            setActivePresetId={setActivePresetId}
+                        />
+                    </div>
 
                     {/* Main Workspace - Flexible Middle Area (Forced LTR for correct Left/Right placement) */}
                     <div className="flex-1 flex flex-row overflow-hidden relative bg-[#0a0a0a]" dir="ltr">
@@ -2704,6 +2722,8 @@ export default function StudioPageClient() {
                                                     onAssetsUpdated={handleAssetsUpdated}
                                                     onAddText={handleAddText}
                                                     onAddImage={handleAddAsset}
+                                                    onUpdateGlobalFilter={setGlobalFilter}
+                                                    activeGlobalFilter={globalFilter}
                                                 />
                                             </div>
                                         </>
@@ -2714,9 +2734,10 @@ export default function StudioPageClient() {
 
 
                         {/* COLUMN C (RIGHT): Preview Player (Centered in remaining space) */}
-                        <div className="flex-1 flex flex-col items-center justify-center relative overflow-hidden z-10 h-full">
+                        <div className="flex-1 flex flex-col items-center justify-center relative overflow-hidden z-10 h-full p-4">
                             <PreviewPlayer
                                 layers={activeVisualLayers}
+                                globalFilter={globalFilter}
                                 activeId={activeVideoId}
                                 activeMedia={activeMedia}
                                 isPlaying={isPlaying}
@@ -2796,18 +2817,17 @@ export default function StudioPageClient() {
                                                 <p className="text-sm text-muted-foreground">or drag and drop here</p>
                                             </div>
                                         </button>
+                                        {/* Hidden Input for Quick Upload (Inside Preview Area but functional) */}
+                                        <input
+                                            type="file"
+                                            ref={fileInputRef}
+                                            onChange={handleFileChange}
+                                            className="hidden"
+                                            accept="image/*,video/*"
+                                        />
                                     </div>
                                 </div>
                             )}
-
-                            {/* Hidden Input for Quick Upload (Inside Preview Area) */}
-                            <input
-                                type="file"
-                                ref={fileInputRef}
-                                onChange={handleFileChange}
-                                className="hidden"
-                                accept="image/*,video/*"
-                            />
                         </div>
                     </div>
 
@@ -2893,4 +2913,4 @@ export default function StudioPageClient() {
             )}
         </PerformanceProvider>
     );
-};
+}
