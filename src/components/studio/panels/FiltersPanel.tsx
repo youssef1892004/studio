@@ -8,7 +8,7 @@ interface FiltersPanelProps {
 }
 
 const PRESET_FILTERS = [
-    { name: 'None', value: 'none', preview: 'linear-gradient(45deg, #0A2D47, #03131F)' },
+    { name: 'None', value: 'none', preview: 'linear-gradient(45deg, studio-border, studio-bg)' },
     { name: 'Grayscale', value: 'grayscale(100%)', preview: 'linear-gradient(45deg, #333, #999)' },
     { name: 'Sepia', value: 'sepia(100%)', preview: 'linear-gradient(45deg, #704214, #C0C080)' },
     { name: 'Vintage', value: 'sepia(0.5) contrast(1.2) brightness(0.9)', preview: 'linear-gradient(45deg, #503020, #A08060)' },

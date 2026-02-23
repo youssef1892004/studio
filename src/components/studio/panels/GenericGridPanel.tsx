@@ -128,16 +128,16 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({ title, description,
                     {activeFolder && (
                         <button
                             onClick={() => setActiveFolderId(null)}
-                            className="p-2 hover:bg-[#0A2D47]/30 rounded-lg transition-colors"
+                            className="p-2 hover:bg-[studio-border]/30 rounded-lg transition-colors"
                         >
-                            <ArrowLeft className="w-5 h-5 text-[#E4EBF0]" />
+                            <ArrowLeft className="w-5 h-5 text-studio-text" />
                         </button>
                     )}
                     <div>
-                        <h2 className="text-xl font-bold text-[#E4EBF0]">
+                        <h2 className="text-xl font-bold text-studio-text">
                             {activeFolder ? activeFolder.name : title}
                         </h2>
-                        <p className="text-sm text-[#94A3B8]">
+                        <p className="text-sm text-studio-text-muted">
                             {activeFolder ? `${displayedAssets.length} items` : description}
                         </p>
                     </div>
@@ -159,15 +159,15 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({ title, description,
                         <div
                             key={folder.id}
                             onClick={() => setActiveFolderId(folder.id)}
-                            className="group p-4 bg-[#0A1C29] rounded-xl border border-[#0A2D47] hover:border-[#38BDF8]/50 transition-all cursor-pointer flex flex-col items-center justify-center gap-4 aspect-square shadow-sm hover:shadow-md"
+                            className="group p-4 bg-[studio-panel] rounded-xl border border-[studio-border] hover:border-[#38BDF8]/50 transition-all cursor-pointer flex flex-col items-center justify-center gap-4 aspect-square shadow-sm hover:shadow-md"
                         >
                             {folder.type === 'video' ? <Film className="w-10 h-10 text-[#60A5FA]" strokeWidth={1.5} /> :
                                 folder.type === 'image' ? <ImageIcon className="w-10 h-10 text-[#4ADE80]" strokeWidth={1.5} /> :
                                     folder.type === 'audio' ? <Music className="w-10 h-10 text-[#F97316]" strokeWidth={1.5} /> :
                                         <Folder className="w-10 h-10 text-[#0EA5E9]" strokeWidth={1.5} />}
 
-                            <span className="font-semibold text-[#E4EBF0] text-center text-sm tracking-wide">{folder.name}</span>
-                            <span className="text-[11px] text-[#94A3B8]">
+                            <span className="font-semibold text-studio-text text-center text-sm tracking-wide">{folder.name}</span>
+                            <span className="text-[11px] text-studio-text-muted">
                                 {getFolderAssets(folder.id).length} items
                             </span>
                         </div>
@@ -205,7 +205,7 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({ title, description,
                                         e.dataTransfer.setData('text/plain', payload); // Fallback
                                         e.dataTransfer.effectAllowed = 'copy';
                                     }}
-                                    className="group relative aspect-square bg-[#0A1C29] rounded-xl border border-[#0A2D47]/30 overflow-hidden hover:border-[#0A2D47] transition-all cursor-move focus:outline-none focus:ring-2 focus:ring-[#0A2D47]"
+                                    className="group relative aspect-square bg-[studio-panel] rounded-xl border border-[studio-border]/30 overflow-hidden hover:border-[studio-border] transition-all cursor-move focus:outline-none focus:ring-2 focus:ring-[studio-border]"
                                 >
                                     {item.type === 'image' && item.url ? (
                                         <img

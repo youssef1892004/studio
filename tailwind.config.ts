@@ -50,24 +50,16 @@ const config: Config = {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
-        // Legacy studio colors (Updated to Blue Theme)
+        // Fixed Studio Colors from User
         studio: {
-          bg: {
-            DEFAULT: '#051923', // Deep Blue
-            light: '#F8FAFC',
-          },
-          panel: {
-            DEFAULT: '#003554', // Dark Blue Card
-            light: '#E2E8F0',
-          },
-          border: {
-            DEFAULT: '#1E40AF',
-            light: '#94A3B8',
-          },
-          accent: '#00A6FB', // New Primary Blue
+          bg: '#03131F',
+          panel: '#0A1C29',
+          border: '#0A2D47',
+          accent: '#0A2D47',
+          highlight: '#284B63',
           text: {
-            DEFAULT: '#E0F2FE',
-            light: '#0F172A',
+            DEFAULT: '#E4EBF0',
+            muted: '#6F777B',
           },
         },
       },

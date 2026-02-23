@@ -7,7 +7,7 @@ import { MAX_TIMELINE_DURATION } from '@/lib/constants';
 import { fetchVoices } from '@/lib/tts';
 import { Voice, StudioBlock, Project, ASPECT_RATIO_PRESETS, TimelineItem, TimelineLayer, ProjectDataV2 } from '@/lib/types';
 import { TEXT_PRESETS } from '@/lib/constants';
-import { LoaderCircle, List } from 'lucide-react';
+import { LoaderCircle, List, X } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { getProjectById, updateProject, subscribeToBlocks, deleteBlock, deleteBlockByIndex, executeGraphQL, UPDATE_PROJECT_BLOCKS } from '@/lib/graphql';
 import { structureTimelineData, flattenTimelineData } from '@/lib/timeline-adapters';
@@ -74,6 +74,15 @@ export default function StudioPageClient() {
     const [activePresetId, setActivePresetId] = useState('youtube');
     const [nativeDimensions, setNativeDimensions] = useState<{ width: number; height: number } | undefined>(undefined);
 
+    const [activeLeftTool, setActiveLeftTool] = useState<'library' | 'add' | 'properties' | 'none'>('library');
+    const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+
+    // Resize Panel State
+    const [leftPanelWidth, setLeftPanelWidth] = useState(360);
+    const [isResizing, setIsResizing] = useState(false);
+    const minLeftPanelWidth = 260;
+    const maxLeftPanelWidth = typeof window !== 'undefined' ? window.innerWidth * 0.5 : 600; // Max 50% screen width
+
     // [Stability] Refs for stale closures in Undo/Redo
     const cardsRef = useRef<StudioBlock[]>([]);
     const videoRef = useRef<TimelineItem[]>([]);
@@ -99,7 +108,22 @@ export default function StudioPageClient() {
     // --- Toolbar Actions ---
     const handleZoomIn = () => setZoomLevel(prev => Math.min(prev + 10, 200));
     const handleZoomOut = () => setZoomLevel(prev => Math.max(prev - 10, 10));
-    const handleAddLayer = () => setManualLayerCount(prev => prev + 1);
+    const handleAddLayer = () => {
+        const newLayerId = uuidv4();
+        setLayersState(prev => {
+            const newOrder = prev.length > 0 ? Math.max(...prev.map(l => l.order)) + 1 : manualLayerCount;
+            return [...prev, {
+                id: newLayerId,
+                name: `Layer ${newOrder + 1}`,
+                order: newOrder,
+                isVisible: true,
+                isLocked: false,
+                type: 'visual',
+                clips: []
+            }];
+        });
+        setManualLayerCount(prev => prev + 1);
+    };
 
     // Undo/Redo History
     const {
@@ -280,6 +304,15 @@ export default function StudioPageClient() {
                     return item;
                 });
 
+            const [activeLeftTool, setActiveLeftTool] = useState<'library' | 'add' | 'properties' | 'none'>('library');
+            const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+
+            // Resize Panel State
+            const [leftPanelWidth, setLeftPanelWidth] = useState(360);
+            const [isResizing, setIsResizing] = useState(false);
+            const minLeftPanelWidth = 260;
+            const maxLeftPanelWidth = 600; // Hard max of 600px
+
             const musicItems = videoTrackItems.filter(i => i.type === 'music');
             const allAudioItems = [...voiceItems, ...musicItems];
 
@@ -440,8 +473,6 @@ export default function StudioPageClient() {
     const [isGenerating, setIsGenerating] = useState(false);
     const [isCriticalLoading, setIsCriticalLoading] = useState(true);
     const pendingDeletionsRef = useRef<Set<string>>(new Set());
-    const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-    const [activeLeftTool, setActiveLeftTool] = useState('library');
     const [subTool, setSubTool] = useState('voice'); // For Add Tab
     const [librarySubTool, setLibrarySubTool] = useState('uploads'); // For Library Tab
 
@@ -566,6 +597,41 @@ export default function StudioPageClient() {
         return 1;
     }, [activeVideoId, activeCardId, videoTrackItems, cards]);
 
+    // Resizing Handlers
+    const handleStartResize = useCallback((e: React.MouseEvent) => {
+        e.preventDefault();
+        setIsResizing(true);
+    }, []);
+
+    useEffect(() => {
+        const handleMouseMove = (e: MouseEvent) => {
+            if (!isResizing) return;
+            const newWidth = e.clientX - 74; // approximate width of the leftmost dark sidebar
+            if (newWidth >= minLeftPanelWidth && newWidth <= maxLeftPanelWidth) {
+                setLeftPanelWidth(newWidth);
+            }
+        };
+
+        const handleMouseUp = () => {
+            if (isResizing) setIsResizing(false);
+        };
+
+        if (isResizing) {
+            window.addEventListener('mousemove', handleMouseMove);
+            window.addEventListener('mouseup', handleMouseUp);
+            // Optional: add a class to body to prevent text selection during drag
+            document.body.style.userSelect = 'none';
+        } else {
+            document.body.style.userSelect = '';
+        }
+
+        return () => {
+            window.removeEventListener('mousemove', handleMouseMove);
+            window.removeEventListener('mouseup', handleMouseUp);
+            document.body.style.userSelect = '';
+        };
+    }, [isResizing, maxLeftPanelWidth, minLeftPanelWidth]);
+
     // Global Context Menu Handler
     useEffect(() => {
         const handleContextMenu = (e: MouseEvent) => {
@@ -623,7 +689,8 @@ export default function StudioPageClient() {
     const handleBlockClick = (blockId: string) => {
         setActiveCardId(blockId);
         setSelectedItemIds([]); // Deselect video
-        setActiveLeftTool('voice');
+        setActiveLeftTool('add');
+        setSubTool('voice');
         setIsSidebarOpen(true);
     };
 
@@ -1208,8 +1275,21 @@ export default function StudioPageClient() {
     }, [projectId]);
 
     const handleRequestAddLayer = useCallback(() => {
+        const newLayerId = uuidv4();
+        setLayersState(prev => {
+            const newOrder = prev.length > 0 ? Math.max(...prev.map(l => l.order)) + 1 : manualLayerCount;
+            return [...prev, {
+                id: newLayerId,
+                name: `Layer ${newOrder + 1}`,
+                order: newOrder,
+                isVisible: true,
+                isLocked: false,
+                type: 'visual',
+                clips: []
+            }];
+        });
         setManualLayerCount(prev => prev + 1);
-    }, []);
+    }, [manualLayerCount]);
 
     const handleLayerUpdate = useCallback((layerId: string, updates: Partial<TimelineLayer>) => {
         setLayersState(prev => prev.map(l => l.id === layerId ? { ...l, ...updates } : l));
@@ -2112,90 +2192,115 @@ export default function StudioPageClient() {
 
     const handleSplit = useCallback((itemId: string, splitTime: number, trackType: string) => {
         if (trackType === 'voice') {
-            // Sort cards by block_index to ensure we split the correct visual item in sequence
-            const sortedCards = [...cards].sort((a, b) => {
-                const idxA = parseInt(a.block_index);
-                const idxB = parseInt(b.block_index);
-                const safeA = Number.isFinite(idxA) ? idxA : 1e9;
-                const safeB = Number.isFinite(idxB) ? idxB : 1e9;
-                return safeA - safeB;
+            setCards(prevCards => {
+                const cardIndex = prevCards.findIndex(c => c.id === itemId || c.block_index === itemId);
+                if (cardIndex === -1) return prevCards;
+
+                const card = prevCards[cardIndex];
+
+                let currentStart = 0;
+                for (let i = 0; i < cardIndex; i++) {
+                    currentStart += (prevCards[i].duration || 0);
+                }
+
+                const splitPointInTimeline = splitTime - currentStart;
+                const cardDuration = card.duration || 0;
+
+                if (splitPointInTimeline <= 0.1 || splitPointInTimeline >= cardDuration - 0.1) {
+                    toast.error("Split point too close to edge.");
+                    return prevCards;
+                }
+
+                const playbackRate = card.playbackRate || 1;
+                const mediaTimeConsumed = splitPointInTimeline * playbackRate;
+
+                const firstPart: StudioBlock = {
+                    ...card,
+                    duration: splitPointInTimeline,
+                    fadeOut: undefined
+                };
+
+                const secondPart: StudioBlock = {
+                    ...card,
+                    id: uuidv4(),
+                    created_at: new Date().toISOString(),
+                    duration: cardDuration - splitPointInTimeline,
+                    trimStart: (card.trimStart || 0) + mediaTimeConsumed,
+                    fadeIn: undefined
+                };
+
+                const newCards = [...prevCards];
+                newCards.splice(cardIndex, 1, firstPart, secondPart);
+                newCards.forEach((c, i) => c.block_index = i.toString());
+
+                // [FIX] Record history asynchronously or outside if possible, but safely inside setter for now
+                setTimeout(() => recordHistory(newCards, videoTrackItems), 0);
+                setTimeout(() => toast.success('Audio block split successfully.'), 0);
+
+                return newCards;
             });
-
-            const cardIndex = sortedCards.findIndex(c => c.id === itemId);
-            if (cardIndex === -1) return;
-            const card = sortedCards[cardIndex];
-
-            // Calculate start time of this card
-            let currentStart = 0;
-            for (let i = 0; i < cardIndex; i++) {
-                currentStart += (sortedCards[i].duration || 0);
-            }
-
-            const splitPointInItem = splitTime - currentStart;
-            const cardDuration = card.duration || 0;
-
-            if (splitPointInItem <= 0.1 || splitPointInItem >= cardDuration - 0.1) {
-                toast.error("Split point too close to edge.");
-                return;
-            }
-
-            const firstPart: StudioBlock = {
-                ...card,
-                duration: splitPointInItem
-            };
-
-            const secondPart: StudioBlock = {
-                ...card,
-                id: uuidv4(),
-                created_at: new Date().toISOString(),
-                // block_index will be recalculated by index in array ideally, or we just stringify it
-                block_index: (parseInt(card.block_index) + 1).toString(),
-                duration: cardDuration - splitPointInItem,
-                trimStart: (card.trimStart || 0) + splitPointInItem
-            };
-
-            const newCards = [...sortedCards];
-            newCards.splice(cardIndex, 1, firstPart, secondPart);
-
-            // Recalculate indexes
-            newCards.forEach((c, i) => c.block_index = i.toString());
-
-            setCards(newCards);
-            recordHistory(newCards, videoTrackItems);
-            toast.success('Voice block split!');
-
         } else {
-            // Video/Image Split
-            const itemToSplit = videoTrackItems.find(item => item.id === itemId);
-            if (!itemToSplit) return;
+            setVideoTrackItems(prevItems => {
+                const itemIndex = prevItems.findIndex(item => item.id === itemId);
+                if (itemIndex === -1) return prevItems;
 
-            const splitPointInItem = splitTime - itemToSplit.start;
+                const itemToSplit = prevItems[itemIndex];
+                const splitPointInTimeline = splitTime - itemToSplit.start;
 
-            if (splitPointInItem <= 0.1 || splitPointInItem >= itemToSplit.duration - 0.1) {
-                toast.error("Split point too close to edge.");
-                return;
-            }
+                if (splitPointInTimeline <= 0.1 || splitPointInTimeline >= itemToSplit.duration - 0.1) {
+                    toast.error("Split point too close to edge.");
+                    return prevItems;
+                }
 
-            const firstPart: TimelineItem = {
-                ...itemToSplit,
-                duration: splitPointInItem,
-            };
+                const playbackRate = itemToSplit.playbackRate || 1;
+                const mediaTimeConsumed = splitPointInTimeline * playbackRate;
 
-            const secondPart: TimelineItem = {
-                ...itemToSplit,
-                id: uuidv4(),
-                start: splitTime,
-                duration: itemToSplit.duration - splitPointInItem,
-                mediaStartOffset: (itemToSplit.mediaStartOffset || 0) + splitPointInItem
-            };
+                const firstPart: TimelineItem = {
+                    ...itemToSplit,
+                    duration: splitPointInTimeline,
+                    fadeOut: undefined,
+                    animation: itemToSplit.animation ? {
+                        in: itemToSplit.animation.in,
+                        out: undefined
+                    } : undefined
+                };
 
-            const newItems = videoTrackItems.flatMap(item =>
-                item.id === itemId ? [firstPart, secondPart] : item
-            );
+                const currentOffset = typeof itemToSplit.mediaStartOffset === 'number' ? itemToSplit.mediaStartOffset : 0;
+                const newOffset = currentOffset + mediaTimeConsumed;
 
-            setVideoTrackItems(newItems);
-            recordHistory(cards, newItems);
-            toast.success('Item split successfully!');
+                const secondPart: TimelineItem = {
+                    ...itemToSplit,
+                    id: uuidv4(),
+                    start: splitTime,
+                    duration: itemToSplit.duration - splitPointInTimeline,
+                    mediaStartOffset: itemToSplit.type === 'video' || itemToSplit.type === 'audio' || itemToSplit.type === 'music' ? newOffset : undefined,
+                    layerIndex: itemToSplit.layerIndex ?? 0,
+                    fadeIn: undefined,
+                    animation: itemToSplit.animation ? {
+                        in: undefined,
+                        out: itemToSplit.animation.out
+                    } : undefined
+                };
+
+                console.log(`[DEBUG_SPLIT] Split Time: ${splitTime}, Item Start: ${itemToSplit.start}`);
+                console.log(`[DEBUG_SPLIT] Part 1: dur=${firstPart.duration}`);
+                console.log(`[DEBUG_SPLIT] Part 2: start=${secondPart.start}, dur=${secondPart.duration}, offset=${secondPart.mediaStartOffset}`);
+
+                const newItems = [...prevItems];
+                newItems.splice(itemIndex, 1, firstPart, secondPart);
+
+                // Clear selection
+                setTimeout(() => setSelectedItemIds([]), 0);
+                setTimeout(() => recordHistory(cards, newItems), 0);
+
+                if (itemToSplit.type === 'video' || itemToSplit.type === 'audio' || itemToSplit.type === 'music') {
+                    setTimeout(() => toast.success(`Media split correctly. (Offset: ${newOffset.toFixed(2)}s)`), 0);
+                } else {
+                    setTimeout(() => toast.success(`${itemToSplit.type} element split.`), 0);
+                }
+
+                return newItems;
+            });
         }
     }, [cards, videoTrackItems, recordHistory]);
 
@@ -2324,9 +2429,28 @@ export default function StudioPageClient() {
     const handleMediaMetaUpdate = useCallback((id: string, meta: { w: number; h: number; dur?: number }) => {
         setVideoTrackItems(prev => prev.map(item => {
             if (item.id === id) {
-                // Only update if duration is different and valid
-                if (meta.dur && Math.abs((item.duration || 0) - meta.dur) > 0.1) {
-                    return { ...item, duration: meta.dur, sourceDuration: meta.dur }; // Update sourceDuration too for correct clamping
+                // If duration from video is available
+                if (meta.dur) {
+                    const currentDur = item.duration || 0;
+
+                    // Logic: 
+                    // 1. ALWAYS update sourceDuration so boundaries/clamps work
+                    // 2. Only update the actual timeline `duration` if it's currently 0 (uninitialized)
+                    // 3. Do NOT update `duration` if it's already smaller than `meta.dur` (means user trimmed or split it)
+
+                    const shouldUpdateTimelineDuration = currentDur === 0 ||
+                        (Math.abs(currentDur - meta.dur) > 0.2 && currentDur > meta.dur); // Only shrink if file is actually shorter
+
+                    console.log(`[DEBUG_META] ID: ${id}, Type: ${item.type}, currentDur: ${currentDur}, meta.dur: ${meta.dur}, shouldUpdate: ${shouldUpdateTimelineDuration}`);
+
+                    if (shouldUpdateTimelineDuration) {
+                        console.log(`[DEBUG_META] -> Action: OVERWRITE duration to ${meta.dur}`);
+                        return { ...item, duration: meta.dur, sourceDuration: meta.dur };
+                    } else {
+                        // Just update source knowledge, leave the trimmed timeline duration alone
+                        console.log(`[DEBUG_META] -> Action: PRESERVE duration as ${currentDur}`);
+                        return { ...item, sourceDuration: meta.dur };
+                    }
                 }
             }
             return item;
@@ -2545,52 +2669,68 @@ export default function StudioPageClient() {
             )}
 
             {project && (
-                <div className="flex h-screen bg-background font-sans overflow-hidden flex-col">
-                    {/* Top Toolbar - Full Width */}
-                    <div className="h-16 border-b border-border bg-card z-40 shrink-0">
-                        <ProjectHeader
-                            projectTitle={projectTitle}
-                            setProjectTitle={setProjectTitle}
-                            projectDescription={projectDescription}
-                            setProjectDescription={setProjectDescription}
-                            isGenerating={isGenerating}
-                            isGenerateDisabled={isExporting}
-                            handleGenerate={handleGenerate}
-                            handleDownloadAll={handleExportClick}
-                            handleSave={handleManualSave}
-                            subscription={subscription}
-                            activePresetId={activePresetId}
-                            setActivePresetId={setActivePresetId}
+                <div className="flex h-screen bg-studio-bg font-sans overflow-hidden flex-row" dir="ltr">
+
+                    {/* 1. Sidebar (Full Height, Leftmost) */}
+                    <div className="flex-shrink-0 h-full z-40 border-r border-studio-border bg-studio-bg">
+                        <StudioSidebar
+                            activeItem={activeLeftTool}
+                            onItemClick={(id) => {
+                                if (activeLeftTool === id && isSidebarOpen) {
+                                    setIsSidebarOpen(false);
+                                } else {
+                                    setActiveLeftTool(id as any);
+                                    setIsSidebarOpen(true);
+                                }
+                            }}
+                            onUndo={handleUndo}
+                            onRedo={handleRedo}
+                            canUndo={canUndo}
+                            canRedo={canRedo}
+                            onExportVideo={handleExportClick}
+                            onBack={() => router.push('/projects')}
+                            onSave={handleManualSave}
                         />
                     </div>
 
-                    {/* Main Workspace - Flexible Middle Area (Forced LTR for correct Left/Right placement) */}
-                    <div className="flex-1 flex flex-row overflow-hidden relative bg-[#0a0a0a]" dir="ltr">
+                    {/* 2. Main Area (Everything else to the right) */}
+                    <div className="flex flex-col flex-1 h-full overflow-hidden min-w-0">
 
-                        {/* COLUMN A (LEFT): Sidebar + Panel */}
-                        <div className="flex flex-row h-full z-20">
-                            {/* Narrow Sidebar Icons */}
-                            <StudioSidebar
-                                activeItem={activeLeftTool}
-                                onItemClick={(id) => {
-                                    setActiveLeftTool(id);
-                                    if (!isSidebarOpen) setIsSidebarOpen(true);
-                                }}
-                                // Actions moved from Top Toolbar
-                                onUndo={handleUndo}
-                                onRedo={handleRedo}
-                                canUndo={canUndo}
-                                canRedo={canRedo}
-                                onExportVideo={handleExportClick}
-                                onBack={() => router.push('/projects')}
-                                onSave={handleManualSave}
+                        {/* 2a. Top Header */}
+                        <div className="h-[60px] border-b border-studio-border bg-studio-bg z-30 shrink-0">
+                            <ProjectHeader
+                                projectTitle={projectTitle}
+                                setProjectTitle={setProjectTitle}
+                                projectDescription={projectDescription}
+                                setProjectDescription={setProjectDescription}
+                                isGenerating={isGenerating}
+                                isGenerateDisabled={isExporting}
+                                handleGenerate={handleGenerate}
+                                handleDownloadAll={handleExportClick}
+                                handleSave={handleManualSave}
+                                subscription={subscription}
+                                activePresetId={activePresetId}
+                                setActivePresetId={setActivePresetId}
                             />
+                        </div>
 
-                            {/* Panel Content (Fixed Width 420px) */}
+                        {/* 2b. Content Area (Below Header) */}
+                        <div className="flex flex-1 overflow-hidden relative bg-studio-bg" style={{ cursor: isResizing ? 'col-resize' : 'default' }}>
+
+                            {/* 2b-1. Left Panel (Contextual Tools) */}
                             <div
                                 ref={dynamicPanelRef}
-                                className={`w-[420px] flex-shrink-0 bg-card border-r border-border flex flex-col transition-all duration-300 ${!isSidebarOpen ? 'hidden' : ''}`}
+                                className={`flex-shrink-0 bg-studio-panel border-r border-studio-border flex flex-col transition-all duration-75 relative z-10 ${!isSidebarOpen ? 'hidden' : ''}`}
+                                style={{ width: `${leftPanelWidth}px` }}
                             >
+                                {/* Resize Handle */}
+                                <div
+                                    onMouseDown={handleStartResize}
+                                    className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-studio-accent/50 z-50 group"
+                                >
+                                    <div className={`absolute top-1/2 -translate-y-1/2 right-1/2 translate-x-1/2 w-1 h-8 rounded-full bg-studio-border transition-colors ${isResizing ? 'bg-studio-accent' : 'group-hover:bg-studio-accent'}`} />
+                                </div>
+
                                 {/* Panel Header */}
                                 <div className="h-12 border-b border-border flex items-center px-4 justify-between bg-muted/10 shrink-0">
                                     <h2 className="text-sm font-semibold text-foreground flex items-center gap-2">
@@ -2613,6 +2753,13 @@ export default function StudioPageClient() {
                                             <span>Studio</span>
                                         )}
                                     </h2>
+                                    <button
+                                        onClick={() => setIsSidebarOpen(false)}
+                                        className="p-1 hover:bg-studio-accent/20 rounded-md text-studio-text-muted hover:text-studio-text transition-colors cursor-pointer z-50 relative"
+                                        title="Collapse Panel"
+                                    >
+                                        <X className="w-4 h-4" />
+                                    </button>
                                 </div>
 
                                 {/* Panel Body - Scrollable */}
@@ -2730,183 +2877,184 @@ export default function StudioPageClient() {
                                     )}
                                 </div>
                             </div>
-                        </div>
 
+                            {/* 2b-2. Right Area (Preview Top, Timeline Bottom) */}
+                            <div className="flex flex-col flex-1 h-full bg-studio-bg min-w-[500px]">
 
-                        {/* COLUMN C (RIGHT): Preview Player (Centered in remaining space) */}
-                        <div className="flex-1 flex flex-col items-center justify-center relative overflow-hidden z-10 h-full p-4">
-                            <PreviewPlayer
-                                layers={activeVisualLayers}
-                                globalFilter={globalFilter}
-                                activeId={activeVideoId}
-                                activeMedia={activeMedia}
-                                isPlaying={isPlaying}
-                                currentTime={currentTime}
-                                playbackRate={playbackRate}
-                                onPlayPause={() => timelineRef.current?.togglePlayPause()}
-                                onSeek={(t) => timelineRef.current?.seek(t)}
-                                onVolumeChange={handleUpdateVolume}
-                                activeTextItems={activeTextItems}
-                                onTextUpdate={handleTextUpdate}
-                                aspectRatio={(ASPECT_RATIO_PRESETS.find(p => p.id === activePresetId) || ASPECT_RATIO_PRESETS[0]).ratio}
-                                activeTransform={
-                                    activeVideoId
-                                        ? (videoTrackItems.find(i => i.id === activeVideoId)?.transform || normalizeTransform(undefined))
-                                        : (activeMedia?.id ? videoTrackItems.find(i => i.id === activeMedia.id)?.transform || normalizeTransform(undefined) : normalizeTransform(undefined))
-                                }
-                                onEditItem={(id, type) => {
-                                    if (id) {
-                                        setSelectedItemIds([id]);
-                                        setActiveLeftTool('properties'); // Auto-switch to properties
-                                    } else {
-                                        setSelectedItemIds([]);
-                                    }
-                                    if (type === 'text') window.dispatchEvent(new Event('studio:focus-text'));
-                                }}
-                                onTransformUpdate={(newTransform) => {
-                                    const targetId = activeVideoId || activeMedia?.id;
-                                    if (targetId) {
-                                        handleVideoTrackUpdate(prev => prev.map(item =>
-                                            item.id === targetId
-                                                ? { ...item, transform: newTransform }
-                                                : item
-                                        ));
-                                    }
-                                }}
-                                onMediaMetaUpdate={handleMediaMetaUpdate}
-                            />
+                                {/* Center Preview Area */}
+                                <div className="flex-1 flex flex-col items-center justify-center relative overflow-hidden z-10 p-4">
+                                    <PreviewPlayer
+                                        layers={activeVisualLayers}
+                                        globalFilter={globalFilter}
+                                        activeId={activeVideoId}
+                                        activeMedia={activeMedia}
+                                        isPlaying={isPlaying}
+                                        currentTime={currentTime}
+                                        playbackRate={playbackRate}
+                                        onPlayPause={() => timelineRef.current?.togglePlayPause()}
+                                        onSeek={(t) => timelineRef.current?.seek(t)}
+                                        onVolumeChange={handleUpdateVolume}
+                                        activeTextItems={activeTextItems}
+                                        onTextUpdate={handleTextUpdate}
+                                        aspectRatio={(ASPECT_RATIO_PRESETS.find(p => p.id === activePresetId) || ASPECT_RATIO_PRESETS[0]).ratio}
+                                        activeTransform={
+                                            activeVideoId
+                                                ? (videoTrackItems.find(i => i.id === activeVideoId)?.transform || normalizeTransform(undefined))
+                                                : (activeMedia?.id ? videoTrackItems.find(i => i.id === activeMedia.id)?.transform || normalizeTransform(undefined) : normalizeTransform(undefined))
+                                        }
+                                        onEditItem={(id, type) => {
+                                            if (id) {
+                                                setSelectedItemIds([id]);
+                                                setActiveLeftTool('properties'); // Auto-switch to properties
+                                            } else {
+                                                setSelectedItemIds([]);
+                                            }
+                                            if (type === 'text') window.dispatchEvent(new Event('studio:focus-text'));
+                                        }}
+                                        onTransformUpdate={(newTransform) => {
+                                            const targetId = activeVideoId || activeMedia?.id;
+                                            if (targetId) {
+                                                handleVideoTrackUpdate(prev => prev.map(item =>
+                                                    item.id === targetId
+                                                        ? { ...item, transform: newTransform }
+                                                        : item
+                                                ));
+                                            }
+                                        }}
+                                        onMediaMetaUpdate={handleMediaMetaUpdate}
+                                    />
 
-                            {/* Empty Project Overlay */}
-                            {videoTrackItems.length === 0 && cards.length === 0 && (
-                                <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-background/80 backdrop-blur-sm">
-                                    <div className="flex flex-col items-center gap-8">
-                                        {/* Aspect Ratio Selection */}
-                                        <div className="flex gap-4">
-                                            {ASPECT_RATIO_PRESETS.map((preset) => (
-                                                <button
-                                                    key={preset.id}
-                                                    onClick={() => setActivePresetId(preset.id)}
-                                                    className={`flex flex-col items-center gap-2 p-3 rounded-xl border-2 transition-all ${activePresetId === preset.id
-                                                        ? 'border-primary bg-primary/10 text-primary'
-                                                        : 'border-transparent hover:bg-muted text-muted-foreground'
-                                                        }`}
-                                                >
-                                                    <div
-                                                        className="border-2 border-current rounded-md"
-                                                        style={{
-                                                            width: '32px',
-                                                            height: `${32 / preset.ratio}px`,
-                                                            maxHeight: '32px'
-                                                        }}
-                                                    />
-                                                    <span className="text-xs font-semibold">{preset.name}</span>
-                                                </button>
-                                            ))}
-                                        </div>
-
-                                        {/* Upload Trigger */}
-                                        <button
-                                            onClick={() => fileInputRef.current?.click()}
-                                            className="group flex flex-col items-center justify-center p-12 border-2 border-dashed border-border rounded-xl bg-card/50 hover:bg-card dark:hover:border-primary/50 transition-all cursor-pointer"
-                                        >
-                                            <div className="w-16 h-16 rounded-full bg-muted group-hover:bg-primary/10 flex items-center justify-center mb-4 transition-colors">
-                                                <div className="w-16 h-16 rounded-full bg-muted group-hover:bg-primary/10 flex items-center justify-center mb-4 transition-colors">
-                                                    <Upload className="w-8 h-8 text-muted-foreground group-hover:text-primary transition-colors" />
+                                    {/* Empty Project Overlay */}
+                                    {videoTrackItems.length === 0 && cards.length === 0 && (
+                                        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-studio-bg/90 backdrop-blur-md">
+                                            <div className="flex flex-col items-center gap-8">
+                                                {/* Aspect Ratio Selection */}
+                                                <div className="flex gap-4">
+                                                    {ASPECT_RATIO_PRESETS.map((preset) => (
+                                                        <button
+                                                            key={preset.id}
+                                                            onClick={() => setActivePresetId(preset.id)}
+                                                            className={`flex flex-col items-center gap-2 p-3 rounded-xl border-2 transition-all ${activePresetId === preset.id
+                                                                ? 'border-studio-accent bg-studio-accent/20 text-studio-text'
+                                                                : 'border-transparent hover:bg-studio-panel text-studio-text-muted'
+                                                                }`}
+                                                        >
+                                                            <div
+                                                                className="border-2 border-current rounded-md"
+                                                                style={{
+                                                                    width: '32px',
+                                                                    height: `${32 / preset.ratio}px`,
+                                                                    maxHeight: '32px'
+                                                                }}
+                                                            />
+                                                            <span className="text-xs font-semibold">{preset.name}</span>
+                                                        </button>
+                                                    ))}
                                                 </div>
-                                                <h3 className="text-xl font-bold text-foreground mb-2">Click to upload</h3>
-                                                <p className="text-sm text-muted-foreground">or drag and drop here</p>
+
+                                                {/* Upload Trigger */}
+                                                <button
+                                                    onClick={() => fileInputRef.current?.click()}
+                                                    className="group flex flex-col items-center justify-center p-12 border-2 border-dashed border-studio-border rounded-xl bg-studio-panel hover:bg-studio-panel/80 transition-all cursor-pointer"
+                                                >
+                                                    <div className="w-16 h-16 rounded-full bg-studio-bg group-hover:bg-studio-accent/20 flex items-center justify-center mb-4 transition-colors">
+                                                        <Upload className="w-8 h-8 text-studio-text-muted group-hover:text-studio-accent transition-colors" />
+                                                    </div>
+                                                    <h3 className="text-xl font-bold text-studio-text mb-2">Click to upload</h3>
+                                                    <p className="text-sm text-studio-text-muted">or drag and drop here</p>
+                                                </button>
+                                                {/* Hidden Input for Quick Upload */}
+                                                <input
+                                                    type="file"
+                                                    ref={fileInputRef}
+                                                    onChange={handleFileChange}
+                                                    className="hidden"
+                                                    accept="image/*,video/*"
+                                                />
                                             </div>
-                                        </button>
-                                        {/* Hidden Input for Quick Upload (Inside Preview Area but functional) */}
-                                        <input
-                                            type="file"
-                                            ref={fileInputRef}
-                                            onChange={handleFileChange}
-                                            className="hidden"
-                                            accept="image/*,video/*"
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Timeline Section - Attached to bottom of Right Area */}
+                                <div className="flex-shrink-0 border-t border-studio-border bg-studio-panel z-30 w-full relative">
+                                    <StudioToolbar
+                                        isPlaying={isPlaying}
+                                        onPlayPause={() => timelineRef.current?.togglePlayPause()}
+                                        onSeekStart={() => timelineRef.current?.seek(0)}
+                                        zoomLevel={zoomLevel}
+                                        onZoomIn={handleZoomIn}
+                                        onZoomOut={handleZoomOut}
+                                        onZoomChange={setZoomLevel}
+                                        activeTool={activeTool}
+                                        onToolChange={setActiveTool}
+                                        onUndo={handleUndo}
+                                        onRedo={handleRedo}
+                                        canUndo={canUndo}
+                                        canRedo={canRedo}
+                                        onDelete={handleDeleteSelection}
+                                        onSplit={() => timelineRef.current?.split()}
+                                        onAddLayer={handleAddLayer}
+                                        currentTime={currentTime}
+                                        isCreatorMode={isCreatorMode}
+                                        onToggleCreatorMode={() => setIsCreatorMode(!isCreatorMode)}
+                                        creatorPlatform={creatorPlatform}
+                                        onPlatformChange={setCreatorPlatform}
+                                    />
+
+                                    <div className="h-[280px]">
+                                        <Timeline
+                                            ref={timelineRef}
+                                            cards={cards}
+                                            voices={voices}
+                                            onCardsUpdate={(updater: any) => handleCardsUpdate(updater, true)}
+                                            isBlocksProcessing={isGenerating}
+                                            onBlockClick={(id) => {
+                                                handleBlockClick(id);
+                                                setActiveLeftTool('add'); // Voice block edits are in 'add' > 'voice'
+                                                setSubTool('voice');
+                                            }}
+                                            onAddBlock={addNewBlock}
+                                            onGenerateAll={handleGenerateAll}
+                                            videoTrackItems={videoTrackItems}
+                                            onVideoTrackUpdate={handleVideoTrackUpdate}
+                                            activeBlockId={activeCardId}
+                                            onActiveMediaChange={setActiveMedia}
+                                            onTimeUpdate={setCurrentTime}
+                                            onIsPlayingChange={setIsPlaying}
+                                            selectedItemIds={selectedItemIds}
+                                            onVideoClick={(id) => {
+                                                handleVideoClick(id);
+                                                setActiveLeftTool('properties');
+                                            }}
+                                            onPlaybackRateChange={setPlaybackRate}
+                                            activeTool={activeTool as 'select' | 'razor'}
+                                            onSplit={handleSplit}
+                                            onToolChange={setActiveTool as any}
+                                            onDelete={handleDeleteSelection}
+                                            onUndo={handleUndo}
+                                            onRedo={handleRedo}
+                                            canUndo={canUndo}
+                                            canRedo={canRedo}
+                                            zoomLevel={zoomLevel}
+                                            manualLayerCount={manualLayerCount}
+                                            layers={layersState}
+                                            onLayerUpdate={handleLayerUpdate}
+                                            onRequestAddLayer={handleRequestAddLayer}
+                                            onLayerReorder={handleLayerReorder}
+                                            onDeleteLayer={handleDeleteLayer}
+                                            isCreatorMode={isCreatorMode}
+                                            creatorPlatform={creatorPlatform}
+                                            onClearLayer={handleClearLayer}
+                                            onDuplicateLayer={handleDuplicateLayer}
+                                            onItemAdded={(id) => {
+                                                setSelectedItemIds([id]);
+                                                setActiveLeftTool('properties');
+                                            }}
                                         />
                                     </div>
                                 </div>
-                            )}
-                        </div>
-                    </div>
-
-                    {/* Timeline Section - Bottom Full Width */}
-                    <div className="flex-shrink-0 border-t border-border bg-muted/30 backdrop-blur-md z-30 w-full">
-                        <StudioToolbar
-                            isPlaying={isPlaying}
-                            onPlayPause={() => timelineRef.current?.togglePlayPause()}
-                            onSeekStart={() => timelineRef.current?.seek(0)}
-                            zoomLevel={zoomLevel}
-                            onZoomIn={handleZoomIn}
-                            onZoomOut={handleZoomOut}
-                            onZoomChange={setZoomLevel}
-                            activeTool={activeTool}
-                            onToolChange={setActiveTool}
-                            onUndo={handleUndo}
-                            onRedo={handleRedo}
-                            canUndo={canUndo}
-                            canRedo={canRedo}
-                            onDelete={handleDeleteSelection}
-                            onSplit={() => timelineRef.current?.split()}
-                            onAddLayer={handleAddLayer}
-                            currentTime={currentTime}
-                            isCreatorMode={isCreatorMode}
-                            onToggleCreatorMode={() => setIsCreatorMode(!isCreatorMode)}
-                            creatorPlatform={creatorPlatform}
-                            onPlatformChange={setCreatorPlatform}
-                        />
-
-                        <div className="h-[280px]">
-                            <Timeline
-                                ref={timelineRef}
-                                cards={cards}
-                                voices={voices}
-                                onCardsUpdate={(updater: any) => handleCardsUpdate(updater, true)}
-                                isBlocksProcessing={isGenerating}
-                                onBlockClick={(id) => {
-                                    handleBlockClick(id);
-                                    setActiveLeftTool('add'); // Voice block edits are in 'add' > 'voice'
-                                    setSubTool('voice');
-                                }}
-                                onAddBlock={addNewBlock}
-                                onGenerateAll={handleGenerateAll}
-                                videoTrackItems={videoTrackItems}
-                                onVideoTrackUpdate={handleVideoTrackUpdate}
-                                activeBlockId={activeCardId}
-                                onActiveMediaChange={setActiveMedia}
-                                onTimeUpdate={setCurrentTime}
-                                onIsPlayingChange={setIsPlaying}
-                                selectedItemIds={selectedItemIds}
-                                onVideoClick={(id) => {
-                                    handleVideoClick(id);
-                                    setActiveLeftTool('properties');
-                                }}
-                                onPlaybackRateChange={setPlaybackRate}
-                                activeTool={activeTool}
-                                onSplit={handleSplit}
-                                onToolChange={setActiveTool}
-                                onDelete={handleDeleteSelection}
-                                onUndo={handleUndo}
-                                onRedo={handleRedo}
-                                canUndo={canUndo}
-                                canRedo={canRedo}
-                                zoomLevel={zoomLevel}
-                                manualLayerCount={manualLayerCount}
-                                layers={layersState}
-                                onLayerUpdate={handleLayerUpdate}
-                                onRequestAddLayer={handleRequestAddLayer}
-                                onLayerReorder={handleLayerReorder}
-                                onDeleteLayer={handleDeleteLayer}
-                                isCreatorMode={isCreatorMode}
-                                creatorPlatform={creatorPlatform}
-                                onClearLayer={handleClearLayer}
-                                onDuplicateLayer={handleDuplicateLayer}
-                                onItemAdded={(id) => {
-                                    setSelectedItemIds([id]);
-                                    setActiveLeftTool('properties');
-                                }}
-                            />
+                            </div>
                         </div>
                     </div>
                 </div>

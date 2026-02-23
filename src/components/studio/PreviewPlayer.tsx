@@ -67,9 +67,14 @@ const MediaLayer: React.FC<{
 
             if (isDraggingRef?.current) return;
 
-            const offset = item.mediaStartOffset || 0;
-            // [Fix] Revert seek math as per user request (relying on native playbackRate for speed)
-            const rawTargetTime = (currentTime - item.start) + offset;
+            // [Fix] Robust offset handling: Calculate offset in real media seconds mapped to timeline duration
+            const offset = (typeof item.mediaStartOffset === 'number' && !isNaN(item.mediaStartOffset)) ? item.mediaStartOffset : 0;
+
+            // mediaTimeConsumed on timeline = (timeline playhead relative to start)
+            const timelineElapsed = Math.max(0, currentTime - item.start);
+
+            // The video element's actual position should be the offset + (timeline elapsed * speed)
+            const rawTargetTime = offset + (timelineElapsed * playbackRate);
 
             // Phase 8.7: Media Hold Behavior
             let finalTime = rawTargetTime;
@@ -81,6 +86,7 @@ const MediaLayer: React.FC<{
             }
             finalTime = Math.max(0, finalTime);
 
+            // Allow 0.25s of drift before forcing a seek
             if (Math.abs(vid.currentTime - finalTime) > 0.25) {
                 vid.currentTime = finalTime;
             }
@@ -137,18 +143,40 @@ const MediaLayer: React.FC<{
         return (
             <div style={wrapperStyle}>
                 <video
-                    key={proxySrc}
+                    key={`${proxySrc}-${item.id}`} // Force remount on split
                     ref={videoRef}
                     src={proxySrc || undefined}
                     style={mediaStyle}
-                    muted={!isPlaying}
+                    muted={!isPlaying} // Mute when not playing to prevent noise
                     playsInline
                     preload="auto"
                     onLoadedMetadata={(e) => {
                         const v = e.currentTarget;
+                        // Still pass dur: v.duration so StudioPageClient knows the TRUE file length for clamping
                         onMeta?.(item.id, { w: v.videoWidth, h: v.videoHeight, dur: v.duration });
+
+                        // [Fix] Enforce initial seek immediately on metadata load
+                        const offset = (typeof item.mediaStartOffset === 'number' && !isNaN(item.mediaStartOffset)) ? item.mediaStartOffset : 0;
+                        const timelineElapsed = Math.max(0, currentTime - item.start);
+                        const initialTime = offset + (timelineElapsed * playbackRate);
+
+                        if (Number.isFinite(initialTime)) {
+                            v.currentTime = Math.max(0, initialTime);
+                        }
+                    }}
+                    onCanPlay={(e) => {
+                        // [Fix] Double-check seek on 'canplay' to ensure it stuck
+                        const v = e.currentTarget;
+                        const offset = (typeof item.mediaStartOffset === 'number' && !isNaN(item.mediaStartOffset)) ? item.mediaStartOffset : 0;
+                        const timelineElapsed = Math.max(0, currentTime - item.start);
+                        const targetTime = offset + (timelineElapsed * playbackRate);
+
+                        if (Math.abs(v.currentTime - targetTime) > 0.1) {
+                            v.currentTime = Math.max(0, targetTime);
+                        }
                     }}
                 />
+
             </div>
         );
     }

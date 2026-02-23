@@ -443,7 +443,7 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                     {/* Upload Area */}
                     <div
                         onClick={() => !isUploading && fileInputRef.current?.click()}
-                        className={`border border-dashed border-[#0A2D47] bg-[#0A1C29]/30 rounded-xl p-8 flex flex-col items-center justify-center text-center transition-all cursor-pointer ${isUploading ? 'opacity-50 cursor-not-allowed' : 'hover:bg-[#0A1C29]/50 hover:border-[#0A2D47]'}`}
+                        className={`border border-dashed border-[studio-border] bg-[studio-panel]/30 rounded-xl p-8 flex flex-col items-center justify-center text-center transition-all cursor-pointer ${isUploading ? 'opacity-50 cursor-not-allowed' : 'hover:bg-[studio-panel]/50 hover:border-[studio-border]'}`}
                     >
                         <input
                             type="file"
@@ -453,14 +453,14 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                             accept="image/*,audio/*,video/*"
                             multiple // Supported!
                         />
-                        <div className="p-3 bg-[#0A2D47]/50 rounded-full mb-3">
-                            {isUploading ? <Loader2 className="w-6 h-6 text-[#E4EBF0] animate-spin" /> : <UploadCloud className="w-6 h-6 text-[#E4EBF0]" />}
+                        <div className="p-3 bg-[studio-border]/50 rounded-full mb-3">
+                            {isUploading ? <Loader2 className="w-6 h-6 text-studio-text animate-spin" /> : <UploadCloud className="w-6 h-6 text-studio-text" />}
                         </div>
                         <div className="space-y-1">
-                            <p className="text-sm font-medium text-[#E4EBF0]">
+                            <p className="text-sm font-medium text-studio-text">
                                 {isUploading ? 'جاري الرفع...' : 'اضغط للرفع'}
                             </p>
-                            <p className="text-[10px] text-[#94A3B8]">
+                            <p className="text-[10px] text-studio-text-muted">
                                 صور، صوت، فيديو
                             </p>
                         </div>
@@ -508,10 +508,10 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                                                 if (!isReady) return;
                                                 setPreviewAsset(file);
                                             }}
-                                            className={`flex items-center gap-3 p-2 bg-[#0A1C29] rounded-lg border border-[#0A2D47]/30 group hover:border-[#0A2D47] transition-all relative ${isReady ? 'cursor-pointer active:scale-[0.98]' : 'opacity-70 cursor-wait'}`}
+                                            className={`flex items-center gap-3 p-2 bg-[studio-panel] rounded-lg border border-[studio-border]/30 group hover:border-[studio-border] transition-all relative ${isReady ? 'cursor-pointer active:scale-[0.98]' : 'opacity-70 cursor-wait'}`}
                                             style={{ zIndex: activeMenuId === file.clientId ? 50 : 1 }}
                                         >
-                                            <div className="p-2 bg-[#03131F] rounded-md relative shrink-0">
+                                            <div className="p-2 bg-[studio-bg] rounded-md relative shrink-0">
                                                 {/* Status Indicator */}
                                                 {file.status === 'uploading' && (
                                                     <div className="absolute inset-0 bg-black/50 flex items-center justify-center rounded-md">
@@ -550,14 +550,14 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                                                 </div>
                                             ) : (
                                                 <div className="flex-1 min-w-0">
-                                                    <p className="text-[13px] font-medium text-[#E4EBF0] truncate" title={file.name}>
+                                                    <p className="text-[13px] font-medium text-studio-text truncate" title={file.name}>
                                                         {file.name}
                                                     </p>
                                                     <div className="flex items-center gap-2">
-                                                        <p className="text-[10px] text-[#94A3B8]">
+                                                        <p className="text-[10px] text-studio-text-muted">
                                                             {formatSize(file.size || 0)}
                                                         </p>
-                                                        {file.status === 'uploading' && <span className="text-[10px] text-[#E4EBF0]">جاري الرفع...</span>}
+                                                        {file.status === 'uploading' && <span className="text-[10px] text-studio-text">جاري الرفع...</span>}
                                                         {file.status === 'pending' && <span className="text-[10px] text-yellow-500/70">مزامنة...</span>}
                                                         {file.status === 'error' && <span className="text-[10px] text-red-500">فشل الرفع</span>}
                                                     </div>

@@ -168,7 +168,7 @@ const EffectsPanel: React.FC = () => {
     const getSortIcon = () => {
         // We can reuse Lucide icons, simple text, or custom logic
         // Let's use text for clarity + icon
-        return <div className="flex items-center gap-1 text-xs font-semibold text-[#E4EBF0]">
+        return <div className="flex items-center gap-1 text-xs font-semibold text-studio-text">
             {sortOrder === 'newest' && <span>Newest</span>}
             {sortOrder === 'oldest' && <span>Oldest</span>}
             {sortOrder === 'az' && <span>A-Z</span>}
@@ -176,13 +176,13 @@ const EffectsPanel: React.FC = () => {
     };
 
     return (
-        <div className="h-full flex flex-col bg-[#03131F] text-[#E4EBF0] overflow-hidden">
+        <div className="h-full flex flex-col bg-[studio-bg] text-studio-text overflow-hidden">
             {/* Header */}
             <div className="p-4 pb-2 space-y-4">
                 <div className="flex items-center justify-between">
                     <div>
                         <h2
-                            className="text-xl font-bold text-[#E4EBF0] cursor-pointer select-none"
+                            className="text-xl font-bold text-studio-text cursor-pointer select-none"
                             onDoubleClick={() => {
                                 setIsAdminMode(prev => {
                                     const newState = !prev;
@@ -194,13 +194,13 @@ const EffectsPanel: React.FC = () => {
                         >
                             Sound Effects
                         </h2>
-                        <p className="text-sm text-[#94A3B8]">Drag and drop sounds to your timeline</p>
+                        <p className="text-sm text-studio-text-muted">Drag and drop sounds to your timeline</p>
                     </div>
                     {isAdminMode && (
                         <button
                             onClick={() => fileInputRef.current?.click()}
                             disabled={isUploading}
-                            className="p-2 bg-[#0A2D47] text-[#E4EBF0] rounded-full hover:bg-[#0A2D47]/80 transition-colors disabled:opacity-50"
+                            className="p-2 bg-[studio-border] text-studio-text rounded-full hover:bg-[studio-border]/80 transition-colors disabled:opacity-50"
                             title="Upload Effect"
                         >
                             {isUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
@@ -217,18 +217,18 @@ const EffectsPanel: React.FC = () => {
                 </div>
                 <div className="flex gap-2">
                     <div className="relative flex-1">
-                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#94A3B8]" />
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-studio-text-muted" />
                         <input
                             type="text"
                             placeholder="Search effects..."
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
-                            className="w-full pl-9 pr-4 py-2 bg-[#0A1C29] rounded-lg border border-[#0A2D47]/30 text-[#E4EBF0] focus:border-[#0A2D47] focus:outline-none text-sm placeholder:text-[#475569]"
+                            className="w-full pl-9 pr-4 py-2 bg-[studio-panel] rounded-lg border border-[studio-border]/30 text-studio-text focus:border-[studio-border] focus:outline-none text-sm placeholder:text-studio-text-muted"
                         />
                     </div>
                     <button
                         onClick={cycleSort}
-                        className="px-3 py-2 bg-[#0A1C29] hover:bg-[#0A2D47]/50 rounded-lg border border-[#0A2D47]/30 text-[#E4EBF0] transition-colors min-w-[80px]"
+                        className="px-3 py-2 bg-[studio-panel] hover:bg-[studio-border]/50 rounded-lg border border-[studio-border]/30 text-studio-text transition-colors min-w-[80px]"
                         title="Change Sort Order"
                     >
                         {getSortIcon()}
@@ -270,22 +270,22 @@ const EffectsPanel: React.FC = () => {
                                         e.dataTransfer.setData('application/json', payload);
                                         e.dataTransfer.effectAllowed = 'copy';
                                     }}
-                                    className="group flex items-center gap-3 p-3 rounded-lg bg-[#0A1C29] border border-[#0A2D47]/30 hover:border-[#F97316]/50 transition-all cursor-grab active:cursor-grabbing mb-2"
+                                    className="group flex items-center gap-3 p-3 rounded-lg bg-[studio-panel] border border-[studio-border]/30 hover:border-[#F97316]/50 transition-all cursor-grab active:cursor-grabbing mb-2"
                                 >
                                     <button
                                         onClick={() => togglePlay(url, effect.id)}
-                                        className="w-10 h-10 flex items-center justify-center rounded-full bg-[#03131F] text-[#F97316] hover:bg-[#F97316] hover:text-white transition-colors flex-shrink-0 border border-[#0A2D47]/50"
+                                        className="w-10 h-10 flex items-center justify-center rounded-full bg-[studio-bg] text-[#F97316] hover:bg-[#F97316] hover:text-white transition-colors flex-shrink-0 border border-[studio-border]/50"
                                     >
                                         {playingId === effect.id ? <Pause className="w-5 h-5" fill="currentColor" /> : <Play className="w-5 h-5" fill="currentColor" />}
                                     </button>
 
                                     <div className="flex-1 min-w-0">
-                                        <h3 className="font-semibold text-sm text-[#E4EBF0] truncate mb-0.5">{effect.name}</h3>
-                                        <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
-                                            <span className="bg-[#03131F] px-1.5 py-0.5 rounded text-[10px] text-[#A1A1AA]">
+                                        <h3 className="font-semibold text-sm text-studio-text truncate mb-0.5">{effect.name}</h3>
+                                        <div className="flex items-center gap-2 text-xs text-studio-text-muted">
+                                            <span className="bg-[studio-bg] px-1.5 py-0.5 rounded text-[10px] text-[#A1A1AA]">
                                                 {effect.duration_ms ? `${(effect.duration_ms / 1000).toFixed(1)}s` : 'Unknown'}
                                             </span>
-                                            {effect.kind && <span className="px-1.5 py-0.5 rounded-sm bg-[#03131F] uppercase text-[10px] border border-[#0A2D47]/30">{effect.kind}</span>}
+                                            {effect.kind && <span className="px-1.5 py-0.5 rounded-sm bg-[studio-bg] uppercase text-[10px] border border-[studio-border]/30">{effect.kind}</span>}
                                         </div>
                                     </div>
 

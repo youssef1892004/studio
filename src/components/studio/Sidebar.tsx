@@ -47,7 +47,7 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
     onSave
 }) => {
     return (
-        <div className="w-[84px] bg-[#03131F] border-r border-[#0A1C29] flex flex-col items-center py-4 gap-3 z-20 shadow-xl shrink-0 overflow-y-auto custom-scrollbar">
+        <div className="w-[84px] bg-studio-bg border-r border-studio-panel flex flex-col items-center py-4 gap-3 z-20 shadow-xl shrink-0 overflow-y-auto custom-scrollbar">
             {sidebarItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeItem === item.id;
@@ -64,13 +64,13 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
               group relative w-[68px] h-[72px] rounded-xl flex flex-col items-center justify-center gap-1.5
               transition-all duration-200 ease-out
               ${isActive
-                                ? 'text-[#E4EBF0] bg-[#0A2D47]/50'
-                                : 'text-[#94A3B8] hover:text-[#E4EBF0] hover:bg-[#0A2D47]/30'
+                                ? 'text-studio-text bg-studio-accent/50'
+                                : 'text-studio-text-muted hover:text-studio-text hover:bg-studio-accent/30'
                             }
             `}
                         title={item.label}
                     >
-                        <div className={`p-1.5 rounded-lg transition-all duration-200 ${isActive ? 'bg-[#0A2D47] shadow-lg shadow-black/20' : ''}`}>
+                        <div className={`p-1.5 rounded-lg transition-all duration-200 ${isActive ? 'bg-studio-accent shadow-lg shadow-black/20' : ''}`}>
                             <Icon className="w-6 h-6" strokeWidth={2} />
                         </div>
                         <span className="text-[11px] font-semibold tracking-wide text-center leading-tight">{item.label}</span>
@@ -80,13 +80,13 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
 
             {/* Bottom Actions */}
             <div className="mt-auto flex flex-col gap-2">
-                <div className="w-10 h-px bg-[#0A1C29] mx-auto my-1" />
+                <div className="w-10 h-px bg-studio-panel mx-auto my-1" />
 
                 {onUndo && (
                     <button
                         onClick={onUndo}
                         disabled={!canUndo}
-                        className="w-10 h-10 flex items-center justify-center text-[#6F777B] hover:text-[#E4EBF0] hover:bg-[#0A1C29] rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                        className="w-10 h-10 flex items-center justify-center text-studio-text-muted hover:text-studio-text hover:bg-studio-panel rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                         title="Undo"
                     >
                         <Undo2 className="w-5 h-5" />
@@ -97,7 +97,7 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
                     <button
                         onClick={onRedo}
                         disabled={!canRedo}
-                        className="w-10 h-10 flex items-center justify-center text-[#6F777B] hover:text-[#E4EBF0] hover:bg-[#0A1C29] rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                        className="w-10 h-10 flex items-center justify-center text-studio-text-muted hover:text-studio-text hover:bg-studio-panel rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                         title="Redo"
                     >
                         <Redo2 className="w-5 h-5" />
@@ -107,7 +107,7 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
                 {onSave && (
                     <button
                         onClick={onSave}
-                        className="w-10 h-10 flex items-center justify-center text-[#6F777B] hover:text-[#E4EBF0] hover:bg-[#0A1C29] rounded-lg transition-colors"
+                        className="w-10 h-10 flex items-center justify-center text-studio-text-muted hover:text-studio-text hover:bg-studio-panel rounded-lg transition-colors"
                         title="Save Project"
                     >
                         <Save className="w-5 h-5" />
@@ -117,7 +117,7 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
                 {onExportVideo && (
                     <button
                         onClick={onExportVideo}
-                        className="w-10 h-10 flex items-center justify-center text-[#0A2D47] hover:bg-[#0A2D47]/10 rounded-lg transition-colors mt-1"
+                        className="w-10 h-10 flex items-center justify-center text-studio-accent hover:bg-studio-accent/20 rounded-lg transition-colors mt-1"
                         title="Export Video"
                     >
                         <Download className="w-5 h-5" />

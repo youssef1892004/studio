@@ -151,7 +151,7 @@ const TextPanel: React.FC<TextPanelProps> = ({ onAddText }) => {
     return (
         <div className="h-full flex flex-col p-4 gap-6 overflow-y-auto custom-scrollbar">
             <div>
-                <h2 className="text-sm font-semibold text-[#94A3B8] uppercase tracking-wider mb-4 flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-studio-text-muted uppercase tracking-wider mb-4 flex items-center gap-2">
                     <Type className="w-4 h-4" /> Basics
                 </h2>
                 <div className="grid gap-3">
@@ -159,7 +159,7 @@ const TextPanel: React.FC<TextPanelProps> = ({ onAddText }) => {
                         <button
                             key={idx}
                             onClick={() => onAddText?.(preset.type, preset.style, preset.content)}
-                            className="w-full h-24 bg-[#0A1C29] hover:bg-[#0A2D47] border border-[#0A2D47] hover:border-[#38BDF8]/50 rounded-xl transition-all flex flex-col items-center justify-center gap-2 group"
+                            className="w-full h-24 bg-[studio-panel] hover:bg-[studio-border] border border-[studio-border] hover:border-[#38BDF8]/50 rounded-xl transition-all flex flex-col items-center justify-center gap-2 group"
                         >
                             <span style={preset.previewStyle as any}>{preset.label}</span>
                         </button>
@@ -168,7 +168,7 @@ const TextPanel: React.FC<TextPanelProps> = ({ onAddText }) => {
             </div>
 
             <div>
-                <h2 className="text-sm font-semibold text-[#94A3B8] uppercase tracking-wider mb-4 flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-studio-text-muted uppercase tracking-wider mb-4 flex items-center gap-2">
                     <Palette className="w-4 h-4" /> Creative
                 </h2>
                 <div className="grid grid-cols-2 gap-3">
@@ -176,7 +176,7 @@ const TextPanel: React.FC<TextPanelProps> = ({ onAddText }) => {
                         <button
                             key={idx}
                             onClick={() => onAddText?.('custom', preset.style, preset.content)}
-                            className="w-full aspect-square bg-[#0A1C29] hover:bg-[#0A2D47] border border-[#0A2D47] hover:border-[#38BDF8]/50 rounded-xl transition-all flex items-center justify-center overflow-hidden"
+                            className="w-full aspect-square bg-[studio-panel] hover:bg-[studio-border] border border-[studio-border] hover:border-[#38BDF8]/50 rounded-xl transition-all flex items-center justify-center overflow-hidden"
                         >
                             <span style={preset.previewStyle as any}>{preset.content}</span>
                         </button>
@@ -185,7 +185,7 @@ const TextPanel: React.FC<TextPanelProps> = ({ onAddText }) => {
             </div>
 
             <div>
-                <h2 className="text-sm font-semibold text-[#94A3B8] uppercase tracking-wider mb-4 flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-studio-text-muted uppercase tracking-wider mb-4 flex items-center gap-2">
                     <LayoutTemplate className="w-4 h-4" /> Social
                 </h2>
                 <div className="grid grid-cols-2 gap-3">
@@ -193,7 +193,7 @@ const TextPanel: React.FC<TextPanelProps> = ({ onAddText }) => {
                         <button
                             key={idx}
                             onClick={() => onAddText?.('custom', preset.style, preset.content)}
-                            className="w-full h-16 bg-[#0A1C29] hover:bg-[#0A2D47] border border-[#0A2D47] hover:border-[#38BDF8]/50 rounded-xl transition-all flex items-center justify-center overflow-hidden"
+                            className="w-full h-16 bg-[studio-panel] hover:bg-[studio-border] border border-[studio-border] hover:border-[#38BDF8]/50 rounded-xl transition-all flex items-center justify-center overflow-hidden"
                         >
                             <span style={preset.previewStyle as any}>{preset.content}</span>
                         </button>
@@ -201,8 +201,8 @@ const TextPanel: React.FC<TextPanelProps> = ({ onAddText }) => {
                 </div>
             </div>
 
-            <div className="mt-auto pt-4 border-t border-[#0A2D47]">
-                <p className="text-[10px] text-[#6F777B] text-center">
+            <div className="mt-auto pt-4 border-t border-[studio-border]">
+                <p className="text-[10px] text-studio-text-muted text-center">
                     More text styles available in the styles tab after selection.
                 </p>
             </div>

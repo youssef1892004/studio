@@ -81,39 +81,39 @@ const StudioToolbar: React.FC<StudioToolbarProps> = ({
     onPlatformChange
 }) => {
     return (
-        <div className="h-14 bg-[#0A0A0A] border-t border-b border-white/10 flex items-center justify-between px-6 z-30 select-none relative shadow-sm" dir="ltr">
+        <div className="h-14 bg-studio-panel border-t border-b border-studio-border flex items-center justify-between px-6 z-30 select-none relative shadow-sm" dir="ltr">
 
             {/* LEFT: History & Creation Tools */}
             <div className="flex items-center gap-3">
-                <div className="flex items-center bg-[#1A1A1A] rounded-xl p-1 border border-white/10 shadow-sm">
-                    <button onClick={onUndo} disabled={!canUndo} className="p-2 text-white hover:text-primary hover:bg-white/10 rounded-lg disabled:opacity-30 disabled:hover:bg-transparent transition-all" title="Undo">
+                <div className="flex items-center bg-studio-bg rounded-xl p-1 border border-studio-border shadow-sm">
+                    <button onClick={onUndo} disabled={!canUndo} className="p-2 text-studio-text hover:text-studio-accent hover:bg-studio-accent/10 rounded-lg disabled:opacity-30 disabled:hover:bg-transparent transition-all" title="Undo">
                         <Undo2 size={18} />
                     </button>
-                    <button onClick={onRedo} disabled={!canRedo} className="p-2 text-white hover:text-primary hover:bg-white/10 rounded-lg disabled:opacity-30 disabled:hover:bg-transparent transition-all" title="Redo">
+                    <button onClick={onRedo} disabled={!canRedo} className="p-2 text-studio-text hover:text-studio-accent hover:bg-studio-accent/10 rounded-lg disabled:opacity-30 disabled:hover:bg-transparent transition-all" title="Redo">
                         <Redo2 size={18} />
                     </button>
                 </div>
 
-                <div className="w-px h-6 bg-white/10 mx-1" />
+                <div className="w-px h-6 bg-studio-border mx-1" />
 
-                <div className="flex items-center bg-[#1A1A1A] rounded-xl p-1 border border-white/10 shadow-sm">
+                <div className="flex items-center bg-studio-bg rounded-xl p-1 border border-studio-border shadow-sm">
                     <button
                         onClick={onSplit}
-                        className="p-2 text-white hover:text-primary hover:bg-white/10 rounded-lg transition-all"
+                        className="p-2 text-studio-text hover:text-studio-accent hover:bg-studio-accent/10 rounded-lg transition-all"
                         title="Split (S)"
                     >
                         <Scissors size={18} />
                     </button>
                     <button
                         onClick={onDelete}
-                        className="p-2 text-white hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-all"
+                        className="p-2 text-studio-text hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-all"
                         title="Delete (Del)"
                     >
                         <Trash2 size={18} />
                     </button>
                 </div>
 
-                <div className="w-px h-6 bg-white/10 mx-1" />
+                <div className="w-px h-6 bg-studio-border mx-1" />
 
                 {/* Add Layer Button */}
                 <button
@@ -132,14 +132,14 @@ const StudioToolbar: React.FC<StudioToolbarProps> = ({
                 {/* Play Button */}
                 <button
                     onClick={onPlayPause}
-                    className="w-12 h-12 rounded-full bg-primary flex items-center justify-center text-white shadow-xl shadow-primary/30 hover:bg-primary/90 transition-all hover:scale-110 active:scale-95 border border-white/10"
+                    className="w-12 h-12 rounded-full bg-studio-accent flex items-center justify-center text-white shadow-xl shadow-studio-accent/30 hover:bg-studio-accent/90 transition-all hover:scale-110 active:scale-95 border border-studio-border"
                 >
                     {isPlaying ? <Pause size={24} fill="currentColor" /> : <Play size={24} fill="currentColor" className="ml-1" />}
                 </button>
 
                 {/* Timecode */}
-                <div className="flex items-center gap-3 bg-[#1A1A1A] border border-white/10 px-6 py-2.5 rounded-full shadow-lg">
-                    <div className="font-mono text-xl font-bold tracking-wider text-white tabular-nums min-w-[110px] text-center">
+                <div className="flex items-center gap-3 bg-studio-bg border border-studio-border px-6 py-2.5 rounded-full shadow-lg">
+                    <div className="font-mono text-xl font-bold tracking-wider text-studio-text tabular-nums min-w-[110px] text-center">
                         {formatTimeFull(currentTime)}
                     </div>
                 </div>
@@ -148,8 +148,8 @@ const StudioToolbar: React.FC<StudioToolbarProps> = ({
             {/* RIGHT: Zoom Slider & Settings */}
             <div className="flex items-center gap-4">
                 {/* Zoom Slider */}
-                <div className="flex items-center gap-2 bg-[#1A1A1A] px-4 py-2 rounded-full border border-white/10 w-48 shadow-sm">
-                    <ZoomOut size={16} className="text-gray-400" />
+                <div className="flex items-center gap-2 bg-studio-bg px-4 py-2 rounded-full border border-studio-border w-48 shadow-sm">
+                    <ZoomOut size={16} className="text-studio-text-muted" />
                     <input
                         type="range"
                         min="10"
@@ -157,19 +157,19 @@ const StudioToolbar: React.FC<StudioToolbarProps> = ({
                         step="10"
                         value={zoomLevel}
                         onChange={(e) => onZoomChange(Number(e.target.value))}
-                        className="w-full h-1.5 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-primary hover:accent-primary/80 transition-all"
+                        className="w-full h-1.5 bg-studio-panel rounded-lg appearance-none cursor-pointer accent-studio-accent hover:accent-studio-accent/80 transition-all"
                     />
-                    <ZoomIn size={16} className="text-gray-400" />
+                    <ZoomIn size={16} className="text-studio-text-muted" />
                 </div>
 
-                <div className="w-px h-6 bg-white/10" />
+                <div className="w-px h-6 bg-studio-border" />
 
                 {/* [CREATOR MODE] Toggle */}
                 {onToggleCreatorMode && (
-                    <div className="flex items-center gap-2 bg-[#1A1A1A] p-1 rounded-xl border border-white/10">
+                    <div className="flex items-center gap-2 bg-studio-bg p-1 rounded-xl border border-studio-border">
                         <button
                             onClick={onToggleCreatorMode}
-                            className={`p-2 rounded-lg transition-all flex items-center justify-center ${isCreatorMode ? 'bg-orange-500 text-white shadow-sm' : 'text-gray-400 hover:text-white hover:bg-white/10'}`}
+                            className={`p-2 rounded-lg transition-all flex items-center justify-center ${isCreatorMode ? 'bg-orange-500 text-white shadow-sm' : 'text-studio-text-muted hover:text-studio-text hover:bg-studio-panel'}`}
                             title="Creator Mode"
                         >
                             <LayoutTemplate size={18} />

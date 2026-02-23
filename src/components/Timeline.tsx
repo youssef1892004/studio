@@ -744,8 +744,13 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     if (!current) return prev; // Item removed
 
                     // Update if duration changed or was not resolved
-                    if (current.duration !== dur || !current.isDurationResolved) {
+                    // [Fix] Respect trimmed duration!
+                    // If not resolved: set duration = full source duration
+                    // If resolved: only update sourceDuration if it changed (don't touch duration)
+                    if (!current.isDurationResolved) {
                         return prev.map(i => i.id === item.id ? { ...i, duration: dur, sourceDuration: dur, isDurationResolved: true } : i);
+                    } else if (current.sourceDuration !== dur) {
+                        return prev.map(i => i.id === item.id ? { ...i, sourceDuration: dur } : i);
                     }
                     return prev;
                 });
@@ -1649,7 +1654,12 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 const globalMax = Math.max(maxContentTime, visualMaxTime);
                 if (newTime >= globalMax) {
                     setIsPlaying(false);
-                    return globalMax; // Stop at end
+                    // [Fix] User request: Rewind to 0 when reaching the end instead of stopping at the end.
+                    if (timelineScrollRef.current) {
+                        timelineScrollRef.current.scrollLeft = 0;
+                        scrollLeftRef.current = 0;
+                    }
+                    return 0;
                 }
 
                 // Auto Scroll
@@ -1792,6 +1802,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
 
     const handleResizeStart = (e: React.MouseEvent, item: TimelineItem, handle: 'start' | 'end') => {
+        e.preventDefault(); // [FIX] Prevent Native Drag Start
         e.stopPropagation();
         setIsResizing(true);
         setResizeItem(item);
@@ -1863,7 +1874,19 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 let newMediaStartOffset = item.mediaStartOffset ?? 0;
 
                 const initialOffset = resizeItem.mediaStartOffset ?? 0;
-                const source = (item.sourceDuration && Number.isFinite(item.sourceDuration)) ? item.sourceDuration : Infinity;
+                // [FIX] Allow infinite resizing for images, text, scenes. Only clamp video/music.
+                const isMedia = item.type === 'video' || item.type === 'music';
+
+                let source = Infinity;
+                if (isMedia) {
+                    if (item.sourceDuration && Number.isFinite(item.sourceDuration)) {
+                        source = item.sourceDuration;
+                    } else {
+                        // If source duration is unknown/loading, clamp to current duration to prevent user from dragging into void
+                        // consistently until metadata loads.
+                        source = item.duration || 10;
+                    }
+                }
 
                 if (resizeHandle === 'start') {
                     // Proposed start
@@ -2318,6 +2341,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 <div
                     ref={timelineScrollRef}
                     className="flex-1 overflow-auto relative custom-scrollbar bg-background/50"
+                    style={{ cursor: activeTool === 'razor' ? 'crosshair' : 'default' }}
                     onScroll={(e) => {
                         const sl = e.currentTarget.scrollLeft;
                         scrollLeftRef.current = sl;
@@ -2411,7 +2435,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                             {tracks.map(track => (
                                 <div
                                     key={track.id}
-                                    className="border-b border-[var(--timeline-grid-strong)] relative bg-[var(--timeline-grid)] hover:bg-[var(--timeline-grid-strong)] transition-colors group overflow-hidden"
+                                    className={`border-b border-[var(--timeline-grid-strong)] relative bg-[var(--timeline-grid)] hover:bg-[var(--timeline-grid-strong)] transition-colors group overflow-hidden ${activeTool === 'razor' ? 'cursor-crosshair' : ''}`}
                                     style={{ height: TRACK_HEIGHT }}
                                     onDragOver={(e) => handleDragOver(e, track.type)}
                                     onDragLeave={() => setSnapLineTime(null)}
@@ -2438,7 +2462,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                         return (
                                             <div
                                                 key={item.id}
-                                                className={`absolute top-1 bottom-1 group/item z-10 ${isSelected ? 'z-20' : ''} ${isDimmed ? 'opacity-50' : ''} ${track.isLocked ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+                                                className={`absolute top-1 bottom-1 group/item z-10 ${isSelected ? 'z-20' : ''} ${isDimmed ? 'opacity-50' : ''} ${track.isLocked ? 'cursor-not-allowed' : (activeTool === 'razor' ? 'cursor-crosshair' : 'cursor-pointer')}`}
                                                 style={{ left: `${left}px`, width: `${width}px` }}
                                                 // Removed overflow-hidden from parent to allow handles to show
                                                 draggable={activeTool !== 'razor' && !track.isLocked} // Disable drag if locked
@@ -2451,21 +2475,31 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                 }}
                                                 onClick={(e) => {
                                                     e.stopPropagation();
-                                                    if (activeTool === 'razor' && onSplit) {
-                                                        if (track.isLocked) return;
-
-                                                        const isSelected = (track.type === 'voice' && activeBlockId === item.blockId) ||
-                                                            ((track.type === 'video' || track.type === 'image' || track.type === 'text' || track.type === 'music') && selectedItemIds.includes(item.id));
-
-                                                        if (isSelected) {
-                                                            if (!timelineScrollRef.current) return;
-                                                            const rect = timelineScrollRef.current.getBoundingClientRect();
-                                                            const x = e.clientX - rect.left + scrollLeftRef.current; // [FIX] Use ref
-                                                            const clickTime = Math.max(0, x / zoomLevel);
-
-                                                            onSplit(item.blockId || item.id, clickTime, track.type);
+                                                    console.log('[RAZOR_DEBUG] Item Clicked', { activeTool, trackType: track.type, itemId: item.id });
+                                                    // [Razor Tool]
+                                                    if (activeTool === 'razor') {
+                                                        if (track.isLocked) {
+                                                            console.log('[RAZOR_DEBUG] Track locked');
+                                                            return;
                                                         }
+
+                                                        // Ensure we have scroll container reference
+                                                        if (!timelineScrollRef.current) {
+                                                            console.log('[RAZOR_DEBUG] No timelineScrollRef!');
+                                                            return;
+                                                        }
+
+                                                        const rect = timelineScrollRef.current.getBoundingClientRect();
+                                                        // Calculate time based on global mouse position relative to scroll container
+                                                        const x = e.clientX - rect.left + scrollLeftRef.current;
+                                                        const clickTime = Math.max(0, x / zoomLevel);
+                                                        console.log('[RAZOR_DEBUG] Cutting at time:', clickTime);
+
+                                                        // Call split
+                                                        onSplit?.(item.blockId || item.id, clickTime, track.type);
+                                                        onToolChange?.('select'); // Auto-revert back to select pointer
                                                     } else {
+                                                        // Normal Selection
                                                         if (track.type === 'voice') {
                                                             onBlockClick?.(item.blockId!);
                                                         } else {
@@ -2656,18 +2690,20 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                         <>
                                                             {/* Left Handle */}
                                                             <div
-                                                                className="absolute -left-2 top-0 bottom-0 w-4 hover:bg-primary/20 cursor-w-resize z-20 group/handle flex items-center justify-center transition-opacity opacity-0 group-hover:opacity-100"
-                                                                onMouseDown={(e) => { if (track.isLocked) return; e.stopPropagation(); handleResizeStart(e, item, 'start'); }}
+                                                                className="absolute -left-2 top-0 bottom-0 w-4 hover:bg-primary/20 cursor-w-resize z-50 group/handle flex items-center justify-center transition-opacity opacity-0 group-hover:opacity-100"
+                                                                draggable={false}
+                                                                onMouseDown={(e) => { if (track.isLocked) return; handleResizeStart(e, item, 'start'); }}
                                                             >
-                                                                <div className="w-1 h-6 bg-white/80 rounded-full shadow-sm" />
+                                                                <div className="w-1 h-6 bg-white/80 rounded-full shadow-sm pointer-events-none" />
                                                             </div>
 
                                                             {/* Right Handle */}
                                                             <div
-                                                                className="absolute -right-2 top-0 bottom-0 w-4 hover:bg-primary/20 cursor-e-resize z-20 group/handle flex items-center justify-center transition-opacity opacity-0 group-hover:opacity-100"
-                                                                onMouseDown={(e) => { if (track.isLocked) return; e.stopPropagation(); handleResizeStart(e, item, 'end'); }}
+                                                                className="absolute -right-2 top-0 bottom-0 w-4 hover:bg-primary/20 cursor-e-resize z-50 group/handle flex items-center justify-center transition-opacity opacity-0 group-hover:opacity-100"
+                                                                draggable={false}
+                                                                onMouseDown={(e) => { if (track.isLocked) return; handleResizeStart(e, item, 'end'); }}
                                                             >
-                                                                <div className="w-1 h-6 bg-white/80 rounded-full shadow-sm" />
+                                                                <div className="w-1 h-6 bg-white/80 rounded-full shadow-sm pointer-events-none" />
                                                             </div>
                                                         </>
                                                     )}
