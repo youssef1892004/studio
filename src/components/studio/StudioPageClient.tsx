@@ -303,16 +303,6 @@ export default function StudioPageClient() {
                     currentAudioStart += duration;
                     return item;
                 });
-
-            const [activeLeftTool, setActiveLeftTool] = useState<'library' | 'add' | 'properties' | 'none'>('library');
-            const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-
-            // Resize Panel State
-            const [leftPanelWidth, setLeftPanelWidth] = useState(360);
-            const [isResizing, setIsResizing] = useState(false);
-            const minLeftPanelWidth = 260;
-            const maxLeftPanelWidth = 600; // Hard max of 600px
-
             const musicItems = videoTrackItems.filter(i => i.type === 'music');
             const allAudioItems = [...voiceItems, ...musicItems];
 
@@ -2641,6 +2631,9 @@ export default function StudioPageClient() {
                 onExport={confirmExport}
                 isExporting={isExporting}
                 nativeDimensions={nativeDimensions}
+                aspectRatio={
+                    ASPECT_RATIO_PRESETS.find(p => p.id === activePresetId)?.ratio || '16:9'
+                }
             />
             {isCriticalLoading && (
                 <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-background transition-colors duration-300">

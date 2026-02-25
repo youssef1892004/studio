@@ -53,10 +53,10 @@ export async function getFFmpeg(): Promise<FFmpeg> {
             console.log(`[FFmpeg] Loading progress: ${(progress * 100).toFixed(0)}%`, time);
         });
 
-        // FORCE Single-Threaded to avoid CORS/COEP issues in dev
-        // MT requires crossOriginIsolated which needs complex headers
-        const useMT = false; // Disabled: isMultiThreadAvailable();
-        console.log(`[FFmpeg] Forcing Single-Threaded mode (ST) to avoid CORS issues`);
+        // FORCE Single-Threaded to avoid WASM indirect call signature mismatch crashing.
+        // MT currently throws RuntimeError: indirect call signature mismatch 2 in Pthreads.
+        const useMT = false; // isMultiThreadAvailable();
+        console.log(`[FFmpeg] Multithreading (MT) enabled: ${useMT}`);
         console.log(`[FFmpeg] crossOriginIsolated: ${globalThis.crossOriginIsolated}`);
         console.log(`[FFmpeg] SharedArrayBuffer: ${typeof SharedArrayBuffer}`);
 
@@ -76,30 +76,28 @@ export async function getFFmpeg(): Promise<FFmpeg> {
         };
 
         try {
-            // Use LOCAL ST version from public/ffmpeg/st
-            // CRITICAL: For ST mode, do NOT pass workerURL (that's for MT core worker)
-            // Instead, use classWorkerURL for the FFmpeg class worker
             const tryLoadFFmpeg = async (): Promise<void> => {
                 const origin = window.location.origin;
 
-                // Class worker = the FFmpeg.js internal worker (required)
-                const classWorkerURL = `${origin}/ffmpeg/ffmpeg.worker.js?v=1`;
+                // Class worker
+                const classWorkerURL = `${origin}/ffmpeg/ffmpeg.worker.js?v=2`;
 
-                // Core files (ST - no core worker needed)
-                const coreURL = `${origin}/ffmpeg/st/ffmpeg-core.js?v=0.12.10`;
-                const wasmURL = `${origin}/ffmpeg/st/ffmpeg-core.wasm?v=0.12.10`;
+                // Core files (MT vs ST)
+                const corePath = useMT ? '/ffmpeg/mt' : '/ffmpeg/st';
+                const coreURL = `${origin}${corePath}/ffmpeg-core.js?v=0.12.10`;
+                const wasmURL = `${origin}${corePath}/ffmpeg-core.wasm?v=0.12.10`;
+                const workerURL = useMT ? `${origin}${corePath}/ffmpeg-core.worker.js?v=0.12.10` : undefined;
 
-                console.log('[FFmpeg] Loading ST core from LOCAL with classWorkerURL');
+                console.log(`[FFmpeg] Loading ${useMT ? 'MT' : 'ST'} core`);
                 console.log('[FFmpeg] classWorkerURL:', classWorkerURL);
                 console.log('[FFmpeg] coreURL:', coreURL);
-                console.log('[FFmpeg] wasmURL:', wasmURL);
+                if (workerURL) console.log('[FFmpeg] workerURL:', workerURL);
 
-                // ST mode: classWorkerURL + coreURL + wasmURL (NO workerURL!)
                 await instance.load({
                     classWorkerURL,
                     coreURL,
                     wasmURL,
-                    // ❌ Do NOT set workerURL for ST mode
+                    ...(workerURL && { workerURL }),
                 });
 
                 console.log('[FFmpeg] Single-threaded core loaded successfully ✓');

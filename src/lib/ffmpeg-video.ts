@@ -247,7 +247,7 @@ function buildAudioFilterComplex(
     if (mixInputs.length === 1) {
         mix = `${mixInputs[0]}anull${outputLabel}`;
     } else {
-        mix = `${mixInputs.join('')}amix=inputs=${mixInputs.length}:dropout_transition=0:normalize=0${outputLabel}`;
+        mix = `${mixInputs.join('')}amix=inputs=${mixInputs.length}:duration=longest:dropout_transition=0:normalize=0${outputLabel}`;
     }
 
     return {
@@ -311,14 +311,18 @@ function sniffExt(u8: Uint8Array): string | null {
  * Fetch and validate asset URL - ensures we're not saving HTML as media.
  * Returns data and detected extension.
  */
-async function fetchAndValidate(url: string): Promise<{ data: Uint8Array; ext: string | null }> {
-    const res = await fetch(url);
-    if (!res.ok) {
-        throw new Error(`Fetch failed ${res.status} ${res.statusText}: ${url}`);
-    }
+async function fetchAndValidate(url: string, type: TimelineItem['type']): Promise<{ data: Uint8Array; ext: string | null }> {
+    // [Fix] Import fetchFile locally or use global if available from ffmpeg/util
+    const { fetchFile } = await import('@ffmpeg/util');
 
-    const buf = await res.arrayBuffer();
-    const u8 = new Uint8Array(buf);
+    // [Fix] Handle Blob URLs properly by using fetchFile which natively reads blobs
+    // For standard URLs, it performs a fetch and returns Uint8Array.
+    let u8: Uint8Array;
+    try {
+        u8 = await fetchFile(url) as Uint8Array;
+    } catch (err: any) {
+        throw new Error(`fetchFile failed for ${url}: ${err.message}`);
+    }
 
     // Check if response is HTML instead of media
     const head = new TextDecoder().decode(u8.slice(0, 120)).toLowerCase();
@@ -545,7 +549,7 @@ export async function renderTimelineToVideo(
                     await ff.readFile(fname);
                 } catch {
                     try {
-                        const { data } = await fetchAndValidate(url);
+                        const { data } = await fetchAndValidate(url, 'video');
                         await ff.writeFile(fname, data);
                     } catch (fetchErr: any) {
                         console.warn(`[FFmpeg] Failed to download asset: ${fname}`, fetchErr.message);
@@ -1225,12 +1229,23 @@ export async function renderTimelineToVideo(
             const out = await ff.readFile(outName);
             return new Blob([out as any], { type: 'video/mp4' });
 
-        } catch (err: any) {
-            console.error("FFmpeg Render Error:", err);
+        } catch (rawErr: any) {
+            let safeMsg = 'Unknown error';
+            try {
+                if (rawErr && typeof rawErr.message === 'string') safeMsg = rawErr.message;
+                else if (typeof rawErr === 'string') safeMsg = rawErr;
+                else safeMsg = String(rawErr);
+            } catch (e) {
+                safeMsg = 'FFmpeg render crashed, but error object could not be stringified.';
+            }
+
+            const err = rawErr instanceof Error ? rawErr : new Error(safeMsg);
+
+            console.error("FFmpeg Render Error:", err.message);
             console.error("FFmpeg Logs:\n", tailLogs(80));
 
             // Reset FFmpeg instance on FS errors to prevent corruption
-            if (String(err?.message || err).includes('FS error')) {
+            if (err.message.includes('FS error')) {
                 console.warn('[ffmpeg] FS error detected, resetting instance...');
                 await resetFFmpeg();
             }

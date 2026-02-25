@@ -630,6 +630,18 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         // allow blob, relative, http(s), and relative without leading /
         if (c.startsWith('http') || c.startsWith('blob:') || c.startsWith('/') || c.startsWith('uploads/')) return c;
 
+        // [FIX] Reconstruct Wasabi S3 URLs for legacy or mobile-dropped assets saved as bare UUIDs
+        if (c.match(/^[a-f0-9-]{36}(\.[a-zA-Z0-9]+)?$/i)) {
+            // Attempt to extract project ID from current URL pathname
+            const projectIdMatch = document.location.pathname.match(/\/studio\/([a-f0-9-]+)/i);
+            const projectId = projectIdMatch ? projectIdMatch[1] : null;
+            if (projectId) {
+                const endpoint = process.env.NEXT_PUBLIC_AWS_S3_ENDPOINT || 'https://s3.eu-south-1.wasabisys.com';
+                const bucket = process.env.NEXT_PUBLIC_AWS_S3_BUCKET_NAME || 'voicestudio';
+                return `${endpoint}/${bucket}/studio-uploads/${projectId}/${c}`;
+            }
+        }
+
         return null;
     };
 
@@ -1160,6 +1172,33 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             const url = URL.createObjectURL(file);
             const type = file.type.startsWith('image/') ? 'image' : file.type.startsWith('video/') ? 'video' : 'audio';
 
+            // Auto-upload the local drop to S3 behind the scenes
+            const uploadToS3 = async (tempId: string) => {
+                const projectId = document.location.pathname.split('/').pop()?.split('?')[0]; // best effort project id extraction
+                if (!projectId) return null;
+
+                const formData = new FormData();
+                formData.append('file', file);
+                formData.append('project_id', projectId);
+
+                try {
+                    const res = await fetch('/api/upload', {
+                        method: 'POST',
+                        body: formData
+                    });
+                    if (res.ok) {
+                        const data = await res.json();
+                        // Update the timeline tracking variable async
+                        if (onVideoTrackUpdate && data.url) {
+                            onVideoTrackUpdate(prev => prev.map(i => i.id === tempId ? { ...i, audioUrl: data.url } : i));
+                        }
+                        return data.url;
+                    }
+                } catch (e) {
+                    console.error("Timeline local drop upload failed:", e);
+                }
+            };
+
             if (type === 'audio') {
                 if (onVideoTrackUpdate) {
                     const newItem: TimelineItem = {
@@ -1177,7 +1216,8 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     getDurationCached(url, 'audio').then(d => {
                         onVideoTrackUpdate(prev => prev.map(i => i.id === newItem.id ? { ...i, duration: d, sourceDuration: d, isDurationResolved: true } : i));
                     });
-                    toast.success('Added locally. Upload to library to save.');
+                    uploadToS3(newItem.id);
+                    toast.success('Added and uploading to cloud...');
                 }
             } else {
                 if (trackType === 'music') {
@@ -1198,7 +1238,8 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                         getDurationCached(url, 'audio').then(d => {
                             onVideoTrackUpdate(prev => prev.map(i => i.id === newItem.id ? { ...i, duration: d, sourceDuration: d, isDurationResolved: true } : i));
                         });
-                        toast.success('Converted to Audio (Local)');
+                        uploadToS3(newItem.id);
+                        toast.success('Converted to Audio and uploading...');
                     }
                 } else {
                     if (onVideoTrackUpdate) {
@@ -1223,7 +1264,8 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                 onVideoTrackUpdate(prev => prev.map(i => i.id === newItem.id ? { ...i, duration: d, sourceDuration: d, isDurationResolved: true } : i));
                             });
                         }
-                        toast.success('Added locally');
+                        uploadToS3(newItem.id);
+                        toast.success('Added and uploading to cloud...');
                     }
                 }
             }

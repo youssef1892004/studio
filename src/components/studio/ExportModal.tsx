@@ -1,16 +1,16 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Video, Zap, Gauge, Crown, AlertTriangle, Download, Monitor } from 'lucide-react';
 import { EXPORT_PRESETS, ExportPresetId, DEFAULT_PRESET } from '@/lib/export-presets';
-
-
 
 export interface ExportSettings {
     presetId: ExportPresetId;
     resolution: '480p' | '720p' | '1080p' | 'native';
     format: 'mp4';
+    width?: number; // Optional exact width passed from dynamic aspect ratios
+    height?: number; // Optional exact height passed from dynamic aspect ratios
 }
 
 const RESOLUTION_OPTIONS_BASE = [
@@ -25,28 +25,83 @@ export interface ExportModalProps {
     onExport: (settings: ExportSettings) => void;
     isExporting: boolean;
     nativeDimensions?: { width: number; height: number };
+    aspectRatio?: string | number;
 }
 
-export default function ExportModal({ isOpen, onClose, onExport, isExporting, nativeDimensions }: ExportModalProps) {
+// Fixed heights for quality tiers
+const TIER_HEIGHTS = {
+    '1080p': 1080,
+    '720p': 720,
+    '480p': 480,
+};
+
+export default function ExportModal({ isOpen, onClose, onExport, isExporting, nativeDimensions, aspectRatio = '16:9' }: ExportModalProps) {
     const [selectedPreset, setSelectedPreset] = useState<ExportPresetId>(DEFAULT_PRESET);
     const [resolution, setResolution] = useState<'480p' | '720p' | '1080p' | 'native'>('1080p');
 
-    const resolutionOptions = [
-        ...(nativeDimensions ? [{
-            value: 'native' as const,
-            label: 'Native',
-            width: nativeDimensions.width,
-            height: nativeDimensions.height,
-            desc: 'Source'
-        }] : []),
-        ...RESOLUTION_OPTIONS_BASE
-    ];
+    // Parse aspect ratio
+    const parsedRatio = useMemo(() => {
+        if (typeof aspectRatio === 'number') return aspectRatio;
+        const [w, h] = aspectRatio.split(':').map(Number);
+        if (!isNaN(w) && !isNaN(h) && h !== 0) return w / h;
+        return 16 / 9; // Fallback
+    }, [aspectRatio]);
+
+    const resolutionOptions = useMemo(() => {
+        const options = [
+            {
+                value: '1080p' as const,
+                label: '1080p',
+                width: Math.round(TIER_HEIGHTS['1080p'] * parsedRatio / 2) * 2,
+                height: TIER_HEIGHTS['1080p'],
+                desc: 'Full HD'
+            },
+            {
+                value: '720p' as const,
+                label: '720p',
+                width: Math.round(TIER_HEIGHTS['720p'] * parsedRatio / 2) * 2,
+                height: TIER_HEIGHTS['720p'],
+                desc: 'HD'
+            },
+            {
+                value: '480p' as const,
+                label: '480p',
+                width: Math.round(TIER_HEIGHTS['480p'] * parsedRatio / 2) * 2,
+                height: TIER_HEIGHTS['480p'],
+                desc: 'SD'
+            }
+        ];
+
+        // For portrait (ratio < 1), we constrain by width instead to prevent massive heights
+        if (parsedRatio < 1) {
+            options.forEach(opt => {
+                const targetWidth = opt.height; // Use the height as the target width for portrait
+                opt.width = targetWidth;
+                opt.height = Math.round((targetWidth / parsedRatio) / 2) * 2;
+            });
+        }
+
+        return [
+            ...(nativeDimensions ? [{
+                value: 'native' as const,
+                label: 'Native',
+                width: nativeDimensions.width,
+                height: nativeDimensions.height,
+                desc: 'Source'
+            }] : []),
+            ...options
+        ];
+    }, [nativeDimensions, parsedRatio]);
 
     const handleExport = () => {
+        const selectedOption = resolutionOptions.find(o => o.value === resolution);
         onExport({
             presetId: selectedPreset,
             resolution,
-            format: 'mp4'
+            format: 'mp4',
+            // Export width/height dynamically based on aspect ratio mapping
+            width: selectedOption?.width,
+            height: selectedOption?.height
         });
     };
 
