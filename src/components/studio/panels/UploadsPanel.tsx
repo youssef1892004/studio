@@ -47,7 +47,10 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
     const revokeBlob = (url?: string) => {
         if (!url?.startsWith('blob:')) return;
         if (blobUrlsRef.current.has(url)) {
-            URL.revokeObjectURL(url);
+            // [V5 FIX]: Do NOT revoke object URLs here. 
+            // If the user drags a local blob into the Timeline, the Timeline permanently references it.
+            // Revoking it here (on upload finish or component unmount) will cause NetworkErrors during Export.
+            // URL.revokeObjectURL(url); 
             blobUrlsRef.current.delete(url);
         }
     };
@@ -55,7 +58,8 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
     // Cleanup on unmount
     useEffect(() => {
         return () => {
-            for (const url of blobUrlsRef.current) URL.revokeObjectURL(url);
+            // [V5 FIX]: Disabled revoke to protect Timeline assets referencing these blobs
+            // for (const url of blobUrlsRef.current) URL.revokeObjectURL(url);
             blobUrlsRef.current.clear();
         };
     }, []);
