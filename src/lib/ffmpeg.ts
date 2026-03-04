@@ -89,9 +89,8 @@ export async function getFFmpeg(): Promise<FFmpeg> {
                 const workerURL = useMT ? `${origin}${corePath}/ffmpeg-core.worker.js?v=0.12.10` : undefined;
 
                 console.log(`[FFmpeg] Loading ${useMT ? 'MT' : 'ST'} core`);
-                console.log('[FFmpeg] classWorkerURL:', classWorkerURL);
-                console.log('[FFmpeg] coreURL:', coreURL);
-                if (workerURL) console.log('[FFmpeg] workerURL:', workerURL);
+                console.log("coreURL", coreURL, "wasmURL", wasmURL, "classWorkerURL", classWorkerURL);
+                if (workerURL) console.log("workerURL", workerURL);
 
                 await instance.load({
                     classWorkerURL,
@@ -103,9 +102,9 @@ export async function getFFmpeg(): Promise<FFmpeg> {
                 console.log('[FFmpeg] Single-threaded core loaded successfully ✓');
             };
 
-            // Load with 90s timeout
-            console.log('[FFmpeg] Attempting ST LOCAL load (90s timeout)...');
-            await loadWithTimeout(tryLoadFFmpeg(), 90000);
+            // Load with 180s timeout (increased for slower networks since WASM is large)
+            console.log('[FFmpeg] Attempting ST LOCAL load (180s timeout)...');
+            await loadWithTimeout(tryLoadFFmpeg(), 180000);
 
             ffmpeg = instance;
             console.log('[FFmpeg] ✅ Instance ready!');

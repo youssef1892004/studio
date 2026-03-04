@@ -16,7 +16,25 @@ const nextConfig = {
   },
   async headers() {
     return [
-      // Apply COOP/COEP only to /studio routes (FFmpeg export)
+      // FFmpeg static assets (worker/wasm/js)
+      {
+        source: '/ffmpeg/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=31536000, immutable, no-transform' },
+          { key: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },
+          { key: 'Cross-Origin-Embedder-Policy', value: 'require-corp' },
+          { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
+        ],
+      },
+      // App WebAssembly files (like media_engine_bg.wasm)
+      {
+        source: '/wasm/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=31536000, immutable, no-transform' },
+          { key: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },
+        ],
+      },
+      // Studio route (COOP/COEP + CSP)
       {
         source: '/studio/:path*',
         headers: [
@@ -41,24 +59,6 @@ const nextConfig = {
           {
             key: "Cross-Origin-Resource-Policy",
             value: "cross-origin",
-          },
-        ],
-      },
-      // Headers for FFmpeg static files (Worker/WASM)
-      {
-        source: '/ffmpeg/:path*',
-        headers: [
-          {
-            key: "Cross-Origin-Resource-Policy",
-            value: "cross-origin",
-          },
-          {
-            key: "Cross-Origin-Embedder-Policy",
-            value: "require-corp",
-          },
-          {
-            key: "Cross-Origin-Opener-Policy",
-            value: "same-origin",
           },
         ],
       },

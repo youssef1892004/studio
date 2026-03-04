@@ -23,8 +23,8 @@ RUN wasm-pack build --target web --out-dir ../public/wasm --release
 FROM node:18-alpine AS builder
 WORKDIR /app
 
-# Install compatibility libraries
-RUN apk add --no-cache libc6-compat
+# Install compatibility libraries and CA certs
+RUN apk add --no-cache libc6-compat ca-certificates && update-ca-certificates
 
 # Install Dependencies
 COPY package.json package-lock.json ./
@@ -67,8 +67,8 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
-# Install FFmpeg (Required for audio processing)
-RUN apk add --no-cache ffmpeg
+# Install FFmpeg (Required for audio processing) and CA certs for upstream fetches
+RUN apk add --no-cache ffmpeg ca-certificates && update-ca-certificates
 
 # Setup User
 RUN addgroup --system --gid 1001 nodejs

@@ -19,7 +19,7 @@ interface RenderOptions {
 
 // S3 URL resolution constants
 const WASABI_ENDPOINT = 'https://s3.eu-south-1.wasabisys.com';
-const S3_BUCKET_NAME = 'studo-public'; // Hardcoded fallback, should match env
+const S3_BUCKET_NAME = process.env.NEXT_PUBLIC_AWS_S3_BUCKET_NAME || 'studo-public';
 
 /**
  * Text Rasterization: Convert text item to PNG blob via Canvas
@@ -531,9 +531,19 @@ export async function renderTimelineToVideo(
                     skippedItems.push(`${item.id}: no URL`);
                     return;
                 }
-                // [MT Fix] Route ALL cross-origin URLs through proxy
-                if (url.startsWith('http') && !url.includes(window.location.host)) {
-                    url = `/api/asset-proxy?url=${encodeURIComponent(url)}`;
+                // [MT Fix] Route ALL cross-origin URLs through proxy safely using URL parser
+                if (url.startsWith('http://') || url.startsWith('https://')) {
+                    try {
+                        const parsedUrl = new URL(url);
+                        if (parsedUrl.host !== window.location.host) {
+                            url = `/api/asset-proxy?url=${encodeURIComponent(url)}`;
+                        }
+                    } catch (e) {
+                        // Fallback if URL parsing fails for some reason
+                        if (!url.includes(window.location.host)) {
+                            url = `/api/asset-proxy?url=${encodeURIComponent(url)}`;
+                        }
+                    }
                 }
                 const fname = getAssetFilename(url, item.type);
                 assetMap.set(item.id, fname);
@@ -1149,8 +1159,17 @@ export async function renderTimelineToVideo(
             for (const item of audioItems) {
                 if (!item.audioUrl) continue;
                 let url = item.audioUrl;
-                if (url.startsWith('http') && !url.includes(window.location.host)) {
-                    url = `/api/asset-proxy?url=${encodeURIComponent(url)}`;
+                if (url.startsWith('http://') || url.startsWith('https://')) {
+                    try {
+                        const parsedUrl = new URL(url);
+                        if (parsedUrl.host !== window.location.host) {
+                            url = `/api/asset-proxy?url=${encodeURIComponent(url)}`;
+                        }
+                    } catch (e) {
+                        if (!url.includes(window.location.host)) {
+                            url = `/api/asset-proxy?url=${encodeURIComponent(url)}`;
+                        }
+                    }
                 }
                 // [Fix] Use .bin for audio to prevent probe errors, or specific extensions
                 const audName = `ext_aud_${sessionId}_${extAudCount++}.bin`;

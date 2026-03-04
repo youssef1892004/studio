@@ -69,7 +69,8 @@ const WaveformSegment: React.FC<WaveformSegmentProps> = ({
         } else {
           // 🔗 روابط Wasabi أو سيرفر - نستخدم البروكسي لتجاوز مشاكل CORS/403
           console.log("🌐 جارٍ تحميل من الخادم عبر البروكسي...");
-          const proxyUrl = `/api/proxy-audio?url=${encodeURIComponent(audioUrl)}`;
+          const origin = window.location.origin;
+          const proxyUrl = `${origin}/api/proxy-audio?url=${encodeURIComponent(audioUrl)}`;
           const response = await fetch(proxyUrl);
           if (!response.ok) throw new Error(`فشل تحميل الصوت: ${response.status}`);
           arrayBuffer = await response.arrayBuffer();

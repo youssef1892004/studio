@@ -8,6 +8,21 @@ const S3_BUCKET_NAME = process.env.AWS_S3_BUCKET_NAME;
 const AWS_REGION = process.env.AWS_REGION;
 const WASABI_ENDPOINT = "https://s3.eu-south-1.wasabisys.com";
 
+function guessMime(u: string) {
+    const p = u.split('?')[0].toLowerCase();
+    if (p.endsWith('.mp4')) return 'video/mp4';
+    if (p.endsWith('.webm')) return 'video/webm';
+    if (p.endsWith('.mov')) return 'video/quicktime';
+    if (p.endsWith('.m4a')) return 'audio/mp4';
+    if (p.endsWith('.mp3')) return 'audio/mpeg';
+    if (p.endsWith('.wav')) return 'audio/wav';
+    if (p.endsWith('.png')) return 'image/png';
+    if (p.endsWith('.jpg') || p.endsWith('.jpeg')) return 'image/jpeg';
+    if (p.endsWith('.webp')) return 'image/webp';
+    if (p.endsWith('.gif')) return 'image/gif';
+    return 'application/octet-stream';
+}
+
 export async function GET(request: NextRequest) {
     try {
         const { searchParams } = new URL(request.url);
@@ -27,39 +42,40 @@ export async function GET(request: NextRequest) {
             return NextResponse.json({ error: 'Invalid asset URL' }, { status: 400 });
         }
 
-        // Extract Key from URL
-        // URL format: https://s3.eu-south-1.wasabisys.com/BUCKET_NAME/KEY
-        // or https://BUCKET_NAME.s3.eu-south-1.wasabisys.com/KEY
-
+        // URL parser based extraction for robust S3 / Wasabi parsing
         let key = '';
-        if (fileUrl.includes(S3_BUCKET_NAME)) {
-            // Simple extraction logic
-            const parts = fileUrl.split(S3_BUCKET_NAME + '/');
-            if (parts.length > 1) {
-                key = parts[1];
+        try {
+            const parsedUrl = new URL(fileUrl);
+            const pathName = parsedUrl.pathname.replace(/^\/+/, ''); // Remove leading slash
+
+            // Check if subdomain (vhost) contains the bucket name
+            if (parsedUrl.host.startsWith(`${S3_BUCKET_NAME}.`)) {
+                key = pathName;
             } else {
-                // Try virtual host style
-                const vhostParts = fileUrl.split('.wasabisys.com/');
-                if (vhostParts.length > 1) {
-                    key = vhostParts[1];
+                // Path-style: e.g. /bucket-name/uploads/...
+                const [bucketFromPath, ...rest] = pathName.split('/');
+                if (bucketFromPath === S3_BUCKET_NAME) {
+                    key = rest.join('/');
+                } else {
+                    // Fallback assuming everything after the first slash is the key,
+                    // If bucket isn't explicitly matched, just take the whole path 
+                    // which is what we need if the bucket is hidden behind a CDN proxy.
+                    key = pathName;
                 }
             }
+        } catch (e: any) {
+            console.error('[asset-proxy] URL parsing failed for', fileUrl, e.message);
+            return NextResponse.json({ error: 'Invalid URL format' }, { status: 400 });
         }
 
         if (!key) {
-            // Fallback: try to extract everything after the last slash if it looks like a simple filename, 
-            // but we need the full path (studio-uploads/...).
-            // Let's assume the URL structure we generated: .../BUCKET/studio-uploads/...
-            const splitByBucket = fileUrl.split(`/${S3_BUCKET_NAME}/`);
-            if (splitByBucket.length > 1) {
-                key = splitByBucket[1];
-            } else {
-                return NextResponse.json({ error: 'Invalid file URL format' }, { status: 400 });
-            }
+            return NextResponse.json({ error: 'Empty file key' }, { status: 400 });
         }
 
         // Decode URI components in case the key has spaces or special chars
         key = decodeURIComponent(key);
+
+        console.log('[asset-proxy] Extracted key:', key, 'from:', fileUrl);
 
         const s3Client = new S3Client({
             region: AWS_REGION,
@@ -91,7 +107,9 @@ export async function GET(request: NextRequest) {
         const headers: Record<string, string> = {
             'Access-Control-Allow-Origin': '*',
             'Cross-Origin-Resource-Policy': 'cross-origin', // Required for require-corp COEP
-            'Content-Type': response.ContentType || 'application/octet-stream',
+            'Cross-Origin-Embedder-Policy': 'require-corp',
+            'Cross-Origin-Opener-Policy': 'same-origin',
+            'Content-Type': response.ContentType || guessMime(fileUrl),
             'Cache-Control': 'public, max-age=31536000, immutable',
         };
 
