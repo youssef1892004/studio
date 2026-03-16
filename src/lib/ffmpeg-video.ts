@@ -105,8 +105,12 @@ async function renderTextToPng(
     const overlayX = Math.round((posX / 100) * canvasWidth - scaledWidth / 2);
     const overlayY = Math.round((posY / 100) * canvasHeight - scaledHeight / 2);
 
+    console.log(`[Text] Waiting for canvas.toBlob...`);
     const blob = await new Promise<Blob>((resolve) => {
-        canvas.toBlob((b) => resolve(b!), 'image/png');
+        canvas.toBlob((b) => {
+            console.log(`[Text] canvas.toBlob resolved`, !!b);
+            resolve(b!);
+        }, 'image/png');
     });
 
     console.log(`[Text] Rasterized "${item.content.slice(0, 20)}..." to ${tightWidth}x${tightHeight} at (${overlayX}, ${overlayY})`);
@@ -434,6 +438,8 @@ export async function renderTimelineToVideo(
             );
             console.log('[step] Calculated timeline duration:', timelineDuration.toFixed(3), 'seconds');
 
+            console.log('[step] Starting asset download queue...');
+
             // [Scaling Helpers] Native pixels (no fit-to-canvas)
             // Modified to helper that accepts mode
             type BgFit = 'native' | 'contain' | 'cover';
@@ -557,10 +563,13 @@ export async function renderTimelineToVideo(
             const downloadQueue = uniqueEntries.map(async ([url, fname]) => {
                 try {
                     await ff.readFile(fname);
+                    console.log(`[step] Asset already cached: ${fname}`);
                 } catch {
                     try {
+                        console.log(`[step] Downloading asset: ${fname} from ${url}`);
                         const { data } = await fetchAndValidate(url, 'video');
                         await ff.writeFile(fname, data);
+                        console.log(`[step] Asset downloaded: ${fname}`);
                     } catch (fetchErr: any) {
                         console.warn(`[FFmpeg] Failed to download asset: ${fname}`, fetchErr.message);
                         failedAssets.push(`${fname} (${url}): ${fetchErr.message}`);
@@ -569,7 +578,9 @@ export async function renderTimelineToVideo(
             });
 
             onProgress?.(5);
+            console.log(`[step] Awaiting Promise.all for ${downloadQueue.length} assets...`);
             await Promise.all(downloadQueue);
+            console.log(`[step] Finished downloading all assets.`);
 
             if (failedAssets.length > 0) {
                 throw new Error(`Failed to download ${failedAssets.length} assets:\n` + failedAssets.slice(0, 10).join('\n'));

@@ -1,5 +1,6 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
-// toBlobURL removed - we load everything locally, no unpkg
+import { toBlobURL } from '@ffmpeg/util';
+// locally bundled fallback
 
 let ffmpeg: FFmpeg | null = null;
 let loading: Promise<FFmpeg> | null = null;
@@ -41,86 +42,20 @@ export async function getFFmpeg(): Promise<FFmpeg> {
     loading = (async () => {
         const instance = new FFmpeg();
 
-        // Attach log listener once
-        instance.on('log', ({ message }) => {
-            ffLogs.push(message);
-            if (ffLogs.length > 400) ffLogs.shift();
-            console.log('[ffmpeg]', message);
-        });
+        instance.on('log', ({ message }) => console.log('[ffmpeg]', message));
+        instance.on('progress', ({ progress }) =>
+            console.log(`[FFmpeg] Loading ${(progress * 100).toFixed(0)}%`)
+        );
 
-        // Track loading progress
-        instance.on('progress', ({ progress, time }) => {
-            console.log(`[FFmpeg] Loading progress: ${(progress * 100).toFixed(0)}%`, time);
-        });
+        const baseURL = '/ffmpeg/st';
 
-        // FORCE Single-Threaded to avoid WASM indirect call signature mismatch crashing.
-        // MT currently throws RuntimeError: indirect call signature mismatch 2 in Pthreads.
-        const useMT = false; // isMultiThreadAvailable();
-        console.log(`[FFmpeg] Multithreading (MT) enabled: ${useMT}`);
-        console.log(`[FFmpeg] crossOriginIsolated: ${globalThis.crossOriginIsolated}`);
-        console.log(`[FFmpeg] SharedArrayBuffer: ${typeof SharedArrayBuffer}`);
+        const coreURL = await toBlobURL(`${baseURL}/ffmpeg-core.js?v=0.12.10`, 'text/javascript');
+        const wasmURL = await toBlobURL(`${baseURL}/ffmpeg-core.wasm?v=0.12.10`, 'application/wasm');
 
-        // Timeout wrapper with cleanup
-        const loadWithTimeout = (p: Promise<any>, timeoutMs: number = 60000) => {
-            let timeoutId: NodeJS.Timeout;
-            const timeoutPromise = new Promise((_, reject) => {
-                timeoutId = setTimeout(() => {
-                    console.error(`[FFmpeg] Timeout after ${timeoutMs}ms`);
-                    reject(new Error(`FFmpeg load timeout (${timeoutMs / 1000}s)`));
-                }, timeoutMs);
-            });
+        await instance.load({ coreURL, wasmURL });
 
-            return Promise.race([p, timeoutPromise]).finally(() => {
-                clearTimeout(timeoutId);
-            });
-        };
-
-        try {
-            const tryLoadFFmpeg = async (): Promise<void> => {
-                const origin = window.location.origin;
-
-                // Class worker
-                const classWorkerURL = `${origin}/ffmpeg/ffmpeg.worker.js?v=2`;
-
-                // Core files (MT vs ST)
-                const corePath = useMT ? '/ffmpeg/mt' : '/ffmpeg/st';
-                const coreURL = `${origin}${corePath}/ffmpeg-core.js?v=0.12.10`;
-                const wasmURL = `${origin}${corePath}/ffmpeg-core.wasm?v=0.12.10`;
-                const workerURL = useMT ? `${origin}${corePath}/ffmpeg-core.worker.js?v=0.12.10` : undefined;
-
-                console.log(`[FFmpeg] Loading ${useMT ? 'MT' : 'ST'} core`);
-                console.log("coreURL", coreURL, "wasmURL", wasmURL, "classWorkerURL", classWorkerURL);
-                if (workerURL) console.log("workerURL", workerURL);
-
-                await instance.load({
-                    classWorkerURL,
-                    coreURL,
-                    wasmURL,
-                    ...(workerURL && { workerURL }),
-                });
-
-                console.log('[FFmpeg] Single-threaded core loaded successfully ✓');
-            };
-
-            // Load with 180s timeout (increased for slower networks since WASM is large)
-            console.log('[FFmpeg] Attempting ST LOCAL load (180s timeout)...');
-            await loadWithTimeout(tryLoadFFmpeg(), 180000);
-
-            ffmpeg = instance;
-            console.log('[FFmpeg] ✅ Instance ready!');
-            return instance;
-        } catch (e) {
-            console.error('[FFmpeg] ❌ Loading failed:', e);
-            console.error('[FFmpeg] This usually means:');
-            console.error('  1. Browser cached old code (Ctrl+Shift+R to fix)');
-            console.error('  2. CORS blocking CDN worker files');
-            console.error('  3. Browser doesn\'t support SharedArrayBuffer');
-
-            try { instance.terminate?.(); } catch { }
-            loading = null;
-            ffmpeg = null;
-            throw e;
-        }
+        ffmpeg = instance;
+        return instance;
     })();
 
     return loading;

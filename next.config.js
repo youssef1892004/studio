@@ -14,6 +14,9 @@ const nextConfig = {
     // Ignore ESLint during production build to avoid blocking on config mismatches
     ignoreDuringBuilds: true,
   },
+  images: {
+    domains: ["csspicker.dev", "images.unsplash.com"],
+  },
   async headers() {
     return [
       // FFmpeg static assets (worker/wasm/js)
