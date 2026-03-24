@@ -19,6 +19,7 @@ export default function ClientLayout({ children }: ClientLayoutProps) {
   const pathname = usePathname();
   const isStudio = pathname?.startsWith('/studio');
   const isAuthPage = pathname === '/login' || pathname === '/register';
+  const isHome = pathname === '/';
 
   return (
     <AuthProvider>
@@ -26,9 +27,9 @@ export default function ClientLayout({ children }: ClientLayoutProps) {
         <Suspense fallback={null}>
           <PostHogPageview />
         </Suspense>
-        {!isAuthPage && <Navbar />}
+        {!isAuthPage && !isHome && <Navbar />}
         {children}
-        {!isStudio && !isAuthPage && <Footer />}
+        {!isStudio && !isAuthPage && !isHome && <Footer />}
 
 
         <CookieConsent />

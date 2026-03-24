@@ -7,7 +7,7 @@ export default function Register() {
   return (
     <>
       {/* main container */}
-      <div dir="ltr" className="w-full min-h-screen flex items-center justify-evenly font-sans">
+      <div dir="ltr" className="auth-page w-full min-h-screen flex items-center justify-evenly font-sans" style={{ backgroundColor: '#082D47', color: '#fff' }}>
         {/* container for image and form */}
         <div className="w-full max-w-6xl grid grid-cols-1 md:grid-cols-2 gap-2 md:gap-28 items-center p-8 md:p-12 rounded-[40px] relative">
 

@@ -286,10 +286,41 @@ function tailLogs(n = 40): string {
 async function execOrThrow(ff: FFmpeg, args: string[], label: string): Promise<void> {
     const rc = await ff.exec(args);
     if (rc !== 0) {
-        // [Debug] Log valid command for reproduction
         console.error(`[FFmpeg] ${label} FAILED (rc=${rc})`);
         console.error(`[FFmpeg] Command: ffmpeg ${args.map(a => a.includes(' ') ? `'${a}'` : a).join(' ')}`);
         throw new Error(`${label} failed (rc=${rc})\nLast logs:\n${tailLogs(120)}`);
+    }
+}
+
+/**
+ * Execute FFmpeg with real-time progress via log-line parsing.
+ * Parses "time=HH:MM:SS.xx" from stderr to compute %.
+ */
+async function execWithProgress(
+    ff: FFmpeg,
+    args: string[],
+    label: string,
+    totalDuration: number,
+    onProgress: (p: number) => void,
+    pMin: number,
+    pMax: number,
+): Promise<void> {
+    const timeRegex = /time=(\d+):(\d+):(\d+\.?\d*)/;
+
+    const logHandler = ({ message }: { message: string }) => {
+        const m = message.match(timeRegex);
+        if (m && totalDuration > 0) {
+            const currentSec = parseFloat(m[1]) * 3600 + parseFloat(m[2]) * 60 + parseFloat(m[3]);
+            const ratio = Math.min(1, Math.max(0, currentSec / totalDuration));
+            onProgress(Math.round(pMin + ratio * (pMax - pMin)));
+        }
+    };
+
+    ff.on('log', logHandler);
+    try {
+        await execOrThrow(ff, args, label);
+    } finally {
+        ff.off('log', logHandler);
     }
 }
 
@@ -893,7 +924,11 @@ export async function renderTimelineToVideo(
                 args.push(singleVideoName);
 
                 console.log('[FFmpeg] Running Single-Graph encode...');
-                await execOrThrow(ff, args, 'Single-Graph Encode');
+                if (onProgress) {
+                    await execWithProgress(ff, args, 'Single-Graph Encode', timelineDuration, onProgress, 15, 70);
+                } else {
+                    await execOrThrow(ff, args, 'Single-Graph Encode');
+                }
                 console.log('[FFmpeg] Single-Graph encode complete.');
 
                 // Skip chunking logic by jumping to audio mixing
@@ -1243,7 +1278,11 @@ export async function renderTimelineToVideo(
             finalArgs.push(outName);
 
             console.log('[step] Running final mux command...');
-            await execOrThrow(ff, ['-y', ...finalArgs], 'Final mux');
+            if (onProgress) {
+                await execWithProgress(ff, ['-y', ...finalArgs], 'Final mux', timelineDuration, onProgress, 80, 99);
+            } else {
+                await execOrThrow(ff, ['-y', ...finalArgs], 'Final mux');
+            }
             console.log('[step] Final mux complete.');
             onProgress?.(100);
 

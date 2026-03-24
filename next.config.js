@@ -15,7 +15,12 @@ const nextConfig = {
     ignoreDuringBuilds: true,
   },
   images: {
-    domains: ["csspicker.dev", "images.unsplash.com"],
+    remotePatterns: [
+      { protocol: 'https', hostname: 'csspicker.dev' },
+      { protocol: 'https', hostname: 'images.unsplash.com' },
+      { protocol: 'https', hostname: '*.wasabisys.com' },
+      { protocol: 'https', hostname: '*.amazonaws.com' },
+    ],
   },
   async headers() {
     return [
@@ -43,7 +48,16 @@ const nextConfig = {
         headers: [
           {
             key: 'Content-Security-Policy',
-            value: "media-src 'self' blob: https://voicestudio.s3.eu-south-1.wasabisys.com https://*.wasabisys.com https://*.amazonaws.com;",
+            value: [
+              // Allow loading scripts from same origin and blob: (worker chunks)
+              "script-src 'self' 'unsafe-eval' blob:",
+              // Allow web workers from same origin and blob:
+              "worker-src 'self' blob:",
+              // Allow media from S3/Wasabi
+              "media-src 'self' blob: https://voicestudio.s3.eu-south-1.wasabisys.com https://*.wasabisys.com https://*.amazonaws.com",
+              // Allow fetch/XHR to same origin
+              "connect-src 'self' blob: https://*.wasabisys.com https://*.amazonaws.com",
+            ].join('; '),
           },
           {
             key: "Cross-Origin-Embedder-Policy",
