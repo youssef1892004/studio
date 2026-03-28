@@ -2,13 +2,13 @@
 import { useState, useEffect, MouseEvent } from 'react';
 import { useAuth } from "@/contexts/AuthContext";
 import { getProjectsByUserId, insertProject, deleteProject, updateProject, getUserUsage } from "@/lib/graphql";
-import { Album, Folder, Grid, LayoutGrid, List, Plus, Search, Settings, Share2, Sidebar, Trash2, X, Music, Video, Image as ImageIcon, FileText, MoreVertical, Edit, Mic, Youtube, Instagram, Linkedin, Twitter, Facebook, Upload, Clock, AlertCircle, CheckCircle2, ChevronDown, Bell, User, Users, Sparkles, Home, DollarSign, HelpCircle, FilePlus, Zap, LoaderCircle, UserPlus, Sun, TrendingUp, LogOut } from 'lucide-react'
-    ;
+import { Album, Folder, Grid, LayoutGrid, List, Plus, Search, Settings, Share2, Sidebar, Trash2, X, Music, Video, Image as ImageIcon, FileText, MoreVertical, Edit, Mic, Youtube, Instagram, Linkedin, Twitter, Facebook, Upload, Clock, AlertCircle, CheckCircle2, ChevronDown, Bell, User, Users, Sparkles, Home, DollarSign, HelpCircle, FilePlus, Zap, LoaderCircle, UserPlus, Sun, TrendingUp, LogOut } from 'lucide-react';
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import { Project } from "@/lib/types";
 import { motion, AnimatePresence } from "framer-motion";
+import {FaTiktok } from "react-icons/fa";
 
 const upcomingFeatures = [
     {
@@ -171,7 +171,7 @@ export default function ProjectsClient() {
     }
 
     return (
-        <div className="min-h-screen bg-[#020617] text-[#F8FAFC] flex flex-row font-sans" dir="ltr" style={{ zoom: '120%' }}>
+        <div className="min-h-screen bg-[#0F172A] text-[#F8FAFC] flex flex-row font-sans" dir="ltr" style={{ zoom: '120%' }}>
             {/* Sidebar */}
             {/* Mobile Overlay */}
             <AnimatePresence>
@@ -255,7 +255,7 @@ export default function ProjectsClient() {
             {/* Main Content */}
             <main className="flex-1 min-w-0 overflow-y-auto relative">
                 {/* Top Header */}
-                <header className="sticky top-0 z-30 bg-[#020617]/80 backdrop-blur-md border-b border-[#1E293B] px-6 py-4 flex items-center justify-between">
+                <header className="sticky top-0 z-30 bg-[#0F172A]/80 backdrop-blur-md border-b border-[#1E293B] px-6 py-4 flex items-center justify-between">
                     <div className="lg:hidden flex items-center gap-4">
                         <button onClick={() => setIsMobileMenuOpen(true)} className="text-slate-200">
                             <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-menu"><line x1="4" x2="20" y1="12" /><line x1="4" x2="20" y1="6" /><line x1="4" x2="20" y1="18" /></svg>
@@ -288,30 +288,25 @@ export default function ProjectsClient() {
                     {/* Hero Section */}
                     <div className="text-center mb-16">
                         <h1 className="text-4xl md:text-5xl font-bold mb-12 text-slate-100">What are you creating today?</h1>
-
-                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 max-w-4xl mx-auto">
+                        <div className="grid grid-cols-2 md:grid-cols-4 gap-6 p-10 max-w-6xl mx-auto">
                             <QuickActionCard
                                 icon={Instagram}
                                 label="Instagram"
-                                className="bg-[#B83E78] hover:bg-[#C94F8A]"
                                 onClick={openCreateModal}
                             />
                             <QuickActionCard
                                 icon={Mic}
                                 label="Podcasts"
-                                className="bg-[#A74E9E] hover:bg-[#B95FAF]"
                                 onClick={openCreateModal}
                             />
                             <QuickActionCard
                                 icon={Youtube}
                                 label="YouTube"
-                                className="bg-[#B83E78] hover:bg-[#C94F8A]"
                                 onClick={openCreateModal}
                             />
                             <QuickActionCard
-                                icon={Music}
+                                icon={FaTiktok}
                                 label="TikTok"
-                                className="bg-[#B83E78] hover:bg-[#C94F8A]"
                                 onClick={openCreateModal}
                             />
                         </div>
@@ -573,16 +568,78 @@ function SidebarItem({ icon: Icon, label, active, badge, onClick, href }: { icon
     )
 }
 
-function QuickActionCard({ icon: Icon, label, className, onClick }: any) {
+function QuickActionCard({ icon: Icon, label, onClick }: any) {
+    const getGlow = () => {
+        switch (label) {
+            case "Instagram":
+                return "from-yellow-400 via-pink-500 to-purple-500 text-pink-400"
+            case "Podcasts":
+                return "from-purple-400 via-indigo-500 to-violet-500 text-purple-600"
+            case "YouTube":
+                return "from-red-500 via-pink-500 to-red-600 text-red-700"
+            case "TikTok":
+                return "from-cyan-400 via-blue-400 to-teal-400 text-cyan-400"
+            default:
+                return "from-white to-white text-white"
+        }
+    }
+
     return (
         <button
             onClick={onClick}
-            className={`flex flex-col items-center justify-center p-6 rounded-xl transition-all group hover:scale-[1.02] hover:shadow-xl ${className}`}
+            className={`
+                relative group
+                flex flex-col items-center justify-center
+                p-8 rounded-2xl
+                bg-[#0b1220]
+                transition-all duration-500
+                hover:scale-[1.03]
+            `}
         >
-            <div className={`mb-3 text-white`}>
-                <Icon className="w-8 h-8" strokeWidth={1.5} />
+            {/* Neon Border */}
+            <div
+                className={`
+                    absolute inset-0 rounded-2xl
+                    p-[2px]
+                    bg-gradient-to-br ${getGlow()}
+                `}
+            >
+                <div className="w-full h-full rounded-2xl bg-[#0b1220]" />
             </div>
-            <span className="font-medium text-white text-sm">{label}</span>
+
+            {/* Outer Glow */}
+            <div
+                className={`
+                    absolute inset-0 rounded-2xl
+                    blur-xl opacity-15
+                    bg-gradient-to-br ${getGlow()}
+                    group-hover:opacity-30
+                    transition
+                `}
+            />
+
+            {/* Bottom Reflection */}
+            <div
+                className={`
+                    absolute bottom-[-8px] left-1/2 -translate-x-1/2
+                    w-[70%] h-[20px]
+                    blur-xl opacity-35
+                    bg-gradient-to-r ${getGlow()}
+                `}
+            />
+
+            {/* Content */}
+            <div className="relative z-10 flex flex-col items-center">
+                <div
+                    className={`absolute inset-0 blur-md opacity-30 bg-gradient-to-br ${getGlow()}`}
+                />
+                <div
+                    className={`mb-2 relative z-10 bg-gradient-to-br ${getGlow()} bg-clip-text `}
+                >
+                    <Icon className="w-12 h-12"/>
+                </div>
+                <span className="font-medium text-white text-lg">{label}</span>
+            </div>
         </button>
     )
 }

@@ -150,6 +150,7 @@
   /* === تأكد أن الـ body يستخدم هذه الألوان === */
   html {
     font-size: 13px;
+    font-family: "Poppins", sans-serif;
     /* ~80% scale (default is 16px) */
   }
 

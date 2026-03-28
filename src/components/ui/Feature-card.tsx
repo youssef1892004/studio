@@ -94,28 +94,17 @@ function FeatureCard({
             >
             <div className="flex items-start gap-4">
                 <div className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0b2f4a] text-white">
-                <Icon size={16} />
+                <Icon size={18} />
                 </div>
 
                 <div className="flex-1 md:text-lg">
                 <h3
-                    className={`font-semibold text-[#0b2f4a] leading-tight ${
-                    isCompact ? "text-lg" : "text-lg "
+                    className={`font-semibold text-[#0b2f4a] leading-tight mb-4 ${
+                    isCompact ? "text-xl" : "text-xl "
                     }`}
                 >
                     {feature.title}
                 </h3>
-
-                <div className="mt-8 flex flex-wrap gap-3">
-                    {feature.tags.map((tag) => (
-                    <span
-                        key={tag}
-                        className="inline-flex items-center rounded-full bg-[#0b2f4a] px-2 py-1 text-sm md:text-base text-white"
-                    >
-                        {tag}
-                    </span>
-                    ))}
-                </div>
 
                 <div
                     className={`overflow-hidden transition-all duration-300 ${
@@ -126,6 +115,17 @@ function FeatureCard({
                     {feature.description}
                     </p>
                 </div>
+
+                <div className="mt-8 flex flex-wrap gap-3">
+                    {feature.tags.map((tag) => (
+                    <span
+                        key={tag}
+                        className="inline-flex items-center rounded-full bg-[#0b2f4a] px-3 py-1 text-sm md:text-base text-white"
+                    >
+                        {tag}
+                    </span>
+                    ))}
+                </div>
                 </div>
             </div>
         </button>
@@ -133,7 +133,7 @@ function FeatureCard({
 }
 
 export function Features() {
-    const [activeId, setActiveId] = useState<number>(2);
+    const [activeId, setActiveId] = useState<number>(0);
 
     const handleCardClick = (id: number) => {
         setActiveId((prev) => (prev === id ? 0 : id));
@@ -145,7 +145,7 @@ export function Features() {
     const rightColumn = [features[2], features[5]];
 
     return (
-        <section className="relative overflow-hidden px-6 py-16 md:px-10 lg:px-16">
+        <section className="relative overflow-hidden px-8 py-20 md:px-16 lg:px-20">
 
         <div className="relative mx-auto max-w-6xl">
             <div className="mb-14 text-center">
