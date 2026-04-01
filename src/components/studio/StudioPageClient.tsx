@@ -2106,7 +2106,11 @@ export default function StudioPageClient() {
             start: currentTime, // Add at current playhead
             duration: 3,
             content: textContent,
-            textStyle: style as any,
+            textStyle: {
+                xPosition: 50,
+                yPosition: 50,
+                ...style
+            } as any,
             transform: {
                 x: 50,
                 y: 50,
@@ -2237,16 +2241,17 @@ export default function StudioPageClient() {
             opacity: 1,
             visible: true,
             layerIndex: 0,
-            style: {
+            textStyle: {
+                xPosition: 50,
+                yPosition: 85,
                 fontSize: 28,
-                fontFamily: 'Cairo, sans-serif',
+                fontFamily: 'Cairo',
                 color: '#FFFFFF',
                 textAlign: 'center',
                 fontWeight: 'bold',
-                textShadow: '2px 2px 4px rgba(0,0,0,0.8)',
-                backgroundColor: 'rgba(0,0,0,0.5)',
-                padding: '8px 16px',
-                borderRadius: '8px',
+                textShadow: { enabled: true, color: '#000000', blur: 6, x: 2, y: 2 },
+                backgroundColor: '#000000',
+                backgroundOpacity: 0.5,
             },
         }));
 

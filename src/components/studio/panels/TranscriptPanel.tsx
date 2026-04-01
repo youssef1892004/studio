@@ -175,7 +175,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
             ));
             // Clear progress when done
             setPollingProgress(prev => { const n = { ...prev }; delete n[uploadId]; return n; });
-            toast.success('Transcript ready! 🎉');
+            toast.success('Transcript ready! ⚠️ Please review, AI is not 100% accurate.', { duration: 6000 });
           }
           return;
         } else if (data.status === 'error') {
@@ -251,7 +251,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       setResults(prev => [newResult, ...prev]);
 
       if (data.transcript && data.segments?.length) {
-        toast.success('Transcript ready! 🎉', { id: toastId });
+        toast.success('Transcript ready! ⚠️ Please review, AI is not 100% accurate.', { id: toastId, duration: 6000 });
         if (onAddSubtitles) onAddSubtitles(data.segments);
       } else {
         // Pass video duration for estimated progress calculation
@@ -315,7 +315,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       setResults(prev => [newResult, ...prev]);
 
       if (data.transcript && data.segments?.length) {
-        toast.success('Transcript ready! 🎉', { id: toastId });
+        toast.success('Transcript ready! ⚠️ Please review, AI is not 100% accurate.', { id: toastId, duration: 6000 });
         if (onAddSubtitles) onAddSubtitles(data.segments);
       } else {
         startPolling(data.uploadId, asset.url, asset.type);
