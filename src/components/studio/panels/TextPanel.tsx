@@ -38,14 +38,14 @@ const TextPanel: React.FC<TextPanelProps> = ({ onAddText }) => {
             style: {
                 fontSize: 60,
                 fontWeight: '900',
-                color: '#00ffcc',
-                textShadow: '0 0 10px #00ffcc, 0 0 20px #00ffcc, 0 0 40px #00ffcc'
+                color: '#ffffff',
+                textShadow: { enabled: true, color: '#00ffcc', blur: 15, x: 0, y: 0 }
             },
             previewStyle: {
                 fontSize: '20px',
                 fontWeight: '900',
-                color: '#00ffcc',
-                textShadow: '0 0 5px #00ffcc'
+                color: '#ffffff',
+                textShadow: '0 0 10px #00ffcc'
             }
         },
         {
@@ -54,10 +54,8 @@ const TextPanel: React.FC<TextPanelProps> = ({ onAddText }) => {
             style: {
                 fontSize: 60,
                 fontWeight: '900',
-                color: 'transparent',
-                backgroundClip: 'text',
-                backgroundImage: 'linear-gradient(to right, #ec4899, #8b5cf6)',
-                WebkitBackgroundClip: 'text'
+                color: '#ec4899', // Fallback for gradient (we don't have exact gradient text yet, so we use a solid color here or user can customize)
+                textTransform: 'uppercase'
             },
             previewStyle: {
                 fontSize: '20px',
@@ -76,14 +74,16 @@ const TextPanel: React.FC<TextPanelProps> = ({ onAddText }) => {
                 fontWeight: 'bold',
                 color: '#fca311',
                 fontFamily: 'Courier New',
-                letterSpacing: '4px'
+                letterSpacing: 10,
+                textStroke: { enabled: true, color: '#000000', width: 2 }
             },
             previewStyle: {
                 fontSize: '18px',
                 fontWeight: 'bold',
                 color: '#fca311',
                 fontFamily: 'Courier New',
-                letterSpacing: '2px'
+                letterSpacing: '2px',
+                WebkitTextStroke: '1px black'
             }
         },
         {
@@ -93,13 +93,13 @@ const TextPanel: React.FC<TextPanelProps> = ({ onAddText }) => {
                 fontSize: 60,
                 fontWeight: '900',
                 color: '#ffffff',
-                textShadow: '2px 2px #ff0000, -2px -2px #0000ff'
+                textShadow: { enabled: true, color: '#ff0000', blur: 0, x: 4, y: 4 }
             },
             previewStyle: {
                 fontSize: '20px',
                 fontWeight: '900',
                 color: '#ffffff',
-                textShadow: '1px 1px #ff0000, -1px -1px #0000ff'
+                textShadow: '2px 2px #ff0000'
             }
         }
     ];
@@ -113,8 +113,7 @@ const TextPanel: React.FC<TextPanelProps> = ({ onAddText }) => {
                 fontWeight: 'bold',
                 color: '#ffffff',
                 backgroundColor: '#ef4444',
-                padding: '10px 20px',
-                borderRadius: '8px'
+                backgroundOpacity: 1,
             },
             previewStyle: {
                 fontSize: '14px',
@@ -133,9 +132,8 @@ const TextPanel: React.FC<TextPanelProps> = ({ onAddText }) => {
                 fontWeight: '600',
                 color: '#000000',
                 backgroundColor: '#ffffff',
-                padding: '8px 16px',
-                borderRadius: '20px',
-                boxShadow: '0 4px 6px rgba(0,0,0,0.1)'
+                backgroundOpacity: 1,
+                textShadow: { enabled: true, color: '#000000', blur: 10, x: 0, y: 4 }
             },
             previewStyle: {
                 fontSize: '14px',
@@ -143,7 +141,8 @@ const TextPanel: React.FC<TextPanelProps> = ({ onAddText }) => {
                 color: '#000000',
                 backgroundColor: '#ffffff',
                 padding: '4px 8px',
-                borderRadius: '8px'
+                borderRadius: '8px',
+                boxShadow: '0 4px 6px rgba(0,0,0,0.1)'
             }
         }
     ]

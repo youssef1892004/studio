@@ -203,10 +203,29 @@ export interface TimelineItem {
     fontSize?: number;
     color?: string;
     backgroundColor?: string;
+    backgroundOpacity?: number;
     fontFamily?: string;
     fontWeight?: string | 'normal' | 'bold';
+    fontStyle?: 'normal' | 'italic';
+    textDecoration?: 'none' | 'underline';
     textAlign?: 'left' | 'center' | 'right';
-    backgroundOpacity?: number;
+    lineHeight?: number;          // e.g. 1.0–3.0
+    letterSpacing?: number;       // px
+    textTransform?: 'none' | 'uppercase' | 'lowercase' | 'capitalize';
+    direction?: 'ltr' | 'rtl';
+    opacity?: number;             // 0–1
+    textShadow?: {
+      enabled: boolean;
+      color: string;
+      blur: number;
+      x: number;
+      y: number;
+    };
+    textStroke?: {
+      enabled: boolean;
+      width: number;
+      color: string;
+    };
     yPosition?: number; // % from top
     xPosition?: number; // % from left
   };

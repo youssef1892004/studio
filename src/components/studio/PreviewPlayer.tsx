@@ -905,17 +905,40 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 position: 'absolute',
                                 top: `${text.style?.yPosition ?? 50}%`,
                                 left: `${text.style?.xPosition ?? 50}%`,
-                                transform: textVisualTransform, // Uses visual drag offset during drag
-                                opacity: animStyle.opacity !== undefined ? animStyle.opacity : 1,
+                                transform: textVisualTransform,
+                                opacity: (animStyle.opacity !== undefined ? animStyle.opacity : 1) * (text.style?.opacity ?? 1),
                                 color: text.style?.color || 'white',
                                 fontSize: `${(text.style?.fontSize || 24) * 1.5}px`,
+                                fontFamily: text.style?.fontFamily || 'Cairo',
                                 fontWeight: text.style?.fontWeight || 'normal',
+                                fontStyle: text.style?.fontStyle || 'normal',
+                                textDecoration: text.style?.textDecoration || 'none',
+                                textAlign: (text.style?.textAlign as any) || 'center',
+                                lineHeight: text.style?.lineHeight || 1.4,
+                                letterSpacing: text.style?.letterSpacing ? `${text.style.letterSpacing}px` : 'normal',
+                                textTransform: (text.style?.textTransform as any) || 'none',
+                                direction: (text.style?.direction as any) || 'rtl',
+                                // Background
+                                backgroundColor: text.style?.backgroundOpacity
+                                    ? `${text.style.backgroundColor || '#000000'}${Math.round((text.style.backgroundOpacity) * 255).toString(16).padStart(2, '0')}`
+                                    : 'transparent',
+                                padding: text.style?.backgroundOpacity ? '4px 10px' : '4px',
+                                borderRadius: text.style?.backgroundOpacity ? '4px' : 0,
+                                // Shadow
+                                textShadow: text.style?.textShadow?.enabled
+                                    ? `${text.style.textShadow.x}px ${text.style.textShadow.y}px ${text.style.textShadow.blur}px ${text.style.textShadow.color}`
+                                    : 'none',
+                                // Stroke
+                                WebkitTextStroke: text.style?.textStroke?.enabled
+                                    ? `${text.style.textStroke.width}px ${text.style.textStroke.color}`
+                                    : 'none',
                                 zIndex: 100 + idx,
                                 cursor: isTextActive ? (isTextBeingDragged ? 'grabbing' : 'grab') : 'pointer',
                                 border: 'none',
-                                padding: '4px',
                                 userSelect: 'none',
-                                whiteSpace: 'nowrap',
+                                whiteSpace: 'pre-wrap',
+                                maxWidth: '80%',
+                                wordBreak: 'break-word',
                                 pointerEvents: 'auto',
                             }}
                         >

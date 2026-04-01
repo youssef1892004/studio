@@ -5,21 +5,16 @@ export const runtime = "nodejs";
 const UPLOAD_API_BASE = "https://upload-api-b579fab1d65a.hosted.ghaymah.systems";
 const KIMI_API_BASE   = "https://kimi-0b05f102fff9.hosted.ghaymah.systems";
 
-// Fetch transcript from Kimi AI service by uploadId (e.g. "uploads/uuid.mp4")
-async function fetchTranscriptFromKimi(uploadId: string) {
+// Quick single attempt to fetch transcript (non-blocking)
+async function tryFetchTranscript(uploadId: string) {
   try {
     const url = `${KIMI_API_BASE}/ai/status/${uploadId}?debug=transcript`;
-    console.log(`[Transcript] Fetching from Kimi: ${url}`);
-    const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
-    if (!res.ok) {
-      console.warn(`[Transcript] Kimi returned ${res.status} for ${uploadId}`);
-      return null;
-    }
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return null;
     const data = await res.json();
-    // Expected: { segments: [...], full_text: "..." }
-    return data;
-  } catch (err) {
-    console.warn("[Transcript] Kimi fetch failed:", err);
+    if (data.full_text || data.segments?.length) return data;
+    return null;
+  } catch {
     return null;
   }
 }
@@ -27,9 +22,7 @@ async function fetchTranscriptFromKimi(uploadId: string) {
 // GET /api/transcript - health check
 export async function GET() {
   try {
-    const res = await fetch(`${UPLOAD_API_BASE}/health`, {
-      signal: AbortSignal.timeout(5000),
-    });
+    const res = await fetch(`${UPLOAD_API_BASE}/health`, { signal: AbortSignal.timeout(5000) });
     const text = await res.text();
     return NextResponse.json({ status: res.ok ? "ok" : "error", message: text });
   } catch (err: any) {
@@ -37,7 +30,7 @@ export async function GET() {
   }
 }
 
-// POST /api/transcript - Upload video + fetch transcript synchronously
+// POST /api/transcript - Upload video, return immediately, let frontend poll
 export async function POST(req: NextRequest) {
   try {
     const formData = await req.formData();
@@ -48,11 +41,10 @@ export async function POST(req: NextRequest) {
     }
 
     const fileObj = file as File;
-
     const allowed = ["video/mp4", "video/quicktime"];
     if (!allowed.includes(fileObj.type)) {
       return NextResponse.json(
-        { error: `Unsupported file type: ${fileObj.type}. Only MP4 and MOV are supported.` },
+        { error: `Unsupported file type: ${fileObj.type}` },
         { status: 415 }
       );
     }
@@ -72,21 +64,15 @@ export async function POST(req: NextRequest) {
 
     if (!externalRes.ok) {
       const errorText = await externalRes.text().catch(() => "Unknown error");
-      console.error(`[Transcript API] Upload error ${externalRes.status}:`, errorText);
-      return NextResponse.json(
-        { error: `Upload failed: ${externalRes.status}`, detail: errorText },
-        { status: externalRes.status }
-      );
+      return NextResponse.json({ error: `Upload failed: ${externalRes.status}`, detail: errorText }, { status: externalRes.status });
     }
 
     const uploadData = await externalRes.json();
-    // Shape: { id: "uploads/uuid.mp4", url, size, duration }
     const uploadId = uploadData.id;
+    console.log(`[Transcript API] Upload success, id=${uploadId}`);
 
-    console.log(`[Transcript API] Upload success, id=${uploadId}. Fetching transcript from Kimi...`);
-
-    // 2. Fetch transcript from Kimi (synchronous - API says it's ready after upload)
-    const kimiData = await fetchTranscriptFromKimi(uploadId);
+    // 2. Quick single check (non-blocking, sometimes it's already ready)
+    const kimiData = await tryFetchTranscript(uploadId);
 
     return NextResponse.json({
       success: true,
@@ -96,7 +82,6 @@ export async function POST(req: NextRequest) {
       duration: uploadData.duration,
       fileName: fileObj.name,
       fileType: fileObj.type,
-      // Transcript from Kimi
       transcript: kimiData?.full_text || null,
       segments: kimiData?.segments || [],
     }, { status: 201 });

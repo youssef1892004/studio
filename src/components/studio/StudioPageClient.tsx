@@ -2459,6 +2459,27 @@ export default function StudioPageClient() {
         }));
     }, [activeVideoId]);
 
+    const handleApplyStyleToAllText = useCallback(() => {
+        if (!activeVideoId) return;
+        setVideoTrackItems(prev => {
+            const activeItem = prev.find(item => item.id === activeVideoId && item.type === 'text');
+            if (!activeItem || !activeItem.textStyle) return prev;
+            
+            return prev.map(item => {
+                if (item.type === 'text') {
+                    return {
+                        ...item,
+                        textStyle: {
+                            ...item.textStyle,
+                            ...activeItem.textStyle
+                        }
+                    };
+                }
+                return item;
+            });
+        });
+    }, [activeVideoId]);
+
     const handleUpdateAnimation = useCallback((newAnimation: any) => {
         if (!activeVideoId) return;
         setVideoTrackItems(prev => prev.map(item => {
@@ -2844,6 +2865,7 @@ export default function StudioPageClient() {
                                             onUpdateSpeed={handleUpdateItemSpeed}
                                             onDelete={handleDeleteSelection}
                                             onUpdateText={handleUpdateText}
+                                            onApplyStyleToAllText={handleApplyStyleToAllText}
                                             onUpdateTransform={(newTransform: any) => {
                                                 if (activeVideoId) {
                                                     setVideoTrackItems(prev => prev.map(item =>

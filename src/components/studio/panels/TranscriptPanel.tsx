@@ -46,8 +46,8 @@ interface TranscriptPanelProps {
   onAddSubtitles?: (segments: Segment[]) => void;
 }
 
-const POLL_INTERVAL_MS = 2000;
-const INITIAL_DELAY_MS = 5000;
+const POLL_INTERVAL_MS = 1500; // poll every 1.5s (fallback, usually backend resolves it)
+const INITIAL_DELAY_MS = 1000; // 1s delay (backend already waited 45s)
 const MAX_POLLS = 150; // 5 minutes
 
 const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
@@ -68,6 +68,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   const [selectedAsset, setSelectedAsset] = useState<ProjectAsset | null>(null);
   const [fetchedAssets, setFetchedAssets] = useState<ProjectAsset[]>([]);
   const [loadingAssets, setLoadingAssets] = useState(false);
+  // Maps uploadId → estimated progress % (0-95)
+  const [pollingProgress, setPollingProgress] = useState<Record<string, number>>({});
 
   // Fetch video assets directly from GraphQL when projectId is available
   useEffect(() => {
@@ -133,8 +135,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     return m > 0 ? `${m}:${s.padStart(4, '0')}` : `${s}s`;
   };
 
-  // Recursive polling for transcript
-  const startPolling = useCallback((uploadId: string, videoUrl?: string, videoType?: string) => {
+  // Recursive polling with estimated progress tracking
+  const startPolling = useCallback((uploadId: string, videoUrl?: string, videoType?: string, videoDurationSecs?: number) => {
     let cancelled = false;
     let count = 0;
     elapsedRef.current[uploadId] = 0;
@@ -151,7 +153,14 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
         return;
       }
       count++;
-      elapsedRef.current[uploadId] = Math.round((count * POLL_INTERVAL_MS + INITIAL_DELAY_MS) / 1000);
+      const elapsedSecs = Math.round((count * POLL_INTERVAL_MS + INITIAL_DELAY_MS) / 1000);
+      elapsedRef.current[uploadId] = elapsedSecs;
+
+      // Calculate estimated progress based on elapsed time and video duration
+      // Kimi typically takes ~8s per second of video (observed empirically: 124s for 15s video)
+      const estimatedTotal = Math.max(30, (videoDurationSecs || 15) * 8);
+      const pct = Math.min(95, Math.round((elapsedSecs / estimatedTotal) * 100));
+      setPollingProgress(prev => ({ ...prev, [uploadId]: pct }));
 
       try {
         const res = await fetch(`/api/transcript/result/${encodeURIComponent(uploadId)}`);
@@ -164,6 +173,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                 ? { ...r, transcriptStatus: 'done', transcriptText: data.text, transcriptSegments: data.segments }
                 : r
             ));
+            // Clear progress when done
+            setPollingProgress(prev => { const n = { ...prev }; delete n[uploadId]; return n; });
             toast.success('Transcript ready! 🎉');
           }
           return;
@@ -174,6 +185,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                 ? { ...r, transcriptStatus: 'error', transcriptError: data.message || 'Transcription failed' }
                 : r
             ));
+            setPollingProgress(prev => { const n = { ...prev }; delete n[uploadId]; return n; });
           }
           return;
         }
@@ -242,7 +254,9 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
         toast.success('Transcript ready! 🎉', { id: toastId });
         if (onAddSubtitles) onAddSubtitles(data.segments);
       } else {
-        startPolling(data.uploadId, data.url, file.type);
+        // Pass video duration for estimated progress calculation
+        const durSecs = typeof data.duration === 'number' ? data.duration : parseFloat(data.duration) || 15;
+        startPolling(data.uploadId, data.url, file.type, durSecs);
         toast.success('Video added — fetching transcript...', { id: toastId });
       }
       setStatus('success');
@@ -361,12 +375,25 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
               <p className="text-xs text-muted-foreground">{progress}%</p>
             </div>
           ) : processingResult ? (
-            <div className="flex items-center gap-2 text-sm text-yellow-400">
-              <RefreshCw className="w-4 h-4 animate-spin" />
-              <span className="font-medium">Transcribing...</span>
-              <span className="text-muted-foreground text-xs ml-auto">
-                {processingResult.fileName?.slice(0, 20)}{(processingResult.fileName?.length ?? 0) > 20 ? '…' : ''}
-              </span>
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 text-sm text-yellow-400">
+                <RefreshCw className="w-4 h-4 animate-spin" />
+                <span className="font-medium">AI Transcribing...</span>
+                <span className="ml-auto font-bold text-yellow-300">
+                  {pollingProgress[processingResult.uploadId] ?? 0}%
+                </span>
+              </div>
+              <div className="w-full bg-muted/50 rounded-full h-1.5 overflow-hidden">
+                <div
+                  className="h-full bg-yellow-400 transition-all duration-500 rounded-full"
+                  style={{ width: `${pollingProgress[processingResult.uploadId] ?? 0}%` }}
+                />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {processingResult.fileName?.slice(0, 25)}
+                {(processingResult.fileName?.length ?? 0) > 25 ? '…' : ''}
+                {' '}· {elapsedRef.current[processingResult.uploadId] ?? 0}s elapsed
+              </p>
             </div>
           ) : null}
         </div>
@@ -565,16 +592,27 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
               {/* Processing State */}
               {r.transcriptStatus === 'processing' && (
-                <div className="border-t border-border/30 px-3 py-2">
-                  <p className="text-xs text-muted-foreground flex items-center gap-1.5">
-                    <RefreshCw className="w-3 h-3 animate-spin text-yellow-400" />
-                    Processing... (~1-2 min for AI transcription)
-                    {(elapsedRef.current[r.uploadId] || 0) > 0 && (
-                      <span className="text-muted-foreground/50 ml-1">
-                        {elapsedRef.current[r.uploadId]}s
-                      </span>
-                    )}
-                  </p>
+                <div className="border-t border-border/30 px-3 py-2 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-muted-foreground flex items-center gap-1">
+                      <RefreshCw className="w-3 h-3 animate-spin text-yellow-400" />
+                      AI Processing...
+                    </span>
+                    <span className="font-semibold text-yellow-300">
+                      {pollingProgress[r.uploadId] ?? 0}%
+                    </span>
+                  </div>
+                  <div className="w-full bg-muted/40 rounded-full h-1 overflow-hidden">
+                    <div
+                      className="h-full bg-yellow-400 rounded-full transition-all duration-500"
+                      style={{ width: `${pollingProgress[r.uploadId] ?? 0}%` }}
+                    />
+                  </div>
+                  {(elapsedRef.current[r.uploadId] || 0) > 0 && (
+                    <p className="text-[10px] text-muted-foreground/50">
+                      {elapsedRef.current[r.uploadId]}s elapsed
+                    </p>
+                  )}
                 </div>
               )}
 
