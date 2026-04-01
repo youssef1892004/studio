@@ -1,8 +1,8 @@
 import React from 'react';
 import {
     Cloud, Type, SlidersHorizontal, Filter,
-    Image as ImageIcon, Wand2, Music, Mic,
-    Undo2, Redo2, LogOut, Save, Download
+    Wand2, Music, Mic,
+    Undo2, Redo2, LogOut, Save, Download, FileText
 } from 'lucide-react';
 
 interface SidebarItem {
@@ -17,7 +17,7 @@ const sidebarItems: SidebarItem[] = [
     { id: 'properties', label: 'Properties', icon: SlidersHorizontal },
     { id: 'filter', label: 'Filter', icon: Filter },
     { id: 'edit_photo', label: 'Edit photo', icon: Wand2 },
-    { id: 'ai_photo', label: 'AI Photo', icon: ImageIcon },
+    { id: 'transcript', label: 'Transcript', icon: FileText },
     { id: 'audio', label: 'Audio', icon: Music },
     { id: 'ai_voice', label: 'AI voice', icon: Mic },
 ];

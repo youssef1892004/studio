@@ -48,15 +48,19 @@ const nextConfig = {
         headers: [
           {
             key: 'Content-Security-Policy',
-            value: [
-              // Allow loading scripts from same origin and blob: (worker chunks)
-              "script-src 'self' 'unsafe-eval' blob:",
+          value: [
+              // Allow loading scripts from same origin, inline scripts, eval (for FFmpeg/wasm), and blob workers
+              "script-src 'self' 'unsafe-eval' 'unsafe-inline' blob:",
               // Allow web workers from same origin and blob:
               "worker-src 'self' blob:",
               // Allow media from S3/Wasabi
-              "media-src 'self' blob: https://voicestudio.s3.eu-south-1.wasabisys.com https://*.wasabisys.com https://*.amazonaws.com",
-              // Allow fetch/XHR to same origin
-              "connect-src 'self' blob: https://*.wasabisys.com https://*.amazonaws.com",
+              "media-src 'self' blob: data: https://voicestudio.s3.eu-south-1.wasabisys.com https://*.wasabisys.com https://*.amazonaws.com",
+              // Allow fetch/XHR to same origin and external services
+              "connect-src 'self' blob: https://*.wasabisys.com https://*.amazonaws.com wss: ws: https://*.hasura.io https://*.ghaymah.systems https://cloud.umami.is https://us.i.posthog.com",
+              // Allow styles inline (needed by many libraries)
+              "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+              // Allow Google Fonts
+              "font-src 'self' https://fonts.gstatic.com data:",
             ].join('; '),
           },
           {

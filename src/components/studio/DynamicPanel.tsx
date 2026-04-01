@@ -8,6 +8,7 @@ import MediaPanel from './panels/MediaPanel';
 import TextPanel from './panels/TextPanel';
 import EffectsPanel from './panels/EffectsPanel';
 import FiltersPanel from './panels/FiltersPanel';
+import TranscriptPanel from './panels/TranscriptPanel';
 
 interface DynamicPanelProps {
     activeTool: string;
@@ -17,17 +18,20 @@ interface DynamicPanelProps {
     onDeleteBlock?: (blockId: string) => Promise<void>;
     onClearSelection?: () => void;
     onAddGhostBlock?: (text: string, voice: any, provider: string, speed: number, pitch: number) => void;
-    project?: any; // Pass the full project object
+    project?: any;
     onAssetsUpdated?: (newAssets: any[]) => void;
     blockIndex?: number;
-    voices?: any[]; // Pass voices array
+    voices?: any[];
     onAddText?: (type: string, customStyle?: any, customContent?: string) => void;
     onAddImage?: (file: { url: string; width?: number; height?: number; type: string }) => void;
     activeGlobalFilter?: string;
     onUpdateGlobalFilter?: (filter: string) => void;
+    // Transcript callbacks
+    onAddVideo?: (file: { url: string; type: string; duration?: number }) => void;
+    onAddSubtitles?: (segments: { text: string; start: number; end: number }[]) => void;
 }
 
-const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice, activeBlock, onUpdateBlock, onDeleteBlock, onClearSelection, onAddGhostBlock, project, onAssetsUpdated, blockIndex, voices = [], onAddText, onAddImage, activeGlobalFilter, onUpdateGlobalFilter }) => {
+const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice, activeBlock, onUpdateBlock, onDeleteBlock, onClearSelection, onAddGhostBlock, project, onAssetsUpdated, blockIndex, voices = [], onAddText, onAddImage, activeGlobalFilter, onUpdateGlobalFilter, onAddVideo, onAddSubtitles }) => {
     const renderPanel = () => {
         switch (activeTool) {
             case 'image':
@@ -64,6 +68,9 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
             case 'edit_photo':
             case 'ai_photo':
                 return <ImageGenerationPanel />;
+            case 'transcript':
+                return null; // TranscriptPanel rendered persistently outside switch
+
             case 'audio':
                 // [FIX] Use EffectsPanel for global sound effects library
                 return <EffectsPanel />;
@@ -108,8 +115,18 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
     };
 
     return (
-        <div className="flex-1 bg-card border-t border-border overflow-hidden h-full">
-            {renderPanel()}
+        <div className="flex-1 bg-card border-t border-border overflow-hidden h-full relative">
+            {/* TranscriptPanel is ALWAYS mounted to preserve upload/polling state across tab switches */}
+            <div style={{ display: activeTool === 'transcript' ? 'block' : 'none' }} className="h-full">
+                <TranscriptPanel
+                    projectId={project?.id}
+                    projectAssets={project?.assets || []}
+                    onAddVideo={onAddVideo}
+                    onAddSubtitles={onAddSubtitles}
+                />
+            </div>
+            {/* Other panels render normally */}
+            {activeTool !== 'transcript' && renderPanel()}
         </div>
     );
 };

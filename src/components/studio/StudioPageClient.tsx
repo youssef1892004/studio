@@ -2179,6 +2179,85 @@ export default function StudioPageClient() {
         toast.success(isVideo ? 'Video added to timeline' : 'Image added to timeline');
     }, [currentTime, manualLayerCount, cards, recordHistory]);
 
+    // Tracks the timeline start time of the most recently added transcript video
+    // so subtitles can be offset to match the video's position
+    const transcriptVideoStartRef = useRef<number>(0);
+
+    // Handler for TranscriptPanel: add video to timeline
+    const handleAddTranscriptVideo = useCallback((file: { url: string; type: string; duration?: number }) => {
+        // External transcript API videos are at uploads/ prefix in S3 - outside our Wasabi credentials scope.
+        // Add directly to timeline using the public URL (no asset-proxy needed).
+        const duration = file.duration || 10;
+        const videoStart = currentTime; // capture current position for subtitle sync
+        transcriptVideoStartRef.current = videoStart;
+        const newItem: TimelineItem = {
+            id: uuidv4(),
+            type: 'video',
+            start: videoStart,
+            duration,
+            content: file.url,
+            url: file.url, // use direct public URL, not proxied
+            transform: { x: 50, y: 50, scale: 1, rotation: 0, width: 1920, height: 1080 },
+            opacity: 1,
+            visible: true,
+            layerIndex: Math.max(0, manualLayerCount - 1),
+            sourceDuration: duration,
+            volume: 1,
+        };
+        setVideoTrackItems(prev => {
+            const next = [...prev, newItem];
+            recordHistory(undefined, next);
+            return next;
+        });
+        // NOTE: Toast is shown by TranscriptPanel's own toast flow — no duplicate needed here
+    }, [currentTime, manualLayerCount, recordHistory]);
+
+    // Handler for TranscriptPanel: inject transcript segments as subtitle text items
+    const handleAddSubtitles = useCallback((segments: { text: string; start: number; end: number }[]) => {
+        if (!segments.length) return;
+
+        // Offset segments by the video's timeline start position so they sync with the video
+        const offset = transcriptVideoStartRef.current;
+
+        const subtitleItems: TimelineItem[] = segments.map(seg => ({
+            id: uuidv4(),
+            type: 'text' as const,
+            start: offset + seg.start,           // ← offset applied
+            duration: Math.max(0.5, seg.end - seg.start),
+            content: seg.text.trim(),
+            url: '',
+            transform: {
+                x: 50,
+                y: 85, // near bottom of canvas
+                scale: 1,
+                rotation: 0,
+                width: 900,
+                height: 80,
+            },
+            opacity: 1,
+            visible: true,
+            layerIndex: 0,
+            style: {
+                fontSize: 28,
+                fontFamily: 'Cairo, sans-serif',
+                color: '#FFFFFF',
+                textAlign: 'center',
+                fontWeight: 'bold',
+                textShadow: '2px 2px 4px rgba(0,0,0,0.8)',
+                backgroundColor: 'rgba(0,0,0,0.5)',
+                padding: '8px 16px',
+                borderRadius: '8px',
+            },
+        }));
+
+        setVideoTrackItems(prev => {
+            const next = [...prev, ...subtitleItems];
+            recordHistory(undefined, next);
+            return next;
+        });
+        toast.success(`${segments.length} subtitle segments added to timeline! 🎉`);
+    }, [recordHistory]);
+
 
     const handleSplit = useCallback((itemId: string, splitTime: number, trackType: string) => {
         if (trackType === 'voice') {
@@ -2836,6 +2915,7 @@ export default function StudioPageClient() {
                                                         { id: 'uploads', label: 'الرفوعات' },
                                                         { id: 'assets', label: 'المكتبة' },
                                                         { id: 'templates', label: 'قوالب' },
+                                                        { id: 'transcript', label: 'Transcript' },
                                                     ].map(t => (
                                                         <button
                                                             key={t.id}
@@ -2864,6 +2944,8 @@ export default function StudioPageClient() {
                                                     onAddImage={handleAddAsset}
                                                     onUpdateGlobalFilter={setGlobalFilter}
                                                     activeGlobalFilter={globalFilter}
+                                                    onAddVideo={handleAddTranscriptVideo}
+                                                    onAddSubtitles={handleAddSubtitles}
                                                 />
                                             </div>
                                         </>

@@ -27,7 +27,7 @@ export default function ClientLayout({ children }: ClientLayoutProps) {
         <Suspense fallback={null}>
           <PostHogPageview />
         </Suspense>
-        {!isAuthPage && !isHome && <Navbar />}
+        {!isAuthPage && !isHome && !isStudio && <Navbar />}
         {children}
         {!isStudio && !isAuthPage && !isHome && <Footer />}
 
