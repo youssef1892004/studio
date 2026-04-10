@@ -62,7 +62,7 @@ function StepsCard() {
 
                 <Link
                   href="/register"
-                  className="inline-block bg-amber-400 hover:bg-gray-300 cursor-pointer duration-75 text-slate-900 font-semibold px-10 py-3 rounded-2xl transition-colors"
+                  className="inline-block bg-yellow-500 text-gray-800 hover:bg-yellow-400 cursor-pointer duration-200 text-slate-900 font-semibold px-10 py-3 rounded-2xl transition-colors"
                 >
                   Try for free
                 </Link>

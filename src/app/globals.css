@@ -92,8 +92,8 @@
     /* Focus-driven, Professional NLE Interface */
     /* ======================================================= */
 
-    /* 1️⃣ Backgrounds & Surfaces */
-    --background: 205 80% 15%;
+    /* 1️⃣ Backgrounds & Surfaces  */
+    --background: 205 61% 10%; /* #0A1C29 */
     /* #082D47 - Main BG (navy, matching landing page) */
     --foreground: 206 30% 92%;
     /* #E4EBF0 - Main Text */
@@ -161,11 +161,11 @@
 
   /* Landing Page - exact background from reference project (#082D47 dark teal-navy) */
   body:has(.landing-page) {
-    background-color: #082D47;
+    background-color: #0A1C29;
     overflow-x: hidden;
   }
   body:has(.auth-page) {
-    background-color: #082D47;
+    background-color: #0A1C29;
   }
   html:has(.landing-page) {
     font-size: 16.9px; /* 13px × 1.3 = 130% scale */

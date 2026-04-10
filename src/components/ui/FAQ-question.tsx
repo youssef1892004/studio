@@ -72,7 +72,7 @@ export const FAQQuestion = () => {
                 );
             })}
             </div>
-            <div className="text-center px-6 md:px-12 lg:px-20 mt-26">
+            <div className="text-center px-8 md:px-16 lg:px-24 mt-20">
                 <h2 className="text-3xl font-semibold mb-5">
                 Start creating content in minutes!
                 </h2>
@@ -83,7 +83,7 @@ export const FAQQuestion = () => {
 
                 <Link
                     href="/register"
-                    className="inline-block bg-amber-400 hover:bg-gray-300 text-slate-900 font-semibold px-14 py-3 rounded-2xl transition-colors cursor-pointer duration-75"
+                    className="inline-block bg-yellow-500 text-gray-800 hover:bg-yellow-400 font-semibold px-14 py-3 rounded-2xl transition-colors cursor-pointer duration-200"
                     >
                     Try for free
                 </Link>
