@@ -2,7 +2,7 @@ import Skeleton from '@/components/ui/Skeleton';
 
 export default function Loading() {
     return (
-        <div className="min-h-screen bg-background text-foreground overflow-x-hidden font-sans">
+        <div className="min-h-screen bg-[#0A1C29] text-foreground overflow-x-hidden font-sans">
 
             {/* Hero Skeleton */}
             <section className="relative pt-20 pb-32 lg:pt-32 lg:pb-48 overflow-hidden">

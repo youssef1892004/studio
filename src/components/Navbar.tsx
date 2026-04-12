@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { FaBars, FaXmark } from "react-icons/fa6";
 import { useAuth } from '@/contexts/AuthContext';
+import { FaUserCircle } from 'react-icons/fa';
 
 const navItems = [
     { label: "Projects", href: "/projects" },
@@ -17,7 +18,7 @@ const Navbar = () => {
     const { user } = useAuth();
 
     return (
-        <nav dir="ltr" className="w-full py-4 px-6 md:px-12 lg:px-20">
+        <nav className="w-full py-4 px-6 md:px-12 lg:px-20">
             <div className="max-w-7xl mx-auto flex items-center justify-between">
                 {/* Logo */}
                 <Link href="/" className="flex items-center gap-2">
@@ -41,19 +42,29 @@ const Navbar = () => {
                 {/* CTA Button */}
                 <div className="hidden md:block">
                 {user ? (
+                    <div className="flex items-center justify-between gap-8">
                     <Link
                     href="/projects"
-                    className="inline-flex bg-amber-400 text-gray-900 px-5 py-2 rounded-full text-sm font-semibold hover:bg-amber-300 transition-colors"
+                    className="inline-flex bg-yellow-500 text-gray-800 px-5 py-2 rounded-full text-sm font-semibold hover:bg-yellow-400 transition-colors"
                     >
                     My Projects
                     </Link>
+                    <Link href="/profile" className="">
+                        <FaUserCircle size={35}  className='text-[#4c7a9b] rounded-full bg-slate-100 hover:text-[#568cb3] hover:bg-white transition-colors duration-300'/>
+                    </Link>
+                    </div>
                 ) : (
+                    <div className="flex items-center justify-between gap-8">
                     <Link
                         href="/register"
-                        className="inline-flex bg-gray-100 px-5 py-2 rounded-full text-sm font-medium hover:bg-gray-300 transition-colors hover:shadow-xl duration-300 gap-2 text-[#0a2540] focus:bg-sky-950 focus:text-white focus:border-gray-100 focus:border"
+                        className="inline-flex border border-yellow-700 bg-yellow-500 text-gray-800 px-6 py-2 rounded-lg text-sm font-medium hover:bg-yellow-400 transition-colors hover:shadow-xl duration-300 gap-2 focus:bg-yellow-500 focus:text-gray-800 focus:border-yellow-500 focus:border"
                     >
-                        Get Started
+                        Sign Up
                     </Link>
+                    <Link href="/login" className="inline-flex border border-white px-6 py-2 rounded-lg text-sm font-medium transition-colors hover:shadow-xl duration-300 gap-2 focus:bg-yellow-500 focus:text-gray-800 focus:border-yellow-500 focus:border">
+                        Login
+                    </Link>
+                    </div>
                 )}
                 </div>
 
@@ -81,7 +92,7 @@ const Navbar = () => {
                     <Link
                         key={item.href}
                         href={item.href}
-                        className="dark:hover:text-gray-600 hover:text-white text-sm font-medium transition-colors"
+                        className="text-gray-300 hover:text-white text-sm font-medium transition-colors"
                         onClick={() => setIsOpen(false)}
                     >
                         {item.label}
@@ -89,21 +100,31 @@ const Navbar = () => {
                     ))}
 
                     {user ? (
+                    <div className="flex items-center justify-between gap-8">
                     <Link
                         href="/projects"
-                        className="inline-flex bg-amber-400 text-gray-900 px-5 py-2 rounded-full text-sm font-semibold hover:bg-amber-300 transition-colors w-fit"
+                        className="inline-flex bg-yellow-500 text-gray-800 px-5 py-2 rounded-full text-sm font-semibold hover:bg-yellow-400 transition-colors w-fit"
                         onClick={() => setIsOpen(false)}
                     >
                         My Projects
                     </Link>
+                    <Link href="/profile" className="">
+                        <FaUserCircle size={35}  className='text-[#4c7a9b] rounded-full bg-slate-100 hover:text-[#568cb3] hover:bg-white transition-colors duration-300'/>
+                    </Link>
+                    </div>
                     ) : (
+                    <div className="flex flex-col justify-between gap-4">
                     <Link
                         href="/register"
-                        className="inline-flex bg-white px-5 py-2 rounded-full text-sm font-medium hover:bg-gray-100 transition-colors w-fit hover:shadow-xl duration-300 gap-2 text-[#0a2540] focus:bg-sky-950 focus:text-white focus:border-gray-100 focus:border"
+                        className="w-fit inline-flex border border-yellow-700 bg-yellow-500 text-gray-800 px-4 py-2 rounded-lg text-sm font-medium hover:bg-yellow-400 transition-colors hover:shadow-xl duration-300 gap-2 focus:bg-yellow-500 focus:text-gray-800 focus:border-yellow-500 focus:border"
                         onClick={() => setIsOpen(false)}
                     >
-                        Get Started
+                        Sign Up
                     </Link>
+                    <Link href="/login" className="w-fit inline-flex border border-white px-6 py-2 rounded-lg text-sm font-medium transition-colors hover:shadow-xl duration-300 gap-2 focus:bg-yellow-500 focus:text-gray-800 focus:border-yellow-500 focus:border">
+                        Login
+                    </Link>
+                    </div>
                     )}
                 </div>
                 </div>

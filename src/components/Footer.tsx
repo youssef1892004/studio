@@ -30,23 +30,24 @@ Legal: [
 
 const Footer = () => {
     return (
-    <footer className="py-12 px-6 md:px-12 lg:px-20 border-t border-gray-800 w-full bg-[#0a0f1a]">
+    <footer className="py-12 px-6 md:px-12 lg:px-20 border-t border-gray-400 w-full">
         <div className="max-w-7xl mx-auto">
-            <div className="grid grid-cols-2 md:grid-cols-6 gap-8">
+            <div className="grid grid-cols-2 md:grid-cols-6 gap-35">
             {/* Logo & Social */}
             <div className="col-span-2">
                 <Link href="/" className="flex items-center gap-2 mb-4">
                 <Image src="/logo.svg" alt="Logo" width={20} height={20} />
-                <span className="font-semibold text-lg text-white">Muejam</span>
+                <span className="font-semibold text-lg">Muejam</span>
                 </Link>
 
                 <p className="text-gray-400 text-sm mb-4 max-w-xs">
-                The all-in-one platform for Arabic content creators and storytellers.
+                The all-in-one platform for video creators and storytellers.
                 </p>
 
                 <div className="flex items-center gap-3">
+                {/* External links: use <a> (not Link) */}
                 <Link
-                    href="https://twitter.com/muejam"
+                    href="https://twitter.com"
                     target="_blank"
                     rel="noreferrer"
                     className="text-gray-400 hover:text-white transition-colors"
@@ -56,7 +57,7 @@ const Footer = () => {
                 </Link>
 
                 <Link
-                    href="https://instagram.com/muejam"
+                    href="https://instagram.com"
                     target="_blank"
                     rel="noreferrer"
                     className="text-gray-400 hover:text-white transition-colors"
@@ -66,7 +67,7 @@ const Footer = () => {
                 </Link>
 
                 <Link
-                    href="https://youtube.com/@muejam"
+                    href="https://youtube.com"
                     target="_blank"
                     rel="noreferrer"
                     className="text-gray-400 hover:text-white transition-colors"
@@ -76,7 +77,7 @@ const Footer = () => {
                 </Link>
 
                 <Link
-                    href="https://linkedin.com/company/muejam"
+                    href="https://linkedin.com"
                     target="_blank"
                     rel="noreferrer"
                     className="text-gray-400 hover:text-white transition-colors"
@@ -90,7 +91,7 @@ const Footer = () => {
             {/* Link Columns */}
             {Object.entries(footerLinks).map(([title, links]) => (
                 <div key={title}>
-                <h4 className="text-sm font-medium mb-3 text-white">{title}</h4>
+                <h4 className="text-sm font-medium mb-3">{title}</h4>
                 <ul className="space-y-2">
                     {links.map((item) => (
                     <li key={item.href}>
@@ -108,7 +109,7 @@ const Footer = () => {
             </div>
 
             {/* Bottom Bar */}
-            <div className="mt-12 pt-8 border-t border-gray-800 flex flex-col md:flex-row items-center justify-between gap-4">
+            <div className="mt-12 pt-8 border-t border-gray-400 flex flex-col md:flex-row items-center justify-between gap-4">
             <p className="text-gray-400 text-sm">
                 © {new Date().getFullYear()} Muejam. All rights reserved.
             </p>
@@ -116,13 +117,13 @@ const Footer = () => {
             <div className="flex items-center gap-6">
                 <Link
                 href="/privacy"
-                className="text-gray-400 text-sm hover:text-white transition-colors"
+                className="text-gray-400 text-sm hover:text-gray-400 transition-colors"
                 >
                 Privacy Policy
                 </Link>
                 <Link
                 href="/terms"
-                className="text-gray-400 text-sm hover:text-white transition-colors"
+                className="text-gray-400 text-sm hover:text-gray-400 transition-colors"
                 >
                 Terms of Service
                 </Link>

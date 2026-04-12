@@ -2,13 +2,14 @@
 import { useState, useEffect, MouseEvent } from 'react';
 import { useAuth } from "@/contexts/AuthContext";
 import { getProjectsByUserId, insertProject, deleteProject, updateProject, getUserUsage } from "@/lib/graphql";
-import { Album, Folder, Grid, LayoutGrid, List, Plus, Search, Settings, Share2, Sidebar, Trash2, X, Music, Video, Image as ImageIcon, FileText, MoreVertical, Edit, Mic, Youtube, Instagram, Linkedin, Twitter, Facebook, Upload, Clock, AlertCircle, CheckCircle2, ChevronDown, Bell, User, Users, Sparkles, Home, DollarSign, HelpCircle, FilePlus, Zap, LoaderCircle, UserPlus, Sun, TrendingUp, LogOut } from 'lucide-react'
-    ;
+import { Album, Folder, Grid, LayoutGrid, List, Plus, Search, Settings, Share2, Sidebar, Trash2, X, Music, Video, Image as ImageIcon, FileText, MoreVertical, Edit, Mic, Youtube, Instagram, Linkedin, Twitter, Facebook, Upload, Clock, AlertCircle, CheckCircle2, ChevronDown, Bell, User, Users, Sparkles, Home, DollarSign, HelpCircle, FilePlus, Zap, LoaderCircle, UserPlus, Sun, TrendingUp, LogOut } from 'lucide-react';
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import { Project } from "@/lib/types";
 import { motion, AnimatePresence } from "framer-motion";
+import {FaTiktok } from "react-icons/fa";
+import Image from "next/image"
 
 const upcomingFeatures = [
     {
@@ -56,7 +57,6 @@ export default function ProjectsClient() {
     const [usageStats, setUsageStats] = useState<{ charsUsed: number, projectsCount: number }>({ charsUsed: 0, projectsCount: 0 });
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [visibleCount, setVisibleCount] = useState(8);
-
     const authContext = useAuth();
     const router = useRouter();
 
@@ -171,243 +171,252 @@ export default function ProjectsClient() {
     }
 
     return (
-        <div className="min-h-screen bg-[#020617] text-[#F8FAFC] flex flex-row font-sans" dir="ltr" style={{ zoom: '120%' }}>
-            {/* Sidebar */}
-            {/* Mobile Overlay */}
-            <AnimatePresence>
-                {isMobileMenuOpen && (
-                    <motion.div
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        onClick={() => setIsMobileMenuOpen(false)}
-                        className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm lg:hidden"
-                    />
-                )}
-            </AnimatePresence>
+        <div className="min-h-screen text-[#F8FAFC] flex flex-col font-sans" style={{ zoom: 1.1 }}>
+            <div className="flex flex-row flex-1">
+                {/* Sidebar */}
+                {/* Mobile Overlay */}
+                <AnimatePresence>
+                    {isMobileMenuOpen && (
+                        <motion.div
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0 }}
+                            onClick={() => setIsMobileMenuOpen(false)}
+                            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm lg:hidden"
+                        />
+                    )}
+                </AnimatePresence>
+                {/* Sidebar Component */}
+                <aside className={`fixed inset-y-0 left-0 z-50 w-64 border-r border-[#1E293B] transform transition-transform duration-300 lg:translate-x-0 lg:sticky lg:top-0 lg:flex flex-col h-screen overflow-y-auto custom-scrollbar ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+                    {/* User Workspace Selector */}   {/*change it to muejam icon*/}
+                    <div className="p-3 mb-4 border-b border-[#1E293B]">
+                        <Link href="/" className="flex w-full flex items-center p-2 ml-2 gap-6 rounded-lg hover:bg-[#1E293B] transition-colors">
+                            <Image src="/logo.svg" alt="Logo" width={21} height={21}/>
+                            <span className="font-semibold text-lg text-slate-200">Muejam</span>
+                        </Link>
+                    </div>
 
-            {/* Sidebar Component */}
-            <aside className={`fixed inset-y-0 left-0 z-50 w-64 bg-[#0F172A] border-r border-[#1E293B] transform transition-transform duration-300 lg:translate-x-0 lg:sticky lg:top-0 lg:flex flex-col h-screen overflow-y-auto custom-scrollbar ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}>
-                {/* User Workspace Selector */}
-                <div className="p-4 border-b border-[#1E293B] shrink-0">
-                    <button className="w-full flex items-center justify-between p-2 rounded-lg hover:bg-[#1E293B] transition-colors">
-                        <div className="flex items-center gap-3">
-                            <div className="w-8 h-8 rounded bg-teal-500/20 text-teal-400 flex items-center justify-center font-bold text-lg">
+                    {/* Banner */}
+                    <div className="px-4 py-2 shrink-0">
+                        <Link href="/pricing" className="block relative overflow-hidden rounded-xl transition-transform hover:scale-[1.02] active:scale-95">
+                            <img
+                                src="/assets/banner_bg.png"
+                                alt="Upgrade to Pro"
+                                className="w-full h-auto object-cover rounded-xl shadow-lg"
+                            />
+                        </Link>
+                    </div>
+
+                    {/* Main Nav */}
+                    <nav className="px-3 space-y-1">
+                        <SidebarItem icon={Home} label="Home" active />
+                        <SidebarItem icon={Search} label="Search" />
+                        <SidebarItem icon={Sparkles} label="AI tools" />
+                        <SidebarItem icon={Settings} label="Settings" href="/settings" />
+                        <SidebarItem icon={DollarSign} label="Pricing" href="/pricing" />
+                        <SidebarItem icon={FileText} label="Documentation" href="/docs" />
+
+                        <div className="pt-6 pb-2">
+                            <p className="px-3 text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Team Folders</p>
+                            <SidebarItem icon={FilePlus} label="New Folder" />
+                        </div>
+
+                        <div className="pt-4 pb-2">
+                            <p className="px-3 text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Private Folders</p>
+                            <p className="px-3 text-[10px] text-slate-600 mb-2">Projects in these folders are only accessible by you.</p>
+                            <SidebarItem icon={Folder} label="My Projects" />
+                        </div>
+                    </nav>
+
+                    {/* Footer Nav */}
+                    <div className="p-3 border-t border-[#1E293B] shrink-0">
+                        <SidebarItem icon={Users} label="Shared with Me" />
+                        <SidebarItem icon={HelpCircle} label="Help and Resources" />
+                        <SidebarItem icon={LogOut} label="Log Out" onClick={() => authContext.logout()} />
+                        <div className="mt-2 flex items-center gap-2 p-1.5 rounded-lg hover:bg-[#1E293B] transition-colors cursor-pointer">
+                            <div className="w-7 h-7 rounded-md bg-teal-500 text-white flex items-center justify-center font-bold text-xs">
                                 {authContext.user?.displayName?.[0]?.toUpperCase() || "U"}
                             </div>
-                            <span className="font-semibold text-sm truncate max-w-[120px] text-slate-200">
-                                {authContext.user?.displayName || "User"}'s Workspace
-                            </span>
-                        </div>
-                        <ChevronDown className="w-4 h-4 text-slate-500" />
-                    </button>
-                </div>
-
-                {/* Banner */}
-                <div className="px-4 py-2 shrink-0">
-                    <Link href="/pricing" className="block relative overflow-hidden rounded-xl transition-transform hover:scale-[1.02] active:scale-95">
-                        <img
-                            src="/assets/banner_bg.png"
-                            alt="Upgrade to Pro"
-                            className="w-full h-auto object-cover rounded-xl shadow-lg"
-                        />
-                    </Link>
-                </div>
-
-                {/* Main Nav */}
-                <nav className="px-3 space-y-1">
-                    <SidebarItem icon={Home} label="Home" active />
-                    <SidebarItem icon={Search} label="Search" />
-                    <SidebarItem icon={Sparkles} label="AI tools" />
-                    <SidebarItem icon={Settings} label="Settings" href="/settings" />
-                    <SidebarItem icon={DollarSign} label="Pricing" href="/pricing" />
-                    <SidebarItem icon={FileText} label="Documentation" href="/docs" />
-
-                    <div className="pt-6 pb-2">
-                        <p className="px-3 text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Team Folders</p>
-                        <SidebarItem icon={FilePlus} label="New Folder" />
-                    </div>
-
-                    <div className="pt-4 pb-2">
-                        <p className="px-3 text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Private Folders</p>
-                        <p className="px-3 text-[10px] text-slate-600 mb-2">Projects in these folders are only accessible by you.</p>
-                        <SidebarItem icon={Folder} label="My Projects" />
-                    </div>
-                </nav>
-
-                {/* Footer Nav */}
-                <div className="p-3 border-t border-[#1E293B] shrink-0">
-                    <SidebarItem icon={Users} label="Shared with Me" />
-                    <SidebarItem icon={HelpCircle} label="Help and Resources" />
-                    <SidebarItem icon={LogOut} label="Log Out" onClick={() => authContext.logout()} />
-                    <div className="mt-2 flex items-center gap-2 p-1.5 rounded-lg hover:bg-[#1E293B] transition-colors cursor-pointer">
-                        <div className="w-7 h-7 rounded-md bg-teal-500 text-white flex items-center justify-center font-bold text-xs">
-                            {authContext.user?.displayName?.[0]?.toUpperCase() || "U"}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                            <p className="text-xs font-medium truncate text-slate-200">{authContext.user?.displayName}</p>
-                            <p className="text-[9px] text-blue-400 font-bold">User_email@gmail.com</p>
+                            <div className="flex-1 min-w-0">
+                                <p className="text-xs font-medium truncate text-slate-200">{authContext.user?.displayName}</p>
+                                <p className="text-[9px] text-blue-400 font-bold">User_email@gmail.com</p>
+                            </div>
                         </div>
                     </div>
-                </div>
-            </aside>
+                </aside>
 
-            {/* Main Content */}
-            <main className="flex-1 min-w-0 overflow-y-auto relative">
-                {/* Top Header */}
-                <header className="sticky top-0 z-30 bg-[#020617]/80 backdrop-blur-md border-b border-[#1E293B] px-6 py-4 flex items-center justify-between">
-                    <div className="lg:hidden flex items-center gap-4">
-                        <button onClick={() => setIsMobileMenuOpen(true)} className="text-slate-200">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-menu"><line x1="4" x2="20" y1="12" /><line x1="4" x2="20" y1="6" /><line x1="4" x2="20" y1="18" /></svg>
-                        </button>
-                        <span className="font-bold">Muejam Studio</span>
-                    </div>
-                    <div className="hidden lg:block"></div> {/* Spacer */}
-
-                    <div className="flex items-center gap-4">
-                        <button className="px-5 py-1.5 bg-gradient-to-r from-[#1F4C6B] to-[#2A658A] text-white text-xs font-bold rounded-full border border-[#38BDF8]/20 hover:opacity-90 transition-opacity flex items-center gap-1.5 shadow-lg shadow-blue-900/20">
-                            UPGRADE <Sparkles className="w-3 h-3 text-yellow-300" />
-                        </button>
-                        <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Search className="w-5 h-5" /></button>
-                        <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Bell className="w-5 h-5" /></button>
-                        <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Settings className="w-5 h-5" /></button>
-                        <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><UserPlus className="w-5 h-5" /></button>
-                        <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Users className="w-5 h-5" /></button>
-
-                        {/* Theme Toggle Mockup */}
-                        <div className="flex items-center bg-[#334155] rounded-full p-1 w-12 h-6 relative cursor-pointer">
-                            <div className="absolute right-1 w-4 h-4 bg-black rounded-full shadow-md z-10"></div>
-                            <Sun className="w-3 h-3 text-yellow-400 ml-1" />
+                {/* Main Content */}
+                <main className="flex-1 min-w-0 overflow-y-auto relative">
+                    {/* Top Header */}
+                    <header className="sticky top-0 z-30 backdrop-blur-md border-b border-t border-[#1E293B] px-6 py-4 flex items-center justify-between">
+                        <div className="lg:hidden flex items-center gap-4">
+                            <button onClick={() => setIsMobileMenuOpen(true)} className="text-slate-200">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-menu"><line x1="4" x2="20" y1="12" /><line x1="4" x2="20" y1="6" /><line x1="4" x2="20" y1="18" /></svg>
+                            </button>
+                            <span className="font-semibold text-slate-200">Muejam Studio</span>
                         </div>
-                    </div>
-                </header>
+                        <div className="hidden lg:block"></div> {/* Spacer */}
 
-                <div className="container mx-auto px-4 sm:px-8 py-12 max-w-6xl">
+                        <div className="flex items-center gap-4">
+                            <button className="px-5 py-1.5 bg-gradient-to-r from-[#1F4C6B] to-[#2A658A] text-white text-xs font-bold rounded-full border border-[#38BDF8]/20 hover:opacity-90 transition-opacity flex items-center gap-1.5 shadow-lg shadow-blue-900/20">
+                                UPGRADE <Sparkles className="w-3 h-3 text-yellow-300" />
+                            </button>
+                            <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Search className="w-5 h-5" /></button>
+                            <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Bell className="w-5 h-5" /></button>
+                            <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Settings className="w-5 h-5" /></button>
+                            <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><UserPlus className="w-5 h-5" /></button>
+                            <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Users className="w-5 h-5" /></button>
 
-                    {/* Hero Section */}
-                    {/* Hero Section */}
-                    <div className="text-center mb-16">
-                        <h1 className="text-4xl md:text-5xl font-bold mb-12 text-slate-100">What are you creating today?</h1>
-
-                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 max-w-4xl mx-auto">
-                            <QuickActionCard
-                                icon={Instagram}
-                                label="Instagram"
-                                className="bg-[#B83E78] hover:bg-[#C94F8A]"
-                                onClick={openCreateModal}
-                            />
-                            <QuickActionCard
-                                icon={Mic}
-                                label="Podcasts"
-                                className="bg-[#A74E9E] hover:bg-[#B95FAF]"
-                                onClick={openCreateModal}
-                            />
-                            <QuickActionCard
-                                icon={Youtube}
-                                label="YouTube"
-                                className="bg-[#B83E78] hover:bg-[#C94F8A]"
-                                onClick={openCreateModal}
-                            />
-                            <QuickActionCard
-                                icon={Music}
-                                label="TikTok"
-                                className="bg-[#B83E78] hover:bg-[#C94F8A]"
-                                onClick={openCreateModal}
-                            />
+                            {/* Theme Toggle Mockup */}
+                            <div className="flex items-center bg-[#334155] rounded-full p-1 w-12 h-6 relative cursor-pointer">
+                                <div className="absolute right-1 w-4 h-4 bg-black rounded-full shadow-md z-10"></div>
+                                <Sun className="w-3 h-3 text-yellow-400 ml-1" />
+                            </div>
                         </div>
-                    </div>
+                    </header>
 
-                    {/* Recent Projects Toolbar */}
-                    {/* Recent Projects Toolbar */}
-                    <div className="mb-6">
-                        <h2 className="text-xl font-bold mb-4 text-slate-100">Recent Projects</h2>
-                        <div className="flex flex-col sm:flex-row gap-4 items-end sm:items-center justify-between">
-                            <div className="flex gap-3 w-full sm:w-auto">
-                                <button
+                    <div className="container mx-auto px-4 sm:px-8 py-12 max-w-6xl">
+
+                        {/* Hero Section */}
+                        {/* Hero Section */}
+                        <div className="text-center mb-16">
+                            <h1 className="text-4xl md:text-5xl font-bold mb-12 text-slate-100">What are you creating today?</h1>
+                            <div className="grid grid-cols-2 md:grid-cols-4 gap-6 p-10 max-w-6xl mx-auto">
+                                <QuickActionCard
+                                    icon={Instagram}
+                                    label="Instagram"
                                     onClick={openCreateModal}
-                                    className="px-5 py-2.5 bg-[#1F4C6B] text-white font-semibold rounded-lg hover:bg-[#2A658A] transition-colors flex items-center gap-2 text-sm shadow-lg shadow-blue-900/20"
-                                >
-                                    <Plus className="w-4 h-4" />
-                                    <span>Create new</span>
-                                </button>
-                                <button className="px-5 py-2.5 bg-[#334155] text-slate-200 font-semibold rounded-lg hover:bg-[#475569] transition-colors flex items-center gap-2 text-sm">
-                                    <Zap className="w-4 h-4 text-purple-400" />
-                                    <span>Voice cloning</span>
-                                </button>
-                            </div>
-
-                            <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
-                                <div className="flex bg-[#1E293B] p-1 rounded-lg border border-[#334155]">
-                                    <button
-                                        onClick={() => setViewMode('list')}
-                                        className={`p-1.5 rounded transition-all ${viewMode === 'list' ? 'bg-[#334155] text-slate-100 shadow' : 'text-slate-400 hover:text-slate-100'}`}
-                                    >
-                                        <List className="w-4 h-4" />
-                                    </button>
-                                    <button
-                                        onClick={() => setViewMode('grid')}
-                                        className={`p-1.5 rounded transition-all ${viewMode === 'grid' ? 'bg-[#334155] text-slate-100 shadow' : 'text-slate-400 hover:text-slate-100'}`}
-                                    >
-                                        <LayoutGrid className="w-4 h-4" />
-                                    </button>
-                                </div>
-
-                                <div className="relative w-full sm:w-64">
-                                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                                    <input
-                                        type="text"
-                                        placeholder="search"
-                                        value={searchQuery}
-                                        onChange={(e) => setSearchQuery(e.target.value)}
-                                        className="w-full bg-[#1E293B] border border-[#334155] text-slate-200 text-sm rounded-lg py-2 pl-9 pr-4 focus:outline-none focus:border-blue-500 placeholder-slate-500"
-                                    />
-                                </div>
+                                />
+                                <QuickActionCard
+                                    icon={Mic}
+                                    label="Podcasts"
+                                    onClick={openCreateModal}
+                                />
+                                <QuickActionCard
+                                    icon={Youtube}
+                                    label="YouTube"
+                                    onClick={openCreateModal}
+                                />
+                                <QuickActionCard
+                                    icon={FaTiktok}
+                                    label="TikTok"
+                                    onClick={openCreateModal}
+                                />
                             </div>
                         </div>
-                    </div>
 
-                    {/* Projects List */}
-                    {filteredProjects.length > 0 ? (
-                        <>
-                            <div className={viewMode === 'grid'
-                                ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6"
-                                : "flex flex-col gap-3"
-                            }>
-                                <AnimatePresence>
-                                    {filteredProjects.slice(0, visibleCount).map((project, index) => (
-                                        <ProjectCard
-                                            key={project.id}
-                                            project={project}
-                                            viewMode={viewMode}
-                                            onEdit={(e: any) => handleEditClick(project, e)}
-                                            onDelete={(e: any) => handleDeleteClick(project, e)}
-                                            index={index}
+                        {/* Recent Projects Toolbar */}
+                        {/* Recent Projects Toolbar */}
+                        <div className="mb-6">
+                            <h2 className="text-xl font-bold mb-4 text-slate-100">Recent Projects</h2>
+                            <div className="flex flex-col sm:flex-row gap-4 items-end sm:items-center justify-between">
+                                <div className="flex gap-3 w-full sm:w-auto">
+                                    <button
+                                        onClick={openCreateModal}
+                                        className="px-5 py-2.5 bg-[#1F4C6B] text-white font-semibold rounded-lg hover:bg-[#2A658A] transition-colors flex items-center gap-2 text-sm shadow-lg shadow-blue-900/20"
+                                    >
+                                        <Plus className="w-4 h-4" />
+                                        <span>Create new</span>
+                                    </button>
+                                    <div className="relative inline-block group">
+                                        <button className="px-5 py-2.5 bg-[#334155] text-slate-200 font-semibold rounded-lg hover:bg-[#475569] transition-colors flex items-center gap-2 text-sm cursor-not-allowed">
+                                            <Zap className="w-4 h-4 text-purple-400" />
+                                            <span>Voice cloning</span>
+                                        </button>
+                                    {/* <Tooltip>
+                                        <TooltipTrigger asChild>
+                                            <button className="px-5 py-2.5 bg-[#334155] text-slate-200 font-semibold rounded-lg hover:bg-[#475569] transition-colors flex items-center gap-2 text-sm">
+                                                <Zap className="w-4 h-4 text-purple-400" />
+                                                <span>Voice cloning</span>
+                                            </button>
+                                        </TooltipTrigger>
+                                        <TooltipContent>
+                                            <p>Voice cloning</p>
+                                        </TooltipContent>
+                                    </Tooltip> */}
+                                        {/* Tooltip */}
+                                        <div className="absolute -top-3 left-4 translate-x-1/2 -translate-y-full opacity-0 group-hover:opacity-100 transition-all duration-300 pointer-events-none">
+                                            <div className="bg-teal-600 text-white text-md px-3 py-1 rounded-md shadow-lg rotate-6">
+                                                Coming soon
+                                                <div className="absolute bottom-[-4px] left-14 w-2 h-2 bg-teal-600 rotate-45"></div>
+                                            </div>
+                                        </div>
+                                        </div>
+                                    </div>
+
+                                <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
+                                    <div className="flex bg-[#1E293B] p-1 rounded-lg border border-[#334155]">
+                                        <button
+                                            onClick={() => setViewMode('list')}
+                                            className={`p-1.5 rounded transition-all ${viewMode === 'list' ? 'bg-[#334155] text-slate-100 shadow' : 'text-slate-400 hover:text-slate-100'}`}
+                                        >
+                                            <List className="w-6 h-6" />
+                                        </button>
+                                        <button
+                                            onClick={() => setViewMode('grid')}
+                                            className={`p-1.5 rounded transition-all ${viewMode === 'grid' ? 'bg-[#334155] text-slate-100 shadow' : 'text-slate-400 hover:text-slate-100'}`}
+                                        >
+                                            <LayoutGrid className="w-5 h-5" />
+                                        </button>
+                                    </div>
+
+                                    <div className="relative w-full sm:w-64">
+                                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                                        <input
+                                            type="text"
+                                            placeholder="search"
+                                            value={searchQuery}
+                                            onChange={(e) => setSearchQuery(e.target.value)}
+                                            className="w-full bg-[#1E293B] border border-[#334155] text-slate-200 text-sm rounded-lg py-2 pl-9 pr-4 focus:outline-none focus:border-blue-500 placeholder-slate-500"
                                         />
-                                    ))}
-                                </AnimatePresence>
-                            </div>
-
-                            {filteredProjects.length > visibleCount && (
-                                <div className="mt-8 flex justify-center">
-                                    <button
-                                        onClick={() => setVisibleCount(prev => prev + 8)}
-                                        className="px-6 py-2 bg-[#1E293B] hover:bg-[#334155] text-slate-200 text-sm font-medium rounded-full transition-colors flex items-center gap-2"
-                                    >
-                                        Show More <ChevronDown className="w-4 h-4" />
-                                    </button>
+                                    </div>
                                 </div>
-                            )}
-                        </>
-                    ) : (
-                        <div className="text-center py-20 bg-[#0F172A]/50 rounded-2xl border border-dashed border-[#1E293B]">
-                            <Folder className="w-16 h-16 text-slate-700 mx-auto mb-4" />
-                            <h3 className="text-lg font-bold text-slate-500 mb-2">No projects found</h3>
-                            <button onClick={openCreateModal} className="text-[#00A6FB] font-bold hover:underline">Start your first project</button>
+                            </div>
                         </div>
-                    )}
 
-                </div>
-            </main>
+                        {/* Projects List */}
+                        {filteredProjects.length > 0 ? (
+                            <>
+                                <div className={viewMode === 'grid'
+                                    ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6"
+                                    : "flex flex-col gap-3"
+                                }>
+                                    <AnimatePresence>
+                                        {filteredProjects.slice(0, visibleCount).map((project, index) => (
+                                            <ProjectCard
+                                                key={project.id}
+                                                project={project}
+                                                viewMode={viewMode}
+                                                onEdit={(e: any) => handleEditClick(project, e)}
+                                                onDelete={(e: any) => handleDeleteClick(project, e)}
+                                                index={index}
+                                            />
+                                        ))}
+                                    </AnimatePresence>
+                                </div>
+
+                                {filteredProjects.length > visibleCount && (
+                                    <div className="mt-8 flex justify-center">
+                                        <button
+                                            onClick={() => setVisibleCount(prev => prev + 8)}
+                                            className="px-6 py-2 bg-[#1E293B] hover:bg-[#334155] text-slate-200 text-sm font-medium rounded-full transition-colors flex items-center gap-2"
+                                        >
+                                            Show More <ChevronDown className="w-4 h-4" />
+                                        </button>
+                                    </div>
+                                )}
+                            </>
+                        ) : (
+                            <div className="text-center py-20 rounded-2xl border border-dashed border-[#1E293B]">
+                                <Folder className="w-16 h-16 text-slate-700 mx-auto mb-4" />
+                                <h3 className="text-lg font-bold text-slate-500 mb-2">No projects found</h3>
+                                <button onClick={openCreateModal} className="text-[#00A6FB] font-bold hover:underline">Start your first project</button>
+                            </div>
+                        )}
+
+                    </div>
+                </main>
+            </div>
 
             {/* Mobile FAB */}
             <button
@@ -432,7 +441,7 @@ export default function ProjectsClient() {
                             initial={{ opacity: 0, scale: 0.9, y: 20 }}
                             animate={{ opacity: 1, scale: 1, y: 0 }}
                             exit={{ opacity: 0, scale: 0.9, y: 20 }}
-                            className="relative bg-[#0F172A] w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden border border-[#334155]"
+                            className="relative w-full max-w-lg rounded-2xl shadow-2xl overflow-hidden border border-[#334155]"
                             onClick={e => e.stopPropagation()}
                         >
                             <div className="p-6 border-b border-[#334155] flex items-center justify-between">
@@ -503,7 +512,7 @@ export default function ProjectsClient() {
                             initial={{ opacity: 0, scale: 0.95 }}
                             animate={{ opacity: 1, scale: 1 }}
                             exit={{ opacity: 0, scale: 0.95 }}
-                            className="relative bg-[#0F172A] w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden border border-[#334155]"
+                            className="relative w-full max-w-sm rounded-2xl shadow-2xl overflow-hidden border border-[#334155]"
                         >
                             <div className="p-6 text-center">
                                 <div className="w-16 h-16 bg-red-900/20 text-red-500 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -573,16 +582,76 @@ function SidebarItem({ icon: Icon, label, active, badge, onClick, href }: { icon
     )
 }
 
-function QuickActionCard({ icon: Icon, label, className, onClick }: any) {
+function QuickActionCard({ icon: Icon, label, onClick }: any) {
+    const getGlow = () => {
+        switch (label) {
+            case "Instagram":
+                return "from-yellow-400 via-pink-500 to-purple-500 text-pink-400"
+            case "Podcasts":
+                return "from-purple-400 via-indigo-500 to-violet-500 text-purple-600"
+            case "YouTube":
+                return "from-red-500 via-pink-500 to-red-600 text-red-700"
+            case "TikTok":
+                return "from-cyan-400 via-blue-400 to-teal-400 text-cyan-400"
+            default:
+                return "from-white to-white text-white"
+        }
+    }
+
     return (
         <button
             onClick={onClick}
-            className={`flex flex-col items-center justify-center p-6 rounded-xl transition-all group hover:scale-[1.02] hover:shadow-xl ${className}`}
+            className={`
+                relative group
+                flex flex-col items-center justify-center
+                p-8 rounded-2xl
+                bg-[#0b1220]
+                transition-all duration-500
+                hover:scale-[1.03]
+            `}
         >
-            <div className={`mb-3 text-white`}>
-                <Icon className="w-8 h-8" strokeWidth={1.5} />
+            {/* Neon Border */}
+            <div
+                className={`
+                    absolute inset-0 rounded-2xl
+                    p-[2px]
+                    bg-gradient-to-br ${getGlow()}
+                `}
+            >
+                <div className="w-full h-full rounded-2xl bg-[#0b1220]" />
             </div>
-            <span className="font-medium text-white text-sm">{label}</span>
+
+            {/* Outer Glow */}
+            <div
+                className={`
+                    absolute inset-0 rounded-2xl
+                    blur-xl opacity-10
+                    bg-gradient-to-br ${getGlow()}
+                    group-hover:opacity-20
+                    transition
+                `}
+            />
+
+            {/* Bottom Reflection */}
+            <div
+                className={`
+                    absolute bottom-[-8px] left-1/2 -translate-x-1/2
+                    w-[70%] h-[20px]
+                    blur-xl opacity-35
+                    bg-gradient-to-r ${getGlow()}
+                `}
+            />
+
+            {/* Content */}
+            <div className="relative z-10 flex flex-col items-center">
+                <div
+                    className={`mb-2 relative z-10 absolute inset-0 bg-gradient-to-br ${getGlow()} bg-clip-text `}
+                    >
+                    <div className={`absolute inset-0 blur-xl opacity-70 bg-gradient-to-br ${getGlow()}`}/>
+                    <Icon className="w-12 h-12"/>
+                </div>
+                <span className="font-medium text-white text-lg">{label}</span>
+            </div>
         </button>
     )
 }
@@ -597,15 +666,18 @@ function ProjectCard({ project, viewMode, onEdit, onDelete, index }: any) {
         >
             <Link
                 href={`/studio/${project.id}`}
-                className={`group relative flex flex-col bg-[#2A2B2F] rounded-lg overflow-hidden transition-all duration-300 hover:ring-2 hover:ring-[#00A6FB]/50
+                className={`group relative flex bg-[#2A2B2F] rounded-xl overflow-hidden transition-all duration-300
                     ${viewMode === 'grid'
-                        ? 'h-full hover:-translate-y-1 hover:shadow-xl'
-                        : 'flex-row h-24 items-center hover:bg-[#34353a]'
+                        ? 'flex-col h-full hover:-translate-y-1 hover:shadow-xl'
+                        : 'flex-row items-center gap-4 p-2 hover:bg-[#34353a]'
                     }`}
             >
                 {/* Visual Header */}
-                <div className={`relative overflow-hidden shrink-0 bg-[#000000]
-                    ${viewMode === 'grid' ? 'aspect-video w-full' : 'w-32 h-full'}`}
+                <div className={`relative shrink-0 bg-black
+                    ${viewMode === 'grid'
+                        ? 'aspect-video w-full'
+                        : 'w-64 h-28 rounded-lg overflow-hidden'
+                    }`}
                 >
                     {/* Placeholder Gradient/Image */}
                     {/* <div className="absolute inset-0 bg-gradient-to-br from-[#1F2937] to-[#111827]"></div> */}
@@ -631,8 +703,7 @@ function ProjectCard({ project, viewMode, onEdit, onDelete, index }: any) {
 
                 {/* Content */}
                 <div className={`flex-1 p-3 flex
-                    ${viewMode === 'grid' ? 'flex-col justify-between' : 'flex-row items-center justify-between px-4'}`}
-                >
+                    ${viewMode === 'grid' ? 'flex-col justify-between' : 'flex-row items-center justify-between px-4'}`}>
                     <div className="min-w-0 flex-1 relative">
                         {/* Action Buttons (Absolute in grid) */}
                         <div className={`absolute -top-12 right-0 flex gap-2 transition-opacity duration-200 ${viewMode === 'grid' ? 'opacity-0 group-hover:opacity-100' : 'hidden'}`}>
@@ -641,8 +712,8 @@ function ProjectCard({ project, viewMode, onEdit, onDelete, index }: any) {
 
                         <div className="flex items-start justify-between">
                             <div>
-                                <h3 className="font-bold text-[#E4EBF0] text-sm mb-1 truncate pr-2">{project.name}</h3>
-                                <p className="text-xs text-[#9CA3AF] line-clamp-1 mb-2">{project.description || "No description"}</p>
+                                <h3 className="font-bold text-[#E4EBF0] text-md mb-1 truncate pr-2">{project.name}</h3>
+                                <p className="text-sm text-[#9CA3AF] line-clamp-1 mb-2">{project.description || "No description"}</p>
                             </div>
 
                             <div className={`flex gap-1 ${viewMode === 'grid' ? '' : 'hidden'}`}>

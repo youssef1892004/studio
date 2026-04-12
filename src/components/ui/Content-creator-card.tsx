@@ -8,14 +8,14 @@ const contentItems = [
         title: "Content creators",
         description:
         "Create engaging content for your audience with our powerful AI editing tools.",
-        image: "https://csspicker.dev/api/image/?q=person+working+laptop&image_type=photo",
+        image: "/creator2.png",
     },
     {
         id: 2,
         title: "Content creators",
         description:
         "Streamline your workflow and produce high-quality videos faster than ever before.",
-        image: "https://csspicker.dev/api/image/?q=creative+person+smiling&image_type=photo",
+        image: "/creator.jpg",
     },
     {
         id: 3,
@@ -35,7 +35,7 @@ function ExploreLink() {
     return (
         <Link
         href="/projects"
-        className="inline-flex items-center gap-2 text-gray-200 underline underline-offset-4 text-sm hover:text-blue-300 transition-colors"
+        className="inline-flex items-center gap-2 text-gray-200 underline underline-offset-4 text-sm hover:text-yellow-500 transition-colors"
         >
         Explore more
         <FaArrowRight size={14} />
@@ -129,7 +129,7 @@ function ExploreLink() {
 
                 <Link
                 href="/register"
-                className="inline-block bg-amber-400 hover:bg-gray-300 transition-colors cursor-pointer duration-75  text-slate-900 font-semibold px-10 py-3 rounded-2xl mt-4"
+                className="inline-block bg-yellow-500 text-gray-800 hover:bg-yellow-400 transition-colors cursor-pointer duration-200  text-slate-900 font-semibold px-10 py-3 rounded-2xl mt-4"
                 >
                 Try for free
                 </Link>
