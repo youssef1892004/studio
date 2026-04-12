@@ -2117,7 +2117,7 @@ export default function StudioPageClient() {
                 scale: 1,
                 rotation: 0
             },
-            layerIndex: -1 // -1 = Text Layer
+            layerIndex: Math.max(0, manualLayerCount - 1)
         };
 
         setVideoTrackItems(prev => {
@@ -2126,7 +2126,7 @@ export default function StudioPageClient() {
             return next;
         });
         toast.success(`Text added`);
-    }, [currentTime, recordHistory]);
+    }, [currentTime, manualLayerCount, recordHistory]);
 
     const handleAddAsset = useCallback((file: { url: string; width?: number; height?: number; type: string }) => {
         const ASSET_W = file.width || 1000;
@@ -2240,7 +2240,7 @@ export default function StudioPageClient() {
             },
             opacity: 1,
             visible: true,
-            layerIndex: 0,
+            layerIndex: Math.max(0, manualLayerCount - 1),
             textStyle: {
                 xPosition: 50,
                 yPosition: 85,

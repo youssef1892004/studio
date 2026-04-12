@@ -49,13 +49,27 @@ export async function getFFmpeg(): Promise<FFmpeg> {
 
         const baseURL = '/ffmpeg/st';
 
-        const coreURL = await toBlobURL(`${baseURL}/ffmpeg-core.js?v=0.12.10`, 'text/javascript');
-        const wasmURL = await toBlobURL(`${baseURL}/ffmpeg-core.wasm?v=0.12.10`, 'application/wasm');
+        // Add timeout wrapper for loading
+        const loadWithTimeout = async () => {
+            const timeoutPromise = new Promise((_, reject) => {
+                setTimeout(() => reject(new Error('FFmpeg load timed out after 60 seconds. Please restart your dev server or check your memory.')), 60000);
+            });
+            
+            const coreURL = await toBlobURL(`${baseURL}/ffmpeg-core.js?v=0.12.10`, 'text/javascript');
+            const wasmURL = await toBlobURL(`${baseURL}/ffmpeg-core.wasm?v=0.12.10`, 'application/wasm');
 
-        await instance.load({ coreURL, wasmURL });
+            const loadPromise = instance.load({ coreURL, wasmURL });
+            return Promise.race([loadPromise, timeoutPromise]);
+        };
 
-        ffmpeg = instance;
-        return instance;
+        try {
+            await loadWithTimeout();
+            ffmpeg = instance;
+            return instance;
+        } catch (e) {
+            loading = null;
+            throw e;
+        }
     })();
 
     return loading;

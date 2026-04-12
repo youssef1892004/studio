@@ -946,7 +946,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     // Tracks configuration
     // Tracks configuration
     const tracks: Track[] = useMemo(() => {
-        const visualItems = videoTrackItems.filter(i => i.type === 'image' || i.type === 'scene' || i.type === 'video');
+        const visualItems = videoTrackItems.filter(i => i.type === 'image' || i.type === 'scene' || i.type === 'video' || i.type === 'text');
 
         let maxLayer = 0;
         visualItems.forEach(i => maxLayer = Math.max(maxLayer, i.layerIndex || 0));
@@ -975,12 +975,6 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         }
 
         return [
-            {
-                id: 't-text',
-                type: 'text',
-                name: 'Text / Titles',
-                items: videoTrackItems.filter(i => i.type === 'text')
-            },
             ...videoTracks,
             {
                 id: 't-voice',
@@ -2493,7 +2487,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
                                     {/* Items */}
                                     {track.items.map(item => {
-                                        const isVisual = item.type === 'video' || item.type === 'scene' || item.type === 'image';
+                                        const isVisual = item.type === 'video' || item.type === 'scene' || item.type === 'image' || item.type === 'text';
                                         // Standard Width Calculation (Reverted Strict Guard)
                                         const safeDuration = (Number.isFinite(item.duration) && item.duration > 0) ? item.duration : 5;
                                         const width = Math.max(1, safeDuration * zoomLevel);
@@ -2634,13 +2628,13 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                         ) : (
                                                             <div className="animate-pulse bg-white/5 w-full h-full" />
                                                         )
-                                                    ) : (track.type === 'image' || track.type === 'video' || track.type === 'text') ? (
-                                                        <div className={`w-full h-full flex items-center justify-center overflow-hidden relative rounded-sm ${track.type === 'text' ? 'bg-primary/20 border-primary/50 text-primary-foreground' : 'bg-muted border-white/10'}`}>
+                                                    ) : (track.type === 'image' || track.type === 'video') ? (
+                                                        <div className={`w-full h-full flex items-center justify-center overflow-hidden relative rounded-sm ${item.type === 'text' ? 'bg-primary/20 border-primary/50 text-primary-foreground' : 'bg-muted border-white/10'}`}>
                                                             {(() => {
                                                                 // [FIX] Use centralized getMediaUrl for consistent URL handling
                                                                 const mediaUrl = getMediaUrl(item);
 
-                                                                if (track.type === 'text') {
+                                                                if (item.type === 'text') {
                                                                     // Text Item Preview
                                                                     return (
                                                                         <div className="w-full h-full flex px-2 items-center overflow-hidden">

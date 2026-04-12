@@ -106,10 +106,14 @@ async function renderTextToPng(
     const overlayY = Math.round((posY / 100) * canvasHeight - scaledHeight / 2);
 
     console.log(`[Text] Waiting for canvas.toBlob...`);
-    const blob = await new Promise<Blob>((resolve) => {
+    const blob = await new Promise<Blob>((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('canvas.toBlob timed out')), 10000);
+        
         canvas.toBlob((b) => {
+            clearTimeout(timeout);
             console.log(`[Text] canvas.toBlob resolved`, !!b);
-            resolve(b!);
+            if (b) resolve(b);
+            else reject(new Error('canvas.toBlob returned null'));
         }, 'image/png');
     });
 
@@ -610,7 +614,11 @@ export async function renderTimelineToVideo(
 
             onProgress?.(5);
             console.log(`[step] Awaiting Promise.all for ${downloadQueue.length} assets...`);
-            await Promise.all(downloadQueue);
+            
+            // Add a safety timeout to asset downloads
+            const downloadTimeout = new Promise<void>((_, reject) => setTimeout(() => reject(new Error('Asset download timed out after 120s')), 120000));
+            await Promise.race([Promise.all(downloadQueue), downloadTimeout]);
+            
             console.log(`[step] Finished downloading all assets.`);
 
             if (failedAssets.length > 0) {
