@@ -1,5 +1,5 @@
 'use client'
-import React, { useState, useContext } from 'react'
+import React, { useState, useContext, useEffect } from 'react'
 import { FaEye, FaEyeSlash } from 'react-icons/fa'
 
 import Link from 'next/link'
@@ -82,12 +82,57 @@ const AuthForm = ({ mode }: AuthFormProps) => {
     const [displayName, setDisplayName] = useState('')
     const [phoneNumber, setPhoneNumber] = useState('')
 
+    // OTP State
+    const [step, setStep] = useState<'form' | 'otp'>('form')
+    const [otp, setOtp] = useState('')
+    const [resendCooldown, setResendCooldown] = useState(0)
+
+    useEffect(() => {
+        if (resendCooldown > 0) {
+            const timer = setTimeout(() => setResendCooldown(resendCooldown - 1), 1000);
+            return () => clearTimeout(timer);
+        }
+    }, [resendCooldown])
+
+    const handleResendOtp = async () => {
+        if (resendCooldown > 0) return;
+        setIsLoading(true);
+        try {
+            const otpRes = await fetch('/api/send-otp', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email }),
+            });
+            const data = await otpRes.json();
+            if (!otpRes.ok) throw new Error(data.message || 'فشل إرسال الكود.');
+            toast.success('تم إعادة إرسال الكود بنجاح!');
+            setResendCooldown(60);
+        } catch (err: any) {
+            toast.error(err.message || 'حدث خطأ أثناء إعادة إرسال الكود.');
+        } finally {
+            setIsLoading(false);
+        }
+    }
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
         setIsLoading(true)
 
         try {
             if (isSignup) {
+                if (password !== confirmPassword) {
+                    toast.error('كلمتا المرور غير متطابقتين.');
+                    setIsLoading(false);
+                    return;
+                }
+
+                const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[a-zA-Z\d\w\W]{8,}$/;
+                if (!passwordRegex.test(password)) {
+                    toast.error('يجب أن تحتوي كلمة المرور على 8 أحرف على الأقل، وحرف كبير وصغير ورقم.');
+                    setIsLoading(false);
+                    return;
+                }
+
                 // ... signup logic ...
                 // ...
                 const response = await fetch('/api/register', {
@@ -102,8 +147,19 @@ const AuthForm = ({ mode }: AuthFormProps) => {
                     throw new Error(data.message || 'Registration failed.');
                 }
 
-                toast.success('Account created successfully! Please login.');
-                router.push('/login');
+                // Call Send OTP endpoint
+                const otpRes = await fetch('/api/send-otp', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email }),
+                });
+
+                if (!otpRes.ok) {
+                    throw new Error('فشل إرسال كود التفعيل.');
+                }
+
+                toast.success('تم إنشاء الحساب! تم إرسال كود التفعيل لبريدك.');
+                setStep('otp');
             } else {
                 // Login Logic
                 if (!authContext) {
@@ -118,6 +174,74 @@ const AuthForm = ({ mode }: AuthFormProps) => {
         } finally {
             setIsLoading(false)
         }
+    }
+
+    const handleOtpSubmit = async (e: React.FormEvent) => {
+        e.preventDefault()
+        setIsLoading(true)
+        try {
+            const res = await fetch('/api/verify-otp', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ input: { email, otp } })
+            });
+
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                throw new Error(data.message || 'الكود غير صحيح.');
+            }
+
+            toast.success("تم تفعيل حسابك بنجاح! جاري تسجيل الدخول...");
+            
+            if (authContext) {
+                await authContext.login(email, password, false);
+                window.location.href = '/projects';
+            } else {
+                router.push('/login');
+            }
+
+        } catch (err: any) {
+            toast.error(err.message || 'فشل التحقق من الكود.');
+        } finally {
+            setIsLoading(false)
+        }
+    }
+
+    if (step === 'otp') {
+        return (
+            <div className="flex flex-col space-y-6 animate-in fade-in zoom-in duration-300">
+                <div className="text-center space-y-2">
+                    <h3 className="text-2xl font-bold">التحقق من البريد</h3>
+                    <p className="text-sm opacity-80">أدخل الكود المكون من 6 أرقام المرسل إلى {email}</p>
+                </div>
+                <form className="space-y-5" onSubmit={handleOtpSubmit}>
+                    <GenericInput
+                        label="OTP Code"
+                        value={otp}
+                        onChange={setOtp}
+                        placeholder="123456"
+                        required
+                    />
+                    <div className="pt-4 space-y-4 flex flex-col gap-2 text-center">
+                        <button
+                            type="submit"
+                            disabled={isLoading}
+                            className="w-full bg-[#082D47] border border-white text-white font-bold py-4 rounded-xl hover:bg-[#082D47B2] transition-colors shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                            {isLoading ? "جاري التحقق..." : "تأكيد الكود"}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handleResendOtp}
+                            disabled={isLoading || resendCooldown > 0}
+                            className="w-full border-2 border-[#082D47] text-[#082D47] dark:border-[#306C96] dark:text-[#306C96] font-bold py-3 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                            {resendCooldown > 0 ? `إعادة إرسال الكود (${resendCooldown}ث)` : "إعادة إرسال الكود"}
+                        </button>
+                    </div>
+                </form>
+            </div>
+        )
     }
 
     return (

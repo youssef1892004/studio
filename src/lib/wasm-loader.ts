@@ -1,6 +1,5 @@
 import init, { generate_waveform_wasm, validate_media_item_wasm } from '../../public/wasm/media_engine.js';
-import init, { generate_waveform_wasm, validate_media_item_wasm } 
-from "/wasm/media_engine.js";
+
 
 let isReady = false;
 

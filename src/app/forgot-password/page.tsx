@@ -7,28 +7,64 @@ import Image from 'next/image';
 
 export default function ForgotPasswordPage() {
     const [email, setEmail] = useState('');
+    const [otp, setOtp] = useState('');
+    const [password, setPassword] = useState('');
+    const [confirmPassword, setConfirmPassword] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const [focusedField, setFocusedField] = useState('');
-    const [isSubmitted, setIsSubmitted] = useState(false);
+    const [step, setStep] = useState<'email' | 'reset' | 'success'>('email');
 
-    const handleSubmit = async (e: React.FormEvent) => {
+    const handleSendOtp = async (e: React.FormEvent) => {
         e.preventDefault();
         setIsLoading(true);
-
-        // Simulation
-        setTimeout(() => {
+        try {
+            const res = await fetch('/api/send-otp', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.message || 'فشل إرسال كود الاستعادة.');
+            
+            setStep('reset');
+            toast.success('تم إرسال الكود إلى بريدك الإلكتروني.');
+        } catch (err: any) {
+            toast.error(err.message || 'حدث خطأ غير متوقع.');
+        } finally {
             setIsLoading(false);
-            setIsSubmitted(true);
-            toast.success('تم إرسال رابط استعادة كلمة المرور إلى بريدك الإلكتروني.');
-        }, 1500);
+        }
+    };
+
+    const handleResetPassword = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (password !== confirmPassword) {
+            toast.error('كلمتا المرور غير متطابقتين.');
+            return;
+        }
+
+        setIsLoading(true);
+        try {
+            const res = await fetch('/api/reset-password', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email, otp, newPassword: password })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.message || 'فشل تغيير كلمة المرور.');
+            
+            setStep('success');
+            toast.success('تم تعيين كلمة المرور بنجاح.');
+        } catch (err: any) {
+            toast.error(err.message || 'حدث خطأ غير متوقع.');
+        } finally {
+            setIsLoading(false);
+        }
     };
 
     return (
         <div className="min-h-screen bg-background flex overflow-hidden">
-
             {/* Right Side - Visual Area (Hidden on Mobile) */}
             <div className="hidden lg:flex w-1/2 relative bg-zinc-900 items-center justify-center p-12 overflow-hidden">
-                {/* Background Effects */}
                 <div className="absolute inset-0 z-0">
                     <Image
                         src="/hero-modern.png"
@@ -39,8 +75,6 @@ export default function ForgotPasswordPage() {
                     />
                     <div className="absolute inset-0 bg-gradient-to-br from-primary/20 via-zinc-900/80 to-zinc-900" />
                 </div>
-
-                {/* Content Overlay */}
                 <div className="relative z-10 max-w-lg text-center space-y-8 animate-fade-in-up">
                     <div className="inline-flex items-center gap-2 bg-white/10 backdrop-blur-md border border-white/10 px-4 py-2 rounded-full text-white/90 text-sm font-medium">
                         <Sparkles className="w-4 h-4 text-primary" />
@@ -51,7 +85,7 @@ export default function ForgotPasswordPage() {
                         <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary to-orange-400">لا تقلق.</span>
                     </h1>
                     <p className="text-lg text-white/60 leading-relaxed font-light">
-                        أدخل بريدك الإلكتروني وسنرسل لك رابطاً لاستعادة حسابك والعودة للإبداع.
+                        أدخل بريدك الإلكتروني وسنرسل لك رابطاً وكوداً لاستعادة حسابك والعودة للإبداع.
                     </p>
                 </div>
             </div>
@@ -64,30 +98,29 @@ export default function ForgotPasswordPage() {
                 </Link>
 
                 <div className="w-full max-w-[420px] space-y-8 animate-fade-in-up md:delay-200">
-                    {isSubmitted ? (
+                    {step === 'success' && (
                         <div className="text-center space-y-6">
                             <div className="w-20 h-20 bg-green-100 dark:bg-green-900/20 text-green-600 rounded-full flex items-center justify-center mx-auto mb-4 animate-in zoom-in">
                                 <CheckCircle className="w-10 h-10" />
                             </div>
-                            <h2 className="text-3xl font-bold tracking-tight text-foreground">تحقق من بريدك</h2>
+                            <h2 className="text-3xl font-bold tracking-tight text-foreground">تم بنجاح!</h2>
                             <p className="text-muted-foreground text-lg leading-relaxed">
-                                أرسلنا رابط استعادة كلمة المرور إلى <br /> <span className="text-foreground font-mono font-bold">{email}</span>
+                                تم تغيير كلمة المرور لحسابك بنجاح.
                             </p>
-                            <p className="text-sm text-muted-foreground/80">
-                                لم يصلك البريد؟ <button onClick={() => setIsSubmitted(false)} className="text-primary hover:underline">أرسل مرة أخرى</button>
-                            </p>
-                            <Link href="/login" className="btn btn-outline w-full py-3 mt-4 block">
-                                العودة لتسجيل الدخول
+                            <Link href="/login" className="btn btn-outline w-full py-3 mt-4 block text-center border-2 border-primary text-primary hover:bg-primary/5 rounded-xl font-bold">
+                                تسجيل الدخول الآن
                             </Link>
                         </div>
-                    ) : (
+                    )}
+
+                    {step === 'email' && (
                         <>
                             <div className="text-center lg:text-right space-y-2">
                                 <h2 className="text-3xl font-bold tracking-tight text-foreground">استعادة كلمة المرور</h2>
                                 <p className="text-muted-foreground">أدخل البريد الإلكتروني المرتبط بحسابك</p>
                             </div>
 
-                            <form onSubmit={handleSubmit} className="space-y-6">
+                            <form onSubmit={handleSendOtp} className="space-y-6">
                                 <div className="space-y-2">
                                     <label className="text-sm font-medium text-foreground" htmlFor="email">البريد الإلكتروني</label>
                                     <div className="relative group">
@@ -111,9 +144,72 @@ export default function ForgotPasswordPage() {
                                 <button
                                     type="submit"
                                     disabled={isLoading || !email}
-                                    className="w-full btn btn-primary py-4 text-base rounded-xl shadow-lg shadow-primary/20 hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
+                                    className="w-full bg-[#082D47] text-white py-4 text-base rounded-xl font-bold shadow-lg shadow-primary/20 hover:bg-[#082D47B2] disabled:opacity-50 disabled:cursor-not-allowed"
                                 >
-                                    {isLoading ? 'جاري الإرسال...' : 'أرسل رابط الاستعادة'}
+                                    {isLoading ? 'جاري الإرسال...' : 'أرسل كود الاستعادة'}
+                                </button>
+                            </form>
+                        </>
+                    )}
+
+                    {step === 'reset' && (
+                        <>
+                            <div className="text-center lg:text-right space-y-2">
+                                <h2 className="text-3xl font-bold tracking-tight text-foreground">تعيين كلمة مرور جديدة</h2>
+                                <p className="text-muted-foreground text-sm">أدخل الكود المرسل لبريدك الإلكتروني بالإضافة لكلمة المرور الجديدة</p>
+                            </div>
+
+                            <form onSubmit={handleResetPassword} className="space-y-6">
+                                <div className="space-y-2">
+                                    <label className="text-sm font-medium text-foreground">الكود (OTP)</label>
+                                    <input
+                                        type="text"
+                                        value={otp}
+                                        onChange={(e) => setOtp(e.target.value)}
+                                        required
+                                        className="w-full px-4 py-3 bg-background border border-input rounded-xl focus:ring-2 focus:ring-[#082D47] transition-all outline-none"
+                                        placeholder="123456"
+                                        dir="ltr"
+                                    />
+                                </div>
+                                <div className="space-y-2">
+                                    <label className="text-sm font-medium text-foreground">كلمة المرور الجديدة</label>
+                                    <input
+                                        type="password"
+                                        value={password}
+                                        onChange={(e) => setPassword(e.target.value)}
+                                        required
+                                        className="w-full px-4 py-3 bg-background border border-input rounded-xl focus:ring-2 focus:ring-[#082D47] transition-all outline-none"
+                                        placeholder="••••••••"
+                                        dir="ltr"
+                                    />
+                                </div>
+                                <div className="space-y-2">
+                                    <label className="text-sm font-medium text-foreground">تأكيد كلمة المرور</label>
+                                    <input
+                                        type="password"
+                                        value={confirmPassword}
+                                        onChange={(e) => setConfirmPassword(e.target.value)}
+                                        required
+                                        className="w-full px-4 py-3 bg-background border border-input rounded-xl focus:ring-2 focus:ring-[#082D47] transition-all outline-none"
+                                        placeholder="••••••••"
+                                        dir="ltr"
+                                    />
+                                </div>
+
+                                <button
+                                    type="submit"
+                                    disabled={isLoading || !otp || !password}
+                                    className="w-full bg-[#082D47] text-white py-4 text-base rounded-xl font-bold shadow-lg shadow-primary/20 hover:bg-[#082D47B2] disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
+                                    {isLoading ? 'جاري التعديل...' : 'حفظ كلمة المرور'}
+                                </button>
+                                <button 
+                                    type="button"
+                                    onClick={() => setStep('email')}
+                                    className="w-full text-sm text-center text-muted-foreground hover:text-foreground mt-2"
+                                >
+                                    تغيير البريد الإلكتروني؟
                                 </button>
                             </form>
                         </>

@@ -9,6 +9,8 @@ node_modules
 .next
 out
 build
+media-engine/target
+media-engine/pkg
 
 # Environment Variables (sensitive data)
 .env

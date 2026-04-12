@@ -23,8 +23,9 @@ export async function POST(request: NextRequest) {
       return jsonResponse({ message: 'الرجاء ملء جميع الحقول.' }, 400);
     }
 
-    if (password.length < 6) {
-      return jsonResponse({ message: 'يجب أن تكون كلمة المرور 6 أحرف على الأقل.' }, 400);
+    const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[a-zA-Z\d\w\W]{8,}$/;
+    if (!passwordRegex.test(password)) {
+      return jsonResponse({ message: 'يجب أن تحتوي كلمة المرور على 8 أحرف على الأقل، وحرف كبير وصغير ورقم.' }, 400);
     }
 
     const password_hash = await bcrypt.hash(password, 10);

@@ -1,6 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { transcriptStore, TranscriptRecord } from "../result/[uploadId]/route";
+export interface TranscriptRecord {
+  uploadId: string;
+  status: "processing" | "done" | "error";
+  text?: string;
+  segments?: any[];
+  language?: string;
+  error?: string;
+  createdAt: string;
+  updatedAt: string;
+}
 
+const transcriptStore = new Map<string, TranscriptRecord>();
 export const runtime = "nodejs";
 
 /**
