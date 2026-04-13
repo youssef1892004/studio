@@ -233,15 +233,19 @@ export default function ProjectsClient() {
                         <SidebarItem icon={Users} label="Shared with Me" />
                         <SidebarItem icon={HelpCircle} label="Help and Resources" />
                         <SidebarItem icon={LogOut} label="Log Out" onClick={() => authContext.logout()} />
-                        <div className="mt-2 flex items-center gap-2 p-1.5 rounded-lg hover:bg-[#1E293B] transition-colors cursor-pointer">
-                            <div className="w-7 h-7 rounded-md bg-teal-500 text-white flex items-center justify-center font-bold text-xs">
-                                {authContext.user?.displayName?.[0]?.toUpperCase() || "U"}
-                            </div>
+                        <Link href="/profile" className="mt-2 flex items-center gap-2 p-1.5 rounded-lg hover:bg-[#1E293B] transition-colors cursor-pointer">
+                            {authContext.user?.avatarUrl ? (
+                                <img src={authContext.user.avatarUrl} alt="Avatar" className="w-7 h-7 rounded-md object-cover" />
+                            ) : (
+                                <div className="w-7 h-7 rounded-md bg-teal-500 text-white flex items-center justify-center font-bold text-xs">
+                                    {authContext.user?.displayName?.[0]?.toUpperCase() || "U"}
+                                </div>
+                            )}
                             <div className="flex-1 min-w-0">
                                 <p className="text-xs font-medium truncate text-slate-200">{authContext.user?.displayName}</p>
-                                <p className="text-[9px] text-blue-400 font-bold">User_email@gmail.com</p>
+                                <p className="text-[9px] text-blue-400 font-bold truncate">{authContext.user?.email}</p>
                             </div>
-                        </div>
+                        </Link>
                     </div>
                 </aside>
 

@@ -52,6 +52,8 @@ export interface User {
   displayName: string;
   email: string;
   roles: string[];
+  avatarUrl?: string;
+  phoneNumber?: string;
 }
 
 export interface HasuraUser {
@@ -60,6 +62,8 @@ export interface HasuraUser {
   email: string;
   passwordHash: string;
   roles: { role: string }[];
+  avatarUrl?: string;
+  phoneNumber?: string;
 }
 
 export interface Project {

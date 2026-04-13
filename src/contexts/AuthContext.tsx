@@ -78,7 +78,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const response = await fetch('/api/auth/token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, rememberMe }),
     });
 
     const data = await response.json();
@@ -91,40 +91,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     localStorage.setItem('user', JSON.stringify(userData));
 
-    // --- Robust Cookie Setting ---
-
-    // 1. Force clear any existing cookies to avoid conflicts/stale data
-    const cookieDomains = [window.location.hostname, `.${window.location.hostname}`, ''];
-    const cookiePaths = ['/', '/api', '/studio']; // Add other potential paths if needed
-
-    cookieDomains.forEach(domain => {
-      cookiePaths.forEach(path => {
-        // Attempt to clear with and without domain/secure flags
-        document.cookie = `token=; path=${path}; ${domain ? `domain=${domain};` : ''} expires=Thu, 01 Jan 1970 00:00:00 GMT`;
-        document.cookie = `token=; path=${path}; ${domain ? `domain=${domain};` : ''} Secure; expires=Thu, 01 Jan 1970 00:00:00 GMT`;
-      });
-    });
-
-    // 2. Set new cookie
-    const isSecure = window.location.protocol === 'https:';
-
-    // Logic: If rememberMe is true, set max-age to 30 days. 
-    // If false, DO NOT set max-age/expires => Session Cookie (cleared on browser close)
-    const maxAgeAttribute = rememberMe ? '; max-age=2592000' : '';
-    const newCookie = `token=${userToken}; path=/${maxAgeAttribute}; SameSite=Lax${isSecure ? '; Secure' : ''}`;
-
-    document.cookie = newCookie;
-
-    // 3. Verify cookie was set
-    const verifyToken = getCookie('token');
-    if (verifyToken !== userToken) {
-      console.error("CRITICAL: Failed to set auth cookie client-side!");
-      console.error("Attempted to set:", newCookie);
-      console.error("Read back:", verifyToken);
-      // Optional: Force reload or show user alert if needed
-    } else {
-      console.log("Auth cookie set successfully.");
-    }
+    // The backend now correctly sets the main token cookie via Set-Cookie header!
+    // We only need to store user info in localStorage
 
     setUser(userData);
     setToken(userToken);

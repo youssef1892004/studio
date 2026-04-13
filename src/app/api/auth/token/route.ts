@@ -19,6 +19,7 @@ async function getUserByEmail(email: string): Promise<HasuraUser | undefined> {
         id
         displayName
         email
+        avatarUrl
         passwordHash
         roles { role }
       }
@@ -61,7 +62,7 @@ export async function POST(request: NextRequest) {
       return jsonResponse({ message: 'خطأ في إعدادات الخادم (JWT).' }, 500);
     }
 
-    const { email, password } = await request.json();
+    const { email, password, rememberMe } = await request.json();
     if (!email || !password) {
       return jsonResponse({ message: 'البريد الإلكتروني وكلمة المرور مطلوبان.' }, 400);
     }
@@ -119,7 +120,7 @@ export async function POST(request: NextRequest) {
 
     const response = NextResponse.json({
       accessToken: token,
-      user: { id: user.id, displayName: user.displayName, email: user.email, roles: allowedRoles },
+      user: { id: user.id, displayName: user.displayName, email: user.email, roles: allowedRoles, avatarUrl: user.avatarUrl },
       debug: {
         serverTime: new Date().toISOString(),
         iat: claims.iat,
@@ -145,7 +146,7 @@ export async function POST(request: NextRequest) {
       secure: isSecure, // Only set secure if we are confident it is HTTPS
       sameSite: 'lax',
       path: '/',
-      maxAge: 60 * 60 * 24 * 7, // 7 days
+      ...(rememberMe ? { maxAge: 60 * 60 * 24 * 7 } : {}), // 7 days if rememberMe, else Session cookie
     });
 
     return response;

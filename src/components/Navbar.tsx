@@ -50,7 +50,11 @@ const Navbar = () => {
                     My Projects
                     </Link>
                     <Link href="/profile" className="">
-                        <FaUserCircle size={35}  className='text-[#4c7a9b] rounded-full bg-slate-100 hover:text-[#568cb3] hover:bg-white transition-colors duration-300'/>
+                        {user.avatarUrl ? (
+                            <img src={user.avatarUrl} alt="Avatar" className="w-[35px] h-[35px] rounded-full object-cover border border-white/20 hover:border-white transition-colors duration-300" />
+                        ) : (
+                            <FaUserCircle size={35}  className='text-[#4c7a9b] rounded-full bg-slate-100 hover:text-[#568cb3] hover:bg-white transition-colors duration-300'/>
+                        )}
                     </Link>
                     </div>
                 ) : (
@@ -109,7 +113,11 @@ const Navbar = () => {
                         My Projects
                     </Link>
                     <Link href="/profile" className="">
-                        <FaUserCircle size={35}  className='text-[#4c7a9b] rounded-full bg-slate-100 hover:text-[#568cb3] hover:bg-white transition-colors duration-300'/>
+                        {user.avatarUrl ? (
+                            <img src={user.avatarUrl} alt="Avatar" className="w-[35px] h-[35px] rounded-full object-cover border border-white/20 hover:border-white transition-colors duration-300" />
+                        ) : (
+                            <FaUserCircle size={35}  className='text-[#4c7a9b] rounded-full bg-slate-100 hover:text-[#568cb3] hover:bg-white transition-colors duration-300'/>
+                        )}
                     </Link>
                     </div>
                     ) : (
