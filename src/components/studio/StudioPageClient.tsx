@@ -2225,12 +2225,30 @@ export default function StudioPageClient() {
         const offset = transcriptVideoStartRef.current;
 
         setVideoTrackItems(prev => {
-            // Compute the highest layerIndex currently in use so subtitles go ABOVE everything
+            // Find the highest layerIndex in use → put subtitles one layer above
             const maxExistingLayer = prev.reduce((max, item) => {
                 const li = Number.isFinite(item.layerIndex) ? (item.layerIndex as number) : 0;
                 return Math.max(max, li);
             }, 0);
-            const subtitleLayer = maxExistingLayer + 1; // always a fresh, empty layer
+            const subtitleLayer = maxExistingLayer + 1; // guaranteed empty layer
+
+            // Register the new layer in layersState so the Timeline row always exists
+            setLayersState(layers => {
+                const alreadyExists = layers.some(l => l.order === subtitleLayer);
+                if (alreadyExists) return layers;
+                return [...layers, {
+                    id: `subtitle-layer-${subtitleLayer}`,
+                    name: `Subtitles`,
+                    order: subtitleLayer,
+                    isVisible: true,
+                    isLocked: false,
+                    type: 'visual' as const,
+                    clips: [],
+                }];
+            });
+
+            // Bump manualLayerCount so the Timeline always renders this row
+            setManualLayerCount(prev => Math.max(prev, subtitleLayer + 1));
 
             const subtitleItems: TimelineItem[] = segments.map(seg => ({
                 id: uuidv4(),
@@ -2239,6 +2257,7 @@ export default function StudioPageClient() {
                 duration: Math.max(0.5, seg.end - seg.start),
                 content: seg.text.trim(),
                 url: '',
+                layerId: `subtitle-layer-${subtitleLayer}`, // link to registered layer
                 transform: {
                     x: 50,
                     y: 85,
@@ -2249,7 +2268,7 @@ export default function StudioPageClient() {
                 },
                 opacity: 1,
                 visible: true,
-                layerIndex: subtitleLayer, // guaranteed empty layer
+                layerIndex: subtitleLayer,
                 textStyle: {
                     xPosition: 50,
                     yPosition: 85,
@@ -2271,6 +2290,7 @@ export default function StudioPageClient() {
 
         toast.success(`${segments.length} subtitle segments added to timeline! 🎉`);
     }, [recordHistory]);
+
 
 
 
