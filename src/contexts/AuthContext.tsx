@@ -12,6 +12,7 @@ interface AuthContextType {
   subscription: Subscription | null;
   isLoading: boolean;
   login: (email: string, password: string, rememberMe?: boolean) => Promise<void>;
+  updateUser: (updatedFields: Partial<User>) => void;
   logout: () => void;
   refreshSubscription: () => Promise<void>;
 }
@@ -32,6 +33,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [token, setToken] = useState<string | null>(null);
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+
+  const updateUser = useCallback((updatedFields: Partial<User>) => {
+    setUser(prev => {
+      if (!prev) return null;
+      const newUser = { ...prev, ...updatedFields };
+      localStorage.setItem('user', JSON.stringify(newUser));
+      return newUser;
+    });
+  }, []);
 
   const refreshSubscription = useCallback(async () => {
     const currentToken = getCookie('token');
@@ -119,8 +129,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     isLoading,
     login,
     logout,
+    updateUser,
     refreshSubscription
-  }), [user, token, subscription, isLoading, login, logout, refreshSubscription]);
+  }), [user, token, subscription, isLoading, login, logout, updateUser, refreshSubscription]);
 
   return (
     <AuthContext.Provider value={value}>

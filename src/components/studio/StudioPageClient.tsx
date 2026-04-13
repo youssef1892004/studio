@@ -26,7 +26,7 @@ import StudioSidebar from '@/components/studio/Sidebar';
 import StudioToolbar from './StudioToolbar';
 import Timeline, { TimelineHandle, resolveMediaDimensions } from '@/components/Timeline';
 // [CREATOR MODE] Icons
-import { LayoutTemplate, Upload, SlidersHorizontal, LayoutGrid, Plus } from 'lucide-react';
+import { LayoutTemplate, Upload, SlidersHorizontal, LayoutGrid, Plus, Type, Mic, Music, Filter, Wand2, FileText } from 'lucide-react';
 import Button from '@/components/ui/Button';
 import CenteredLoader from '@/components/CenteredLoader';
 import PreviewPlayer from '@/components/studio/PreviewPlayer';
@@ -74,7 +74,7 @@ export default function StudioPageClient() {
     const [activePresetId, setActivePresetId] = useState('youtube');
     const [nativeDimensions, setNativeDimensions] = useState<{ width: number; height: number } | undefined>(undefined);
 
-    const [activeLeftTool, setActiveLeftTool] = useState<'library' | 'add' | 'properties' | 'none'>('library');
+    const [activeLeftTool, setActiveLeftTool] = useState<string>('media');
     const [isSidebarOpen, setIsSidebarOpen] = useState(true);
 
     // Resize Panel State
@@ -468,9 +468,11 @@ export default function StudioPageClient() {
 
     // Compute which tool to show in DynamicPanel
     const currentDynamicToolName = useMemo(() => {
+        // Legacy mapping
         if (activeLeftTool === 'add') return subTool;
         if (activeLeftTool === 'library') return librarySubTool;
-        return activeLeftTool; // fallback
+        // New sidebar IDs pass through directly to DynamicPanel
+        return activeLeftTool;
     }, [activeLeftTool, subTool, librarySubTool]);
     const [activeCardId, setActiveCardId] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -2220,48 +2222,56 @@ export default function StudioPageClient() {
     const handleAddSubtitles = useCallback((segments: { text: string; start: number; end: number }[]) => {
         if (!segments.length) return;
 
-        // Offset segments by the video's timeline start position so they sync with the video
         const offset = transcriptVideoStartRef.current;
 
-        const subtitleItems: TimelineItem[] = segments.map(seg => ({
-            id: uuidv4(),
-            type: 'text' as const,
-            start: offset + seg.start,           // ← offset applied
-            duration: Math.max(0.5, seg.end - seg.start),
-            content: seg.text.trim(),
-            url: '',
-            transform: {
-                x: 50,
-                y: 85, // near bottom of canvas
-                scale: 1,
-                rotation: 0,
-                width: 900,
-                height: 80,
-            },
-            opacity: 1,
-            visible: true,
-            layerIndex: Math.max(0, manualLayerCount - 1),
-            textStyle: {
-                xPosition: 50,
-                yPosition: 85,
-                fontSize: 28,
-                fontFamily: 'Cairo',
-                color: '#FFFFFF',
-                textAlign: 'center',
-                fontWeight: 'bold',
-                textShadow: { enabled: true, color: '#000000', blur: 6, x: 2, y: 2 },
-                backgroundColor: '#000000',
-                backgroundOpacity: 0.5,
-            },
-        }));
-
         setVideoTrackItems(prev => {
+            // Compute the highest layerIndex currently in use so subtitles go ABOVE everything
+            const maxExistingLayer = prev.reduce((max, item) => {
+                const li = Number.isFinite(item.layerIndex) ? (item.layerIndex as number) : 0;
+                return Math.max(max, li);
+            }, 0);
+            const subtitleLayer = maxExistingLayer + 1; // always a fresh, empty layer
+
+            const subtitleItems: TimelineItem[] = segments.map(seg => ({
+                id: uuidv4(),
+                type: 'text' as const,
+                start: offset + seg.start,
+                duration: Math.max(0.5, seg.end - seg.start),
+                content: seg.text.trim(),
+                url: '',
+                transform: {
+                    x: 50,
+                    y: 85,
+                    scale: 1,
+                    rotation: 0,
+                    width: 900,
+                    height: 80,
+                },
+                opacity: 1,
+                visible: true,
+                layerIndex: subtitleLayer, // guaranteed empty layer
+                textStyle: {
+                    xPosition: 50,
+                    yPosition: 85,
+                    fontSize: 28,
+                    fontFamily: 'Cairo',
+                    color: '#FFFFFF',
+                    textAlign: 'center',
+                    fontWeight: 'bold',
+                    textShadow: { enabled: true, color: '#000000', blur: 6, x: 2, y: 2 },
+                    backgroundColor: '#000000',
+                    backgroundOpacity: 0.5,
+                },
+            }));
+
             const next = [...prev, ...subtitleItems];
             recordHistory(undefined, next);
             return next;
         });
+
         toast.success(`${segments.length} subtitle segments added to timeline! 🎉`);
     }, [recordHistory]);
+
 
 
     const handleSplit = useCallback((itemId: string, splitTime: number, trackType: string) => {
@@ -2837,15 +2847,40 @@ export default function StudioPageClient() {
                                                 <SlidersHorizontal className="w-4 h-4 text-primary" />
                                                 <span>Properties — {selectedItem ? `${selectedItem.type.charAt(0).toUpperCase() + selectedItem.type.slice(1)}: ${(selectedItem as any).name || selectedItem.id.slice(0, 8)}` : 'Selection'}</span>
                                             </>
-                                        ) : activeLeftTool === 'library' ? (
+                                        ) : activeLeftTool === 'media' || activeLeftTool === 'library' ? (
                                             <>
                                                 <LayoutGrid className="w-4 h-4 text-primary" />
-                                                <span>Library</span>
+                                                <span>Media</span>
                                             </>
-                                        ) : activeLeftTool === 'add' ? (
+                                        ) : activeLeftTool === 'text' ? (
                                             <>
-                                                <Plus className="w-4 h-4 text-primary" />
-                                                <span>Add Element</span>
+                                                <Type className="w-4 h-4 text-primary" />
+                                                <span>Text</span>
+                                            </>
+                                        ) : activeLeftTool === 'ai_voice' || activeLeftTool === 'add' ? (
+                                            <>
+                                                <Mic className="w-4 h-4 text-primary" />
+                                                <span>AI Voice</span>
+                                            </>
+                                        ) : activeLeftTool === 'audio' ? (
+                                            <>
+                                                <Music className="w-4 h-4 text-primary" />
+                                                <span>Audio Effects</span>
+                                            </>
+                                        ) : activeLeftTool === 'filter' ? (
+                                            <>
+                                                <Filter className="w-4 h-4 text-primary" />
+                                                <span>Filters</span>
+                                            </>
+                                        ) : activeLeftTool === 'edit_photo' || activeLeftTool === 'ai_photo' ? (
+                                            <>
+                                                <Wand2 className="w-4 h-4 text-primary" />
+                                                <span>AI Photo</span>
+                                            </>
+                                        ) : activeLeftTool === 'transcript' ? (
+                                            <>
+                                                <FileText className="w-4 h-4 text-primary" />
+                                                <span>Transcript</span>
                                             </>
                                         ) : (
                                             <span>Studio</span>

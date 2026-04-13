@@ -15,28 +15,28 @@ const MediaPanel: React.FC<MediaPanelProps> = ({ project, onAssetsUpdated, onAdd
     return (
         <div className="h-full flex flex-col bg-[studio-bg] text-studio-text">
             {/* Header / Tabs */}
-            <div className="p-4 pb-2">
-                <h2 className="text-center font-medium mb-4">Media</h2>
+        <div className="p-4 pb-2">
+            <h2 className="text-center font-semibold text-white mb-4 text-base tracking-wide">Media</h2>
 
-                {/* Segmented Control */}
-                <div className="flex p-1 bg-[studio-bg] rounded-lg border border-[studio-border]/30">
-                    {['uploads', 'assets', 'templates'].map((tab) => (
-                        <button
-                            key={tab}
-                            onClick={() => setActiveTab(tab as any)}
-                            className={`
-                                flex-1 py-1.5 text-[11px] font-medium rounded-md transition-all capitalize
-                                ${activeTab === tab
-                                    ? 'bg-[studio-border] text-studio-text shadow-sm'
-                                    : 'text-studio-text-muted hover:text-studio-text hover:bg-[studio-border]/30'
-                                }
-                            `}
-                        >
-                            {tab}
-                        </button>
-                    ))}
-                </div>
+            {/* Pill-style Tab Bar */}
+            <div className="flex gap-2">
+                {(['uploads', 'assets', 'templates'] as const).map((tab) => (
+                    <button
+                        key={tab}
+                        onClick={() => setActiveTab(tab)}
+                        className={`
+                            flex-1 py-1.5 text-[11px] font-semibold rounded-lg transition-all border
+                            ${activeTab === tab
+                                ? 'bg-[#1e2d42] text-white border-[#2a3d57]'
+                                : 'text-[#6b7a8f] border-[#1a2332] hover:text-white hover:border-[#2a3d57]'
+                            }
+                        `}
+                    >
+                        {tab.charAt(0).toUpperCase() + tab.slice(1)}
+                    </button>
+                ))}
             </div>
+        </div>
 
             {/* Content Area */}
             <div className="flex-1 overflow-hidden relative">

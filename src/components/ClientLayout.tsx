@@ -40,48 +40,51 @@ export default function ClientLayout({ children }: ClientLayoutProps) {
         )}
 
         <Toaster
-          position="bottom-center"
+          position="top-center"
           containerStyle={{
-            bottom: 40,
+            top: 40,
             zIndex: 9999999,
           }}
           toastOptions={{
             className: "z-[9999999]",
             style: {
-              background: "#1E1E1E",
-              color: "#EDEDED",
-              border: "1px solid #333",
-              borderRadius: "8px",
-              padding: "10px 16px",
-              fontSize: "14px",
-              boxShadow: "0 4px 12px rgba(0,0,0,0.5)",
+              background: "rgba(15, 23, 42, 0.85)", // slate-900 with opacity
+              backdropFilter: "blur(12px)",
+              WebkitBackdropFilter: "blur(12px)",
+              color: "#F8FAFC", // slate-50
+              border: "1px solid rgba(51, 65, 85, 0.5)", // slate-700
+              borderRadius: "16px",
+              padding: "16px 20px",
+              fontSize: "15px",
+              fontWeight: 600,
+              boxShadow: "0 10px 40px -10px rgba(0,0,0,0.5), 0 0 20px rgba(0, 166, 251, 0.1)",
             },
             success: {
               iconTheme: {
-                primary: "#22c55e",
+                primary: "#10B981", // emerald-500
                 secondary: "#fff",
               },
               style: {
-                borderLeft: "4px solid #22c55e",
+                borderBottom: "2px solid #10B981",
               },
             },
             error: {
               iconTheme: {
-                primary: "#ef4444",
+                primary: "#EF4444", // red-500
                 secondary: "#fff",
               },
               style: {
-                borderLeft: "4px solid #ef4444",
+                borderBottom: "2px solid #EF4444",
               },
               duration: 5000,
             },
             loading: {
               iconTheme: {
-                primary: "#0084FF",
+                primary: "#00A6FB", // primary blue
                 secondary: "#fff",
               },
               style: {
-                borderLeft: "4px solid #0084FF",
+                borderBottom: "2px solid #00A6FB",
               },
             },
           }}

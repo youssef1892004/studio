@@ -79,14 +79,47 @@ export async function POST(request: Request) {
       to: email,
       subject: "كود تفعيل حسابك في معجم",
       html: `
-        <div dir="rtl" style="font-family: sans-serif; text-align: center;">
-          <h2 style="color: #333;">أهلاً بك في منصة معجم</h2>
-          <p>كود التحقق الخاص بك هو:</p>
-          <div style="background: #f4f4f4; padding: 20px; font-size: 32px; font-weight: bold; letter-spacing: 10px; color: #0070f3; display: inline-block; border-radius: 10px;">
-            ${otp}
-          </div>
-          <p style="color: #666; margin-top: 20px;">هذا الكود صالح لمدة 15 دقيقة فقط.</p>
-        </div>
+        <!DOCTYPE html>
+        <html lang="ar" dir="rtl">
+        <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <title>كود تفعيل حسابك - معجم</title>
+        </head>
+        <body style="margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f8fafc;">
+          <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background-color: #f8fafc; padding: 40px 20px;">
+            <tr>
+              <td align="center">
+                <table width="100%" max-width="600" border="0" cellspacing="0" cellpadding="0" style="background-color: #ffffff; border-radius: 16px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06); overflow: hidden; max-width: 600px;">
+                  <tr>
+                    <td align="center" style="padding: 40px 20px; background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);">
+                      <img src="https://muejam.com/logo.svg" alt="Muejam Logo" height="50" style="display: block; border: 0;" />
+                      <h1 style="color: #ffffff; margin: 15px 0 0 0; font-size: 28px; font-weight: 800;">Muejam <span style="color: #00A6FB;">Studio</span></h1>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td align="center" style="padding: 40px 30px;">
+                      <h2 style="color: #334155; margin-top: 0; margin-bottom: 24px; font-size: 24px;">مرحباً بك في منصة معجم 🚀</h2>
+                      <p style="color: #64748b; font-size: 16px; line-height: 1.6; margin-bottom: 32px;">لقد تلقينا طلباً لتوثيق بريدك الإلكتروني. يرجى استخدام رمز التحقق التالي لإكمال العملية:</p>
+                      
+                      <div style="background-color: #f1f5f9; border: 2px dashed #cbd5e1; border-radius: 12px; padding: 24px; margin-bottom: 32px;">
+                        <span style="font-size: 36px; font-weight: 900; letter-spacing: 12px; color: #00A6FB;">${otp}</span>
+                      </div>
+                      
+                      <p style="color: #94a3b8; font-size: 14px; margin-bottom: 0;">هذا الرمز صالح لمدة <strong style="color: #64748b;">15 دقيقة</strong> فقط. إذا لم تطلب هذا الرمز، يمكنك تجاهل هذه الرسالة بأمان.</p>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td align="center" style="padding: 24px; background-color: #f8fafc; border-top: 1px solid #e2e8f0;">
+                      <p style="color: #94a3b8; font-size: 12px; margin: 0;">© ${new Date().getFullYear()} Muejam. جميع الحقوق محفوظة.</p>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+          </table>
+        </body>
+        </html>
       `
     });
 

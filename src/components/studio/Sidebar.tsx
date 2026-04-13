@@ -2,7 +2,7 @@ import React from 'react';
 import {
     Cloud, Type, SlidersHorizontal, Filter,
     Wand2, Music, Mic,
-    Undo2, Redo2, LogOut, Save, Download, FileText
+    Undo2, Redo2, LogOut, Save, Download, FileText, Layers, Image
 } from 'lucide-react';
 
 interface SidebarItem {
@@ -12,20 +12,21 @@ interface SidebarItem {
 }
 
 const sidebarItems: SidebarItem[] = [
-    { id: 'media', label: 'Media', icon: Cloud },
-    { id: 'text', label: 'Text', icon: Type },
+    { id: 'media',      label: 'Media',      icon: Cloud },
+    { id: 'text',       label: 'Text',       icon: Type },
     { id: 'properties', label: 'Properties', icon: SlidersHorizontal },
-    { id: 'filter', label: 'Filter', icon: Filter },
+    { id: 'filter',     label: 'Filter',     icon: Filter },
     { id: 'edit_photo', label: 'Edit photo', icon: Wand2 },
+    { id: 'ai_photo',   label: 'AI Photo',   icon: Image },
+    { id: 'audio',      label: 'Audio',      icon: Music },
+    { id: 'ai_voice',   label: 'AI voice',   icon: Mic },
     { id: 'transcript', label: 'Transcript', icon: FileText },
-    { id: 'audio', label: 'Audio', icon: Music },
-    { id: 'ai_voice', label: 'AI voice', icon: Mic },
+    { id: 'layers',     label: 'Layers',     icon: Layers },
 ];
 
 interface StudioSidebarProps {
     activeItem?: string;
     onItemClick?: (itemId: string) => void;
-    // Actions
     onUndo?: () => void;
     onRedo?: () => void;
     canUndo?: boolean;
@@ -47,49 +48,48 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
     onSave
 }) => {
     return (
-        <div className="w-[84px] bg-studio-bg border-r border-studio-panel flex flex-col items-center py-4 gap-3 z-20 shadow-xl shrink-0 overflow-y-auto custom-scrollbar">
+        <div className="w-[68px] bg-[#0d1117] border-r border-[#1a2332] flex flex-col items-center py-3 gap-0.5 z-20 shadow-xl shrink-0 overflow-y-auto custom-scrollbar">
             {sidebarItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeItem === item.id;
 
-                const handleClick = () => {
-                    onItemClick?.(item.id);
-                };
-
                 return (
                     <button
                         key={item.id}
-                        onClick={handleClick}
+                        onClick={() => onItemClick?.(item.id)}
                         className={`
-              group relative w-[68px] h-[72px] rounded-xl flex flex-col items-center justify-center gap-1.5
-              transition-all duration-200 ease-out
-              ${isActive
-                                ? 'text-studio-text bg-studio-accent/50'
-                                : 'text-studio-text-muted hover:text-studio-text hover:bg-studio-accent/30'
+                            group w-[58px] h-[64px] rounded-xl flex flex-col items-center justify-center gap-1
+                            transition-all duration-150 ease-out
+                            ${isActive
+                                ? 'bg-[#1e2d42] text-white'
+                                : 'text-[#6b7a8f] hover:text-[#a8b5c5] hover:bg-[#161f2c]'
                             }
-            `}
+                        `}
                         title={item.label}
                     >
-                        <div className={`p-1.5 rounded-lg transition-all duration-200 ${isActive ? 'bg-studio-accent shadow-lg shadow-black/20' : ''}`}>
-                            <Icon className="w-6 h-6" strokeWidth={2} />
-                        </div>
-                        <span className="text-[11px] font-semibold tracking-wide text-center leading-tight">{item.label}</span>
+                        <Icon
+                            className={`w-[22px] h-[22px] transition-all duration-150 ${isActive ? 'text-white' : ''}`}
+                            strokeWidth={isActive ? 2.2 : 1.8}
+                        />
+                        <span className={`text-[10px] font-medium leading-tight text-center ${isActive ? 'text-white' : 'text-[#6b7a8f] group-hover:text-[#a8b5c5]'}`}>
+                            {item.label}
+                        </span>
                     </button>
                 );
             })}
 
             {/* Bottom Actions */}
-            <div className="mt-auto flex flex-col gap-2">
-                <div className="w-10 h-px bg-studio-panel mx-auto my-1" />
+            <div className="mt-auto flex flex-col items-center gap-1 pt-2">
+                <div className="w-8 h-px bg-[#1a2332] mx-auto my-1" />
 
                 {onUndo && (
                     <button
                         onClick={onUndo}
                         disabled={!canUndo}
-                        className="w-10 h-10 flex items-center justify-center text-studio-text-muted hover:text-studio-text hover:bg-studio-panel rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                        className="w-9 h-9 flex items-center justify-center text-[#6b7a8f] hover:text-white hover:bg-[#161f2c] rounded-lg transition-colors disabled:opacity-25 disabled:cursor-not-allowed"
                         title="Undo"
                     >
-                        <Undo2 className="w-5 h-5" />
+                        <Undo2 className="w-4 h-4" />
                     </button>
                 )}
 
@@ -97,40 +97,40 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
                     <button
                         onClick={onRedo}
                         disabled={!canRedo}
-                        className="w-10 h-10 flex items-center justify-center text-studio-text-muted hover:text-studio-text hover:bg-studio-panel rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                        className="w-9 h-9 flex items-center justify-center text-[#6b7a8f] hover:text-white hover:bg-[#161f2c] rounded-lg transition-colors disabled:opacity-25 disabled:cursor-not-allowed"
                         title="Redo"
                     >
-                        <Redo2 className="w-5 h-5" />
+                        <Redo2 className="w-4 h-4" />
                     </button>
                 )}
 
                 {onSave && (
                     <button
                         onClick={onSave}
-                        className="w-10 h-10 flex items-center justify-center text-studio-text-muted hover:text-studio-text hover:bg-studio-panel rounded-lg transition-colors"
+                        className="w-9 h-9 flex items-center justify-center text-[#6b7a8f] hover:text-white hover:bg-[#161f2c] rounded-lg transition-colors"
                         title="Save Project"
                     >
-                        <Save className="w-5 h-5" />
+                        <Save className="w-4 h-4" />
                     </button>
                 )}
 
                 {onExportVideo && (
                     <button
                         onClick={onExportVideo}
-                        className="w-10 h-10 flex items-center justify-center text-studio-accent hover:bg-studio-accent/20 rounded-lg transition-colors mt-1"
+                        className="w-9 h-9 flex items-center justify-center text-[#00A6FB] hover:bg-[#00A6FB]/10 rounded-lg transition-colors mt-1"
                         title="Export Video"
                     >
-                        <Download className="w-5 h-5" />
+                        <Download className="w-4 h-4" />
                     </button>
                 )}
 
                 {onBack && (
                     <button
                         onClick={onBack}
-                        className="w-10 h-10 flex items-center justify-center text-red-400 hover:bg-red-400/10 rounded-lg transition-colors mt-2"
+                        className="w-9 h-9 flex items-center justify-center text-red-400 hover:bg-red-400/10 rounded-lg transition-colors mt-2"
                         title="Exit / Back"
                     >
-                        <LogOut className="w-5 h-5" />
+                        <LogOut className="w-4 h-4" />
                     </button>
                 )}
             </div>

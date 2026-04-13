@@ -10,13 +10,16 @@ import {
   Camera, 
   Upload,
   Lock,
-  Loader2
+  Loader2,
+  AlertCircle
 } from 'lucide-react';
+import { OtpVerificationModal } from '@/components/auth/OtpVerificationModal';
 import toast from 'react-hot-toast';
 
 export default function ProfilePage() {
   const { user, subscription, logout } = useAuth();
   const [activeTab, setActiveTab] = useState<'profile' | 'security' | 'subscription'>('profile');
+  const [isVerifyModalOpen, setIsVerifyModalOpen] = useState(false);
 
   // Note: if user is null, we could render a loader or redirect. The middleware handles redirect.
   if (!user) {
@@ -38,6 +41,22 @@ export default function ProfilePage() {
           </h1>
           <p className="text-muted-foreground mt-2">قم بإدارة بياناتك الشخصية واشتراكاتك بسهولة.</p>
         </div>
+
+        {/* Verification Banner */}
+        {!user.emailVerified && (
+          <div className="bg-gradient-to-r from-red-900/50 to-orange-900/50 border border-red-500/30 rounded-2xl mb-8 px-6 py-4 flex flex-col sm:flex-row items-center justify-between shadow-sm">
+            <div className="flex items-center gap-3 mb-4 sm:mb-0">
+                <AlertCircle className="w-6 h-6 text-orange-400 shrink-0" />
+                <p className="text-orange-100 text-sm font-medium">حسابك غير موثق! يرجى توثيق بريدك الإلكتروني لضمان أمان حسابك.</p>
+            </div>
+            <button 
+                onClick={() => setIsVerifyModalOpen(true)}
+                className="px-6 py-2.5 bg-orange-600 hover:bg-orange-500 text-white text-sm font-bold rounded-xl transition-colors shadow-lg whitespace-nowrap"
+            >
+                توثيق الآن
+            </button>
+          </div>
+        )}
 
         <div className="flex flex-col lg:flex-row gap-8">
           
@@ -118,6 +137,12 @@ export default function ProfilePage() {
 
         </div>
       </div>
+
+      <OtpVerificationModal 
+          isOpen={isVerifyModalOpen} 
+          onClose={() => setIsVerifyModalOpen(false)} 
+          email={user.email} 
+      />
     </div>
   );
 }

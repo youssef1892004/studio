@@ -2,7 +2,7 @@
 import { useState, useEffect, MouseEvent } from 'react';
 import { useAuth } from "@/contexts/AuthContext";
 import { getProjectsByUserId, insertProject, deleteProject, updateProject, getUserUsage } from "@/lib/graphql";
-import { Album, Folder, Grid, LayoutGrid, List, Plus, Search, Settings, Share2, Sidebar, Trash2, X, Music, Video, Image as ImageIcon, FileText, MoreVertical, Edit, Mic, Youtube, Instagram, Linkedin, Twitter, Facebook, Upload, Clock, AlertCircle, CheckCircle2, ChevronDown, Bell, User, Users, Sparkles, Home, DollarSign, HelpCircle, FilePlus, Zap, LoaderCircle, UserPlus, Sun, TrendingUp, LogOut } from 'lucide-react';
+import { Album, Folder, Grid, LayoutGrid, List, Plus, Search, Settings, Share2, Sidebar, Trash2, X, Music, Video, Image as ImageIcon, FileText, MoreVertical, Edit, Mic, Youtube, Instagram, Linkedin, Twitter, Facebook, Upload, Clock, AlertCircle, CheckCircle2, ChevronDown, Bell, User, Users, Sparkles, Home, DollarSign, HelpCircle, FilePlus, Zap, LoaderCircle, UserPlus, Sun, TrendingUp, LogOut, Mail } from 'lucide-react';
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
@@ -10,6 +10,7 @@ import { Project } from "@/lib/types";
 import { motion, AnimatePresence } from "framer-motion";
 import {FaTiktok } from "react-icons/fa";
 import Image from "next/image"
+import { OtpVerificationModal } from "@/components/auth/OtpVerificationModal";
 
 const upcomingFeatures = [
     {
@@ -57,6 +58,7 @@ export default function ProjectsClient() {
     const [usageStats, setUsageStats] = useState<{ charsUsed: number, projectsCount: number }>({ charsUsed: 0, projectsCount: 0 });
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [visibleCount, setVisibleCount] = useState(8);
+    const [isVerifyModalOpen, setIsVerifyModalOpen] = useState(false);
     const authContext = useAuth();
     const router = useRouter();
 
@@ -209,29 +211,30 @@ export default function ProjectsClient() {
 
                     {/* Main Nav */}
                     <nav className="px-3 space-y-1">
-                        <SidebarItem icon={Home} label="Home" active />
-                        <SidebarItem icon={Search} label="Search" />
-                        <SidebarItem icon={Sparkles} label="AI tools" />
-                        <SidebarItem icon={Settings} label="Settings" href="/settings" />
+                        <SidebarItem icon={Home} label="Home" href="/projects" active />
+                        <SidebarItem icon={Search} label="Search" badge="قريباً" />
+                        <SidebarItem icon={Sparkles} label="AI tools" badge="قريباً" />
+                        <SidebarItem icon={Settings} label="Settings" href="/profile" />
                         <SidebarItem icon={DollarSign} label="Pricing" href="/pricing" />
                         <SidebarItem icon={FileText} label="Documentation" href="/docs" />
 
                         <div className="pt-6 pb-2">
                             <p className="px-3 text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Team Folders</p>
-                            <SidebarItem icon={FilePlus} label="New Folder" />
+                            <SidebarItem icon={FilePlus} label="New Folder" badge="قريباً" />
                         </div>
 
                         <div className="pt-4 pb-2">
                             <p className="px-3 text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Private Folders</p>
                             <p className="px-3 text-[10px] text-slate-600 mb-2">Projects in these folders are only accessible by you.</p>
-                            <SidebarItem icon={Folder} label="My Projects" />
+                            <SidebarItem icon={Folder} label="My Projects" href="/projects" />
                         </div>
                     </nav>
 
                     {/* Footer Nav */}
                     <div className="p-3 border-t border-[#1E293B] shrink-0">
-                        <SidebarItem icon={Users} label="Shared with Me" />
-                        <SidebarItem icon={HelpCircle} label="Help and Resources" />
+                        <SidebarItem icon={Users} label="Shared with Me" badge="قريباً" />
+                        <SidebarItem icon={HelpCircle} label="Help and Resources" badge="قريباً" />
+                        <SidebarItem icon={Mail} label="تواصل معنا" href="/contact" />
                         <SidebarItem icon={LogOut} label="Log Out" onClick={() => authContext.logout()} />
                         <Link href="/profile" className="mt-2 flex items-center gap-2 p-1.5 rounded-lg hover:bg-[#1E293B] transition-colors cursor-pointer">
                             {authContext.user?.avatarUrl ? (
@@ -278,6 +281,22 @@ export default function ProjectsClient() {
                             </div>
                         </div>
                     </header>
+
+                    {/* Unverified Email Banner */}
+                    {!authContext.user?.emailVerified && authContext.user && (
+                        <div className="bg-gradient-to-r from-red-900/50 to-orange-900/50 border-b border-red-500/30 px-6 py-3 flex items-center justify-between shadow-inner z-20 relative">
+                            <div className="flex items-center gap-3">
+                                <AlertCircle className="w-5 h-5 text-orange-400" />
+                                <p className="text-orange-100 text-sm font-medium">حسابك غير موثق! يرجى توثيق بريدك الإلكتروني لضمان أمان حسابك.</p>
+                            </div>
+                            <button 
+                                onClick={() => setIsVerifyModalOpen(true)}
+                                className="px-4 py-1.5 bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold rounded-lg transition-colors shadow-lg"
+                            >
+                                توثيق الآن
+                            </button>
+                        </div>
+                    )}
 
                     <div className="container mx-auto px-4 sm:px-8 py-12 max-w-6xl">
 
@@ -546,6 +565,13 @@ export default function ProjectsClient() {
                     </div>
                 )}
             </AnimatePresence>
+
+            {/* OTP Verification Modal */}
+            <OtpVerificationModal 
+                isOpen={isVerifyModalOpen} 
+                onClose={() => setIsVerifyModalOpen(false)} 
+                email={authContext.user?.email || ""} 
+            />
         </div>
     );
 }
