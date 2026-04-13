@@ -1,109 +1,201 @@
-import { FFmpeg } from '@ffmpeg/ffmpeg';
+/**
+ * FFmpeg WASM loader — bypasses @ffmpeg/ffmpeg's broken module worker
+ *
+ * Why this custom approach:
+ * - @ffmpeg/ffmpeg spawns a MODULE worker → Firefox blocks it from /_next/static/ paths
+ * - classWorkerURL still uses type:'module' → importScripts() unavailable → dynamic import hangs
+ * - Solution: spawn a CLASSIC worker ourselves, replicate the message protocol
+ */
+
 import { toBlobURL } from '@ffmpeg/util';
-// locally bundled fallback
 
-let ffmpeg: FFmpeg | null = null;
-let loading: Promise<FFmpeg> | null = null;
+// Internal state
+let ffmpegWorker: Worker | null = null;
+let resolves: Record<number, (v: any) => void> = {};
+let rejects:  Record<number, (e: any) => void> = {};
+let msgId = 0;
+let loadResolve: ((v: any) => void) | null = null;
+let loadReject:  ((e: any) => void) | null = null;
 
-// Logs ring buffer (keep last 400 lines)
 const ffLogs: string[] = [];
 export function getFFmpegLogs() { return ffLogs.slice(); }
 
-/**
- * Check if multi-threading is available
- * Requires: SharedArrayBuffer + crossOriginIsolated
- */
-function isMultiThreadAvailable(): boolean {
-    return typeof SharedArrayBuffer !== 'undefined' &&
-        (globalThis.crossOriginIsolated === true);
+// Message types (mirror of @ffmpeg/ffmpeg const.js)
+const T = {
+    LOAD:       'LOAD',
+    EXEC:       'EXEC',
+    WRITE_FILE: 'WRITE_FILE',
+    READ_FILE:  'READ_FILE',
+    DELETE_FILE:'DELETE_FILE',
+    RENAME:     'RENAME',
+    CREATE_DIR: 'CREATE_DIR',
+    LIST_DIR:   'LIST_DIR',
+    DELETE_DIR: 'DELETE_DIR',
+    ERROR:      'ERROR',
+    LOG:        'LOG',
+    PROGRESS:   'PROGRESS',
+};
+
+function send(type: string, data: any = {}, transfer: Transferable[] = []): Promise<any> {
+    if (!ffmpegWorker) throw new Error('FFmpeg worker not started');
+    const id = ++msgId;
+    return new Promise((res, rej) => {
+        resolves[id] = res;
+        rejects[id]  = rej;
+        ffmpegWorker!.postMessage({ id, type, data }, transfer);
+    });
 }
 
-/**
- * Singleton FFmpeg loader with Multi-Threading support.
- * Automatically falls back to single-threaded core if MT is unavailable.
- */
-export async function getFFmpeg(): Promise<FFmpeg> {
-    console.log('[FFmpeg] getFFmpeg() called, loading state:', loading ? 'loading' : 'not loaded');
+// Per-instance log listeners (for execWithProgress real-time parsing)
+type LogHandler = (data: { message: string }) => void;
+const logListeners = new Set<LogHandler>();
 
-    if (typeof window === 'undefined') {
-        throw new Error('getFFmpeg() must be called in the browser');
+function handleWorkerMessage(e: MessageEvent) {
+    const { id, type, data } = e.data;
+
+    if (type === T.LOG) {
+        const msg = data?.message ?? String(data);
+        ffLogs.push(msg);
+        if (ffLogs.length > 400) ffLogs.shift();
+        console.log('[ffmpeg]', msg);
+        // Dispatch to registered log listeners (for execWithProgress)
+        logListeners.forEach(fn => fn({ message: msg }));
+        return;
+    }
+    if (type === T.PROGRESS) {
+        console.log(`[FFmpeg] ${((data?.ratio ?? 0) * 100).toFixed(0)}%`);
+        return;
+    }
+    if (type === T.ERROR) {
+        if (rejects[id]) { rejects[id](new Error(data?.message ?? 'FFmpeg error')); delete rejects[id]; delete resolves[id]; }
+        else console.error('[FFmpeg Worker Error]', data);
+        return;
+    }
+    if (resolves[id]) {
+        resolves[id](data);
+        delete resolves[id];
+        delete rejects[id];
+    }
+}
+
+// ─── Public FFmpeg API ────────────────────────────────────────────────────────
+
+/** Thin wrapper that replicates @ffmpeg/ffmpeg's FFmpeg class interface */
+export class CustomFFmpeg {
+    loaded = false;
+
+    constructor(public worker: Worker) {}
+
+    on(event: 'log' | 'progress', handler: any) {
+        if (event === 'log') logListeners.add(handler as LogHandler);
+    }
+    off(event: 'log' | 'progress', handler: any) {
+        if (event === 'log') logListeners.delete(handler as LogHandler);
     }
 
-    if (ffmpeg) {
-        console.log('[FFmpeg] Returning cached instance');
-        return ffmpeg;
+    async exec(args: string[]) {
+        const ret = await send(T.EXEC, { args, timeout: -1 });
+        return ret as number;
     }
-    if (loading) {
-        console.log('[FFmpeg] Waiting for ongoing load...');
-        return loading;
+    async writeFile(name: string, data: Uint8Array) {
+        await send(T.WRITE_FILE, { path: name, data }, [data.buffer]);
     }
+    async readFile(name: string) {
+        return await send(T.READ_FILE, { path: name }) as Uint8Array;
+    }
+    async deleteFile(name: string) {
+        await send(T.DELETE_FILE, { path: name });
+    }
+    async rename(oldPath: string, newPath: string) {
+        await send(T.RENAME, { oldPath, newPath });
+    }
+    async createDir(path: string) {
+        await send(T.CREATE_DIR, { path });
+    }
+    async listDir(path: string) {
+        return await send(T.LIST_DIR, { path });
+    }
+    async deleteDir(path: string) {
+        await send(T.DELETE_DIR, { path });
+    }
+    terminate() {
+        this.worker.terminate();
+        ffmpegWorker = null;
+    }
+}
 
-    console.log('[FFmpeg] Starting new load process...');
+let ffmpegInstance: CustomFFmpeg | null = null;
+let loading: Promise<CustomFFmpeg> | null = null;
+
+export async function getFFmpeg(): Promise<CustomFFmpeg> {
+    console.log('[FFmpeg] getFFmpeg() called, state:', ffmpegInstance ? 'ready' : loading ? 'loading' : 'cold');
+
+    if (typeof window === 'undefined') throw new Error('Browser only');
+    if (ffmpegInstance) return ffmpegInstance;
+    if (loading) return loading;
+
     loading = (async () => {
-        const instance = new FFmpeg();
+        // 1. Fetch the classic worker as blob: (bypasses Firefox NS_ERROR_BLOCKED policy)
+        console.log('[FFmpeg] Loading classic worker blob...');
+        const workerBlobURL = await toBlobURL('/ffmpeg/ffmpeg-classic-worker.js', 'text/javascript');
+        console.log('[FFmpeg] Classic worker ready.');
 
-        instance.on('log', ({ message }) => console.log('[ffmpeg]', message));
-        instance.on('progress', ({ progress }) =>
-            console.log(`[FFmpeg] Loading ${(progress * 100).toFixed(0)}%`)
-        );
-
-        const baseURL = '/ffmpeg/st';
-
-        // Add timeout wrapper for loading
-        const loadWithTimeout = async () => {
-            const timeoutPromise = new Promise((_, reject) => {
-                setTimeout(() => reject(new Error('FFmpeg load timed out after 60 seconds. Please restart your dev server or check your memory.')), 60000);
-            });
-            
-            const coreURL = await toBlobURL(`${baseURL}/ffmpeg-core.js?v=0.12.10`, 'text/javascript');
-            const wasmURL = await toBlobURL(`${baseURL}/ffmpeg-core.wasm?v=0.12.10`, 'application/wasm');
-
-            const loadPromise = instance.load({ coreURL, wasmURL });
-            return Promise.race([loadPromise, timeoutPromise]);
+        // 2. Spawn as CLASSIC worker (not module!) → importScripts() available inside
+        const worker = new Worker(workerBlobURL);
+        ffmpegWorker = worker;
+        worker.onmessage = handleWorkerMessage;
+        worker.onerror = (e) => {
+            console.error('[FFmpeg Worker] Uncaught error:', e.message);
+            if (loadReject) loadReject(new Error(`Worker error: ${e.message}`));
         };
 
-        try {
-            await loadWithTimeout();
-            ffmpeg = instance;
-            return instance;
-        } catch (e) {
-            loading = null;
-            throw e;
-        }
+        // 3. Load core + WASM blobs
+        // [Fix] Use UMD build — ESM build has import.meta which classic workers reject.
+        // UMD build sets self.createFFmpegCore via global assignment, importScripts compatible.
+        console.log('[FFmpeg] Loading core JS (UMD)...');
+        const coreURL = await toBlobURL('/ffmpeg/st/ffmpeg-core-umd.js', 'text/javascript');
+        console.log('[FFmpeg] Core JS ready.');
+
+        console.log('[FFmpeg] Loading WASM (~31MB)...');
+        const wasmURL = await toBlobURL('/ffmpeg/st/ffmpeg-core-umd.wasm', 'application/wasm');
+        console.log('[FFmpeg] WASM ready. Initializing...');
+
+        // 4. Send LOAD message to the classic worker
+        await send(T.LOAD, { coreURL, wasmURL });
+
+        console.log('[FFmpeg] Instance ready ✓');
+        const instance = new CustomFFmpeg(worker);
+        instance.loaded = true;
+        ffmpegInstance = instance;
+        return instance;
     })();
+
+    loading = loading.catch((e) => {
+        loading = null;
+        ffmpegInstance = null;
+        ffmpegWorker = null;
+        throw e;
+    });
 
     return loading;
 }
 
-/**
- * Reset FFmpeg instance (useful after FS errors or OOM).
- * Next getFFmpeg() call will reload the WASM.
- */
 export async function resetFFmpeg() {
-    try {
-        ffmpeg?.terminate?.();
-    } catch (e) {
-        console.warn('[ffmpeg] terminate error:', e);
-    }
-    ffmpeg = null;
+    try { ffmpegInstance?.terminate(); } catch {}
+    ffmpegInstance = null;
     loading = null;
+    ffmpegWorker = null;
+    resolves = {};
+    rejects = {};
     ffLogs.length = 0;
-    console.log('[ffmpeg] Instance reset.');
+    console.log('[FFmpeg] Instance reset.');
 }
 
-/**
- * Check if FFmpeg is ready (loaded)
- */
-export function isFFmpegReady(): boolean {
-    return ffmpeg !== null;
-}
+export function isFFmpegReady() { return ffmpegInstance !== null; }
 
-/**
- * Get multi-threading status
- */
-export function getFFmpegMTStatus(): { available: boolean; crossOriginIsolated: boolean; sharedArrayBuffer: boolean } {
+export function getFFmpegMTStatus() {
     return {
-        available: isMultiThreadAvailable(),
+        available: false,
         crossOriginIsolated: globalThis.crossOriginIsolated === true,
         sharedArrayBuffer: typeof SharedArrayBuffer !== 'undefined'
     };

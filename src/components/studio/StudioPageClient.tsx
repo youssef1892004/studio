@@ -380,8 +380,10 @@ export default function StudioPageClient() {
                         layerIndex: toExportLayerIndex(i),
                         transform: {
                             ...t,
-                            // [Critical] Rebase scale to match export resolution
-                            scale: (t.scale ?? 1) * scaleFactor,
+                            // [Fix] Do NOT pre-apply scaleFactor here — ffmpeg-video.ts handles
+                            // scaling internally via editorWidth. Applying it here caused BG
+                            // items to be double-scaled (BG already uses W/iw ratio formula).
+                            scale: t.scale ?? 1,
                         }
                     };
                 })
@@ -432,6 +434,7 @@ export default function StudioPageClient() {
             const blob = await renderTimelineToVideo(visualItemsForExport, allAudioItems, {
                 width,
                 height,
+                editorWidth: editorW, // [Fix] Pass editor width so ffmpeg can scale overlays correctly
                 presetId: settings.presetId, // New preset system
                 projectId: project?.id, // Required for resolving UUID-based asset URLs
                 onProgress: (p) => {

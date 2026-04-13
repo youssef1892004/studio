@@ -2,7 +2,7 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { fetchFile } from '@ffmpeg/util';
 import { TimelineItem } from './types';
-import { getFFmpeg, getFFmpegLogs, resetFFmpeg } from '@/lib/ffmpeg';
+import { getFFmpeg, getFFmpegLogs, resetFFmpeg, CustomFFmpeg } from '@/lib/ffmpeg';
 import { withFFmpegLock } from '@/lib/ffmpeg-lock';
 import { EXPORT_PRESETS, ExportPresetId, DEFAULT_PRESET } from '@/lib/export-presets';
 
@@ -14,6 +14,7 @@ interface RenderOptions {
     preset?: 'fast' | 'balanced' | 'professional'; // Deprecated: use presetId instead
     presetId?: ExportPresetId; // New: use preset system
     projectId?: string; // Required for resolving UUID-based asset URLs
+    editorWidth?: number; // [Fix] Editor canvas width for computing scaleFactor (overlay-only)
     backgroundFit?: 'native' | 'contain' | 'cover';
 }
 
@@ -82,14 +83,29 @@ async function renderTextToPng(
     }
 
     // Draw text
-    ctx.font = `${fontSize}px ${fontFamily}`;
+    const fontWeight = (item.textStyle as any)?.fontWeight || 'normal';
+    ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
     ctx.fillStyle = color;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
 
+    // Draw text shadow if enabled
+    const shadow = (item.textStyle as any)?.textShadow;
+    if (shadow?.enabled) {
+        ctx.shadowColor = shadow.color || '#000000';
+        ctx.shadowBlur = shadow.blur || 6;
+        ctx.shadowOffsetX = shadow.x || 2;
+        ctx.shadowOffsetY = shadow.y || 2;
+    }
+
     lines.forEach((line, idx) => {
         ctx.fillText(line, padding, padding + idx * lineHeight);
     });
+    // Reset shadow
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
 
     // Step 3: Compute overlay position from transform
     // textStyle.xPosition/yPosition take precedence if set
@@ -253,7 +269,8 @@ function buildAudioFilterComplex(
     const outputLabel = '[amixout]';
 
     if (mixInputs.length === 1) {
-        mix = `${mixInputs[0]}anull${outputLabel}`;
+        // [Fix] amix with inputs=1 is cleaner than anull and always works
+        mix = `${mixInputs[0]}amix=inputs=1:duration=longest:normalize=0${outputLabel}`;
     } else {
         mix = `${mixInputs.join('')}amix=inputs=${mixInputs.length}:duration=longest:dropout_transition=0:normalize=0${outputLabel}`;
     }
@@ -267,7 +284,7 @@ function buildAudioFilterComplex(
 /**
  * Check if a file exists in FFmpeg's virtual FS.
  */
-async function fileExists(ff: FFmpeg, name: string): Promise<boolean> {
+async function fileExists(ff: CustomFFmpeg, name: string): Promise<boolean> {
     try {
         await ff.readFile(name);
         return true;
@@ -287,7 +304,7 @@ function tailLogs(n = 40): string {
 /**
  * Execute FFmpeg command and throw on non-zero return code.
  */
-async function execOrThrow(ff: FFmpeg, args: string[], label: string): Promise<void> {
+async function execOrThrow(ff: CustomFFmpeg, args: string[], label: string): Promise<void> {
     const rc = await ff.exec(args);
     if (rc !== 0) {
         console.error(`[FFmpeg] ${label} FAILED (rc=${rc})`);
@@ -301,7 +318,7 @@ async function execOrThrow(ff: FFmpeg, args: string[], label: string): Promise<v
  * Parses "time=HH:MM:SS.xx" from stderr to compute %.
  */
 async function execWithProgress(
-    ff: FFmpeg,
+    ff: CustomFFmpeg,
     args: string[],
     label: string,
     totalDuration: number,
@@ -441,11 +458,16 @@ export async function renderTimelineToVideo(
         const selectedPreset = EXPORT_PRESETS[presetId];
 
         // Extract dimensions and project ID
-        let { width = 1280, height = 720, onProgress, projectId } = opts;
+        let { width = 1280, height = 720, onProgress, projectId, editorWidth } = opts;
 
         // [Fix] Ensure even integers for video encoding (libx264 requires even dimensions)
         width = Math.round(width / 2) * 2;
         height = Math.round(height / 2) * 2;
+
+        // [Fix] scaleFactor for overlay items (non-BG): how much bigger export is vs editor canvas
+        // BG items use ratio-based scaling (W/iw) which handles resolution automatically.
+        // Overlay items need explicit scale adjustment to match preview positions.
+        const overlayScaleFactor = (editorWidth && editorWidth > 0) ? width / editorWidth : 1;
 
         // Use preset's FPS (new system) or fallback to legacy fps option
         const fps = selectedPreset.fps;
@@ -801,9 +823,11 @@ export async function renderTimelineToVideo(
                     const tf = item.transform || { scale: 1, x: 50, y: 50 };
                     const x = tf.x ?? 50;
                     const y = tf.y ?? 50;
-                    // Standard scale fallback
-                    let scX = safeScale(tf.scale);
-                    let scY = safeScale(tf.scale);
+                    // [Fix] Apply overlayScaleFactor only to non-BG items.
+                    // BG items use ratio-based scaling (W/iw * H/ih) which already handles resolution.
+                    const baseScale = safeScale(tf.scale);
+                    let scX = isBg ? baseScale : baseScale * overlayScaleFactor;
+                    let scY = scX;
                     let forcedW = -1;
                     let forcedH = -1;
 
@@ -1038,10 +1062,10 @@ export async function renderTimelineToVideo(
                         const tf = item.transform || { scale: 1, x: 50, y: 50 };
                         const x = tf.x ?? 50;
                         const y = tf.y ?? 50;
-                        const sc = safeScale(tf.scale);
-
-                        // Detect background: Compare with identified background item
+                        // [Fix] Apply overlayScaleFactor only to non-BG items (BG handled by ratio formula)
                         const isBg = bgItem?.id === item.id;
+                        const baseScale = safeScale(tf.scale);
+                        const sc = isBg ? baseScale : baseScale * overlayScaleFactor;
 
                         const scaleExpr = isBg ? scaleBackground(sc, bgMode) : scaleOverlay(sc);
                         src += `,${scaleExpr}`;
@@ -1211,8 +1235,11 @@ export async function renderTimelineToVideo(
             // B. External Audio (Voice/Music)
             let extAudCount = 0;
             for (const item of audioItems) {
-                if (!item.audioUrl) continue;
-                let url = item.audioUrl;
+                let url = item.audioUrl || (typeof item.content === 'string' && (item.content.startsWith('http') || item.content.startsWith('blob') || item.content.startsWith('/')) ? item.content : null);
+                if (!url) {
+                    console.warn('[FFmpeg] Skipping audio item without valid url:', item.id);
+                    continue;
+                }
                 if (url.startsWith('http://') || url.startsWith('https://')) {
                     try {
                         const parsedUrl = new URL(url);
@@ -1267,7 +1294,9 @@ export async function renderTimelineToVideo(
                 // Audio Encode - use preset bitrate
                 finalArgs.push('-c:a', 'aac', '-b:a', `${selectedPreset.audioKbps}k`);
             } else {
+                // [Fix] No audio: explicitly disable audio stream to avoid FFmpeg errors
                 finalArgs.push('-map', '0:v');
+                finalArgs.push('-an');
             }
 
             // [Optim] Mix Step: Stream Copy Video (already encoded) + Encode Audio
