@@ -55,18 +55,6 @@ export default function LandingPage() {
                             >
                                 Try for free
                             </Link>
-
-                            <div className="flex items-center gap-2">
-                                <div className="flex -space-x-3">
-                                    <Image src="/avatar.svg" width={40} height={40} alt="User" className="w-9 h-9 rounded-full border-2 border-[#0a0f1a] object-cover" />
-                                    <Image src="/avatarM.svg" width={40} height={40} alt="User" className="w-9 h-9 rounded-full border-2 border-[#0a0f1a] object-cover" />
-                                    <Image src="/avatar.svg" width={40} height={40} alt="User" className="w-9 h-9 rounded-full border-2 border-[#0a0f1a] object-cover" />
-                                    <Image src="/avatarM.svg" width={40} height={40} alt="User" className="w-9 h-9 rounded-full border-2 border-[#0a0f1a] object-cover" />
-                                </div>
-                                <span className="text-gray-400 text-sm">
-                                    Trusted by 10,000+ creators
-                                </span>
-                            </div>
                         </div>
                     </div>
                 </section>

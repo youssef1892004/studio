@@ -10,7 +10,7 @@ import { FaUserCircle } from 'react-icons/fa';
 const navItems = [
     { label: "Projects", href: "/projects" },
     { label: "Pricing", href: "/pricing" },
-    { label: "Verification", href: "/verification" },
+    { label: "Contact", href: "/contact" },
 ];
 
 const Navbar = () => {
@@ -24,6 +24,7 @@ const Navbar = () => {
                 <Link href="/" className="flex items-center gap-2">
                 <Image src="/logo.svg" alt="Logo" width={20} height={20} />
                 <span className="font-semibold text-lg text-white">Muejam</span>
+                <span className="px-2 py-0.5 rounded shadow-sm bg-yellow-500/10 text-yellow-500 text-[10px] font-bold border border-yellow-500/20 uppercase tracking-widest mt-0.5">Beta</span>
                 </Link>
 
                 {/* Desktop Navigation */}

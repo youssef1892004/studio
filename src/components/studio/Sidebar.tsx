@@ -4,6 +4,7 @@ import {
     Wand2, Music, Mic,
     Undo2, Redo2, LogOut, Save, Download, FileText, Layers, Image
 } from 'lucide-react';
+import toast from 'react-hot-toast';
 
 interface SidebarItem {
     id: string;
@@ -52,11 +53,12 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
             {sidebarItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeItem === item.id;
+                const isUnderConstruction = item.id === 'ai_voice';
 
                 return (
                     <button
                         key={item.id}
-                        onClick={() => onItemClick?.(item.id)}
+                        onClick={() => isUnderConstruction ? toast("تم إيقاف هذه الميزة مؤقتاً للتطوير، قريباً!", { icon: "🚧" }) : onItemClick?.(item.id)}
                         className={`
                             group w-[58px] h-[64px] rounded-xl flex flex-col items-center justify-center gap-1
                             transition-all duration-150 ease-out

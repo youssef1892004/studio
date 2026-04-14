@@ -8,6 +8,7 @@ import { Toaster } from "react-hot-toast";
 import { PHProvider, PostHogPageview } from "@/components/Providers";
 import { usePathname } from "next/navigation";
 import ThemeToggle from "@/components/ThemeToggle";
+import NextTopLoader from "nextjs-toploader";
 
 import CookieConsent from "@/components/CookieConsent";
 
@@ -24,6 +25,13 @@ export default function ClientLayout({ children }: ClientLayoutProps) {
   return (
     <AuthProvider>
       <PHProvider>
+        <NextTopLoader 
+            color="#EAB308" 
+            height={3} 
+            showSpinner={false} 
+            easing="ease"
+            speed={200}
+        />
         <Suspense fallback={null}>
           <PostHogPageview />
         </Suspense>
@@ -32,12 +40,6 @@ export default function ClientLayout({ children }: ClientLayoutProps) {
         {!isAuthPage && !isStudio && !isHome && <Footer />}
 
         <CookieConsent />
-
-        {!isStudio && (
-          <div className="fixed bottom-6 left-6 z-50">
-            <ThemeToggle />
-          </div>
-        )}
 
         <Toaster
           position="top-center"

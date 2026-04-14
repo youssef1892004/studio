@@ -1,31 +1,27 @@
 import React from 'react'
 import Image from "next/image";
 import Link from "next/link";
-import { FaTwitter, FaInstagram, FaYoutube, FaLinkedin } from "react-icons/fa";
+import { FaTwitter, FaInstagram, FaYoutube, FaLinkedin, FaFacebook, FaPhoneAlt } from "react-icons/fa";
 
 const footerLinks: Record<string, { label: string; href: string }[]> = {
-Product: [
-{ label: "Features", href: "/features" },
-{ label: "Pricing", href: "/pricing" },
-{ label: "Changelog", href: "/changelog" },
-{ label: "Docs", href: "/docs" },
-],
-Company: [
-{ label: "About", href: "/about" },
-{ label: "Blog", href: "/blog" },
-{ label: "Contact", href: "/contact" },
-{ label: "Legal", href: "/legal" },
-],
-Resources: [
-{ label: "Documentation", href: "/docs" },
-{ label: "Help Center", href: "/contact" },
-{ label: "Voice Cloning", href: "/products/voice-cloning" },
-{ label: "Text to Speech", href: "/products/text-to-speech" },
-],
-Legal: [
-{ label: "Privacy", href: "/privacy" },
-{ label: "Terms", href: "/terms" },
-],
+    Product: [
+        { label: "Studio", href: "/projects" },
+        { label: "Pricing", href: "/pricing" },
+        { label: "Text to Speech (Soon)", href: "#" },
+        { label: "Voice Cloning (Soon)", href: "#" },
+    ],
+    Solutions: [
+        { label: "For Marketers", href: "/solutions/marketers" },
+        { label: "For Content Creators", href: "/solutions/content-creators" },
+    ],
+    Company: [
+        { label: "About Us", href: "/" },
+        { label: "Contact Us", href: "/contact" },
+    ],
+    Legal: [
+        { label: "Privacy", href: "/privacy" },
+        { label: "Terms", href: "/terms" },
+    ],
 };
 
 const Footer = () => {
@@ -44,16 +40,23 @@ const Footer = () => {
                 The all-in-one platform for video creators and storytellers.
                 </p>
 
+                <div className="flex flex-col gap-2 mt-4 mb-4">
+                    <a href="tel:+201555222467" className="flex items-center gap-2 text-gray-400 hover:text-white transition-colors text-sm" dir="ltr">
+                        <FaPhoneAlt size={14} />
+                        <span>+20 155 522 2467</span>
+                    </a>
+                </div>
+
                 <div className="flex items-center gap-3">
                 {/* External links: use <a> (not Link) */}
                 <Link
-                    href="https://twitter.com"
+                    href="https://www.facebook.com/Muejam"
                     target="_blank"
                     rel="noreferrer"
                     className="text-gray-400 hover:text-white transition-colors"
-                    aria-label="Twitter"
+                    aria-label="Facebook"
                 >
-                    <FaTwitter size={16} />
+                    <FaFacebook size={16} />
                 </Link>
 
                 <Link
@@ -77,7 +80,7 @@ const Footer = () => {
                 </Link>
 
                 <Link
-                    href="https://linkedin.com"
+                    href="https://www.linkedin.com/company/muejam/"
                     target="_blank"
                     rel="noreferrer"
                     className="text-gray-400 hover:text-white transition-colors"

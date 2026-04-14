@@ -192,9 +192,10 @@ export default function ProjectsClient() {
                 <aside className={`fixed inset-y-0 left-0 z-50 w-64 border-r border-[#1E293B] transform transition-transform duration-300 lg:translate-x-0 lg:sticky lg:top-0 lg:flex flex-col h-screen overflow-y-auto custom-scrollbar ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}>
                     {/* User Workspace Selector */}   {/*change it to muejam icon*/}
                     <div className="p-3 mb-4 border-b border-[#1E293B]">
-                        <Link href="/" className="flex w-full flex items-center p-2 ml-2 gap-6 rounded-lg hover:bg-[#1E293B] transition-colors">
+                        <Link href="/" className="flex w-full flex items-center p-2 ml-2 gap-3 rounded-lg hover:bg-[#1E293B] transition-colors">
                             <Image src="/logo.svg" alt="Logo" width={21} height={21}/>
                             <span className="font-semibold text-lg text-slate-200">Muejam</span>
+                            <span className="px-2 py-0.5 rounded shadow-sm bg-yellow-500/10 text-yellow-500 text-[10px] font-bold border border-yellow-500/20 uppercase tracking-widest mt-0.5 ml-auto mr-4">Beta</span>
                         </Link>
                     </div>
 
@@ -264,18 +265,18 @@ export default function ProjectsClient() {
                         </div>
                         <div className="hidden lg:block"></div> {/* Spacer */}
 
-                        <div className="flex items-center gap-4">
-                            <button className="px-5 py-1.5 bg-gradient-to-r from-[#1F4C6B] to-[#2A658A] text-white text-xs font-bold rounded-full border border-[#38BDF8]/20 hover:opacity-90 transition-opacity flex items-center gap-1.5 shadow-lg shadow-blue-900/20">
-                                UPGRADE <Sparkles className="w-3 h-3 text-yellow-300" />
+                        <div className="flex items-center gap-2 sm:gap-4">
+                            <button onClick={() => router.push('/pricing')} className="px-3 sm:px-5 py-1.5 bg-gradient-to-r from-[#1F4C6B] to-[#2A658A] text-white text-xs font-bold rounded-full border border-[#38BDF8]/20 hover:opacity-90 transition-opacity flex items-center gap-1.5 shadow-lg shadow-blue-900/20">
+                                UPGRADE <Sparkles className="w-3 h-3 text-yellow-300 hidden sm:block" />
                             </button>
-                            <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Search className="w-5 h-5" /></button>
-                            <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Bell className="w-5 h-5" /></button>
-                            <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Settings className="w-5 h-5" /></button>
-                            <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><UserPlus className="w-5 h-5" /></button>
-                            <button className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Users className="w-5 h-5" /></button>
+                            <button onClick={() => toast("هذه الميزة تحت التطوير، قريباً!", { icon: "🚀" })} className="hidden sm:block text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Search className="w-5 h-5" /></button>
+                            <button onClick={() => toast("الإشعارات تحت التطوير، قريباً!", { icon: "🔔" })} className="hidden sm:block text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Bell className="w-5 h-5" /></button>
+                            <button onClick={() => router.push('/profile')} className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Settings className="w-5 h-5" /></button>
+                            <button onClick={() => toast("دعوة فريق العمل تحت التطوير، قريباً!", { icon: "🚧" })} className="hidden md:block text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><UserPlus className="w-5 h-5" /></button>
+                            <button onClick={() => toast("إدارة فريق العمل تحت التطوير، قريباً!", { icon: "🚧" })} className="hidden md:block text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Users className="w-5 h-5" /></button>
 
                             {/* Theme Toggle Mockup */}
-                            <div className="flex items-center bg-[#334155] rounded-full p-1 w-12 h-6 relative cursor-pointer">
+                            <div onClick={() => toast("تغيير المظهر تحت التطوير", { icon: "🎨" })} className="hidden sm:flex items-center bg-[#334155] rounded-full p-1 w-12 h-6 relative cursor-pointer">
                                 <div className="absolute right-1 w-4 h-4 bg-black rounded-full shadow-md z-10"></div>
                                 <Sun className="w-3 h-3 text-yellow-400 ml-1" />
                             </div>

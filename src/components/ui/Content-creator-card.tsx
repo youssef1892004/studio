@@ -5,36 +5,40 @@ import { FaArrowRight } from "react-icons/fa";
 const contentItems = [
     {
         id: 1,
-        title: "Content creators",
+        title: "For Marketers",
         description:
-        "Create engaging content for your audience with our powerful AI editing tools.",
+        "Scale your campaigns with AI-generated voiceovers and high-quality localized video content.",
         image: "/creator2.png",
+        href: "/solutions/marketers",
     },
     {
         id: 2,
-        title: "Content creators",
+        title: "For Content Creators",
         description:
-        "Streamline your workflow and produce high-quality videos faster than ever before.",
+        "Streamline your workflow and produce high-quality videos and podcasts faster than ever before.",
         image: "/creator.jpg",
+        href: "/solutions/content-creators",
     },
     {
         id: 3,
-        title: "Content creators",
-        description: "Professional-grade tools designed for creators who demand the best.",
+        title: "Voice Cloning (Soon)",
+        description: "Create a digital replica of your voice to narrate videos flawlessly in any language.",
         image: null,
+        href: "#",
     },
     {
         id: 4,
-        title: "Content creators",
-        description: "Join thousands of creators who trust our platform for their content needs.",
+        title: "Text to Speech (Soon)",
+        description: "Transform written text into natural-sounding Arabic speech with diverse, high-fidelity AI voices.",
         image: null,
+        href: "#",
     },
-] as const;
+];
 
-function ExploreLink() {
+function ExploreLink({ href }: { href: string }) {
     return (
         <Link
-        href="/projects"
+        href={href}
         className="inline-flex items-center gap-2 text-gray-200 underline underline-offset-4 text-sm hover:text-yellow-500 transition-colors"
         >
         Explore more
@@ -59,12 +63,12 @@ function ExploreLink() {
     );
     }
 
-    function TextCard({ title, description }: { title: string; description: string }) {
+    function TextCard({ title, description, href }: { title: string; description: string; href: string }) {
     return (
         <div className="bg-gray-800/40 border border-gray-200 rounded-2xl p-6 flex flex-col justify-center">
         <h3 className="text-white font-semibold mb-2 text-lg">{title}</h3>
         <p className="text-gray-400 leading-relaxed mb-4">{description}</p>
-        <ExploreLink />
+        <ExploreLink href={href} />
         </div>
     );
     }
@@ -93,10 +97,12 @@ function ExploreLink() {
                         <TextCard
                         title={contentItems[2].title}
                         description={contentItems[2].description}
+                        href={contentItems[2].href}
                         />
                         <TextCard
                         title={contentItems[1].title}
                         description={contentItems[1].description}
+                        href={contentItems[1].href}
                         />
                     </div>
                 </div>
@@ -107,10 +113,12 @@ function ExploreLink() {
                         <TextCard
                         title={contentItems[3].title}
                         description={contentItems[3].description}
+                        href={contentItems[3].href}
                         />
                         <TextCard
                         title={contentItems[0].title}
                         description={contentItems[0].description}
+                        href={contentItems[0].href}
                         />
                     </div>
                     {contentItems[1].image ? <ImageCard src={contentItems[1].image} /> : null}
