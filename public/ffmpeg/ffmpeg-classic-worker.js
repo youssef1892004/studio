@@ -55,22 +55,17 @@ var load = function(data) {
             return;
         }
 
-        // Initialize the WASM core with locateFile override to find the WASM blob
+        // [Fix] Initialize with wasmBinary bytes directly.
+        // This completely bypasses emscripten's WASM URL resolution
+        // (which fails on production because blob: origin has no base for relative paths).
         createFFmpegCore({
-            // [Fix] locateFile tells emscripten where to find the .wasm file
-            // We must use this OR mainScriptUrlOrBlob but NOT both (can conflict)
-            locateFile: function(path, prefix) {
-                if (path.endsWith('.wasm')) return wasmURL;
-                return prefix + path;
-            },
-            // Silence default print to avoid console noise; we use setLogger instead
+            wasmBinary: data.wasmBinary,     // Uint8Array passed from main thread
             print: function() {},
             printErr: function() {},
         }).then(function(core) {
             ffmpeg = core;
 
-            // [Fix] UMD setLogger/setProgress API
-            // setLogger receives { type: 'stdout'|'stderr', message: string }
+            // UMD setLogger receives { type, message } objects
             ffmpeg.setLogger(function(logItem) {
                 var message = (logItem && typeof logItem === 'object') ? logItem.message : String(logItem);
                 self.postMessage({ type: FFMessageType.LOG, data: { message: message } });

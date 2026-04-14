@@ -53,6 +53,11 @@ ENV NEXT_PUBLIC_WEBSITE_IS_FREE=$NEXT_PUBLIC_WEBSITE_IS_FREE
 
 ENV NEXT_TELEMETRY_DISABLED=1
 
+# Copy FFmpeg UMD WASM from node_modules (not committed to git, must be copied at build time)
+RUN mkdir -p ./public/ffmpeg/st && \
+    cp node_modules/@ffmpeg/core/dist/umd/ffmpeg-core.js ./public/ffmpeg/st/ffmpeg-core-umd.js && \
+    cp node_modules/@ffmpeg/core/dist/umd/ffmpeg-core.wasm ./public/ffmpeg/st/ffmpeg-core-umd.wasm
+
 # Build Next.js app
 RUN npm run build
 

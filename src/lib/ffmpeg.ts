@@ -149,19 +149,55 @@ export async function getFFmpeg(): Promise<CustomFFmpeg> {
             if (loadReject) loadReject(new Error(`Worker error: ${e.message}`));
         };
 
-        // 3. Load core + WASM blobs
-        // [Fix] Use UMD build — ESM build has import.meta which classic workers reject.
-        // UMD build sets self.createFFmpegCore via global assignment, importScripts compatible.
+        const CDN = 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/umd';
+
+        // 3. Load core JS as blob (UMD — no import.meta, works with importScripts)
         console.log('[FFmpeg] Loading core JS (UMD)...');
-        const coreURL = await toBlobURL('/ffmpeg/st/ffmpeg-core-umd.js', 'text/javascript');
-        console.log('[FFmpeg] Core JS ready.');
+        let coreURL: string;
+        try {
+            const coreRes = await fetch('/ffmpeg/st/ffmpeg-core-umd.js');
+            if (!coreRes.ok) throw new Error(`status ${coreRes.status}`);
+            const coreBlob = new Blob([await coreRes.arrayBuffer()], { type: 'text/javascript' });
+            coreURL = URL.createObjectURL(coreBlob);
+            console.log('[FFmpeg] Core JS loaded from local.');
+        } catch (e) {
+            console.warn('[FFmpeg] Local core JS unavailable, using CDN:', e);
+            coreURL = await toBlobURL(`${CDN}/ffmpeg-core.js`, 'text/javascript');
+            console.log('[FFmpeg] Core JS loaded from CDN.');
+        }
 
-        console.log('[FFmpeg] Loading WASM (~31MB)...');
-        const wasmURL = await toBlobURL('/ffmpeg/st/ffmpeg-core-umd.wasm', 'application/wasm');
-        console.log('[FFmpeg] WASM ready. Initializing...');
+        // 4. Fetch WASM as ArrayBuffer on main thread (local → CDN fallback)
+        // [Fix] Use AbortController with 15s timeout so a slow server triggers CDN
+        // instead of hanging for 5 minutes until the export timeout fires.
+        console.log('[FFmpeg] Fetching WASM binary (~31MB)...');
+        let wasmBinary: Uint8Array;
+        try {
+            const localController = new AbortController();
+            const localTimeout = setTimeout(() => {
+                localController.abort();
+                console.warn('[FFmpeg] Local WASM fetch timed out (15s), aborting...');
+            }, 15000);
+            const wasmRes = await fetch('/ffmpeg/st/ffmpeg-core-umd.wasm', { signal: localController.signal });
+            console.log('[FFmpeg] WASM fetch status:', wasmRes.status, wasmRes.headers.get('content-type'));
+            if (!wasmRes.ok) throw new Error(`status ${wasmRes.status}`);
+            wasmBinary = new Uint8Array(await wasmRes.arrayBuffer());
+            clearTimeout(localTimeout); // [Fix] Only clear timeout AFTER the full 31MB has downloaded
+            console.log('[FFmpeg] WASM loaded from local, size:', wasmBinary.byteLength);
+        } catch (e) {
+            console.warn('[FFmpeg] Local WASM unavailable, falling back to CDN:', (e as Error).message);
+            console.log('[FFmpeg] Downloading WASM from CDN (this may take 30-60s on first use)...');
+            const wasmRes = await fetch(`${CDN}/ffmpeg-core.wasm`);
+            if (!wasmRes.ok) throw new Error(`CDN WASM fetch failed: ${wasmRes.status}`);
+            wasmBinary = new Uint8Array(await wasmRes.arrayBuffer());
+            console.log('[FFmpeg] WASM loaded from CDN, size:', wasmBinary.byteLength);
+        }
 
-        // 4. Send LOAD message to the classic worker
-        await send(T.LOAD, { coreURL, wasmURL });
+        console.log('[FFmpeg] WASM binary ready. Initializing...');
+
+        // 5. Send LOAD message — transfer wasmBinary buffer to avoid copying 31MB
+        await send(T.LOAD, { coreURL, wasmBinary }, [wasmBinary.buffer]);
+
+
 
         console.log('[FFmpeg] Instance ready ✓');
         const instance = new CustomFFmpeg(worker);
