@@ -97,7 +97,7 @@ const Footer = () => {
                 <h4 className="text-sm font-medium mb-3">{title}</h4>
                 <ul className="space-y-2">
                     {links.map((item) => (
-                    <li key={item.href}>
+                    <li key={item.label}>
                         <Link
                         href={item.href}
                         className="text-gray-400 text-sm hover:text-white transition-colors"

@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { AuthContext } from '../../contexts/AuthContext'
 import toast from 'react-hot-toast'
+import posthog from 'posthog-js'
 
 type AuthMode = "login" | "signup"
 
@@ -166,6 +167,7 @@ const AuthForm = ({ mode }: AuthFormProps) => {
                     throw new Error('AuthContext not available');
                 }
                 await authContext.login(email, password, rememberMe); // Pass rememberMe
+                posthog.capture('user_logged_in', { email });
                 toast.success('Logged in successfully!');
                 window.location.href = '/projects';
             }
@@ -192,7 +194,9 @@ const AuthForm = ({ mode }: AuthFormProps) => {
             }
 
             toast.success("تم تفعيل حسابك بنجاح! جاري تسجيل الدخول...");
-            
+            posthog.identify(email, { email });
+            posthog.capture('user_signed_up', { email });
+
             if (authContext) {
                 await authContext.login(email, password, false);
                 window.location.href = '/projects';

@@ -1,6 +1,7 @@
 // src/app/api/payments/paymob-callback/route.ts
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
+import { getPostHogClient } from '@/lib/posthog-server';
 
 export async function POST(req: Request) {
   try {
@@ -165,6 +166,30 @@ export async function POST(req: Request) {
         } else {
             console.log(`Subscription activated for user ${paidUserId} on plan ${paidPlanId}. Hasura Response:`, subscriptionMutationResult.data);
         }
+    }
+
+    // Track payment outcome in PostHog (server-side)
+    const posthog = getPostHogClient();
+    if (isSuccess && hasuraResult.data?.update_Voice_Studio_payments?.returning[0]) {
+        const payment = hasuraResult.data.update_Voice_Studio_payments.returning[0];
+        posthog.capture({
+            distinctId: payment.user_id,
+            event: 'payment_completed',
+            properties: {
+                order_id: orderId,
+                transaction_id: transactionId,
+                plan_id: payment.plan_id,
+            },
+        });
+    } else if (!isSuccess) {
+        posthog.capture({
+            distinctId: orderId.toString(),
+            event: 'payment_failed',
+            properties: {
+                order_id: orderId,
+                transaction_id: transactionId,
+            },
+        });
     }
 
     // الخطوة 5: إرسال استجابة 200 OK لإعلام Paymob

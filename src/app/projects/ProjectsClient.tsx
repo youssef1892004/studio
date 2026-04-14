@@ -11,6 +11,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import {FaTiktok } from "react-icons/fa";
 import Image from "next/image"
 import { OtpVerificationModal } from "@/components/auth/OtpVerificationModal";
+import posthog from 'posthog-js';
 
 const upcomingFeatures = [
     {
@@ -102,6 +103,7 @@ export default function ProjectsClient() {
         setIsSubmitting(true);
         try {
             const newProject = await insertProject(newProjectName, newProjectDescription, authContext.user.id);
+            posthog.capture('project_created', { project_id: newProject.id, project_name: newProjectName });
             toast.success(`تم إنشاء مشروع "${newProjectName}" بنجاح!`);
             router.push(`/studio/${newProject.id}`);
         } catch (error) {
@@ -147,6 +149,7 @@ export default function ProjectsClient() {
         const projectName = projectToDelete.name;
         try {
             await deleteProject(projectToDelete.id, authContext.token);
+            posthog.capture('project_deleted', { project_id: projectToDelete.id, project_name: projectName });
             setProjects(currentProjects => currentProjects.filter(p => p.id !== projectToDelete.id));
             toast.success(`تم حذف المشروع "${projectName}" بنجاح.`);
         } catch (error) {

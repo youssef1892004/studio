@@ -8,6 +8,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { executeGraphQL } from '@/lib/graphql';
 import CenteredLoader from '@/components/CenteredLoader';
 import { FaMoneyBillWave, FaShieldAlt, FaCreditCard, FaWallet } from 'react-icons/fa';
+import posthog from 'posthog-js';
 
 // GraphQL query to get plan details by ID
 const GET_PLAN_BY_ID = `
@@ -127,6 +128,12 @@ const CheckoutPageContent = () => {
 
     setIsLoading(true);
     setError(null);
+    posthog.capture('checkout_initiated', {
+      plan_id: plan.id,
+      plan_name: plan.name,
+      amount_cents: plan.price,
+      payment_method: paymentMethod,
+    });
 
     const orderDetails = {
       amount_cents: plan.price,

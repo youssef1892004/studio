@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getPostHogClient } from '@/lib/posthog-server';
 
 async function getAccessToken() {
   if (!process.env.TTS_API_BASE_URL || !process.env.TTS_API_USERNAME || !process.env.TTS_API_PASSWORD) {
@@ -60,6 +61,16 @@ export async function POST(request: NextRequest) {
     if (!jobResponse.ok) {
       return NextResponse.json({ error: jobData.detail || 'Failed to create TTS job' }, { status: jobResponse.status });
     }
+    const posthog = getPostHogClient();
+    posthog.capture({
+      distinctId: user_id || 'anonymous',
+      event: 'tts_job_created',
+      properties: {
+        project_id,
+        block_count: Array.isArray(blocks) ? blocks.length : undefined,
+        job_id: jobData.job_id,
+      },
+    });
     return NextResponse.json(jobData);
   } catch (error: any) {
     console.error("Error in /api/tts/create route:", error.message);

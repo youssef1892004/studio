@@ -18,6 +18,7 @@ import { structureTimelineData, flattenTimelineData } from '@/lib/timeline-adapt
 
 import { uploadAudioSegment } from '@/lib/tts';
 import toast from 'react-hot-toast';
+import posthog from 'posthog-js';
 import ProjectHeader from '@/components/studio/ProjectHeader';
 // import EditorCanvas from '@/components/studio/EditorCanvas'; // Removed
 // import RightSidebar from '@/components/studio/RightSidebar'; // Removed
@@ -1747,6 +1748,7 @@ export default function StudioPageClient() {
         }
 
         setIsGenerating(true);
+        posthog.capture('tts_generation_started', { block_count: cardsToGenerate.length, project_id: project?.id });
         const generationToastId = toast.loading(`Generating audio for ${cardsToGenerate.length} block(s)...`);
 
         setCards(currentCards =>
@@ -1879,7 +1881,10 @@ export default function StudioPageClient() {
             return newCards;
         });
 
-        toast.success(`Started generation for ${allResults.filter(r => !r.error).length} blocks.`, { id: generationToastId });
+        const successCount = allResults.filter(r => !r.error).length;
+        const errorCount = allResults.filter(r => r.error).length;
+        posthog.capture('tts_generation_completed', { success_count: successCount, error_count: errorCount, project_id: project?.id });
+        toast.success(`Started generation for ${successCount} blocks.`, { id: generationToastId });
         setIsGenerating(false);
     };
 
@@ -2716,12 +2721,13 @@ export default function StudioPageClient() {
             document.body.removeChild(a);
             URL.revokeObjectURL(url);
 
+            posthog.capture('project_file_exported', { project_title: projectTitle, project_id: project?.id });
             toast.success('Project exported successfully!', { id: toastId });
         } catch (e) {
             console.error(e);
             toast.error('Failed to export project', { id: toastId });
         }
-    }, [projectTitle, cards, videoTrackItems, activePresetId]);
+    }, [projectTitle, cards, videoTrackItems, activePresetId, project]);
 
     const handleImportProject = useCallback(async (file: File) => {
         const toastId = toast.loading('Importing project & unpacking assets...');
@@ -2747,6 +2753,7 @@ export default function StudioPageClient() {
                 saveTimeline(projectData.content.timelineItems)
             ]);
 
+            posthog.capture('project_file_imported', { project_title: projectData.metadata.title });
             toast.success('Project imported successfully!', { id: toastId });
         } catch (e) {
             console.error(e);
