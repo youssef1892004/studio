@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import "./globals.css";
+import "../globals.css";
 import Script from 'next/script';
 import ClientLayout from '@/components/ClientLayout';
 import EnvInjector from '@/components/EnvInjector';
 import { ThemeProvider } from "@/components/Providers/ThemeProvider";
+import { LanguageProvider } from '@/contexts/LanguageContext';
+import { getDictionary } from '@/i18n/dictionaries';
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -102,13 +104,19 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
-}: Readonly<{
+  params
+}: {
   children: React.ReactNode;
-}>) {
+  params: Promise<{ locale: string }>;
+}) {
+  const { locale } = await params;
+  const dir = locale === 'ar' ? 'rtl' : 'ltr';
+  const dict = await getDictionary(locale as 'ar' | 'en');
+
   return (
-    <html lang="ar" suppressHydrationWarning>
+    <html lang={locale} dir={dir} suppressHydrationWarning>
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased duration-300 transition-colors bg-background text-foreground`}>
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false} forcedTheme="dark">
 
@@ -123,9 +131,11 @@ export default function RootLayout({
             }}
           />
 
-          <ClientLayout>
-            {children}
-          </ClientLayout>
+          <LanguageProvider locale={locale} dictionary={dict}>
+            <ClientLayout>
+              {children}
+            </ClientLayout>
+          </LanguageProvider>
 
           {/* Umami Analytics */}
           <Script

@@ -1,0 +1,12 @@
+{
+  "nav": {
+    "projects": "Projects",
+    "pricing": "Pricing",
+    "contact": "Contact",
+    "myProjects": "My Projects",
+    "login": "Login"
+  },
+  "auth": {
+    "logout": "Logout"
+  }
+}

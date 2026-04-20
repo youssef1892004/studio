@@ -1,38 +1,27 @@
-// middleware.ts (auth redirect and security)
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 
-export function middleware(req: NextRequest) {
-  const token = req.cookies.get('token')?.value
-  // Added highly sensitive routes: '/studio', '/checkout'
-  const protectedRoutes = ['/projects', '/dashboard', '/profile', '/studio', '/checkout']
+const locales = ['ar', 'en']
+const defaultLocale = 'ar'
 
-  // Auth Guard: Prevent unauthorized access to sensitive application routes
-  if (protectedRoutes.some(path => req.nextUrl.pathname.startsWith(path))) {
-    if (!token) {
-      const loginUrl = new URL('/login', req.url)
-      // Pass the attempted URL so we can redirect them back after successful login
-      loginUrl.searchParams.set('redirect', req.nextUrl.pathname)
-      console.log('🚫 Unauthorized access attempt detected. Redirecting to:', loginUrl.pathname)
-      return NextResponse.redirect(loginUrl)
-    }
-  }
+export function middleware(request: NextRequest) {
+  const { pathname } = request.nextUrl
+  
+  // Check if there is any supported locale in the pathname
+  const pathnameHasLocale = locales.some(
+    (locale) => pathname.startsWith(`/${locale}/`) || pathname === `/${locale}`
+  )
+  
+  if (pathnameHasLocale) return
 
-  // Prevent authenticated users from going back to auth pages
-  const authRoutes = ['/login', '/register', '/forgot-password']
-  if (authRoutes.includes(req.nextUrl.pathname)) {
-      if (token) {
-          const dashboardUrl = new URL('/projects', req.url)
-          return NextResponse.redirect(dashboardUrl)
-      }
-  }
-
-  return NextResponse.next()
+  // Redirect to default locale 'ar'
+  request.nextUrl.pathname = `/${defaultLocale}${pathname === '/' ? '' : pathname}`
+  return NextResponse.redirect(request.nextUrl)
 }
 
 export const config = {
-  // Broad matcher ensures middleware applies to all routes EXCEPT static files and APIs for maximum performance
+  // Matcher ignoring `/_next/` and `/api/` and all static file extensions dynamically
   matcher: [
-    '/((?!api|_next/static|_next/image|favicon.ico|\\.png|\\.jpg|\\.svg|\\.wasm|\\.js).*)',
+    '/((?!api|_next/static|_next/image|assets|logos|wasm|.*\\.(?:ico|png|svg|jpg|jpeg|gif|webp|woff|woff2|ttf|eot|mp3|mp4|webm|wasm|json|ts|xml|txt)$).*)',
   ],
 }
