@@ -55,6 +55,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         const { subscription: subData } = await res.json();
         console.log("Subscription data:", subData);
         setSubscription(subData);
+      } else if (res.status === 401 || res.status === 403) {
+        console.warn("Auth token invalid/expired for subscription API. Logging out.");
+        localStorage.removeItem('user');
+        document.cookie = 'token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+        window.location.href = '/login';
       }
     } catch (error) {
       console.error("Failed to refresh subscription:", error);

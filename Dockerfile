@@ -4,8 +4,8 @@
 FROM rust:slim-bullseye AS rust-builder
 WORKDIR /app
 
-# Install curl to download wasm-pack
-RUN apt-get update && apt-get install -y curl && rm -rf /var/lib/apt/lists/*
+# Install curl to download wasm-pack and build dependencies to prevent compilation hangs
+RUN apt-get update && apt-get install -y curl build-essential pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*
 
 # Install wasm-pack
 RUN curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh

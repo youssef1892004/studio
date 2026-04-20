@@ -33,6 +33,7 @@ export async function GET(request: NextRequest) {
         const command = new GetObjectCommand({
             Bucket: S3_BUCKET_NAME,
             Key: key,
+            Range: request.headers.get('range') || undefined,
         });
 
         const s3Response = await s3Client.send(command);
@@ -40,10 +41,6 @@ export async function GET(request: NextRequest) {
         if (!s3Response.Body) {
             return NextResponse.json({ error: 'File not found' }, { status: 404 });
         }
-
-        // Convert the S3 stream to a Web Stream or Node Stream compatible with NextResponse
-        // in Next.js 13+ with App Router (Node runtime), we can pass the stream directly if it's compatible
-        // S3 .Body is a specialized stream. Often explicitly converting to web stream or using 'stream' helpers is safer.
 
         // For nodejs runtime, we can create a ReadableStream from the node stream
         const nodeStream = s3Response.Body as Readable;
@@ -60,12 +57,22 @@ export async function GET(request: NextRequest) {
             },
         });
 
+        const headers: Record<string, string> = {
+            'Content-Type': s3Response.ContentType || 'audio/mpeg',
+            'Cache-Control': 'public, max-age=31536000, immutable',
+            'Accept-Ranges': 'bytes',
+        };
+
+        if (s3Response.ContentLength) {
+            headers['Content-Length'] = s3Response.ContentLength.toString();
+        }
+        if (s3Response.ContentRange) {
+            headers['Content-Range'] = s3Response.ContentRange;
+        }
+
         return new NextResponse(stream, {
-            headers: {
-                'Content-Type': s3Response.ContentType || 'audio/mpeg',
-                'Content-Length': s3Response.ContentLength?.toString() || '',
-                'Cache-Control': 'public, max-age=31536000, immutable',
-            },
+            status: s3Response.ContentRange ? 206 : 200,
+            headers,
         });
 
     } catch (error: any) {

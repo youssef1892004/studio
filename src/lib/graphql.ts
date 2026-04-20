@@ -123,6 +123,8 @@ export async function executeGraphQL<T>({ query, variables, headers = {} }: Exec
 
     if (isJwtExpired) {
       console.warn("JWT Expired. Redirecting to login...");
+      localStorage.removeItem('user');
+      document.cookie = 'token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
       window.location.href = '/login';
       // Return empty result to prevent immediate crashes before redirect
       return { data: undefined, errors: result.errors };

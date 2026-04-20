@@ -30,6 +30,13 @@ const EffectsPanel: React.FC = () => {
 
     const [sortOrder, setSortOrder] = useState<SortOrder>('newest');
 
+    const [page, setPage] = useState(1);
+    const ITEMS_PER_PAGE = 20;
+
+    useEffect(() => {
+        setPage(1);
+    }, [searchQuery, sortOrder]);
+
     useEffect(() => {
         const fetchEffects = async () => {
             try {
@@ -152,6 +159,8 @@ const EffectsPanel: React.FC = () => {
             return 0;
         });
 
+    const displayedEffects = filteredEffects.slice(0, page * ITEMS_PER_PAGE);
+
     const getUrl = (effect: EffectAsset) => {
         // Return valid URL or fallback
         return effect.cdn_url || (effect.s3_key ? `https://pub-2f782c5e53304a08af7e201c107be618.r2.dev/${effect.s3_key}` : '');
@@ -237,7 +246,17 @@ const EffectsPanel: React.FC = () => {
             </div>
 
             {/* List */}
-            <div className="flex-1 overflow-y-auto p-4 custom-scrollbar">
+            <div 
+                className="flex-1 overflow-y-auto p-4 custom-scrollbar"
+                onScroll={(e) => {
+                    const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
+                    if (scrollHeight - scrollTop <= clientHeight + 100) {
+                        if (page * ITEMS_PER_PAGE < filteredEffects.length) {
+                            setPage(prev => prev + 1);
+                        }
+                    }
+                }}
+            >
                 {loading ? (
                     <div className="flex items-center justify-center h-40">
                         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
@@ -249,7 +268,7 @@ const EffectsPanel: React.FC = () => {
                     </div>
                 ) : (
                     <div className="grid grid-cols-1 gap-2">
-                        {filteredEffects.map((effect) => {
+                        {displayedEffects.map((effect) => {
                             const url = getUrl(effect);
                             if (!url) return null;
 

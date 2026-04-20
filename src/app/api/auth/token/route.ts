@@ -27,7 +27,6 @@ async function getUserByEmail(email: string): Promise<HasuraUser | undefined> {
     }
   `;
 
-
   const url = getEnv('HASURA_GRAPHQL_URL') || getEnv('NEXT_PUBLIC_HASURA_GRAPHQL_URL');
   const secret = getEnv('HASURA_ADMIN_SECRET') || getEnv('NEXT_PUBLIC_HASURA_ADMIN_SECRET');
 

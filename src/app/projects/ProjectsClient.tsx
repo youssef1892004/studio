@@ -747,7 +747,6 @@ function ProjectCard({ project, viewMode, onEdit, onDelete, index }: any) {
                         <div className="flex items-start justify-between">
                             <div>
                                 <h3 className="font-bold text-[#E4EBF0] text-md mb-1 truncate pr-2">{project.name}</h3>
-                                <p className="text-sm text-[#9CA3AF] line-clamp-1 mb-2">{project.description || "No description"}</p>
                             </div>
 
                             <div className={`flex gap-1 ${viewMode === 'grid' ? '' : 'hidden'}`}>

@@ -61,10 +61,10 @@ const WaveformSegment: React.FC<WaveformSegmentProps> = ({
         let arrayBuffer: ArrayBuffer | null = null;
 
         // 1. Fetch Audio Bytes (Handle Blob vs Remote)
-        if (audioUrl.startsWith("blob:")) {
-          console.log("📦 جارٍ قراءة blob مباشرة...");
+        if (audioUrl.startsWith("blob:") || audioUrl.startsWith("/")) {
+          console.log("📦 جارٍ قراءة blob أو مسار داخلي مباشرة...");
           const response = await fetch(audioUrl);
-          if (!response.ok) throw new Error(`فشل قراءة blob: ${response.status}`);
+          if (!response.ok) throw new Error(`فشل قراءة الملف: ${response.status}`);
           arrayBuffer = await response.arrayBuffer();
         } else {
           // 🔗 روابط Wasabi أو سيرفر - نستخدم البروكسي لتجاوز مشاكل CORS/403
