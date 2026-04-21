@@ -11,6 +11,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import {FaTiktok } from "react-icons/fa";
 import Image from "next/image"
 import { OtpVerificationModal } from "@/components/auth/OtpVerificationModal";
+import CreateProjectWizard from '@/components/CreateProjectWizard';
 import posthog from 'posthog-js';
 
 const upcomingFeatures = [
@@ -60,6 +61,8 @@ export default function ProjectsClient() {
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [visibleCount, setVisibleCount] = useState(8);
     const [isVerifyModalOpen, setIsVerifyModalOpen] = useState(false);
+    const [isWizardOpen, setIsWizardOpen] = useState(false);
+    const [wizardInitialType, setWizardInitialType] = useState<string | undefined>(undefined);
     const authContext = useAuth();
     const router = useRouter();
 
@@ -81,11 +84,9 @@ export default function ProjectsClient() {
         }
     }, [authContext.user, authContext.isLoading, authContext.token, router]);
 
-    const openCreateModal = () => {
-        setProjectToEdit(null);
-        setNewProjectName("");
-        setNewProjectDescription("");
-        setShowCreateOrEditModal(true);
+    const openCreateModal = (type?: string | React.MouseEvent) => {
+        setWizardInitialType(typeof type === 'string' ? type : undefined);
+        setIsWizardOpen(true);
     };
 
     const handleEditClick = (project: Project, e: MouseEvent) => {
@@ -312,22 +313,22 @@ export default function ProjectsClient() {
                                 <QuickActionCard
                                     icon={Instagram}
                                     label="Instagram"
-                                    onClick={openCreateModal}
+                                    onClick={() => openCreateModal('content_creator')}
                                 />
                                 <QuickActionCard
                                     icon={Mic}
                                     label="Podcasts"
-                                    onClick={openCreateModal}
+                                    onClick={() => openCreateModal('marketer')}
                                 />
                                 <QuickActionCard
                                     icon={Youtube}
                                     label="YouTube"
-                                    onClick={openCreateModal}
+                                    onClick={() => openCreateModal('content_creator')}
                                 />
                                 <QuickActionCard
                                     icon={FaTiktok}
                                     label="TikTok"
-                                    onClick={openCreateModal}
+                                    onClick={() => openCreateModal('content_creator')}
                                 />
                             </div>
                         </div>
@@ -575,6 +576,12 @@ export default function ProjectsClient() {
                 isOpen={isVerifyModalOpen} 
                 onClose={() => setIsVerifyModalOpen(false)} 
                 email={authContext.user?.email || ""} 
+            />
+
+            <CreateProjectWizard 
+                isOpen={isWizardOpen} 
+                onClose={() => setIsWizardOpen(false)} 
+                initialType={wizardInitialType} 
             />
         </div>
     );

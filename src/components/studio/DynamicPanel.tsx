@@ -9,6 +9,7 @@ import TextPanel from './panels/TextPanel';
 import EffectsPanel from './panels/EffectsPanel';
 import FiltersPanel from './panels/FiltersPanel';
 import TranscriptPanel from './panels/TranscriptPanel';
+import AIAssistantPanel from './panels/AIAssistantPanel';
 
 interface DynamicPanelProps {
     activeTool: string;
@@ -29,9 +30,10 @@ interface DynamicPanelProps {
     // Transcript callbacks
     onAddVideo?: (file: { url: string; type: string; duration?: number }) => void;
     onAddSubtitles?: (segments: { text: string; start: number; end: number }[]) => void;
+    videoTrackItems?: any[];
 }
 
-const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice, activeBlock, onUpdateBlock, onDeleteBlock, onClearSelection, onAddGhostBlock, project, onAssetsUpdated, blockIndex, voices = [], onAddText, onAddImage, activeGlobalFilter, onUpdateGlobalFilter, onAddVideo, onAddSubtitles }) => {
+const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice, activeBlock, onUpdateBlock, onDeleteBlock, onClearSelection, onAddGhostBlock, project, onAssetsUpdated, blockIndex, voices = [], onAddText, onAddImage, activeGlobalFilter, onUpdateGlobalFilter, onAddVideo, onAddSubtitles, videoTrackItems = [] }) => {
     const renderPanel = () => {
         switch (activeTool) {
             case 'image':
@@ -64,9 +66,8 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
                 return <FiltersPanel activeFilter={activeGlobalFilter || 'none'} onUpdateFilter={onUpdateGlobalFilter || (() => { })} />;
             case 'media':
                 return <MediaPanel project={project} onAssetsUpdated={onAssetsUpdated} onAddAsset={onAddImage} />;
-            case 'edit_photo':
-            case 'ai_photo':
-                return <ImageGenerationPanel />;
+            case 'ai_assistant':
+                return <AIAssistantPanel project={project} videoTrackItems={videoTrackItems} />;
             case 'transcript':
                 return null; // TranscriptPanel rendered persistently outside switch
 
@@ -122,6 +123,7 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
                     projectAssets={project?.assets || []}
                     onAddVideo={onAddVideo}
                     onAddSubtitles={onAddSubtitles}
+                    videoTrackItems={videoTrackItems}
                 />
             </div>
             {/* Other panels render normally */}

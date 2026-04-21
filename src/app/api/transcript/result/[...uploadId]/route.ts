@@ -8,10 +8,10 @@ const KIMI_API_BASE = "https://kimi-0b05f102fff9.hosted.ghaymah.systems";
 // Polls Kimi AI for transcript status by uploadId (e.g. "uploads/uuid.mp4")
 export async function GET(
   req: NextRequest,
-  { params }: { params: Promise<{ uploadId: string }> }
+  { params }: { params: Promise<{ uploadId: string[] }> }
 ) {
-  const { uploadId: rawId } = await params;
-  const uploadId = decodeURIComponent(rawId);
+  const { uploadId: rawIdArray } = await params;
+  const uploadId = decodeURIComponent(rawIdArray.join('/'));
 
   try {
     const url = `${KIMI_API_BASE}/ai/status/${uploadId}?debug=transcript`;
@@ -30,16 +30,23 @@ export async function GET(
     }
 
     const data = await kimiRes.json();
-    // Expected: { segments: [...], full_text: "..." }
+    console.log(`[Transcript Result] Data from Kimi:`, JSON.stringify(data).substring(0, 200));
 
-    if (!data.full_text && (!data.segments || data.segments.length === 0)) {
-      return NextResponse.json({ uploadId, status: "processing", message: "Transcript not ready" });
+    // Support both `text` and `full_text` formats
+    const transcriptText = data.full_text || data.text || "";
+
+    // If we've got a 200 OK JSON from S3, the job is likely finished.
+    // Even if there's no text (e.g., silent video), we shouldn't get stuck in "processing".
+    // Kimi returns 404 or 403 when it's not ready. Let's just return done if we parse a JSON.
+    if (Object.keys(data).length === 0) {
+      // Strange Kimi response, maybe still processing?
+      return NextResponse.json({ uploadId, status: "processing", message: "Empty response from Kimi", raw: data });
     }
 
     return NextResponse.json({
       uploadId,
       status: "done",
-      text: data.full_text || "",
+      text: transcriptText,
       segments: data.segments || [],
     });
 

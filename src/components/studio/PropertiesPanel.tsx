@@ -58,6 +58,8 @@ interface PropertiesPanelProps {
     onUpdateFade?: (fadeIn: number, fadeOut: number) => void;
     onUpdateTrimStart?: (trimStart: number) => void;
     onApplyStyleToAllText?: () => void;
+    onAnalyzeVideo?: () => void;
+    onApplyAutoCut?: () => void;
 }
 
 const AccordionItem = ({ title, isOpen, onToggle, children, icon: Icon }: any) => (
@@ -93,10 +95,11 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
     selectedItem, currentGlobalSpeed, onUpdateVolume, onUpdateSpeed, onDelete,
     onUpdateText, onUpdateTransform, onUpdateVisibility,
     onUpdateAnimation, onUpdateAdjustments, onUpdateCrop,
-    onUpdateMute, onUpdateFade, onUpdateTrimStart, onApplyStyleToAllText
+    onUpdateMute, onUpdateFade, onUpdateTrimStart, onApplyStyleToAllText,
+    onAnalyzeVideo, onApplyAutoCut
 }) => {
     const [animationTab, setAnimationTab] = React.useState<'in' | 'out'>('in');
-    const [openSections, setOpenSections] = React.useState<string[]>(['transform', 'content', 'typography', 'crop', 'style', 'timing', 'audio', 'animation']);
+    const [openSections, setOpenSections] = React.useState<string[]>(['transform', 'content', 'typography', 'crop', 'style', 'timing', 'audio', 'animation', 'ai_tools']);
 
     const toggleSection = (section: string) => {
         setOpenSections(prev =>
@@ -618,6 +621,75 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                                             <RotateCcw size={10} /> Reset Color
                                         </button>
                                     </div>
+                                </div>
+                            </AccordionItem>
+                        )}
+
+                        {/* AI Video Tools */}
+                        {(selectedItem.type === 'video' || (selectedItem as any).transcript) && (
+                            <AccordionItem
+                                title="AI Assistant"
+                                isOpen={openSections.includes('ai_tools')}
+                                onToggle={() => toggleSection('ai_tools')}
+                                icon={Sparkles}
+                            >
+                                <div className="space-y-4 pt-1">
+                                    {(selectedItem as any).transcriptStatus === 'processing' ? (
+                                        <div className="flex items-center gap-2 text-xs text-yellow-500 bg-yellow-500/10 p-2 rounded border border-yellow-500/20">
+                                            <div className="w-3 h-3 rounded-full border-2 border-yellow-500 border-t-transparent animate-spin" />
+                                            Extracting Transcript...
+                                        </div>
+                                    ) : (selectedItem as any).transcript ? (
+                                        <div className="space-y-3">
+                                            <div className="text-xs text-green-400 bg-green-400/10 p-2 rounded border border-green-400/20">
+                                                Transcript extracted successfully!
+                                            </div>
+                                            
+                                            {/* AI Analysis View */}
+                                            {(selectedItem as any).aiAnalysis ? (
+                                                <div className="space-y-3 pt-2">
+                                                    <div className="p-3 bg-primary/10 border border-primary/30 rounded-lg text-xs leading-relaxed text-gray-300">
+                                                        <strong className="text-white block mb-1">AI Review:</strong>
+                                                        {(selectedItem as any).aiAnalysis.feedback}
+                                                    </div>
+                                                    
+                                                    {((selectedItem as any).aiAnalysis.stumblesToCut?.length > 0) && (
+                                                        <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg">
+                                                            <div className="flex items-center justify-between mb-2">
+                                                                <h4 className="text-white text-xs font-bold">Stumbles Found</h4>
+                                                                <span className="text-[10px] bg-red-500 text-white px-1.5 rounded-full">{(selectedItem as any).aiAnalysis.stumblesToCut.length}</span>
+                                                            </div>
+                                                            <ul className="text-[10px] text-red-200 space-y-1 max-h-32 overflow-y-auto mb-3 custom-scrollbar pr-1">
+                                                                {(selectedItem as any).aiAnalysis.stumblesToCut.map((st: any, i: number) => (
+                                                                    <li key={i} className="flex justify-between items-start gap-2 border-b border-red-500/20 pb-1">
+                                                                        <span className="line-clamp-2">"{st.text}"</span>
+                                                                        <span className="font-mono text-red-400 whitespace-nowrap">{st.start.toFixed(1)}s</span>
+                                                                    </li>
+                                                                ))}
+                                                            </ul>
+                                                            <button
+                                                                onClick={() => onApplyAutoCut?.()}
+                                                                className="w-full py-1.5 flex items-center justify-center gap-2 bg-red-500 hover:bg-red-400 text-white text-xs font-bold rounded shadow shadow-red-500/20 transition-all active:scale-95"
+                                                            >
+                                                                Auto-Cut All Stumbles
+                                                            </button>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            ) : (
+                                                <button
+                                                    onClick={() => onAnalyzeVideo?.()}
+                                                    className="w-full py-2.5 flex items-center justify-center gap-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold rounded-lg shadow-lg shadow-blue-500/20 transition-all active:scale-95"
+                                                >
+                                                    <Sparkles size={14} /> Analyze & Detect Breaks
+                                                </button>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        <div className="text-xs text-gray-500 bg-white/5 p-2 rounded text-center">
+                                            No transcript available. Upload a new video to extract text automatically.
+                                        </div>
+                                    )}
                                 </div>
                             </AccordionItem>
                         )}

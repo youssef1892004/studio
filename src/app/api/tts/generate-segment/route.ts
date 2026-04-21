@@ -74,12 +74,9 @@ export async function POST(request: NextRequest) {
 
     const blockPayload = {
       text: text,
-      block_id: block_id,
       provider: effectiveProvider,
       voice: voice,
       arabic: arabic, // Pass the arabic flag
-      speed: Number(speed) || 1, // Extract from request
-      pitch: Number(pitch) || 1, // Extract from request
     };
 
     const payload = {

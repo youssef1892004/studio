@@ -18,9 +18,13 @@ interface ClientLayoutProps {
 
 export default function ClientLayout({ children }: ClientLayoutProps) {
   const pathname = usePathname();
-  const isStudio = pathname?.startsWith("/studio");
-  const isAuthPage = pathname === "/login" || pathname === "/register";
-  const isHome = pathname === "/projects";
+  
+  // Normalize the pathname by removing the locale prefix (e.g., /ar/projects -> /projects)
+  const normalizedPath = pathname?.replace(/^\/(ar|en)/, '') || '/';
+
+  const isStudio = normalizedPath.startsWith("/studio");
+  const isAuthPage = normalizedPath === "/login" || normalizedPath === "/register";
+  const isHome = normalizedPath === "/projects";
 
   return (
     <AuthProvider>

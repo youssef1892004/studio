@@ -1,7 +1,7 @@
 import React from 'react';
 import {
     Cloud, Type, SlidersHorizontal, Filter,
-    Wand2, Music, Mic,
+    Wand2, Music, Mic, Sparkles,
     Undo2, Redo2, LogOut, Save, Download, FileText, Layers, Image
 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -17,8 +17,7 @@ const sidebarItems: SidebarItem[] = [
     { id: 'text',       label: 'Text',       icon: Type },
     { id: 'properties', label: 'Properties', icon: SlidersHorizontal },
     { id: 'filter',     label: 'Filter',     icon: Filter },
-    { id: 'edit_photo', label: 'Edit photo', icon: Wand2 },
-    { id: 'ai_photo',   label: 'AI Photo',   icon: Image },
+    { id: 'ai_assistant', label: 'AI Assistant', icon: Sparkles },
     { id: 'audio',      label: 'Audio',      icon: Music },
     { id: 'ai_voice',   label: 'AI voice',   icon: Mic },
     { id: 'transcript', label: 'Transcript', icon: FileText },

@@ -12,7 +12,8 @@ async function tryFetchTranscript(uploadId: string) {
     const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
     if (!res.ok) return null;
     const data = await res.json();
-    if (data.full_text || data.segments?.length) return data;
+    const txt = data.full_text || data.text;
+    if (txt || data.segments?.length) return data;
     return null;
   } catch {
     return null;

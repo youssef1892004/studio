@@ -55,6 +55,8 @@ export interface User {
   avatarUrl?: string;
   phoneNumber?: string;
   emailVerified?: boolean;
+  onboarding_completed?: boolean;
+  profession?: string;
 }
 
 export interface HasuraUser {
@@ -66,6 +68,8 @@ export interface HasuraUser {
   avatarUrl?: string;
   phoneNumber?: string;
   emailVerified?: boolean;
+  onboarding_completed?: boolean;
+  profession?: string;
 }
 
 export interface Project {
@@ -199,6 +203,16 @@ export interface TimelineItem {
   isMuted?: boolean;   // [Audio Inspector] Mute toggle
   fadeIn?: number;     // [Audio Inspector] Fade in duration (seconds)
   fadeOut?: number;    // [Audio Inspector] Fade out duration (seconds)
+
+  // Auto-Transcription (AI Features)
+  transcript?: string;
+  transcriptStatus?: 'processing' | 'done' | 'error';
+  transcriptJobId?: string;
+  transcriptSegments?: { text: string; start: number; end: number }[];
+  aiAnalysis?: {
+    feedback: string;
+    stumblesToCut: { start: number; end: number; reason: string; text: string }[];
+  };
 
   // Phase 1: Video Adjustments
   adjustments?: VideoAdjustments;

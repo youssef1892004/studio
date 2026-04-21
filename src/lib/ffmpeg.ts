@@ -144,9 +144,10 @@ export async function getFFmpeg(): Promise<CustomFFmpeg> {
         const worker = new Worker(workerBlobURL);
         ffmpegWorker = worker;
         worker.onmessage = handleWorkerMessage;
-        worker.onerror = (e) => {
-            console.error('[FFmpeg Worker] Uncaught error:', e.message);
-            if (loadReject) loadReject(new Error(`Worker error: ${e.message}`));
+        worker.onerror = (e: any) => {
+            const errorMsg = e.message || 'Worker initialization failed (check network tab for 404/MIME errors)';
+            console.error('[FFmpeg Worker] Uncaught error:', errorMsg);
+            if (loadReject) loadReject(new Error(`Worker error: ${errorMsg}`));
         };
 
         const CDN = 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/umd';

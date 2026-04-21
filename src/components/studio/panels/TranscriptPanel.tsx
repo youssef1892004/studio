@@ -44,6 +44,7 @@ interface TranscriptPanelProps {
   projectAssets?: ProjectAsset[];
   onAddVideo?: (file: { url: string; type: string; duration?: number }) => void;
   onAddSubtitles?: (segments: Segment[]) => void;
+  videoTrackItems?: any[];
 }
 
 const POLL_INTERVAL_MS = 1500; // poll every 1.5s (fallback, usually backend resolves it)
@@ -55,6 +56,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   projectAssets = [],
   onAddVideo,
   onAddSubtitles,
+  videoTrackItems = [],
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const elapsedRef = useRef<Record<string, number>>({});
@@ -64,12 +66,90 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [results, setResults] = useState<TranscriptResult[]>([]);
+  const [resultsLoaded, setResultsLoaded] = useState(false);
   const [inputMode, setInputMode] = useState<InputMode>('upload');
   const [selectedAsset, setSelectedAsset] = useState<ProjectAsset | null>(null);
   const [fetchedAssets, setFetchedAssets] = useState<ProjectAsset[]>([]);
   const [loadingAssets, setLoadingAssets] = useState(false);
   // Maps uploadId → estimated progress % (0-95)
   const [pollingProgress, setPollingProgress] = useState<Record<string, number>>({});
+
+  // Sync historical transcripts from timeline state (which persists from DB on refresh)
+  useEffect(() => {
+    if (!videoTrackItems.length) return;
+
+    const historicalResults: TranscriptResult[] = videoTrackItems
+      .filter(item => item.type === 'video' && (item.transcript || item.transcriptStatus))
+      .map(item => ({
+        uploadId: item.transcriptJobId || item.id,
+        url: item.url,
+        size: 0,
+        duration: item.sourceDuration ? `${item.sourceDuration.toFixed(1)}s` : 'Unknown',
+        // Try getting original name or fallback
+        fileName: item.url?.split('/').pop()?.split('?')[0] || `video_${item.id.substring(0, 5)}.mp4`,
+        uploadedAt: new Date().toISOString(),
+        transcriptStatus: item.transcriptStatus || (item.transcript ? 'done' : 'processing'),
+        transcriptText: item.transcript,
+        transcriptSegments: item.transcriptSegments
+      }));
+
+    if (historicalResults.length > 0) {
+      setResults(prev => {
+        const next = [...prev];
+        let hasChanges = false;
+        
+        historicalResults.forEach(hr => {
+          const existingIdx = next.findIndex(r => r.uploadId === hr.uploadId);
+          if (existingIdx === -1) {
+             // Add it as a historical record uniquely
+             next.push(hr);
+             hasChanges = true;
+          } else if (hr.transcriptStatus === 'done' && next[existingIdx].transcriptStatus !== 'done') {
+             // Hard-sync status from timeline if timeline finished it
+             next[existingIdx] = hr;
+             hasChanges = true;
+          }
+        });
+        
+        return hasChanges ? next : prev;
+      });
+    }
+  }, [videoTrackItems]);
+
+  // Load history from localStorage on initial mount
+  useEffect(() => {
+    if (!projectId || resultsLoaded) return;
+    try {
+      const stored = localStorage.getItem(`studo_transcripts_${projectId}`);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setResults(prev => {
+            const next = [...prev];
+            parsed.forEach((hr: TranscriptResult) => {
+              const existingIdx = next.findIndex(r => r.uploadId === hr.uploadId);
+              if (existingIdx === -1) {
+                 next.push(hr);
+              }
+            });
+            return next;
+          });
+        }
+      }
+    } catch(e) {
+      console.warn("Failed to parse local transcript history", e);
+    } finally {
+      setResultsLoaded(true);
+    }
+  }, [projectId, resultsLoaded]);
+
+  // Save history to localStorage whenever it changes
+  useEffect(() => {
+    if (!projectId || !resultsLoaded || results.length === 0) return;
+    try {
+      localStorage.setItem(`studo_transcripts_${projectId}`, JSON.stringify(results));
+    } catch(e) {}
+  }, [results, projectId, resultsLoaded]);
 
   // Fetch video assets directly from GraphQL when projectId is available
   useEffect(() => {

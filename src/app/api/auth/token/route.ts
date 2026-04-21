@@ -22,6 +22,8 @@ async function getUserByEmail(email: string): Promise<HasuraUser | undefined> {
         avatarUrl
         emailVerified
         passwordHash
+        onboarding_completed
+        profession
         roles { role }
       }
     }
@@ -120,7 +122,16 @@ export async function POST(request: NextRequest) {
 
     const response = NextResponse.json({
       accessToken: token,
-      user: { id: user.id, displayName: user.displayName, email: user.email, emailVerified: user.emailVerified, roles: allowedRoles, avatarUrl: user.avatarUrl },
+      user: { 
+        id: user.id, 
+        displayName: user.displayName, 
+        email: user.email, 
+        emailVerified: user.emailVerified, 
+        roles: allowedRoles, 
+        avatarUrl: user.avatarUrl,
+        onboarding_completed: user.onboarding_completed,
+        profession: user.profession
+      },
       debug: {
         serverTime: new Date().toISOString(),
         iat: claims.iat,
