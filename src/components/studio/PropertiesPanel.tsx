@@ -60,6 +60,13 @@ interface PropertiesPanelProps {
     onApplyStyleToAllText?: () => void;
     onAnalyzeVideo?: () => void;
     onApplyAutoCut?: () => void;
+    canvasSettings?: {
+        bgColor: string;
+        blur: boolean;
+        safeZone: string;
+        padding: string;
+    };
+    onUpdateCanvasSettings?: (settings: any) => void;
 }
 
 const AccordionItem = ({ title, isOpen, onToggle, children, icon: Icon }: any) => (
@@ -96,7 +103,8 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
     onUpdateText, onUpdateTransform, onUpdateVisibility,
     onUpdateAnimation, onUpdateAdjustments, onUpdateCrop,
     onUpdateMute, onUpdateFade, onUpdateTrimStart, onApplyStyleToAllText,
-    onAnalyzeVideo, onApplyAutoCut
+    onAnalyzeVideo, onApplyAutoCut,
+    canvasSettings, onUpdateCanvasSettings
 }) => {
     const [animationTab, setAnimationTab] = React.useState<'in' | 'out'>('in');
     const [openSections, setOpenSections] = React.useState<string[]>(['transform', 'content', 'typography', 'crop', 'style', 'timing', 'audio', 'animation', 'ai_tools']);
@@ -124,12 +132,116 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 
     if (!selectedItem) {
         return (
-            <div className="h-full w-full bg-[#121212] flex flex-col items-center justify-center p-6 text-center text-gray-500 select-none">
-                <div className="w-16 h-16 rounded-2xl bg-white/5 flex items-center justify-center mb-4">
-                    <MousePointerClick size={32} className="opacity-50" />
+            <div className="h-full w-full bg-[#121212] flex flex-col text-gray-300 select-none border-l border-[#333]/30">
+                <div className="h-14 flex items-center justify-between px-4 border-b border-[#333]/50 bg-[#121212]">
+                    <div className="flex flex-col justify-center">
+                        <h2 className="text-sm font-semibold text-white tracking-wide">Canvas Properties</h2>
+                        <span className="text-[10px] text-gray-500 uppercase tracking-wider font-medium">Global Settings</span>
+                    </div>
                 </div>
-                <h3 className="text-gray-300 font-medium text-sm mb-2">No Properties</h3>
-                <p className="text-xs max-w-[200px]">Select an item and properties will appear here.</p>
+                <div className="flex-1 overflow-y-auto custom-scrollbar pb-8">
+                    {/* Background */}
+                    <AccordionItem title="Background" isOpen={openSections.includes('background') || true} onToggle={() => toggleSection('background')}>
+                        <div className="space-y-4 pt-2">
+                            {/* Color Picker Box */}
+                            <div className="flex gap-2 items-center">
+                                <div className="relative flex-1 bg-[#1A1A1A] border border-white/10 rounded-md p-1.5 flex items-center gap-3 overflow-hidden group">
+                                    <input 
+                                        type="color" 
+                                        value={canvasSettings?.bgColor || '#000000'}
+                                        onChange={(e) => onUpdateCanvasSettings?.({ ...canvasSettings, bgColor: e.target.value })}
+                                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                                    />
+                                    <div className="w-6 h-6 rounded border border-white/20" style={{ backgroundColor: canvasSettings?.bgColor || '#000000' }} />
+                                    <span className="text-xs font-mono text-gray-300 pointer-events-none group-hover:text-white transition-colors">{canvasSettings?.bgColor?.toUpperCase() || '#000000'}</span>
+                                </div>
+                                <button className="p-2 bg-[#1A1A1A] hover:bg-white/10 border border-white/10 rounded-md text-gray-400 hover:text-white transition-colors">
+                                    <Palette size={16} />
+                                </button>
+                                <button 
+                                    onClick={() => onUpdateCanvasSettings?.({ ...canvasSettings, bgColor: 'transparent' })}
+                                    className="p-2 border border-white/10 rounded-md hover:bg-white/10 transition-colors"
+                                    title="Transparent"
+                                >
+                                    <div className="w-4 h-4" style={{ backgroundImage: 'conic-gradient(#808080 25%, transparent 25%, transparent 50%, #808080 50%, #808080 75%, transparent 75%)', backgroundSize: '8px 8px' }} />
+                                </button>
+                            </div>
+
+                            {/* Color Swatches */}
+                            <div className="flex gap-2 justify-between">
+                                {['#000000', '#FFFFFF', '#EF4444', '#F59E0B', '#10B981', '#3B82F6', '#8B5CF6'].map(color => (
+                                    <button 
+                                        key={color}
+                                        onClick={() => onUpdateCanvasSettings?.({ ...canvasSettings, bgColor: color })}
+                                        className={`w-6 h-6 rounded-sm border ${canvasSettings?.bgColor === color ? 'border-primary shadow-[0_0_0_1px_rgba(var(--primary),0.5)]' : 'border-white/20'}`}
+                                        style={{ backgroundColor: color }}
+                                    />
+                                ))}
+                            </div>
+
+                            {/* Canvas Blur */}
+                            <div className="pt-2">
+                                <label className="flex items-center gap-1 text-[11px] text-gray-400 font-medium mb-2">
+                                    Canvas Blur
+                                    <div className="w-3 h-3 rounded-full border border-gray-500 flex items-center justify-center text-[8px] cursor-help" title="Fills background with a blurred version of your video">?</div>
+                                </label>
+                                <div className="flex gap-2">
+                                    <button 
+                                        onClick={() => onUpdateCanvasSettings?.({ ...canvasSettings, blur: true })}
+                                        className={`px-4 py-1.5 rounded-md text-xs font-medium transition-colors ${canvasSettings?.blur ? 'bg-[#333] text-white' : 'hover:bg-[#222] text-gray-400'}`}
+                                    >
+                                        On
+                                    </button>
+                                    <button 
+                                        onClick={() => onUpdateCanvasSettings?.({ ...canvasSettings, blur: false })}
+                                        className={`px-4 py-1.5 rounded-md text-xs font-medium transition-colors ${!canvasSettings?.blur ? 'bg-[#333] text-white' : 'hover:bg-[#222] text-gray-400'}`}
+                                    >
+                                        Off
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </AccordionItem>
+
+                    {/* Safe Zones */}
+                    <AccordionItem title="Safe Zones" isOpen={openSections.includes('safeZones') || true} onToggle={() => toggleSection('safeZones')}>
+                        <div className="flex flex-wrap gap-2 pt-1">
+                            {[
+                                { id: 'none', label: 'None' },
+                                { id: 'all', label: 'All' },
+                                { id: 'tiktok', icon: 'TikTok' },
+                                { id: 'youtube', icon: 'YT' },
+                                { id: 'instagram', icon: 'IG' },
+                                { id: 'linkedin', icon: 'In' },
+                                { id: 'x', icon: 'X' },
+                            ].map(opt => (
+                                <button
+                                    key={opt.id}
+                                    onClick={() => onUpdateCanvasSettings?.({ ...canvasSettings, safeZone: opt.id })}
+                                    className={`flex items-center justify-center h-8 px-3 rounded-md text-xs transition-colors ${canvasSettings?.safeZone === opt.id ? 'bg-[#333] text-white font-medium' : 'hover:bg-white/5 text-gray-400'}`}
+                                >
+                                    {opt.label || <span className="font-bold font-serif">{opt.icon}</span>}
+                                </button>
+                            ))}
+                        </div>
+                    </AccordionItem>
+
+                    {/* Expand Padding */}
+                    <AccordionItem title="Expand Padding" isOpen={openSections.includes('padding') || true} onToggle={() => toggleSection('padding')}>
+                        <div className="flex gap-3 justify-between pt-1 opacity-70 hover:opacity-100 transition-opacity">
+                            {['top', 'vertical', 'bottom', 'horizontal', 'center'].map(p => (
+                                <button 
+                                    key={p}
+                                    onClick={() => onUpdateCanvasSettings?.({ ...canvasSettings, padding: p })}
+                                    className={`w-8 h-8 rounded border flex items-center justify-center ${canvasSettings?.padding === p ? 'border-primary bg-primary/10' : 'border-white/20 hover:border-white/40'}`}
+                                >
+                                    {/* Simple visual representation */}
+                                    <div className="w-4 h-4 border border-white/50" />
+                                </button>
+                            ))}
+                        </div>
+                    </AccordionItem>
+                </div>
             </div>
         );
     }

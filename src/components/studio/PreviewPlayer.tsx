@@ -24,6 +24,7 @@ interface PreviewPlayerProps {
     onEditItem?: (id: string | null, type?: 'text' | 'media') => void;
     onMediaMetaUpdate?: (id: string, meta: { w: number; h: number; dur?: number }) => void;
     globalFilter?: string;
+    canvasSettings?: { bgColor: string; blur: boolean; safeZone: string; padding: string };
 }
 
 // Helper to normalize transform (Fix Legacy 0,0 -> 50,50)
@@ -48,7 +49,9 @@ const MediaLayer: React.FC<{
     isBackground?: boolean;
     onMeta?: (id: string, meta: { w: number; h: number; dur?: number }) => void;
     isDraggingRef?: React.MutableRefObject<boolean>;
-}> = ({ item, currentTime, isPlaying, playbackRate, isActive, isDraggingRef, isBackground, onMeta }) => {
+    currentX?: number;
+    currentY?: number;
+}> = ({ item, currentTime, isPlaying, playbackRate, isActive, isDraggingRef, isBackground, onMeta, currentX = 50, currentY = 50 }) => {
     const videoRef = useRef<HTMLVideoElement>(null);
 
     // Sync Logic for Video
@@ -111,13 +114,19 @@ const MediaLayer: React.FC<{
 
     // [Fix] Background Defaults to Cover
     const fit = item.fit ?? (isBackground ? 'cover' : 'contain');
+    const src = item.url || item.source || item.audioUrl;
+    const isBlob = src?.startsWith('blob:');
+
+    // Pan Backgrounds using Object Position based on user Transform
+    const customPos = isBackground ? `${currentX}% ${currentY}%` : 'center';
+
     const objectFit = fit === 'native' ? 'none' : (fit === 'contain' ? 'contain' : 'cover');
 
     const mediaStyle: React.CSSProperties = {
         width: '100%',
         height: '100%',
         objectFit: objectFit as any,
-        objectPosition: 'center', // Important for 'native' mode
+        objectPosition: customPos, // Important for 'native' mode and Background panning
         pointerEvents: 'none',
         userSelect: 'none',
         filter: item.adjustments
@@ -128,12 +137,7 @@ const MediaLayer: React.FC<{
                 `blur(${item.adjustments.blur ?? 0}px)`
             ].join(' ')
             : undefined,
-        // [Fix] Opacity removed here to avoid double-application (handled in wrapper)
     };
-
-    // [Fix] Source Order: Prioritize visual URL over audioUrl
-    const src = item.url || item.source || item.audioUrl;
-    const isBlob = src?.startsWith('blob:');
 
     const proxySrc = isBlob
         ? src
@@ -224,7 +228,8 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
     activeTransform = { scale: 1, x: 50, y: 50, rotation: 0 },
     onTransformUpdate,
     onEditItem,
-    globalFilter
+    globalFilter,
+    canvasSettings
 }) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const moveableRef = useRef<any>(null); // Ref for Moveable to force updateRect
@@ -253,7 +258,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
     const [target, setTarget] = useState<HTMLElement | SVGElement | null>(null);
 
     // [SOLUTION B] STATE for visual drag offset in pixels - triggers React re-renders
-    const [liveDragPos, setLiveDragPos] = useState<{ id: string; dx: number; dy: number } | null>(null);
+    const [liveDragPos, setLiveDragPos] = useState<{ id: string; dx: number; dy: number; rawX?: number; rawY?: number } | null>(null);
 
     // [Meta]
     const [metaMap, setMetaMap] = useState<Record<string, { w: number; h: number; dur?: number }>>({});
@@ -343,8 +348,9 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
             {/* Canvas Container: The Single Source of Truth for Dimensions */}
             <div
                 ref={containerRef}
-                className="viewer-canvas relative shadow-2xl shadow-black/50 bg-black select-none group border-2 border-[#0A2D47] mx-auto rounded-xl overflow-hidden"
+                className="viewer-canvas relative shadow-2xl shadow-black/50 select-none group border-2 border-[#0A2D47] mx-auto rounded-xl overflow-hidden"
                 style={{
+                    backgroundColor: canvasSettings?.bgColor || '#000000',
                     aspectRatio: aspectRatio,
                     height: '100%',
                     maxHeight: '85vh',
@@ -369,6 +375,25 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                     className="absolute inset-0 overflow-hidden w-full h-full"
                     style={{ filter: globalFilter !== 'none' ? globalFilter : undefined }}
                 >
+                    {/* Blurred Background Layer (if enabled) */}
+                    {canvasSettings?.blur && (() => {
+                        const bgItem = displayLayers.find(layer => !!layer.isBackground || ((layer.type === 'video' || layer.type === 'scene') && (layer.layerIndex ?? 0) === minLayerIndex));
+                        if (!bgItem) return null;
+                        return (
+                           <div className="absolute inset-0 w-full h-full overflow-hidden" style={{ zIndex: -10 }}>
+                              <MediaLayer
+                                  item={{ ...bgItem, fit: 'cover' }} 
+                                  currentTime={currentTime}
+                                  isPlaying={isPlaying}
+                                  playbackRate={bgItem.playbackRate || playbackRate}
+                                  isActive={false}
+                                  isBackground={true}
+                              />
+                              <div className="absolute inset-0 backdrop-blur-[40px] bg-black/10" />
+                           </div>
+                        );
+                    })()}
+
                     {displayLayers.length > 0 ? (
                         displayLayers.map((layer, index) => {
                             const isActive = activeId && layer.id === activeId;
@@ -379,6 +404,8 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
 
                             // [SOLUTION B] Check if THIS layer is currently being dragged
                             const isBeingDragged = liveDragPos && liveDragPos.id === layer.id;
+                            const currentX = (isBeingDragged && liveDragPos.rawX !== undefined) ? liveDragPos.rawX : tf.x;
+                            const currentY = (isBeingDragged && liveDragPos.rawY !== undefined) ? liveDragPos.rawY : tf.y;
 
                             const isMedia = layer.type === 'video' || layer.type === 'scene' || layer.type === 'image';
                             const isBg = !!layer.isBackground || (
@@ -387,39 +414,36 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 (layer.type === 'video' || layer.type === 'scene')
                             );
 
-                            // Base transform string (scale + rotate)
-                            const baseTransform = `translate(-50%, -50%) scale(${tf.scale}) rotate(${tf.rotation}deg)`;
-
-                            // [SOLUTION B] Visual drag offset applied via transform, NOT left/top
-                            const visualTransform = isBeingDragged
-                                ? `translate(${liveDragPos.dx}px, ${liveDragPos.dy}px) ${baseTransform}`
-                                : baseTransform;
+                            let finalWrapperTransform = '';
+                            if (isBg) {
+                                // Backgrounds don't translate the wrapper. They only scale and rotate around center.
+                                finalWrapperTransform = `scale(${tf.scale}) rotate(${tf.rotation}deg)`;
+                            } else {
+                                const baseTransform = `translate(-50%, -50%) scale(${tf.scale}) rotate(${tf.rotation}deg)`;
+                                finalWrapperTransform = isBeingDragged
+                                    ? `translate(${liveDragPos.dx}px, ${liveDragPos.dy}px) ${baseTransform}`
+                                    : baseTransform;
+                            }
 
                             // [FIX] Use stable width/height - prefer activeTransform for active layer
                             const effectiveW = isActive ? (activeTransform?.width ?? tf.width ?? layer.width) : (tf.width ?? layer.width);
                             const effectiveH = isActive ? (activeTransform?.height ?? tf.height ?? layer.height) : (tf.height ?? layer.height);
 
-                            // Modified Layer Style based on Background status
-                            // [Fix] Allow background to be transformed if Active (User wants control)
-                            // But default to covering canvas if not active/modified
-                            const isBgLocked = isBg && !isActive;
-
                             const layerStyle: React.CSSProperties = {
                                 position: 'absolute',
-                                // If BG is locked (inactive), use inset 0 to fill.
-                                // If BG is active/unlocked, use standard transform positioning.
-                                ...(isBgLocked ? {
+                                ...(isBg ? {
                                     top: 0,
                                     left: 0,
                                     width: '100%',
                                     height: '100%',
-                                    transform: 'none',
+                                    transform: finalWrapperTransform,
+                                    transformOrigin: 'center center',
                                 } : {
                                     left: `${tf.x}%`,
                                     top: `${tf.y}%`,
-                                    transform: visualTransform,
-                                    width: effectiveW ? `${effectiveW}px` : (isBg ? '100%' : '320px'),
-                                    height: effectiveH ? `${effectiveH}px` : (isBg ? '100%' : '180px'),
+                                    width: effectiveW ? `${effectiveW}px` : '320px',
+                                    height: effectiveH ? `${effectiveH}px` : '180px',
+                                    transform: finalWrapperTransform,
                                 }),
                                 maxWidth: '100%',
                                 maxHeight: '100%',
@@ -427,7 +451,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 visibility: (layer.visible === false) ? 'hidden' : 'visible',
                                 opacity: layer.opacity ?? 1,
                                 cursor: isActive ? (isBeingDragged ? 'grabbing' : 'grab') : 'pointer',
-                                pointerEvents: isActive ? 'auto' : (isBg ? 'auto' : 'auto'), // Always allow selection
+                                pointerEvents: isActive ? 'auto' : 'auto', // Always allow selection
                             };
 
                             // NOTE: Edge snap points are computed at dragStart using boundingClientRect (rotation-aware)
@@ -479,7 +503,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                         const halfHPct = Math.min(50, Math.max(0, (elRect.height / 2 / canvasRect.height) * 100));
                                         dragEdgeSnapRef.current = { halfWPct, halfHPct };
 
-                                        setLiveDragPos({ id: layer.id, dx: 0, dy: 0 });
+                                        setLiveDragPos({ id: layer.id, dx: 0, dy: 0, rawX: tf.x, rawY: tf.y });
 
                                         if (isPlaying) onPlayPause?.();
                                     }}
@@ -544,7 +568,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                             const id = dragLayerIdRef.current;
                                             if (!id) return;
                                             if (!isDraggingRef.current) return;
-                                            setLiveDragPos({ id, dx: visualDx, dy: visualDy });
+                                            setLiveDragPos({ id, dx: visualDx, dy: visualDy, rawX: snappedX, rawY: snappedY });
                                         });
                                     }}
                                     onPointerUp={(e) => {
@@ -642,6 +666,8 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                         isDraggingRef={isDraggingRef}
                                         isBackground={isBg}
                                         onMeta={handleMeta}
+                                        currentX={currentX}
+                                        currentY={currentY}
                                     />
                                 </div>
                             );
@@ -762,7 +788,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 const halfHPct = Math.min(50, Math.max(0, (elRect.height / 2 / canvasRect.height) * 100));
                                 dragEdgeSnapRef.current = { halfWPct, halfHPct };
 
-                                setLiveDragPos({ id: text.id, dx: 0, dy: 0 });
+                                setLiveDragPos({ id: text.id, dx: 0, dy: 0, rawX: text.style?.xPosition ?? 50, rawY: text.style?.yPosition ?? 50 });
 
                                 if (isPlaying) onPlayPause?.();
                             }}
@@ -820,7 +846,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                     const id = dragLayerIdRef.current;
                                     if (!id) return;
                                     if (!isDraggingRef.current) return;
-                                    setLiveDragPos({ id, dx: visualDx, dy: visualDy });
+                                    setLiveDragPos({ id, dx: visualDx, dy: visualDy, rawX: snappedX, rawY: snappedY });
                                 });
                             }}
                             onPointerUp={(e) => {
@@ -946,6 +972,32 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                         </div>
                     );
                 })}
+
+                {/* Safe Zone Visual Overlays */}
+                {canvasSettings?.safeZone && canvasSettings.safeZone !== 'none' && (
+                    <div className="absolute inset-0 z-[120] pointer-events-none opacity-40">
+                        {canvasSettings.safeZone === 'tiktok' && (
+                            <div className="absolute inset-[15%_16%_25%_6%] border-2 border-dashed border-white rounded-lg flex items-center justify-center bg-white/5">
+                                <span className="text-white font-bold tracking-widest text-[10px] drop-shadow-md bg-black/30 px-2 py-1 rounded">TIKTOK SAFE ZONE</span>
+                            </div>
+                        )}
+                        {canvasSettings.safeZone === 'youtube' && (
+                            <div className="absolute inset-[10%_8%_15%_8%] border-2 border-dashed border-white rounded-lg flex items-center justify-center bg-white/5">
+                                <span className="text-white font-bold tracking-widest text-[10px] drop-shadow-md bg-black/30 px-2 py-1 rounded">SHORTS SAFE ZONE</span>
+                            </div>
+                        )}
+                        {canvasSettings.safeZone === 'instagram' && (
+                            <div className="absolute inset-[12%_10%_20%_10%] border-2 border-dashed border-white rounded-lg flex items-center justify-center bg-white/5">
+                                <span className="text-white font-bold tracking-widest text-[10px] drop-shadow-md bg-black/30 px-2 py-1 rounded">REELS SAFE ZONE</span>
+                            </div>
+                        )}
+                        {canvasSettings.safeZone === 'all' && (
+                            <div className="absolute inset-[15%_16%_25%_10%] border-2 border-dashed border-yellow-400 rounded-lg flex items-center justify-center bg-yellow-400/5">
+                                <span className="text-yellow-400 font-bold tracking-widest text-[10px] drop-shadow-md bg-black/50 px-2 py-1 rounded">UNIVERSAL SAFE ZONE</span>
+                            </div>
+                        )}
+                    </div>
+                )}
 
                 {/* Moveable Control for Text, Image, and Video */}
                 {(() => {

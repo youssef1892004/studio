@@ -17,14 +17,15 @@ export async function fetchVoices(signal?: AbortSignal): Promise<Voice[]> {
   try {
     const response = await fetch(getApiUrl('/api/voices'), { cache: 'no-store', signal });
     if (!response.ok) {
-      throw new Error('Failed to fetch voices');
+      console.warn('TTS Server is currently unreachable or returned an error. Voices disabled.');
+      return [];
     }
     return response.json();
   } catch (err: any) {
-    if (err?.name === 'AbortError') {
-      return [];
+    if (err?.name !== 'AbortError') {
+      console.warn('Network issue fetching voices:', err?.message || err);
     }
-    throw err;
+    return [];
   }
 }
 

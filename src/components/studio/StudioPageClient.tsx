@@ -72,11 +72,18 @@ export default function StudioPageClient() {
     const [videoTrackItems, setVideoTrackItems] = useState<TimelineItem[]>([]);
     const [showExportModal, setShowExportModal] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null); // Quick Upload Ref
-    const [activePresetId, setActivePresetId] = useState('youtube');
+    const [activePresetId, setActivePresetId] = useState('tiktok');
     const [nativeDimensions, setNativeDimensions] = useState<{ width: number; height: number } | undefined>(undefined);
 
     const [activeLeftTool, setActiveLeftTool] = useState<string>('media');
     const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+
+    const [canvasSettings, setCanvasSettings] = useState<{ bgColor: string; blur: boolean; safeZone: string; padding: string }>({
+        bgColor: '#000000',
+        blur: false,
+        safeZone: 'none',
+        padding: 'none'
+    });
 
     // Resize Panel State
     const [leftPanelWidth, setLeftPanelWidth] = useState(360);
@@ -438,6 +445,7 @@ export default function StudioPageClient() {
                 editorWidth: editorW, // [Fix] Pass editor width so ffmpeg can scale overlays correctly
                 presetId: settings.presetId, // New preset system
                 projectId: project?.id, // Required for resolving UUID-based asset URLs
+                canvasSettings, // Apply global canvas states
                 onProgress: (p) => {
                     toast.loading(`Rendering video (${settings.resolution}) ... ${p}%`, { id: toastId });
                 }
@@ -3101,6 +3109,8 @@ export default function StudioPageClient() {
                                     {activeLeftTool === 'properties' ? (
                                         <PropertiesPanel
                                             selectedItem={selectedItem as any}
+                                            canvasSettings={canvasSettings}
+                                            onUpdateCanvasSettings={setCanvasSettings}
                                             currentGlobalSpeed={selectedItem?.playbackRate ?? playbackRate}
                                             onUpdateVolume={handleUpdateVolume}
                                             onUpdateSpeed={handleUpdateItemSpeed}

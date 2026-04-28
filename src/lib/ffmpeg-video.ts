@@ -16,6 +16,7 @@ interface RenderOptions {
     projectId?: string; // Required for resolving UUID-based asset URLs
     editorWidth?: number; // [Fix] Editor canvas width for computing scaleFactor (overlay-only)
     backgroundFit?: 'native' | 'contain' | 'cover';
+    canvasSettings?: { bgColor: string; blur: boolean; safeZone: string; padding: string };
 }
 
 // S3 URL resolution constants
@@ -472,6 +473,9 @@ export async function renderTimelineToVideo(
         // Use preset's FPS (new system) or fallback to legacy fps option
         const fps = selectedPreset.fps;
 
+        // Extract UI canvas settings
+        const ffBgColor = (opts.canvasSettings?.bgColor || '#000000').replace('#', '0x');
+
         console.log('[FFmpeg] Using preset:', presetId, selectedPreset.label);
 
         // Track state
@@ -760,7 +764,7 @@ export async function renderTimelineToVideo(
                 const args: string[] = ['-y'];
 
                 // Input 0: Black Background for full duration
-                args.push('-f', 'lavfi', '-i', `color=c=black:s=${width}x${height}:r=${fps}:d=${timelineDuration.toFixed(3)}`);
+                args.push('-f', 'lavfi', '-i', `color=c=${ffBgColor}:s=${width}x${height}:r=${fps}:d=${timelineDuration.toFixed(3)}`);
 
                 // Add all asset inputs
                 const itemToInputIdx = new Map<string, number>();
@@ -912,11 +916,12 @@ export async function renderTimelineToVideo(
                     if ((item as any)._textOverlayX !== undefined) {
                         overlayX = String((item as any)._textOverlayX);
                         overlayY = String((item as any)._textOverlayY);
+                    } else if (isBg) {
+                        // Background uses object-position logic:
+                        overlayX = `(W-w)*(${x}/100)`;
+                        overlayY = `(H-h)*(${y}/100)`;
                     } else {
                         // Standard Center-Anchor Positioning
-                        // (W-w)/2 : Centers the scaled video in canvas
-                        // + ((x-50)/100)*W : Offsets based on percentage from center
-                        // This matches PreviewPlayer's `translate(-50%, -50%) left: x% top: y%` logic EXACTLY.
                         overlayX = `(W-w)/2+(${((x - 50) / 100) * width})`;
                         overlayY = `(H-h)/2+(${((y - 50) / 100) * height})`;
                     }
@@ -973,7 +978,7 @@ export async function renderTimelineToVideo(
                 registerFile(blackVideoName);
                 await execOrThrow(ff, [
                     '-y',
-                    '-f', 'lavfi', '-i', `color=c=black:s=${width}x${height}:r=${fps}:d=${timelineDuration.toFixed(3)}`,
+                    '-f', 'lavfi', '-i', `color=c=${ffBgColor}:s=${width}x${height}:r=${fps}:d=${timelineDuration.toFixed(3)}`,
                     '-c:v', 'libx264', '-preset', 'ultrafast', '-threads', '0', '-pix_fmt', 'yuv420p',
                     blackVideoName
                 ], 'Black video generation');
@@ -1004,7 +1009,7 @@ export async function renderTimelineToVideo(
 
                     const args: string[] = ['-y']; // Overwrite if exists
                     // Black Background
-                    args.push('-f', 'lavfi', '-i', `color=c=black:s=${width}x${height}:r=${fps}`);
+                    args.push('-f', 'lavfi', '-i', `color=c=${ffBgColor}:s=${width}x${height}:r=${fps}`);
 
                     // Pre-filter to only items with valid files (CRITICAL: ensure consistent indexing)
                     const itemsWithFiles = activeItems.filter(item => assetMap.has(item.id));
@@ -1086,6 +1091,10 @@ export async function renderTimelineToVideo(
                             // Text specific: exact pixel coordinates from tight rasterization
                             overlayX = String((item as any)._textOverlayX);
                             overlayY = String((item as any)._textOverlayY);
+                        } else if (isBg) {
+                            // Background uses object-position logic
+                            overlayX = `(W-w)*(${x}/100)`;
+                            overlayY = `(H-h)*(${y}/100)`;
                         } else {
                             // Standard transform (center anchored + offset)
                             overlayX = `(W-w)/2+(${((x - 50) / 100) * width})`;

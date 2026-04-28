@@ -105,15 +105,6 @@ export interface AspectRatioPreset {
 
 export const ASPECT_RATIO_PRESETS: AspectRatioPreset[] = [
   {
-    id: 'youtube',
-    name: 'YouTube / Widescreen',
-    width: 1920,
-    height: 1080,
-    ratio: 16 / 9,
-    description: '16:9 Landscape',
-    icon: 'youtube'
-  },
-  {
     id: 'tiktok',
     name: 'TikTok / Reels',
     width: 1080,
@@ -121,6 +112,15 @@ export const ASPECT_RATIO_PRESETS: AspectRatioPreset[] = [
     ratio: 9 / 16,
     description: '9:16 Vertical',
     icon: 'smartphone'
+  },
+  {
+    id: 'youtube',
+    name: 'YouTube / Widescreen',
+    width: 1920,
+    height: 1080,
+    ratio: 16 / 9,
+    description: '16:9 Landscape',
+    icon: 'youtube'
   },
   {
     id: 'instagram',
