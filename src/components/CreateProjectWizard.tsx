@@ -182,7 +182,7 @@ export default function CreateProjectWizard({
 
                             <div>
                                 <label className="block text-sm font-bold text-slate-300 mb-2">
-                                    {isRtl ? 'وصف تفصيلي للفيديو' : 'Detailed Video Description'} <span className="text-red-500">*</span>
+                                    {isRtl ? 'وصف تفصيلي للفيديو (اختياري)' : 'Detailed Video Description (Optional)'}
                                 </label>
                                 <textarea
                                     value={description}
@@ -203,7 +203,7 @@ export default function CreateProjectWizard({
                             </button>
                             <button
                                 onClick={handleSubmit}
-                                disabled={!title.trim() || !description.trim() || isLoading}
+                                disabled={!title.trim() || isLoading}
                                 className="bg-gradient-to-r from-yellow-600 to-yellow-500 hover:from-yellow-500 hover:to-yellow-400 text-gray-900 font-black py-3.5 px-10 rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-[0_0_20px_rgba(234,179,8,0.3)] hover:shadow-[0_0_30px_rgba(234,179,8,0.5)] active:scale-95 flex items-center gap-2"
                             >
                                 {isLoading ? (

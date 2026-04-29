@@ -340,7 +340,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
             onPointerDown={(e) => {
                 // [Fix] Click outside to deselect
                 // Only deselect if clicking the direct background buffers
-                if (e.target === e.currentTarget || e.target === containerRef.current) {
+                if (e.target === e.currentTarget || (e.target as HTMLElement).classList.contains('viewer-canvas')) {
                     onEditItem?.(null);
                 }
             }}
@@ -372,8 +372,13 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
 
                 {/* Safe Area / Content Wrapper */}
                 <div
-                    className="absolute inset-0 overflow-hidden w-full h-full"
+                    className="absolute inset-0 w-full h-full"
                     style={{ filter: globalFilter !== 'none' ? globalFilter : undefined }}
+                    onPointerDown={(e) => {
+                        if (e.target === e.currentTarget) {
+                            onEditItem?.(null);
+                        }
+                    }}
                 >
                     {/* Blurred Background Layer (if enabled) */}
                     {canvasSettings?.blur && (() => {
@@ -416,8 +421,12 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
 
                             let finalWrapperTransform = '';
                             if (isBg) {
-                                // Backgrounds don't translate the wrapper. They only scale and rotate around center.
-                                finalWrapperTransform = `scale(${tf.scale}) rotate(${tf.rotation}deg)`;
+                                const translateX = tf.x - 50;
+                                const translateY = tf.y - 50;
+                                const baseTransform = `translate(${translateX}%, ${translateY}%) scale(${tf.scale}) rotate(${tf.rotation}deg)`;
+                                finalWrapperTransform = isBeingDragged
+                                    ? `translate(${liveDragPos.dx}px, ${liveDragPos.dy}px) ${baseTransform}`
+                                    : baseTransform;
                             } else {
                                 const baseTransform = `translate(-50%, -50%) scale(${tf.scale}) rotate(${tf.rotation}deg)`;
                                 finalWrapperTransform = isBeingDragged
@@ -429,13 +438,23 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                             const effectiveW = isActive ? (activeTransform?.width ?? tf.width ?? layer.width) : (tf.width ?? layer.width);
                             const effectiveH = isActive ? (activeTransform?.height ?? tf.height ?? layer.height) : (tf.height ?? layer.height);
 
+                            const paddingVal = canvasSettings?.padding || 'none';
+                            const bgPaddingStyles = {
+                                top: ['top', 'center'].includes(paddingVal) ? '15%' : 0,
+                                bottom: ['bottom', 'center'].includes(paddingVal) ? '25%' : 0,
+                                left: ['left', 'center'].includes(paddingVal) ? '10%' : 0,
+                                right: ['right', 'center'].includes(paddingVal) ? '10%' : 0,
+                            };
+
                             const layerStyle: React.CSSProperties = {
                                 position: 'absolute',
                                 ...(isBg ? {
-                                    top: 0,
-                                    left: 0,
-                                    width: '100%',
-                                    height: '100%',
+                                    top: bgPaddingStyles.top,
+                                    bottom: bgPaddingStyles.bottom,
+                                    left: bgPaddingStyles.left,
+                                    right: bgPaddingStyles.right,
+                                    width: 'auto',
+                                    height: 'auto',
                                     transform: finalWrapperTransform,
                                     transformOrigin: 'center center',
                                 } : {
@@ -977,23 +996,266 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                 {canvasSettings?.safeZone && canvasSettings.safeZone !== 'none' && (
                     <div className="absolute inset-0 z-[120] pointer-events-none opacity-40">
                         {canvasSettings.safeZone === 'tiktok' && (
-                            <div className="absolute inset-[15%_16%_25%_6%] border-2 border-dashed border-white rounded-lg flex items-center justify-center bg-white/5">
-                                <span className="text-white font-bold tracking-widest text-[10px] drop-shadow-md bg-black/30 px-2 py-1 rounded">TIKTOK SAFE ZONE</span>
+                            <div className="absolute inset-0 z-[120] pointer-events-none">
+                                {/* Top Mask - Composed of 3 blocks to form the notch */}
+                                <div className="absolute top-0 left-0 right-0 h-[8%] bg-black/60 flex items-center justify-center pt-2">
+                                    <div className="flex gap-2 items-center px-4 py-1.5 border-2 border-white/20 rounded-md">
+                                        <div className="w-8 h-3 rounded-full bg-white/30" />
+                                        <div className="w-8 h-3 rounded-full bg-white/30" />
+                                    </div>
+                                </div>
+                                <div className="absolute top-[8%] left-0 w-[20%] h-[6%] bg-black/60" />
+                                <div className="absolute top-[8%] right-0 w-[20%] h-[6%] bg-black/60" />
+
+                                {/* Bottom Mask */}
+                                <div className="absolute bottom-0 left-0 right-0 h-[22%] bg-black/60 p-4 flex items-end justify-between">
+                                    <div className="w-[80%] flex flex-col gap-2.5">
+                                        <div className="w-full h-3.5 rounded-full bg-white/30" />
+                                        <div className="w-[90%] h-3.5 rounded-full bg-white/30" />
+                                        <div className="w-[85%] h-3.5 rounded-full bg-white/30" />
+                                        <div className="w-[80%] h-3.5 rounded-full bg-white/30" />
+                                        <div className="w-[35%] h-3.5 rounded-full bg-white/30 mt-1" />
+                                    </div>
+                                    <div className="w-10 h-10 rounded-full bg-white/30 flex-shrink-0" />
+                                </div>
+
+                                {/* Left Margin Mask */}
+                                <div className="absolute top-[14%] bottom-[22%] left-0 w-[5%] bg-black/60" />
+
+                                {/* Right Thin Margin (Top Half) */}
+                                <div className="absolute top-[14%] bottom-[60%] right-0 w-[5%] bg-black/60" />
+
+                                {/* Right Interaction Mask (Bottom Half) */}
+                                <div className="absolute top-[40%] bottom-[22%] right-0 w-[16%] bg-black/60 flex flex-col items-center justify-end pb-4 gap-4">
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                </div>
+                                
+                                <div className="absolute top-[15%] left-[6%] bg-cyan-400/80 text-black text-[10px] font-bold px-2 py-0.5 rounded-br-md">TIKTOK SAFE ZONE</div>
                             </div>
                         )}
                         {canvasSettings.safeZone === 'youtube' && (
-                            <div className="absolute inset-[10%_8%_15%_8%] border-2 border-dashed border-white rounded-lg flex items-center justify-center bg-white/5">
-                                <span className="text-white font-bold tracking-widest text-[10px] drop-shadow-md bg-black/30 px-2 py-1 rounded">SHORTS SAFE ZONE</span>
+                            <div className="absolute inset-0 z-[120] pointer-events-none">
+                                {/* Top Bar */}
+                                <div className="absolute top-0 left-0 right-0 h-[6%] bg-black/60" />
+                                
+                                {/* Top Left Corner */}
+                                <div className="absolute top-[6%] left-0 w-[15%] h-[10%] bg-black/60 flex items-center justify-center">
+                                    <div className="w-8 h-8 rounded-full bg-white/30" />
+                                </div>
+                                
+                                {/* Top Right Corner */}
+                                <div className="absolute top-[6%] right-0 w-[15%] h-[10%] bg-black/60 flex items-center justify-center">
+                                    <div className="w-8 h-8 rounded-full bg-white/30" />
+                                </div>
+
+                                {/* Bottom Mask */}
+                                <div className="absolute bottom-0 left-0 right-0 h-[22%] bg-black/60 px-4 pb-4 flex items-end justify-between">
+                                    <div className="w-[75%] flex flex-col gap-2.5">
+                                        <div className="w-full h-3.5 rounded-full bg-white/30" />
+                                        <div className="w-[95%] h-3.5 rounded-full bg-white/30" />
+                                        <div className="w-[90%] h-3.5 rounded-full bg-white/30" />
+                                        <div className="w-[45%] h-3.5 rounded-full bg-white/30" />
+                                    </div>
+                                    <div className="w-10 h-10 rounded-md bg-white/30 flex-shrink-0 mr-1" />
+                                </div>
+
+                                {/* Left Margin */}
+                                <div className="absolute top-[16%] bottom-[22%] left-0 w-[5%] bg-black/60" />
+
+                                {/* Right Thin Margin (Top Half) */}
+                                <div className="absolute top-[16%] bottom-[60%] right-0 w-[5%] bg-black/60" />
+
+                                {/* Right Interaction Mask (Bottom Half) */}
+                                <div className="absolute top-[35%] bottom-[22%] right-0 w-[16%] bg-black/60 flex flex-col items-center justify-end pb-2 gap-4">
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                </div>
+                                
+                                <div className="absolute top-[16%] left-[5%] bg-red-500/80 text-white text-[10px] font-bold px-2 py-0.5 rounded-br-md">YOUTUBE SHORTS SAFE ZONE</div>
                             </div>
                         )}
                         {canvasSettings.safeZone === 'instagram' && (
-                            <div className="absolute inset-[12%_10%_20%_10%] border-2 border-dashed border-white rounded-lg flex items-center justify-center bg-white/5">
-                                <span className="text-white font-bold tracking-widest text-[10px] drop-shadow-md bg-black/30 px-2 py-1 rounded">REELS SAFE ZONE</span>
+                            <div className="absolute inset-0 z-[120] pointer-events-none">
+                                {/* Top Bar */}
+                                <div className="absolute top-0 left-0 right-0 h-[6%] bg-black/60" />
+                                
+                                {/* Top Left Corner */}
+                                <div className="absolute top-[6%] left-0 w-[25%] h-[8%] bg-black/60 flex flex-col items-center justify-center gap-2 pl-2">
+                                    <div className="w-[80%] h-3.5 rounded-full bg-white/30" />
+                                    <div className="w-[80%] h-3.5 rounded-full bg-white/30" />
+                                </div>
+                                
+                                {/* Top Right Corner */}
+                                <div className="absolute top-[6%] right-0 w-[15%] h-[8%] bg-black/60 flex items-center justify-center">
+                                    <div className="w-8 h-8 rounded-full bg-white/30" />
+                                </div>
+
+                                {/* Bottom Mask */}
+                                <div className="absolute bottom-0 left-0 right-0 h-[25%] bg-black/60 px-4 pb-4 flex items-end justify-between">
+                                    <div className="w-[80%] flex flex-col gap-2.5">
+                                        <div className="w-full h-3.5 rounded-full bg-white/30" />
+                                        <div className="w-[95%] h-3.5 rounded-full bg-white/30" />
+                                        <div className="w-[90%] h-3.5 rounded-full bg-white/30" />
+                                        <div className="w-[45%] h-3.5 rounded-full bg-white/30" />
+                                    </div>
+                                    <div className="w-10 h-10 rounded-md bg-white/30 flex-shrink-0 mr-1" />
+                                </div>
+
+                                {/* Left Margin */}
+                                <div className="absolute top-[14%] bottom-[25%] left-0 w-[5%] bg-black/60" />
+
+                                {/* Right Thin Margin (Top Half) */}
+                                <div className="absolute top-[14%] bottom-[40%] right-0 w-[5%] bg-black/60" />
+
+                                {/* Right Interaction Mask (Bottom Half) */}
+                                <div className="absolute top-[60%] bottom-[25%] right-0 w-[16%] bg-black/60 flex flex-col items-center justify-end pb-4 gap-4">
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                </div>
+                                
+                                <div className="absolute top-[15%] left-[5%] bg-pink-500/80 text-white text-[10px] font-bold px-2 py-0.5 rounded-br-md">IG REELS SAFE ZONE</div>
+                            </div>
+                        )}
+                        {canvasSettings.safeZone === 'linkedin' && (
+                            <div className="absolute inset-0 z-[120] pointer-events-none">
+                                {/* Top Bar */}
+                                <div className="absolute top-0 left-0 right-0 h-[6%] bg-black/60" />
+                                
+                                {/* Top Right Corner */}
+                                <div className="absolute top-[6%] right-0 w-[15%] h-[10%] bg-black/60 flex items-center justify-center">
+                                    <div className="w-8 h-8 rounded-full bg-white/30" />
+                                </div>
+
+                                {/* Bottom Mask */}
+                                <div className="absolute bottom-0 left-0 right-[15%] h-[22%] bg-black/60 px-4 pb-4 flex flex-col justify-end gap-3">
+                                    <div className="flex items-center gap-3 mb-1">
+                                        <div className="w-10 h-10 rounded-full bg-white/30" />
+                                        <div className="w-[40%] h-3.5 rounded-full bg-white/30" />
+                                    </div>
+                                    <div className="w-full h-3.5 rounded-full bg-white/30" />
+                                    <div className="w-[90%] h-3.5 rounded-full bg-white/30" />
+                                    <div className="w-full h-3.5 rounded-full bg-white/30" />
+                                </div>
+
+                                {/* Left Margin */}
+                                <div className="absolute top-[6%] bottom-[22%] left-0 w-[5%] bg-black/60" />
+
+                                {/* Right Thin Margin (Top Half) */}
+                                <div className="absolute top-[16%] bottom-[45%] right-0 w-[5%] bg-black/60" />
+
+                                {/* Right Interaction Mask (Bottom Half) */}
+                                <div className="absolute top-[55%] bottom-0 right-0 w-[15%] bg-black/60 flex flex-col items-center justify-end pb-4 gap-4">
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                </div>
+                                
+                                <div className="absolute top-[6%] left-[5%] bg-blue-600/80 text-white text-[10px] font-bold px-2 py-0.5 rounded-br-md">LINKEDIN SAFE ZONE</div>
+                            </div>
+                        )}
+                        {canvasSettings.safeZone === 'x' && (
+                            <div className="absolute inset-0 z-[120] pointer-events-none">
+                                {/* Top Bar */}
+                                <div className="absolute top-0 left-0 right-0 h-[10%] bg-black/60" />
+
+                                {/* Bottom Mask */}
+                                <div className="absolute bottom-0 left-0 right-0 h-[30%] bg-black/60 px-4 pb-4 flex flex-col justify-end gap-2.5">
+                                    <div className="flex justify-between items-center mb-1">
+                                        <div className="w-16 h-4 rounded-md bg-white/30" />
+                                        <div className="flex gap-2">
+                                            <div className="w-8 h-8 rounded-full bg-white/30" />
+                                            <div className="w-8 h-8 rounded-full bg-white/30" />
+                                            <div className="w-8 h-8 rounded-full bg-white/30" />
+                                            <div className="w-8 h-8 rounded-full bg-white/30" />
+                                        </div>
+                                    </div>
+                                    
+                                    <div className="w-[95%] h-3.5 rounded-full bg-white/30 mb-1" />
+                                    
+                                    <div className="flex items-center gap-3">
+                                        <div className="w-10 h-10 rounded-full bg-white/30" />
+                                        <div className="flex flex-col gap-1.5 w-full">
+                                            <div className="w-[80%] h-3 rounded-full bg-white/30" />
+                                            <div className="w-[40%] h-3 rounded-full bg-white/30" />
+                                        </div>
+                                    </div>
+                                    
+                                    <div className="flex flex-col gap-1.5 mt-1">
+                                        <div className="w-[95%] h-3 rounded-full bg-white/30" />
+                                        <div className="w-[95%] h-3 rounded-full bg-white/30" />
+                                        <div className="w-[95%] h-3 rounded-full bg-white/30" />
+                                    </div>
+                                </div>
+
+                                {/* Left Margin */}
+                                <div className="absolute top-[10%] bottom-[30%] left-0 w-[3%] bg-black/60" />
+
+                                {/* Right Margin */}
+                                <div className="absolute top-[10%] bottom-[30%] right-0 w-[3%] bg-black/60" />
+
+                                <div className="absolute top-[10%] left-[3%] bg-black/80 text-white text-[10px] font-bold px-2 py-0.5 rounded-br-md border border-white/20">X SAFE ZONE</div>
                             </div>
                         )}
                         {canvasSettings.safeZone === 'all' && (
-                            <div className="absolute inset-[15%_16%_25%_10%] border-2 border-dashed border-yellow-400 rounded-lg flex items-center justify-center bg-yellow-400/5">
-                                <span className="text-yellow-400 font-bold tracking-widest text-[10px] drop-shadow-md bg-black/50 px-2 py-1 rounded">UNIVERSAL SAFE ZONE</span>
+                            <div className="absolute inset-0 z-[120] pointer-events-none">
+                                {/* Top Mask */}
+                                <div className="absolute top-0 left-0 right-0 h-[15%] bg-black/60 flex items-center justify-between px-[6%]">
+                                    <div className="flex gap-2 items-center">
+                                        <div className="w-8 h-8 rounded-full bg-white/30" />
+                                        <div className="flex flex-col gap-1.5">
+                                            <div className="w-10 h-3 rounded-full bg-white/30" />
+                                            <div className="w-14 h-3 rounded-full bg-white/30" />
+                                        </div>
+                                    </div>
+                                    <div className="flex gap-2 items-center px-4 py-2 border-2 border-white/20 rounded-md">
+                                        <div className="w-10 h-4 rounded-full bg-white/30" />
+                                        <div className="w-10 h-4 rounded-full bg-white/30" />
+                                    </div>
+                                    <div className="w-8 h-8 rounded-full bg-white/30" />
+                                </div>
+
+                                {/* Bottom Mask */}
+                                <div className="absolute bottom-0 left-0 right-0 h-[28%] bg-black/60 px-[6%] pb-[6%] flex items-end justify-between">
+                                    <div className="w-full flex flex-col gap-3">
+                                        <div className="flex items-center gap-3">
+                                            <div className="w-20 h-5 rounded-full bg-white/30" />
+                                            <div className="w-8 h-8 rounded-full bg-white/30 ml-auto" />
+                                            <div className="w-8 h-8 rounded-full bg-white/30" />
+                                            <div className="w-8 h-8 rounded-full bg-white/30" />
+                                        </div>
+                                        <div className="w-[90%] h-4 rounded-full bg-white/30" />
+                                        <div className="w-[85%] h-4 rounded-full bg-white/30" />
+                                        <div className="w-[80%] h-4 rounded-full bg-white/30" />
+                                        <div className="w-[40%] h-4 rounded-full bg-white/30 mt-2" />
+                                    </div>
+                                    <div className="w-12 h-12 rounded-lg bg-white/30 flex-shrink-0 ml-4 mb-2" />
+                                </div>
+
+                                {/* Left Margin Mask */}
+                                <div className="absolute top-[15%] bottom-[28%] left-0 w-[6%] bg-black/60" />
+
+                                {/* Right Margin Mask (Top Half) */}
+                                <div className="absolute top-[15%] bottom-[55%] right-0 w-[6%] bg-black/60" />
+
+                                {/* Right Interaction Mask (Bottom Half) */}
+                                <div className="absolute top-[45%] bottom-[28%] right-0 w-[18%] bg-black/60 flex flex-col items-center justify-end pb-4 gap-5">
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                    <div className="w-10 h-10 rounded-full bg-white/30" />
+                                </div>
+                                
+                                {/* Inner Safe Zone Dashed Border (Optional visual aid) */}
+                                <div className="absolute top-[15%] bottom-[28%] left-[6%] right-[6%] border border-dashed border-yellow-400/50 pointer-events-none" style={{ clipPath: 'polygon(0 0, 100% 0, 100% 41.6%, 86% 41.6%, 86% 100%, 0 100%)' }} />
+                                <div className="absolute top-[15%] left-[6%] bg-yellow-400/80 text-black text-[10px] font-bold px-2 py-0.5 rounded-br-md">ALL PLATFORMS SAFE ZONE</div>
                             </div>
                         )}
                     </div>
@@ -1001,15 +1263,34 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
 
                 {/* Moveable Control for Text, Image, and Video */}
                 {(() => {
-                    // [FIX] Disable resize/rotate for text - text uses scale only
                     const isTextSelected = !!activeId && activeTextItems.some(t => t.id === activeId);
+                    
+                    const activeLayer = displayLayers.find(l => l.id === activeId);
+                    const isMediaSelected = activeLayer && (activeLayer.type === 'video' || activeLayer.type === 'scene' || activeLayer.type === 'image');
+                    const isBgSelected = activeLayer && (
+                        !!activeLayer.isBackground || (
+                            isMediaSelected && 
+                            (activeLayer.layerIndex ?? 0) === minLayerIndex && 
+                            (activeLayer.type === 'video' || activeLayer.type === 'scene')
+                        )
+                    );
+
+                    const getBaseState = (scale: number, rotation: number) => {
+                        if (isBgSelected) {
+                            const translateX = normalizedActive.x - 50;
+                            const translateY = normalizedActive.y - 50;
+                            return `translate(${translateX}%, ${translateY}%) scale(${scale}) rotate(${rotation}deg)`;
+                        }
+                        return `translate(-50%, -50%) scale(${scale}) rotate(${rotation}deg)`;
+                    };
+
                     return (
                         <Moveable
                             ref={moveableRef}
                             target={target}
                             draggable={false}  // [FIX] Disable Moveable drag - we use native pointer events
                             scalable={!!activeId}  // Scale works for both text and media
-                            resizable={!!activeId && !isTextSelected}  // Only for media
+                            resizable={!!activeId && !isTextSelected && !isBgSelected}  // Disable resize for BG to prevent width override
                             rotatable={!!activeId && !isTextSelected}  // Only for media
                             throttleDrag={0}
                             throttleResize={0}
@@ -1025,9 +1306,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 if (!target) return;
                                 target.style.width = `${width}px`;
                                 target.style.height = `${height}px`;
-                                // Maintain base transform strictly
-                                const baseState = `translate(-50%, -50%) scale(${normalizedActive.scale}) rotate(${normalizedActive.rotation}deg)`;
-                                target.style.transform = baseState;
+                                target.style.transform = getBaseState(normalizedActive.scale, normalizedActive.rotation);
                             }}
                             onResizeEnd={({ target, lastEvent }) => {
                                 if (!lastEvent || !activeId) return;
@@ -1040,7 +1319,6 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                     });
                                 }
                             }}
-                            // NOTE: onDragEnd removed since draggable={false} - we use native pointer events
                             onScaleStart={() => {
                                 isDraggingRef.current = true;
                                 interactionModeRef.current = 'scale';
@@ -1049,8 +1327,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                             onScale={({ target, scale }) => {
                                 if (!target || interactionModeRef.current !== 'scale') return;
                                 const newScale = normalizedActive.scale * scale[0];
-                                const baseState = `translate(-50%, -50%) scale(${newScale}) rotate(${normalizedActive.rotation}deg)`;
-                                target.style.transform = baseState;
+                                target.style.transform = getBaseState(newScale, normalizedActive.rotation);
                             }}
                             onScaleEnd={({ lastEvent, target }) => {
                                 isDraggingRef.current = false;
@@ -1083,8 +1360,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                             }}
                             onRotate={({ target, rotation }) => {
                                 if (!target || interactionModeRef.current !== 'rotate') return;
-                                const baseState = `translate(-50%, -50%) scale(${normalizedActive.scale}) rotate(${rotation}deg)`;
-                                target.style.transform = baseState;
+                                target.style.transform = getBaseState(normalizedActive.scale, rotation);
                             }}
                             onRotateEnd={({ lastEvent }) => {
                                 if (!lastEvent || !activeId) return;

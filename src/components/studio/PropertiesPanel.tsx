@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Trash2, Volume2, VolumeX, Gauge, Maximize2, RotateCcw, Type, Heading1, AlignLeft, AlignCenter, AlignRight, Sparkles, MousePointerClick, Clock, Music2, Mic2, Bold, Italic, Underline, Palette, Crop as CropIcon } from 'lucide-react';
+import { FaTiktok, FaYoutube, FaInstagram, FaLinkedinIn, FaXTwitter, FaBan, FaGlobe } from 'react-icons/fa6';
 import { TEXT_COLORS } from '@/lib/constants';
 
 const VIDEO_FILTERS = {
@@ -207,20 +208,20 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                     <AccordionItem title="Safe Zones" isOpen={openSections.includes('safeZones') || true} onToggle={() => toggleSection('safeZones')}>
                         <div className="flex flex-wrap gap-2 pt-1">
                             {[
-                                { id: 'none', label: 'None' },
-                                { id: 'all', label: 'All' },
-                                { id: 'tiktok', icon: 'TikTok' },
-                                { id: 'youtube', icon: 'YT' },
-                                { id: 'instagram', icon: 'IG' },
-                                { id: 'linkedin', icon: 'In' },
-                                { id: 'x', icon: 'X' },
+                                { id: 'none', icon: <FaBan size={16} title="None" /> },
+                                { id: 'all', icon: <FaGlobe size={16} title="All Platforms" /> },
+                                { id: 'tiktok', icon: <FaTiktok size={16} title="TikTok" /> },
+                                { id: 'youtube', icon: <FaYoutube size={16} title="YouTube Shorts" /> },
+                                { id: 'instagram', icon: <FaInstagram size={16} title="Instagram Reels" /> },
+                                { id: 'linkedin', icon: <FaLinkedinIn size={16} title="LinkedIn" /> },
+                                { id: 'x', icon: <FaXTwitter size={16} title="X (Twitter)" /> },
                             ].map(opt => (
                                 <button
                                     key={opt.id}
                                     onClick={() => onUpdateCanvasSettings?.({ ...canvasSettings, safeZone: opt.id })}
-                                    className={`flex items-center justify-center h-8 px-3 rounded-md text-xs transition-colors ${canvasSettings?.safeZone === opt.id ? 'bg-[#333] text-white font-medium' : 'hover:bg-white/5 text-gray-400'}`}
+                                    className={`flex items-center justify-center h-8 w-10 rounded-md transition-colors ${canvasSettings?.safeZone === opt.id ? 'bg-[#333] text-white shadow-sm' : 'hover:bg-white/5 text-gray-400 hover:text-gray-200'}`}
                                 >
-                                    {opt.label || <span className="font-bold font-serif">{opt.icon}</span>}
+                                    {opt.icon}
                                 </button>
                             ))}
                         </div>
@@ -229,14 +230,20 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                     {/* Expand Padding */}
                     <AccordionItem title="Expand Padding" isOpen={openSections.includes('padding') || true} onToggle={() => toggleSection('padding')}>
                         <div className="flex gap-3 justify-between pt-1 opacity-70 hover:opacity-100 transition-opacity">
-                            {['top', 'vertical', 'bottom', 'horizontal', 'center'].map(p => (
+                            {['top', 'bottom', 'left', 'right', 'center'].map(p => (
                                 <button 
                                     key={p}
-                                    onClick={() => onUpdateCanvasSettings?.({ ...canvasSettings, padding: p })}
-                                    className={`w-8 h-8 rounded border flex items-center justify-center ${canvasSettings?.padding === p ? 'border-primary bg-primary/10' : 'border-white/20 hover:border-white/40'}`}
+                                    title={`Padding: ${p}`}
+                                    onClick={() => onUpdateCanvasSettings?.({ ...canvasSettings, padding: canvasSettings?.padding === p ? 'none' : p })}
+                                    className={`w-8 h-8 rounded flex items-center justify-center transition-colors ${canvasSettings?.padding === p ? 'bg-[#333] shadow-sm' : 'hover:bg-white/5'}`}
                                 >
-                                    {/* Simple visual representation */}
-                                    <div className="w-4 h-4 border border-white/50" />
+                                    <div className="w-5 h-5 border border-gray-400 relative flex flex-col justify-between overflow-hidden">
+                                        {p === 'top' && <div className="w-full h-2 bg-gray-300" />}
+                                        {p === 'bottom' && <div className="w-full h-2 bg-gray-300 absolute bottom-0" />}
+                                        {p === 'left' && <div className="w-2 h-full bg-gray-300 absolute left-0" />}
+                                        {p === 'right' && <div className="w-2 h-full bg-gray-300 absolute right-0" />}
+                                        {p === 'center' && <div className="w-2.5 h-2.5 bg-gray-300 m-auto absolute inset-0 rounded-[1px]" />}
+                                    </div>
                                 </button>
                             ))}
                         </div>

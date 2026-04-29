@@ -19,7 +19,6 @@ const sidebarItems: SidebarItem[] = [
     { id: 'filter',     label: 'Filter',     icon: Filter },
     { id: 'ai_assistant', label: 'AI Assistant', icon: Sparkles },
     { id: 'audio',      label: 'Audio',      icon: Music },
-    { id: 'ai_voice',   label: 'AI voice',   icon: Mic },
     { id: 'transcript', label: 'Transcript', icon: FileText },
     { id: 'layers',     label: 'Layers',     icon: Layers },
 ];

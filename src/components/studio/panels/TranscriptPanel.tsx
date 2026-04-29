@@ -127,6 +127,10 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           setResults(prev => {
             const next = [...prev];
             parsed.forEach((hr: TranscriptResult) => {
+              // Only load completed or errored items. 
+              // If it's processing from a previous session, it's stuck and should be cancelled/dropped.
+              if (hr.transcriptStatus === 'processing') return;
+
               const existingIdx = next.findIndex(r => r.uploadId === hr.uploadId);
               if (existingIdx === -1) {
                  next.push(hr);

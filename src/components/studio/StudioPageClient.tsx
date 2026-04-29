@@ -84,12 +84,18 @@ export default function StudioPageClient() {
         safeZone: 'none',
         padding: 'none'
     });
+    const [hasDismissedEmptyOverlay, setHasDismissedEmptyOverlay] = useState(false);
 
     // Resize Panel State
     const [leftPanelWidth, setLeftPanelWidth] = useState(360);
     const [isResizing, setIsResizing] = useState(false);
     const minLeftPanelWidth = 260;
     const maxLeftPanelWidth = typeof window !== 'undefined' ? window.innerWidth * 0.5 : 600; // Max 50% screen width
+
+    const [timelineHeight, setTimelineHeight] = useState(280);
+    const [isResizingTimeline, setIsResizingTimeline] = useState(false);
+    const minTimelineHeight = 150;
+    const maxTimelineHeight = typeof window !== 'undefined' ? window.innerHeight * 0.7 : 800;
 
     // [Stability] Refs for stale closures in Undo/Redo
     const cardsRef = useRef<StudioBlock[]>([]);
@@ -142,6 +148,13 @@ export default function StudioPageClient() {
         canRedo,
         resetHistory
     } = useStudioHistory<{ cards: StudioBlock[], videoTrackItems: TimelineItem[] }>({ cards: [], videoTrackItems: [] });
+
+    // Canvas Selection Helper
+    useEffect(() => {
+        const handleDeselect = () => setSelectedItemIds([]);
+        window.addEventListener('studio:deselect', handleDeselect);
+        return () => window.removeEventListener('studio:deselect', handleDeselect);
+    }, []);
 
     // History Helper (Ref-Safe)
     const recordHistory = useCallback((newCards?: StudioBlock[], newItems?: TimelineItem[]) => {
@@ -607,26 +620,47 @@ export default function StudioPageClient() {
         setIsResizing(true);
     }, []);
 
+    const handleStartResizeTimeline = useCallback((e: React.MouseEvent) => {
+        e.preventDefault();
+        setIsResizingTimeline(true);
+    }, []);
+
+    useEffect(() => {
+        if (isResizingTimeline) {
+            document.body.style.cursor = 'ns-resize';
+            document.body.style.userSelect = 'none';
+        }
+
+        return () => {
+            document.body.style.cursor = 'default';
+            document.body.style.userSelect = 'auto';
+        };
+    }, [isResizing, isResizingTimeline]);
+
+    // Handle Resize Move
     useEffect(() => {
         const handleMouseMove = (e: MouseEvent) => {
-            if (!isResizing) return;
-            const newWidth = e.clientX - 74; // approximate width of the leftmost dark sidebar
-            if (newWidth >= minLeftPanelWidth && newWidth <= maxLeftPanelWidth) {
-                setLeftPanelWidth(newWidth);
+            if (isResizing) {
+                const newWidth = e.clientX - 74; 
+                if (newWidth >= minLeftPanelWidth && newWidth <= maxLeftPanelWidth) {
+                    setLeftPanelWidth(newWidth);
+                }
+            }
+            if (isResizingTimeline) {
+                const windowHeight = window.innerHeight;
+                const newHeight = Math.max(minTimelineHeight, Math.min(maxTimelineHeight, windowHeight - e.clientY));
+                setTimelineHeight(newHeight);
             }
         };
 
         const handleMouseUp = () => {
-            if (isResizing) setIsResizing(false);
+            setIsResizing(false);
+            setIsResizingTimeline(false);
         };
 
-        if (isResizing) {
+        if (isResizing || isResizingTimeline) {
             window.addEventListener('mousemove', handleMouseMove);
             window.addEventListener('mouseup', handleMouseUp);
-            // Optional: add a class to body to prevent text selection during drag
-            document.body.style.userSelect = 'none';
-        } else {
-            document.body.style.userSelect = '';
         }
 
         return () => {
@@ -634,7 +668,7 @@ export default function StudioPageClient() {
             window.removeEventListener('mouseup', handleMouseUp);
             document.body.style.userSelect = '';
         };
-    }, [isResizing, maxLeftPanelWidth, minLeftPanelWidth]);
+    }, [isResizing, isResizingTimeline, maxLeftPanelWidth, minLeftPanelWidth]);
 
     // Global Context Menu Handler
     useEffect(() => {
@@ -3247,6 +3281,7 @@ export default function StudioPageClient() {
                                         onVolumeChange={handleUpdateVolume}
                                         activeTextItems={activeTextItems}
                                         onTextUpdate={handleTextUpdate}
+                                        canvasSettings={canvasSettings}
                                         aspectRatio={(ASPECT_RATIO_PRESETS.find(p => p.id === activePresetId) || ASPECT_RATIO_PRESETS[0]).ratio}
                                         activeTransform={
                                             activeVideoId
@@ -3276,7 +3311,7 @@ export default function StudioPageClient() {
                                     />
 
                                     {/* Empty Project Overlay */}
-                                    {videoTrackItems.length === 0 && cards.length === 0 && (
+                                    {!hasDismissedEmptyOverlay && videoTrackItems.length === 0 && cards.length === 0 && (
                                         <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-studio-bg/90 backdrop-blur-md">
                                             <div className="flex flex-col items-center gap-8">
                                                 {/* Aspect Ratio Selection */}
@@ -3322,13 +3357,30 @@ export default function StudioPageClient() {
                                                     className="hidden"
                                                     accept="image/*,video/*"
                                                 />
+                                                <button
+                                                    onClick={() => setHasDismissedEmptyOverlay(true)}
+                                                    className="mt-4 text-studio-text-muted hover:text-white transition-colors text-sm underline underline-offset-4"
+                                                >
+                                                    Start with a blank canvas
+                                                </button>
                                             </div>
                                         </div>
                                     )}
                                 </div>
 
                                 {/* Timeline Section - Attached to bottom of Right Area */}
-                                <div className="flex-shrink-0 border-t border-studio-border bg-studio-panel z-30 w-full relative">
+                                <div className="flex-shrink-0 border-t border-studio-border bg-studio-panel z-30 w-full relative flex flex-col">
+                                    {/* Timeline Resize Handle */}
+                                    <div
+                                        className="absolute -top-1.5 left-0 w-full h-3 cursor-ns-resize z-50 group flex items-center justify-center"
+                                        onMouseDown={(e) => {
+                                            e.preventDefault();
+                                            setIsResizingTimeline(true);
+                                        }}
+                                    >
+                                        <div className="w-16 h-1 rounded-full bg-transparent group-hover:bg-primary/50 transition-colors" />
+                                    </div>
+                                    
                                     <StudioToolbar
                                         isPlaying={isPlaying}
                                         onPlayPause={() => timelineRef.current?.togglePlayPause()}
@@ -3353,7 +3405,7 @@ export default function StudioPageClient() {
                                         onPlatformChange={setCreatorPlatform}
                                     />
 
-                                    <div className="h-[280px]">
+                                    <div style={{ height: `${timelineHeight}px` }} className="min-h-[150px]">
                                         <Timeline
                                             ref={timelineRef}
                                             cards={cards}
