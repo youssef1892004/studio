@@ -1,0 +1,17 @@
+version: '3.8'
+
+services:
+  studio:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: nextjs_studio
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+    env_file:
+      - .env.local
+      # - NEXT_PUBLIC_AWS_REGION=${NEXT_PUBLIC_AWS_REGION}
+      # - NEXT_PUBLIC_AWS_S3_BUCKET_NAME=${NEXT_PUBLIC_AWS_S3_BUCKET_NAME}
+    restart: unless-stopped
