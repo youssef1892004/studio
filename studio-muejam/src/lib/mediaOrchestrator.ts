@@ -1,168 +1,104 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { fetchFile } from '@ffmpeg/util';
 
-export class MediaOrchestrator {
-  private ffmpeg: FFmpeg;
-  private worker: Worker | null = null;
-  private readonly targetSampleRate = 16000;
-  private readonly chunkDurationSec = 30;
+/**
+ * Extracts a 16kHz, mono, WAV audio track from a video File using FFmpeg in the browser.
+ * 
+ * @param videoFile - The local video File object to process
+ * @param onStatus - Optional callback to report human-readable status updates
+ * @returns A Promise resolving to a Uint8Array containing the extracted WAV audio
+ */
+export async function extractAudioFromVideo(
+  videoFile: File,
+  onStatus?: (status: string) => void
+): Promise<Uint8Array> {
+  const ffmpeg = new FFmpeg();
 
-  constructor() {
-    this.ffmpeg = new FFmpeg();
-  }
-
-  /**
-   * Main entry point: Process a local video file from start to finish.
-   */
-  public async processVideo(videoFile: File, onProgress?: (status: string) => void): Promise<string> {
-    try {
-      // Step A: Extract 16kHz mono WAV using FFmpeg in browser memory
-      onProgress?.('Loading FFmpeg engine...');
-      
-      // Assume ffmpeg-core files are hosted in the public directory as requested
-      if (!this.ffmpeg.loaded) {
-        await this.ffmpeg.load({
-          coreURL: '/ffmpeg/ffmpeg-core.js',
-          wasmURL: '/ffmpeg/ffmpeg-core.wasm',
-        });
-      }
-
-      onProgress?.('Extracting audio track from video...');
-      const inputName = `input_video${this.getFileExtension(videoFile.name)}`;
-      const outputName = 'output_audio.wav';
-
-      // Load the video file into the FFmpeg virtual file system
-      await this.ffmpeg.writeFile(inputName, await fetchFile(videoFile));
-
-      // Execute FFmpeg to extract standard audio (16kHz, mono, WAV)
-      await this.ffmpeg.exec([
-        '-i', inputName,
-        '-vn',                                // Disable video processing entirely
-        '-ar', this.targetSampleRate.toString(), // Resample to 16kHz
-        '-ac', '1',                           // Downmix to 1 channel (mono)
-        '-f', 'wav',                          // Force WAV format
-        outputName
-      ]);
-
-      onProgress?.('Decoding extracted audio...');
-      
-      // Read the processed WAV file back from the virtual file system
-      const wavFileData = await this.ffmpeg.readFile(outputName);
-      
-      // Clean up FFmpeg memory immediately
-      await this.ffmpeg.deleteFile(inputName);
-      await this.ffmpeg.deleteFile(outputName);
-
-      // Convert the raw WAV bytes into a Float32Array using the Web Audio API
-      const float32Audio = await this.decodeAudioData(wavFileData as Uint8Array);
-
-      // Step B: Chunk the audio into 30-second Float32Array segments
-      onProgress?.('Chunking audio for WebAssembly...');
-      const chunks = this.chunkAudio(float32Audio, this.targetSampleRate, this.chunkDurationSec);
-
-      // Step C & D: Transcribe chunks sequentially and aggregate the results
-      onProgress?.(`Starting transcription for ${chunks.length} segments...`);
-      const finalTranscript = await this.transcribeChunksSequentially(chunks, onProgress);
-
-      return finalTranscript;
-    } catch (error) {
-      console.error('[MediaOrchestrator] Orchestration failed:', error);
-      throw error;
-    } finally {
-      // Ensure the worker is safely terminated when completely finished or on error
-      this.terminateWorker();
-    }
-  }
-
-  /**
-   * Helper to safely extract the file extension
-   */
-  private getFileExtension(filename: string): string {
-    const ext = filename.split('.').pop();
-    return ext ? `.${ext}` : '.mp4';
-  }
-
-  /**
-   * Decodes standard WAV bytes into a raw PCM Float32Array using AudioContext
-   */
-  private async decodeAudioData(wavBytes: Uint8Array): Promise<Float32Array> {
-    // Initialize Web Audio API Context (Safari fallback included)
-    const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-    const audioContext = new AudioContextClass({
-      sampleRate: this.targetSampleRate
+  try {
+    onStatus?.('Loading FFmpeg core engines...');
+    
+    // Initialize FFmpeg, explicitly pointing to the core files in the public /ffmpeg/ directory
+    await ffmpeg.load({
+      coreURL: '/ffmpeg/ffmpeg-core.js',
+      wasmURL: '/ffmpeg/ffmpeg-core.wasm',
+      workerURL: '/ffmpeg/ffmpeg.worker.js',
     });
+
+    onStatus?.('Loading video file into browser memory...');
     
-    // Decode the audio data. We slice the buffer to avoid detaching the original Uint8Array buffer
-    const audioBuffer = await audioContext.decodeAudioData(wavBytes.buffer.slice(0));
+    // Generate safe file names for the virtual file system
+    const fileExtension = videoFile.name.split('.').pop() || 'mp4';
+    const inputName = `input_video.${fileExtension}`;
+    const outputName = 'output_audio.wav';
+
+    // Write the actual File object into FFmpeg's virtual file system
+    await ffmpeg.writeFile(inputName, await fetchFile(videoFile));
+
+    onStatus?.('Extracting 16kHz mono audio track...');
     
-    // Since we forced FFmpeg to output mono (1 channel), we can safely grab channel 0
-    return audioBuffer.getChannelData(0);
-  }
+    // Run the robust FFmpeg command string
+    await ffmpeg.exec([
+      '-i', inputName,        // Specify the input file
+      '-vn',                  // Completely disable the video stream processing
+      '-ac', '1',             // Downmix to Mono (1 channel)
+      '-ar', '16000',         // Resample audio to 16kHz (Standard for Whisper models)
+      '-f', 'wav',            // Force the output format to WAV
+      outputName              // Specify the output file name
+    ]);
 
-  /**
-   * Splits a large Float32Array into smaller Float32Array chunks based on max duration
-   */
-  private chunkAudio(audioData: Float32Array, sampleRate: number, durationSec: number): Float32Array[] {
-    const samplesPerChunk = sampleRate * durationSec;
-    const chunks: Float32Array[] = [];
+    onStatus?.('Retrieving processed audio...');
     
-    for (let i = 0; i < audioData.length; i += samplesPerChunk) {
-      // Create a copy of the slice so it can be safely transferred to the Web Worker
-      const chunk = audioData.slice(i, i + samplesPerChunk);
-      chunks.push(chunk);
-    }
+    // Read the processed WAV file back out of the virtual file system
+    const wavFileData = await ffmpeg.readFile(outputName);
+
+    // CRITICAL: Clean up the virtual file system to prevent massive browser memory leaks
+    await ffmpeg.deleteFile(inputName);
+    await ffmpeg.deleteFile(outputName);
+
+    onStatus?.('Audio extraction complete.');
+
+    // Return the raw byte array
+    return wavFileData as Uint8Array;
     
-    return chunks;
-  }
-
-  /**
-   * Feeds chunks to the Web Worker one by one and aggregates the text
-   */
-  private async transcribeChunksSequentially(chunks: Float32Array[], onProgress?: (status: string) => void): Promise<string> {
-    if (!this.worker) {
-      this.worker = new Worker('/transcriber.worker.js');
-    }
-
-    let fullTranscript = '';
-
-    for (let i = 0; i < chunks.length; i++) {
-      onProgress?.(`Transcribing chunk ${i + 1} of ${chunks.length}...`);
-      
-      const chunkText = await new Promise<string>((resolve, reject) => {
-        if (!this.worker) return reject(new Error('Worker was unexpectedly terminated.'));
-
-        // Set up one-time listener for this specific chunk
-        this.worker.onmessage = (event: MessageEvent) => {
-          const { success, text, error } = event.data;
-          if (success) {
-            resolve(text || '');
-          } else {
-            reject(new Error(error || 'Transcription failed inside the Web Worker.'));
-          }
-        };
-
-        this.worker.onerror = (error) => {
-          reject(error);
-        };
-
-        // Post the Float32Array chunk to the transcriber worker
-        this.worker.postMessage(chunks[i]);
-      });
-
-      // Append the text block, adding a space to separate chunks properly
-      fullTranscript += chunkText.trim() + ' ';
-    }
-
-    return fullTranscript.trim();
-  }
-
-  /**
-   * Safely kills the background worker
-   */
-  public terminateWorker() {
-    if (this.worker) {
-      this.worker.terminate();
-      this.worker = null;
+  } catch (error) {
+    console.error('[extractAudioFromVideo] FFmpeg processing failed:', error);
+    throw new Error('An error occurred while extracting audio from the video file.');
+  } finally {
+    // Terminate the FFmpeg worker entirely to flush all allocated WASM memory
+    try {
+      ffmpeg.terminate();
+    } catch (cleanupError) {
+      console.warn('Non-fatal error during FFmpeg termination:', cleanupError);
     }
   }
+}
+
+/**
+ * Chunks an AudioBuffer into sequential Float32Array segments for Web Worker processing.
+ * 
+ * @param audioBuffer - The fully decoded AudioBuffer containing the track data
+ * @param chunkDurationSeconds - The exact duration in seconds for each chunk (defaults to 30)
+ * @returns An array of Float32Array chunks ready for processing
+ */
+export function chunkAudioBuffer(
+  audioBuffer: AudioBuffer,
+  chunkDurationSeconds: number = 30
+): Float32Array[] {
+  // We explicitly target channel 0 since our FFmpeg extraction forced mono audio
+  const channelData = audioBuffer.getChannelData(0);
+  const sampleRate = audioBuffer.sampleRate;
+  
+  // Calculate the precise number of samples that fit into a single chunk
+  const samplesPerChunk = sampleRate * chunkDurationSeconds;
+  const chunks: Float32Array[] = [];
+  
+  // Loop through the massive array in chunks
+  for (let i = 0; i < channelData.length; i += samplesPerChunk) {
+    // .slice() automatically handles cases where (i + samplesPerChunk) exceeds array length,
+    // gracefully creating a shorter final array without causing out-of-bounds errors.
+    const chunk = channelData.slice(i, i + samplesPerChunk);
+    chunks.push(chunk);
+  }
+  
+  return chunks;
 }
