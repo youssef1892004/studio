@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { v4 as uuidv4 } from 'uuid';
+import crypto from 'crypto';
 
 export async function GET(request: Request) {
   try {
@@ -9,31 +9,34 @@ export async function GET(request: Request) {
     const bucketName = process.env.AWS_S3_BUCKET_NAME;
 
     if (!region || !bucketName) {
+      console.error('Missing AWS_REGION or AWS_S3_BUCKET_NAME environment variables.');
       return NextResponse.json(
-        { error: 'AWS region or bucket name is not configured.' },
+        { error: 'Server configuration error.' },
         { status: 500 }
       );
     }
 
     const s3Client = new S3Client({ region });
-    const fileKey = uuidv4();
+    
+    // Generate a unique file key
+    const fileKey = crypto.randomUUID();
 
     const command = new PutObjectCommand({
       Bucket: bucketName,
       Key: fileKey,
     });
 
-    // URL expires in 1 hour (3600 seconds)
-    const preSignedUrl = await getSignedUrl(s3Client, command, { expiresIn: 3600 });
+    // Generate the presigned URL, valid for 1 hour (3600 seconds)
+    const presignedUrl = await getSignedUrl(s3Client, command, { expiresIn: 3600 });
 
     return NextResponse.json({
-      url: preSignedUrl,
-      key: fileKey,
+      presignedUrl,
+      fileKey,
     });
   } catch (error) {
-    console.error('Error generating pre-signed URL:', error);
+    console.error('Error generating presigned URL:', error);
     return NextResponse.json(
-      { error: 'Failed to generate pre-signed URL.' },
+      { error: 'Failed to generate presigned URL.' },
       { status: 500 }
     );
   }
