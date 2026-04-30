@@ -1,0 +1,34 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Environment variables
+.env
+.env.*
+
+# Media files
+*.mp4
+*.mkv
+*.avi
+
+# Test outputs
+test*.txt
+*_debug*.txt
+
+# IDE / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Go workspaces
+go.work
+go.work.sum
+
+# Ignore any large logs or temp files
+*.log
+tmp/
+temp/

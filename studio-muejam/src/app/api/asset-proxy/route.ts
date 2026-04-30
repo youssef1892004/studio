@@ -1,0 +1,131 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
+
+// Environment variables
+const AWS_ACCESS_KEY_ID = process.env.AWS_ACCESS_KEY_ID;
+const AWS_SECRET_ACCESS_KEY = process.env.AWS_SECRET_ACCESS_KEY;
+const S3_BUCKET_NAME = process.env.AWS_S3_BUCKET_NAME;
+const AWS_REGION = process.env.AWS_REGION;
+const WASABI_ENDPOINT = "https://s3.eu-south-1.wasabisys.com";
+
+function guessMime(u: string) {
+    const p = u.split('?')[0].toLowerCase();
+    if (p.endsWith('.mp4')) return 'video/mp4';
+    if (p.endsWith('.webm')) return 'video/webm';
+    if (p.endsWith('.mov')) return 'video/quicktime';
+    if (p.endsWith('.m4a')) return 'audio/mp4';
+    if (p.endsWith('.mp3')) return 'audio/mpeg';
+    if (p.endsWith('.wav')) return 'audio/wav';
+    if (p.endsWith('.png')) return 'image/png';
+    if (p.endsWith('.jpg') || p.endsWith('.jpeg')) return 'image/jpeg';
+    if (p.endsWith('.webp')) return 'image/webp';
+    if (p.endsWith('.gif')) return 'image/gif';
+    return 'application/octet-stream';
+}
+
+export async function GET(request: NextRequest) {
+    try {
+        const { searchParams } = new URL(request.url);
+        const fileUrl = searchParams.get('url');
+
+        if (!fileUrl) {
+            return NextResponse.json({ error: 'Missing url parameter' }, { status: 400 });
+        }
+
+        if (!S3_BUCKET_NAME || !AWS_REGION || !AWS_ACCESS_KEY_ID || !AWS_SECRET_ACCESS_KEY) {
+            return NextResponse.json({ error: 'Server configuration error' }, { status: 500 });
+        }
+
+        // Guard: Reject non-http URLs (UUIDs, Raw Keys)
+        if (!fileUrl.startsWith('http://') && !fileUrl.startsWith('https://')) {
+            console.error('[asset-proxy] Rejected non-http url:', fileUrl);
+            return NextResponse.json({ error: 'Invalid asset URL' }, { status: 400 });
+        }
+
+        // URL parser based extraction for robust S3 / Wasabi parsing
+        let key = '';
+        try {
+            const parsedUrl = new URL(fileUrl);
+            const pathName = parsedUrl.pathname.replace(/^\/+/, ''); // Remove leading slash
+
+            // Check if subdomain (vhost) contains the bucket name
+            if (parsedUrl.host.startsWith(`${S3_BUCKET_NAME}.`)) {
+                key = pathName;
+            } else {
+                // Path-style: e.g. /bucket-name/uploads/...
+                const [bucketFromPath, ...rest] = pathName.split('/');
+                if (bucketFromPath === S3_BUCKET_NAME) {
+                    key = rest.join('/');
+                } else {
+                    // Fallback assuming everything after the first slash is the key,
+                    // If bucket isn't explicitly matched, just take the whole path 
+                    // which is what we need if the bucket is hidden behind a CDN proxy.
+                    key = pathName;
+                }
+            }
+        } catch (e: any) {
+            console.error('[asset-proxy] URL parsing failed for', fileUrl, e.message);
+            return NextResponse.json({ error: 'Invalid URL format' }, { status: 400 });
+        }
+
+        if (!key) {
+            return NextResponse.json({ error: 'Empty file key' }, { status: 400 });
+        }
+
+        // Decode URI components in case the key has spaces or special chars
+        key = decodeURIComponent(key);
+
+        console.log('[asset-proxy] Extracted key:', key, 'from:', fileUrl);
+
+        const s3Client = new S3Client({
+            region: AWS_REGION,
+            endpoint: WASABI_ENDPOINT,
+            credentials: {
+                accessKeyId: AWS_ACCESS_KEY_ID,
+                secretAccessKey: AWS_SECRET_ACCESS_KEY,
+            }
+        });
+
+        const range = request.headers.get('range'); // Capture Client Range Request
+
+        const command = new GetObjectCommand({
+            Bucket: S3_BUCKET_NAME,
+            Key: key,
+            Range: range || undefined, // Forward to S3
+        });
+
+        const response = await s3Client.send(command);
+
+        if (!response.Body) {
+            return NextResponse.json({ error: 'File not found' }, { status: 404 });
+        }
+
+        // Convert stream to Web Response
+        // @ts-ignore
+        const stream = response.Body.transformToWebStream();
+
+        const headers: Record<string, string> = {
+            'Access-Control-Allow-Origin': '*',
+            'Cross-Origin-Resource-Policy': 'cross-origin', // Required for require-corp COEP
+            'Cross-Origin-Embedder-Policy': 'require-corp',
+            'Cross-Origin-Opener-Policy': 'same-origin',
+            'Content-Type': response.ContentType || guessMime(fileUrl),
+            'Cache-Control': 'public, max-age=31536000, immutable',
+        };
+
+        // Forward Critical Streaming Headers
+        if (response.ContentRange) headers['Content-Range'] = response.ContentRange;
+        if (response.ContentLength) headers['Content-Length'] = response.ContentLength.toString();
+        if (response.AcceptRanges) headers['Accept-Ranges'] = response.AcceptRanges;
+        if (response.ETag) headers['ETag'] = response.ETag;
+
+        return new NextResponse(stream, {
+            status: response.ContentRange ? 206 : 200, // Partial or Full
+            headers: headers as any
+        });
+
+    } catch (error: any) {
+        console.error("Proxy error:", error);
+        return NextResponse.json({ error: 'Failed to fetch file' }, { status: 500 });
+    }
+}

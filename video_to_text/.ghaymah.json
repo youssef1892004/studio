@@ -1,0 +1,17 @@
+{
+  "id": "abb5b782-0c0e-4fc4-898a-cfd2de2980b6",
+  "name": "video-to-text",
+  "projectId": "4ae25ff8-4f3c-4d84-90ad-7c976b66e7f3",
+  "ports": [
+    {
+      "expose": true,
+      "number": 80
+    }
+  ],
+  "publicAccess": {
+    "enabled": true,
+    "domain": "auto"
+  },
+  "resourceTier": "t1",
+  "dockerFileName": "Dockerfile"
+}
