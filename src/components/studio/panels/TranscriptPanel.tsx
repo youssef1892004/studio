@@ -62,6 +62,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const elapsedRef = useRef<Record<string, number>>({});
+  // Tracks which device Whisper ran on (set during onProgress callbacks)
+  const deviceLabelRef = useRef<string>('');
 
   const [status, setStatus] = useState<UploadStatus>('idle');
   const [progress, setProgress] = useState(0);
@@ -232,35 +234,48 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     }
     setStatus('uploading');
     setError(null);
-    setProgressMsg('Initializing upload...');
+    deviceLabelRef.current = '';
+    setProgressMsg('Initializing...');
 
-    const toastId = toast.loading(`Processing ${file.name}...`);
+    const toastId = toast.loading(`Processing ${file.name}…`);
 
     try {
-      // 1. Process Video Locally via WebGPU
+      // Path A + Path B run in parallel:
+      //   Path A — S3 upload (background, fire-and-forget)
+      //   Path B — local Whisper-Medium transcription (primary)
+      const s3UploadPromise = uploadFile(file).catch((e) => {
+        console.warn('[TranscriptPanel] S3 upload failed (non-blocking):', e);
+        return null; // Don't let S3 failure block the transcript
+      });
+
+      // Path B: Local AI transcription (blocks until done, fires progress updates)
       const result = await processVideoForTranscription(file, (msg) => {
+        // Capture the device label from progress messages so we can show it in the toast
+        if (msg.includes('WebGPU')) deviceLabelRef.current = '⚡ WebGPU';
+        else if (msg.includes('CPU')) deviceLabelRef.current = '🖥 CPU';
         setProgressMsg(msg);
       });
 
-      // 2. Upload to S3 (Background or sequential)
-      setProgressMsg('Uploading video to cloud library...');
-      const fileKey = await uploadFile(file);
-      
-      // Fallback S3 URL construction (in real app, use the actual endpoint returned by useDirectUpload/S3)
-      const url = `https://${process.env.NEXT_PUBLIC_AWS_S3_BUCKET_NAME || 's3.amazonaws.com'}/${fileKey}`;
-      
-      // 3. Format results to match UI expectations
+      // Wait for S3 (likely already done; if not, wait now)
+      setProgressMsg('Finalizing cloud upload…');
+      const fileKey = await s3UploadPromise;
+
+      const url = fileKey
+        ? `https://${process.env.NEXT_PUBLIC_AWS_S3_BUCKET_NAME || 's3.amazonaws.com'}/${fileKey}`
+        : '';
+
+      // Format Whisper chunks into UI segments
       const segments = result.chunks?.map((chunk: any) => ({
         start: chunk.timestamp[0],
-        end: chunk.timestamp[1] || chunk.timestamp[0] + 5,
-        text: chunk.text
-      })) || [];
+        end: chunk.timestamp[1] ?? chunk.timestamp[0] + 5,
+        text: chunk.text,
+      })) ?? [];
 
       const newResult: TranscriptResult = {
         uploadId: fileKey || crypto.randomUUID(),
-        url: url,
+        url,
         size: file.size,
-        duration: 'Local', // Can compute via audio context if needed
+        duration: 'Local',
         fileName: file.name,
         uploadedAt: new Date().toISOString(),
         transcriptStatus: 'done',
@@ -270,17 +285,18 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
       setResults(prev => [newResult, ...prev]);
 
-      if (onAddVideo) {
-        onAddVideo({ url: url, type: file.type });
+      if (onAddVideo && url) {
+        onAddVideo({ url, type: file.type });
       }
 
+      const deviceLabel = deviceLabelRef.current || '⚡ Local AI';
       if (segments.length) {
-        toast.success('Transcript ready! ⚡ WebGPU Accelerated.', { id: toastId, duration: 6000 });
+        toast.success(`Transcript ready! ${deviceLabel} — multilingual.`, { id: toastId, duration: 6000 });
         if (onAddSubtitles) onAddSubtitles(segments);
       } else {
-        toast.success('Transcription completed without segments.', { id: toastId });
+        toast.success('Transcription completed.', { id: toastId });
       }
-      
+
       setStatus('success');
     } catch (err: any) {
       setError(err.message || 'Processing failed');
@@ -337,10 +353,11 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       setResults(prev => [newResult, ...prev]);
 
       if (segments.length) {
-        toast.success('Transcript ready! ⚡ WebGPU Accelerated.', { id: toastId, duration: 6000 });
+        const deviceLabel = deviceLabelRef.current || '⚡ Local AI';
+        toast.success(`Transcript ready! ${deviceLabel} — multilingual.`, { id: toastId, duration: 6000 });
         if (onAddSubtitles) onAddSubtitles(segments);
       } else {
-        toast.success('Transcription completed without segments.', { id: toastId });
+        toast.success('Transcription completed.', { id: toastId });
       }
 
       setStatus('success');
