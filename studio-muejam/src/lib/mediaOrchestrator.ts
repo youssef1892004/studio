@@ -1,163 +1,120 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { fetchFile } from '@ffmpeg/util';
 
-/**
- * Task 7 - Part 1
- * Extracts a 16kHz, mono, WAV audio track from a video File using FFmpeg in the browser.
- */
-export async function extractAudioFromVideo(
-  videoFile: File,
-  onStatus?: (status: string) => void
-): Promise<Uint8Array> {
+export async function extractAudioFromVideo(videoFile: File): Promise<Uint8Array> {
+  // Initialize the @ffmpeg/ffmpeg instance
   const ffmpeg = new FFmpeg();
 
-  try {
-    onStatus?.('Loading FFmpeg core engines...');
-    
-    await ffmpeg.load({
-      coreURL: '/ffmpeg/ffmpeg-core.js',
-      wasmURL: '/ffmpeg/ffmpeg-core.wasm',
-      workerURL: '/ffmpeg/ffmpeg.worker.js',
-    });
+  // Explicitly set the coreURL and wasmURL to point to the core files in the public directory
+  await ffmpeg.load({
+    coreURL: '/ffmpeg/ffmpeg-core.js',
+    wasmURL: '/ffmpeg/ffmpeg-core.wasm',
+  });
 
-    onStatus?.('Loading video file into browser memory...');
-    
-    const fileExtension = videoFile.name.split('.').pop() || 'mp4';
-    const inputName = `input_video.${fileExtension}`;
-    const outputName = 'output_audio.wav';
+  // Use fetchFile to load the videoFile into the FFmpeg virtual file system as 'input.mp4'
+  await ffmpeg.writeFile('input.mp4', await fetchFile(videoFile));
 
-    await ffmpeg.writeFile(inputName, await fetchFile(videoFile));
+  // Run the exact FFmpeg command to extract 16kHz, mono audio
+  await ffmpeg.exec([
+    '-i', 'input.mp4',
+    '-vn',
+    '-acodec', 'pcm_s16le',
+    '-ar', '16000',
+    '-ac', '1',
+    'output.wav'
+  ]);
 
-    onStatus?.('Extracting 16kHz mono audio track...');
-    
-    await ffmpeg.exec([
-      '-i', inputName,
-      '-vn',
-      '-ac', '1',
-      '-ar', '16000',
-      '-f', 'wav',
-      outputName
-    ]);
+  // Read 'output.wav' from the virtual file system
+  const outputData = await ffmpeg.readFile('output.wav');
 
-    onStatus?.('Retrieving processed audio...');
-    
-    const wavFileData = await ffmpeg.readFile(outputName);
+  // Delete both 'input.mp4' and 'output.wav' from the virtual file system to free up memory
+  await ffmpeg.deleteFile('input.mp4');
+  await ffmpeg.deleteFile('output.wav');
 
-    await ffmpeg.deleteFile(inputName);
-    await ffmpeg.deleteFile(outputName);
-
-    onStatus?.('Audio extraction complete.');
-
-    return wavFileData as Uint8Array;
-    
-  } catch (error) {
-    console.error('[extractAudioFromVideo] FFmpeg processing failed:', error);
-    throw new Error('An error occurred while extracting audio from the video file.');
-  } finally {
-    try {
-      ffmpeg.terminate();
-    } catch (cleanupError) {
-      console.warn('Non-fatal error during FFmpeg termination:', cleanupError);
-    }
-  }
+  // Return the Uint8Array of the WAV file
+  return outputData as Uint8Array;
 }
 
-/**
- * Task 7 - Part 2
- * Chunks an AudioBuffer into sequential Float32Array segments for Web Worker processing.
- */
-export function chunkAudioBuffer(
-  audioBuffer: AudioBuffer,
-  chunkDurationSeconds: number = 30
-): Float32Array[] {
-  const channelData = audioBuffer.getChannelData(0);
-  const sampleRate = audioBuffer.sampleRate;
+export async function decodeAudio(wavBytes: Uint8Array): Promise<AudioBuffer> {
+  // Use the browser's AudioContext to decode the bytes (with Safari fallback)
+  const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+  const audioContext = new AudioContextClass();
   
-  const samplesPerChunk = sampleRate * chunkDurationSeconds;
+  // We slice the underlying ArrayBuffer to ensure we don't detach the original Uint8Array
+  return await audioContext.decodeAudioData(wavBytes.buffer.slice(0));
+}
+
+export function chunkAudio(audioBuffer: AudioBuffer, durationSeconds: number = 30): Float32Array[] {
+  // Extract the channel data using audioBuffer.getChannelData(0)
+  const channelData = audioBuffer.getChannelData(0);
+  
+  // Calculate the chunk size based on audioBuffer.sampleRate * durationSeconds
+  const chunkSize = audioBuffer.sampleRate * durationSeconds;
+  
   const chunks: Float32Array[] = [];
   
-  for (let i = 0; i < channelData.length; i += samplesPerChunk) {
-    const chunk = channelData.slice(i, i + samplesPerChunk);
-    chunks.push(chunk);
+  // Use a for loop to slice the Float32Array into chunks and push them to an array
+  for (let i = 0; i < channelData.length; i += chunkSize) {
+    // JavaScript's .slice() safely handles out-of-bounds indices, 
+    // guaranteeing the final chunk is cut correctly even if it's shorter than the duration
+    chunks.push(channelData.slice(i, i + chunkSize));
   }
   
   return chunks;
 }
 
-/**
- * Task 7 - Part 3
- * Main master utility to process a video file from start to finish.
- * Orchestrates extraction, decoding, chunking, and worker transcription.
- * 
- * @param videoFile - The local video File object to process
- * @param onStatus - Optional callback to track the pipeline progress
- * @returns A Promise resolving to the final aggregated transcript string
- */
-export async function processVideoForTranscription(
-  videoFile: File,
-  onStatus?: (status: string) => void
-): Promise<string> {
+export async function processVideo(videoFile: File): Promise<string> {
   let worker: Worker | null = null;
-
+  
   try {
-    // Step A: Call extractAudioFromVideo to get the WAV data.
-    const wavBytes = await extractAudioFromVideo(videoFile, onStatus);
-
-    // Step B: Decode the WAV data into an AudioBuffer using the browser's AudioContext.
-    onStatus?.('Decoding audio data into browser context...');
-    const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-    const audioContext = new AudioContextClass({ sampleRate: 16000 });
+    // Await extractAudioFromVideo
+    const wavBytes = await extractAudioFromVideo(videoFile);
     
-    // Slice the buffer before decoding to prevent detaching the original Uint8Array memory
-    const audioBuffer = await audioContext.decodeAudioData(wavBytes.buffer.slice(0));
-
-    // Step C: Pass the AudioBuffer to chunkAudioBuffer to get 30-second chunks.
-    onStatus?.('Chunking audio into 30-second segments...');
-    const audioChunks = chunkAudioBuffer(audioBuffer, 30);
-
-    // Step D: Instantiate the Whisper Web Worker.
-    onStatus?.('Booting up Whisper AI Web Worker...');
+    // Await decodeAudio
+    const audioBuffer = await decodeAudio(wavBytes);
+    
+    // Call chunkAudio
+    const chunks = chunkAudio(audioBuffer, 30);
+    
+    // Instantiate new Worker
     worker = new Worker('/transcriber.worker.js');
+    
+    let fullTranscript = '';
 
-    let finalTranscript = '';
-
-    // Step E: Sequentially postMessage each chunk to the worker and wait for response.
-    for (let i = 0; i < audioChunks.length; i++) {
-      onStatus?.(`Transcribing chunk ${i + 1} of ${audioChunks.length}...`);
-
+    // Loop through the chunks
+    for (let i = 0; i < chunks.length; i++) {
+      // For each chunk, use a Promise to postMessage the chunk to the worker
       const chunkText = await new Promise<string>((resolve, reject) => {
-        if (!worker) return reject(new Error('Worker terminated unexpectedly.'));
+        if (!worker) return reject(new Error('Worker instance is unavailable.'));
 
-        // Listen for the specific message from the Web Worker
+        // Resolve when the worker triggers onmessage with the transcript
         worker.onmessage = (event: MessageEvent) => {
           const { success, text, error } = event.data;
           if (success) {
             resolve(text || '');
           } else {
-            reject(new Error(error || 'Transcription failed inside the worker thread.'));
+            reject(new Error(error || 'Worker reported transcription failure.'));
           }
         };
 
-        worker.onerror = (errorEvent) => {
-          reject(new Error(errorEvent.message || 'Worker encountered a fatal error.'));
-        };
+        worker.onerror = (err) => reject(new Error(err.message || 'Fatal worker error.'));
 
-        // Send the Float32Array to the worker
-        worker.postMessage(audioChunks[i]);
+        // Transcriber worker expects an object with { audioData: Float32Array }
+        worker.postMessage({ audioData: chunks[i] });
       });
 
-      // Step F: Aggregate the returned text chunks into a single final transcript string.
-      finalTranscript += chunkText.trim() + ' ';
+      // Append each returned string to a master fullTranscript variable
+      fullTranscript += chunkText.trim() + ' ';
     }
 
-    onStatus?.('Transcription fully complete!');
-    return finalTranscript.trim();
+    // Return the fullTranscript
+    return fullTranscript.trim();
 
   } catch (error) {
-    console.error('[processVideoForTranscription] Pipeline failed:', error);
+    console.error('[processVideo] Critical Orchestration Error:', error);
     throw error;
   } finally {
-    // Step F (continued): Terminate the worker when finished to prevent memory leaks.
+    // Call worker.terminate() when all chunks are done (or if an error occurs)
     if (worker) {
       worker.terminate();
     }
