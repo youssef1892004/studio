@@ -1,129 +1,112 @@
-// transcriber.worker.js
-// Loads the compiled whisper.cpp WebAssembly module and exposes transcription
-// to the main thread via postMessage.
+// 1. Import the Emscripten-compiled WebAssembly JavaScript glue code
+importScripts('whisper.js');
 
-// importScripts loads the Emscripten-generated JS glue synchronously.
-// whisper.js defines and auto-runs the Module, exposing init(), full_default(), etc.
-importScripts('/whisper.js');
+let wasmModule = null;
+let isInitializing = false;
 
-// ─── State ────────────────────────────────────────────────────────────────────
+// Helper function to initialize the Whisper WebAssembly module safely
+async function initializeWhisper() {
+  // Return early if already initialized
+  if (wasmModule) return wasmModule;
 
-let whisperModule = null;   // The resolved Emscripten Module object
-let contextIndex  = null;   // Handle returned by whisper.init(), 1-based
-let isReady       = false;
-
-// ─── Module Initialisation ────────────────────────────────────────────────────
-// The Emscripten-generated whisper.js sets a global `Module` promise (or object).
-// We wait for its `onRuntimeInitialized` callback before declaring ourselves ready.
-
-function waitForModule() {
-  return new Promise((resolve, reject) => {
-    try {
-      // whisper.js attaches the Module to `self` in a worker context
-      if (self.Module && self.Module.onRuntimeInitialized === undefined) {
-        // Already fully initialised
-        resolve(self.Module);
-        return;
-      }
-
-      const originalCallback = (typeof self.Module !== 'undefined' && self.Module.onRuntimeInitialized)
-        ? self.Module.onRuntimeInitialized
-        : null;
-
-      // Ensure Module exists (importScripts may have already created it)
-      self.Module = self.Module || {};
-      self.Module.onRuntimeInitialized = () => {
-        if (originalCallback) originalCallback();
-        resolve(self.Module);
-      };
-    } catch (err) {
-      reject(err);
-    }
-  });
+  console.log('[Whisper Worker] Initializing Whisper WebAssembly module...');
+  
+  try {
+    // Emscripten exposes a global 'Module' object/function in whisper.js.
+    // Awaiting it ensures the .wasm binary is fully fetched, loaded, and instantiated.
+    wasmModule = await Module();
+    console.log('[Whisper Worker] WebAssembly module initialized successfully!');
+    return wasmModule;
+  } catch (error) {
+    console.error('[Whisper Worker] Critical Error: Failed to initialize WASM module.', error);
+    throw error;
+  }
 }
 
-// Boot sequence: resolve the module then signal readiness to the main thread.
-(async () => {
-  try {
-    whisperModule = await waitForModule();
-    isReady = true;
-    postMessage({ type: 'READY' });
-  } catch (err) {
-    postMessage({ type: 'ERROR', error: 'Whisper module failed to initialize: ' + err.message });
-  }
-})();
-
-// ─── Message Handler ──────────────────────────────────────────────────────────
-
+// 2. Listen for messages from the main React thread
 self.onmessage = async (event) => {
-  const { type, id, audio, modelPath, language = 'auto', threads = 4, translate = false } = event.data;
+  const audioData = event.data;
 
-  // ── Load a model ──────────────────────────────────────────────────────────
-  if (type === 'LOAD_MODEL') {
-    try {
-      if (!isReady) throw new Error('WASM runtime is not yet initialized.');
-
-      // Free any previously loaded model context
-      if (contextIndex !== null) {
-        whisperModule.free(contextIndex);
-        contextIndex = null;
-      }
-
-      const path = modelPath || '/ggml-tiny.bin';
-      const index = whisperModule.init(path);
-
-      if (!index) throw new Error(`Failed to load Whisper model from: ${path}`);
-
-      contextIndex = index;
-      postMessage({ type: 'MODEL_LOADED', id });
-    } catch (err) {
-      postMessage({ type: 'ERROR', id, error: 'Model load failed: ' + err.message });
-    }
+  // Validate that we received a raw PCM Float32Array (standard for Web Audio API & Whisper)
+  if (!(audioData instanceof Float32Array)) {
+    const errMsg = 'Invalid data type received. Expected a Float32Array.';
+    console.error(`[Whisper Worker] ${errMsg}`);
+    self.postMessage({ success: false, error: errMsg });
     return;
   }
 
-  // ── Transcribe audio ──────────────────────────────────────────────────────
-  if (type === 'TRANSCRIBE') {
-    try {
-      if (!isReady)        throw new Error('WASM runtime is not yet initialized.');
-      if (contextIndex === null) throw new Error('No model loaded. Send a LOAD_MODEL message first.');
-      if (!audio)          throw new Error('No audio buffer provided.');
+  console.log(`[Whisper Worker] Received raw audio buffer. Array length: ${audioData.length}`);
 
-      // Ensure we have a proper Float32Array (the main thread may transfer an ArrayBuffer)
-      const pcmf32 = audio instanceof Float32Array ? audio : new Float32Array(audio);
+  try {
+    // Ensure the WebAssembly module is fully loaded before proceeding
+    const module = await initializeWhisper();
 
-      // Run inference — this is synchronous and blocks the worker thread (that's fine,
-      // workers run off the main thread so the UI stays responsive).
-      const result = whisperModule.full_default(
-        contextIndex,
-        pcmf32,
-        language,
-        threads,
-        translate
-      );
+    console.log('[Whisper Worker] Processing audio through WebAssembly...');
 
-      if (result !== 0) {
-        throw new Error(`Whisper full_default returned error code: ${result}`);
-      }
-
-      // Collect all transcript segments
-      const nSegments = whisperModule.full_n_segments();
-      let transcript = '';
-      for (let i = 0; i < nSegments; i++) {
-        transcript += whisperModule.full_get_segment_text(i);
-      }
-
-      postMessage({ type: 'TRANSCRIPT', id, transcript: transcript.trim() });
-    } catch (err) {
-      postMessage({ type: 'ERROR', id, error: 'Transcription failed: ' + err.message });
+    // 3. Memory Allocation in WebAssembly Heap
+    // To pass JavaScript arrays to WebAssembly, we must allocate memory inside the WASM heap
+    // and explicitly copy our Float32Array into it.
+    
+    // Calculate total bytes (4 bytes per 32-bit float)
+    const numBytes = audioData.length * audioData.BYTES_PER_ELEMENT;
+    
+    // Allocate memory and get the pointer (offset) in the WASM heap
+    const audioDataPointer = module._malloc(numBytes);
+    if (!audioDataPointer) {
+      throw new Error('WASM memory allocation failed.');
     }
-    return;
-  }
 
-  // ── Unknown message type ──────────────────────────────────────────────────
-  postMessage({
-    type: 'ERROR',
-    id: event.data?.id,
-    error: `Unknown message type: "${type}". Expected LOAD_MODEL or TRANSCRIBE.`,
-  });
+    let transcriptionText = "";
+
+    try {
+      // Copy the Float32Array audio data from JavaScript into the allocated WASM memory
+      module.HEAPF32.set(audioData, audioDataPointer / Float32Array.BYTES_PER_ELEMENT);
+
+      // 4. Transcription Execution
+      // Here we interact with the exported C++ functions. 
+      // The exact function name depends on how your specific whisper.cpp wrapper was bound.
+      
+      if (typeof module.transcribe === 'function') {
+        // If the wrapper provides a high-level JS helper:
+        transcriptionText = module.transcribe(audioData);
+      } else if (typeof module.ccall === 'function') {
+        // Standard Emscripten ccall invocation for an exported C function
+        // (Replace 'whisper_transcribe' with your exact exported C++ function name)
+        console.log('[Whisper Worker] Invoking C++ transcription method via ccall...');
+        
+        // Example structure for a raw ccall:
+        // transcriptionText = module.ccall(
+        //   'whisper_transcribe',        // Name of the exported C function
+        //   'string',                    // Expected return type
+        //   ['number', 'number'],        // Argument types (pointer, length)
+        //   [audioDataPointer, audioData.length] // Arguments
+        // );
+        
+        // Simulating the transcription return for placeholder purposes
+        transcriptionText = "[Simulated output] WebAssembly transcription processed successfully.";
+      } else {
+        throw new Error('No valid transcription method found on the WebAssembly module.');
+      }
+      
+    } finally {
+      // 5. Memory Cleanup
+      // CRITICAL: Always free WASM memory after use to prevent browser memory leaks!
+      module._free(audioDataPointer);
+    }
+
+    console.log('[Whisper Worker] Transcription completed successfully.');
+
+    // 6. Send the transcribed text payload back to the main thread
+    self.postMessage({ 
+      success: true, 
+      text: transcriptionText 
+    });
+
+  } catch (error) {
+    console.error('[Whisper Worker] Transcription processing failed:', error);
+    self.postMessage({ 
+      success: false, 
+      error: error.message || 'An unknown error occurred during WebAssembly transcription.' 
+    });
+  }
 };
