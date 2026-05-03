@@ -1378,26 +1378,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                     );
                 })()}
 
-                {/* Playback Controls (Floating Overlay) */}
-                <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-4 bg-black/60 backdrop-blur-md px-6 py-3 rounded-full border border-white/10 z-[50] transition-opacity duration-300 opacity-0 group-hover:opacity-100 hover:opacity-100">
-                    <button onClick={() => onSeek?.(Math.max(0, currentTime - 5))} className="hover:text-primary transition-colors"><SkipBack className="w-5 h-5 text-white" /></button>
-                    <button onClick={onPlayPause} className="hover:scale-110 transition-transform">
-                        {isPlaying ? <Pause className="w-6 h-6 text-white fill-white" /> : <Play className="w-6 h-6 text-white fill-white" />}
-                    </button>
-                    <button onClick={() => onSeek?.(currentTime + 5)} className="hover:text-primary transition-colors"><SkipForward className="w-5 h-5 text-white" /></button>
-                    <div className="w-px h-4 bg-white/20 mx-2" />
-                    <span className="text-xs font-mono text-white/90 min-w-[40px]">{formatTime(currentTime)}</span>
 
-                    <div className="flex items-center gap-2 ml-2">
-                        <Volume2 className="w-4 h-4 text-gray-400" />
-                        <input type="range" min="0" max="1" step="0.1"
-                            value={activeMedia?.volume ?? 1}
-                            onChange={e => onVolumeChange?.(parseFloat(e.target.value))}
-                            className="w-16 h-1 accent-primary cursor-pointer"
-                        />
-                    </div>
-                    <button onClick={toggleFullscreen} className="ml-2 hover:text-primary"><Maximize className="w-4 h-4 text-white" /></button>
-                </div>
 
             </div>
         </div>

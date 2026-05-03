@@ -1,7 +1,7 @@
 # ==========================================
 # Stage 1: Rust Builder (WASM Compilation)
 # ==========================================
-FROM rust:slim-bullseye AS rust-builder
+FROM rust:slim-bookworm AS rust-builder
 WORKDIR /app
 
 # Install curl to download wasm-pack and build dependencies to prevent compilation hangs
@@ -20,15 +20,18 @@ RUN wasm-pack build --target web --out-dir ../public/wasm --release
 # ==========================================
 # Stage 2: Node.js Builder (Next.js Build)
 # ==========================================
-FROM node:18-alpine AS builder
+FROM node:20-slim AS builder
 WORKDIR /app
 
-# Install compatibility libraries and CA certs
-RUN apk add --no-cache libc6-compat ca-certificates && update-ca-certificates
+# Install CA certs
+RUN apt-get update && apt-get install -y ca-certificates && update-ca-certificates && rm -rf /var/lib/apt/lists/*
 
 # Install Dependencies
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm config set fetch-retries 5 \
+    && npm config set fetch-retry-mintimeout 20000 \
+    && npm config set fetch-retry-maxtimeout 120000
+RUN npm install --no-audit --no-fund
 
 # Copy Source Code
 COPY . .
@@ -64,7 +67,7 @@ RUN npm run build
 # ==========================================
 # Stage 3: Production Runner
 # ==========================================
-FROM node:18-alpine AS runner
+FROM node:20-slim AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
@@ -72,12 +75,12 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
-# Install FFmpeg (Required for audio processing) and CA certs for upstream fetches
-RUN apk add --no-cache ffmpeg ca-certificates && update-ca-certificates
+# Install FFmpeg (Required for audio processing) and CA certs
+RUN apt-get update && apt-get install -y ffmpeg ca-certificates && update-ca-certificates && rm -rf /var/lib/apt/lists/*
 
 # Setup User
-RUN addgroup --system --gid 1001 nodejs
-RUN adduser --system --uid 1001 nextjs
+RUN groupadd --system --gid 1001 nodejs
+RUN useradd --system --uid 1001 nextjs
 
 # Copy Public Assets
 # Copy Public Assets

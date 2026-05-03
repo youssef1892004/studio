@@ -35,6 +35,7 @@ import DynamicPanel from '@/components/studio/DynamicPanel';
 import StudioContextMenu from '@/components/studio/StudioContextMenu';
 import PropertiesPanel from '@/components/studio/PropertiesPanel';
 import { useStudioHistory } from '@/hooks/useStudioHistory';
+import ScriptAssistant from './ai-assistant/ScriptAssistant';
 
 import { getApiUrl } from '@/lib/tts';
 import { notFound } from 'next/navigation';
@@ -96,6 +97,19 @@ export default function StudioPageClient() {
     const [isResizingTimeline, setIsResizingTimeline] = useState(false);
     const minTimelineHeight = 150;
     const maxTimelineHeight = typeof window !== 'undefined' ? window.innerHeight * 0.7 : 800;
+
+    const previewContainerRef = useRef<HTMLDivElement>(null);
+
+    const handleToggleFullscreen = useCallback(() => {
+        if (!previewContainerRef.current) return;
+        if (!document.fullscreenElement) {
+            previewContainerRef.current.requestFullscreen().catch(err => {
+                console.error(`Error attempting to enable fullscreen: ${err.message}`);
+            });
+        } else {
+            document.exitFullscreen();
+        }
+    }, []);
 
     // [Stability] Refs for stale closures in Undo/Redo
     const cardsRef = useRef<StudioBlock[]>([]);
@@ -3267,7 +3281,7 @@ export default function StudioPageClient() {
                             <div className="flex flex-col flex-1 h-full bg-studio-bg min-w-[500px]">
 
                                 {/* Center Preview Area */}
-                                <div className="flex-1 flex flex-col items-center justify-center relative overflow-hidden z-10 p-4">
+                                <div ref={previewContainerRef} className="flex-1 flex flex-col items-center justify-center relative overflow-hidden z-10 p-4 bg-studio-bg">
                                     <PreviewPlayer
                                         layers={activeVisualLayers}
                                         globalFilter={globalFilter}
@@ -3403,6 +3417,9 @@ export default function StudioPageClient() {
                                         onToggleCreatorMode={() => setIsCreatorMode(!isCreatorMode)}
                                         creatorPlatform={creatorPlatform}
                                         onPlatformChange={setCreatorPlatform}
+                                        activeVolume={activeMedia?.volume ?? 1}
+                                        onVolumeChange={handleUpdateVolume}
+                                        onToggleFullscreen={handleToggleFullscreen}
                                     />
 
                                     <div style={{ height: `${timelineHeight}px` }} className="min-h-[150px]">
@@ -3462,6 +3479,21 @@ export default function StudioPageClient() {
                     </div>
                 </div>
             )}
+
+            {/* AI Script Assistant (Bottom Right) */}
+            <ScriptAssistant
+                projectTitle={projectTitle}
+                projectDescription={projectDescription}
+                timelineBlocks={cards}
+                onAddBlock={(content) => {
+                    if (voices.length > 0) {
+                        handleAddGhostBlock(content, voices[0], voices[0].provider || "", 1, 1);
+                    } else {
+                        // Fallback or show error
+                        console.error("No voices available to add block");
+                    }
+                }}
+            />
         </PerformanceProvider>
     );
 }

@@ -4,7 +4,7 @@ import {
     Play, Pause, ZoomIn, ZoomOut,
     Scissors, MousePointer2, Trash2,
     Undo2, Redo2, Layers, Plus,
-    SkipBack, Settings, LayoutTemplate
+    SkipBack, Settings, LayoutTemplate, Maximize, Volume2
 } from 'lucide-react';
 import Button from '@/components/ui/Button';
 
@@ -42,6 +42,11 @@ interface StudioToolbarProps {
     onToggleCreatorMode?: () => void;
     creatorPlatform?: 'tiktok' | 'reels' | 'shorts';
     onPlatformChange?: (platform: 'tiktok' | 'reels' | 'shorts') => void;
+
+    // Media Controls
+    onToggleFullscreen?: () => void;
+    activeVolume?: number;
+    onVolumeChange?: (vol: number) => void;
 }
 
 const formatTimeFull = (time: number) => {
@@ -78,7 +83,12 @@ const StudioToolbar: React.FC<StudioToolbarProps> = ({
     isCreatorMode,
     onToggleCreatorMode,
     creatorPlatform,
-    onPlatformChange
+    onPlatformChange,
+    
+    // Media
+    onToggleFullscreen,
+    activeVolume = 1,
+    onVolumeChange
 }) => {
     return (
         <div className="h-14 bg-studio-panel border-t border-b border-studio-border flex items-center justify-between px-6 z-30 select-none relative shadow-sm" dir="ltr">
@@ -161,6 +171,33 @@ const StudioToolbar: React.FC<StudioToolbarProps> = ({
                     />
                     <ZoomIn size={16} className="text-studio-text-muted" />
                 </div>
+
+                {/* Volume Slider */}
+                {onVolumeChange && (
+                    <div className="flex items-center gap-2 bg-studio-bg px-4 py-2 rounded-full border border-studio-border w-32 shadow-sm group">
+                        <Volume2 size={16} className="text-studio-text-muted group-hover:text-studio-text transition-colors" />
+                        <input
+                            type="range"
+                            min="0"
+                            max="1"
+                            step="0.1"
+                            value={activeVolume}
+                            onChange={(e) => onVolumeChange(parseFloat(e.target.value))}
+                            className="w-full h-1.5 bg-studio-panel rounded-lg appearance-none cursor-pointer accent-studio-accent hover:accent-studio-accent/80 transition-all"
+                        />
+                    </div>
+                )}
+
+                {/* Fullscreen Toggle */}
+                {onToggleFullscreen && (
+                    <button
+                        onClick={onToggleFullscreen}
+                        className="p-2 bg-studio-bg border border-studio-border text-studio-text-muted hover:text-studio-text hover:bg-studio-panel rounded-xl shadow-sm transition-all"
+                        title="Fullscreen Preview"
+                    >
+                        <Maximize size={18} />
+                    </button>
+                )}
 
                 <div className="w-px h-6 bg-studio-border" />
 
