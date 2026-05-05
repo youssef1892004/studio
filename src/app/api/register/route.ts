@@ -69,7 +69,7 @@ export async function POST(request: NextRequest) {
       if (hasuraData.errors[0]?.extensions?.code === 'constraint-violation') {
         throw new Error('هذا البريد الإلكتروني مسجل بالفعل.');
       }
-      console.error("Hasura Error:", hasuraData.errors);
+      console.error("Hasura Error:", JSON.stringify(hasuraData.errors, null, 2));
       throw new Error(hasuraData.errors[0].message);
     }
 
