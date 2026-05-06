@@ -335,68 +335,35 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
         // Add all to UI immediately
         setAssets(prev => [...newAssets, ...prev]);
 
-        // Helper: Upload Single File
-        const uploadSingle = async (asset: Asset, file: File) => {
-            try {
-                const formData = new FormData();
-                formData.append('file', file);
-                formData.append('project_id', project?.id || 'temp');
-
-                const res = await fetch('/api/upload', {
-                    method: 'POST',
-                    body: formData
-                });
-
-                if (!res.ok) {
-                    const errorData = await res.json().catch(() => ({}));
-                    throw new Error(errorData.error || errorData.message || `Upload failed with status ${res.status}`);
-                }
-
-                const data = await res.json();
-
-                if (data.warning || data.dbError) {
-                    console.warn(`[${file.name}] Upload Warning:`, data.warning, data.dbError);
-                    // Optional: Show aggregated warning?
-                }
-
-                setAssets(prev => prev.map(a => {
-                    if (a.clientId === asset.clientId) {
-                        return {
-                            ...a,
-                            id: data.id || a.id,
-                            url: data.url,
-                            created_at: data.created_at || a.created_at,
-                            status: 'pending' as const,
-                        };
-                    }
-                    return a;
-                }));
-            } catch (error) {
-                console.error(`[${file.name}] Failed:`, error);
-                setAssets(prev => prev.map(a => a.clientId === asset.clientId ? { ...a, status: 'error' } : a));
-                throw error; // Re-throw to count failures
-            }
-        };
-
         // 2. Process All
         try {
-            await Promise.all(newAssets.map((asset, i) => uploadSingle(asset, files[i])));
+            // [PRODUCTION] Local-only logic:
+            // Since we aren't uploading to S3 anymore, we simply mark them as 'ready'
+            // and log the event for observability.
+            
+            console.log(`[UploadsPanel] Successfully processed ${files.length} local assets.`);
+            
+            setAssets(prev => prev.map(asset => {
+                const isNew = newAssets.some(na => na.clientId === asset.clientId);
+                if (isNew) {
+                    return { ...asset, status: 'ready' };
+                }
+                return asset;
+            }));
 
-            toast.success('Batch upload complete', { id: toastId });
+            toast.success('Batch added to library', { id: toastId });
 
-            // 3. Trigger DB Sync
-            setRefreshKey(k => k + 1);
-
-            // 4. Notify Parent 
-            // We do a rough sync here, but `onAssetsUpdated` might not be robust for batch updates if called repeatedly.
-            // Using a timeout/effect might be better, but let's do a single flush here if possible.
-            // The assets state is async updated. We rely above on `setAssets`.
-            // Let's rely on the user refreshing or useEffects for extensive sync, but trigger one callback.
-            // Or actually, `onAssetsUpdated` is usually for updating the "Project JSON" blob.
-            // If we use DB, this might be less critical.
-
-        } catch (error) {
-            toast.error('Some uploads failed', { id: toastId });
+        } catch (err: any) {
+            console.error('[UploadsPanel] Asset addition FAILED:', err);
+            // Mark failed assets as error
+            setAssets(prev => prev.map(asset => {
+                const isNew = newAssets.some(na => na.clientId === asset.clientId);
+                if (isNew) {
+                    return { ...asset, status: 'error' };
+                }
+                return asset;
+            }));
+            toast.error(err.message || 'Upload failed');
         } finally {
             setIsUploading(false);
             if (fileInputRef.current) fileInputRef.current.value = '';

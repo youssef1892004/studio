@@ -24,7 +24,7 @@ const nextConfig = {
   },
   async headers() {
     return [
-      // Global Security Headers
+      // Global Security Headers - The bedrock of isolation for SharedArrayBuffer
       {
         source: '/(.*)',
         headers: [
@@ -33,21 +33,22 @@ const nextConfig = {
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains; preload' },
           { key: 'X-XSS-Protection', value: '1; mode=block' },
+          // COOP and COEP are REQUIRED for ffmpeg.wasm and Whisper (SharedArrayBuffer)
           { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
           { key: 'Cross-Origin-Embedder-Policy', value: 'require-corp' },
+          // CORP allows cross-origin loading of our assets if needed
+          { key: 'Cross-Origin-Resource-Policy', value: 'same-origin' },
         ],
       },
-      // FFmpeg static assets (worker/wasm/js)
+      // FFmpeg static assets - must allow cross-origin resource sharing
       {
         source: '/ffmpeg/:path*',
         headers: [
           { key: 'Cache-Control', value: 'public, max-age=31536000, immutable, no-transform' },
           { key: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },
-          { key: 'Cross-Origin-Embedder-Policy', value: 'require-corp' },
-          { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
         ],
       },
-      // App WebAssembly files (like media_engine_bg.wasm)
+      // App WebAssembly files
       {
         source: '/wasm/:path*',
         headers: [
@@ -55,45 +56,32 @@ const nextConfig = {
           { key: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },
         ],
       },
-      // Whisper WebAssembly + worker files (require SharedArrayBuffer → COOP/COEP)
+      // Whisper/Worker specific overrides
       {
-        source: '/:file(whisper.*|coi-serviceworker.js)',
+        source: '/:file(whisper.*|transcriber.worker.js|coi-serviceworker.js)',
         headers: [
-          { key: 'Content-Type', value: 'application/wasm' },
           { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
           { key: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },
-          { key: 'Cross-Origin-Embedder-Policy', value: 'require-corp' },
-          { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
         ],
       },
-      // Studio route (COOP/COEP + CSP)
+      // Studio route - Specific CSP for the editor
       {
         source: '/studio/:path*',
         headers: [
           {
             key: 'Content-Security-Policy',
-          value: [
-              // Allow loading scripts from same origin, inline scripts, eval (for FFmpeg/wasm), and blob workers
+            value: [
+              "default-src 'self'",
               "script-src 'self' 'unsafe-eval' 'unsafe-inline' blob:",
-              // Allow web workers from same origin and blob:
               "worker-src 'self' blob:",
-              // Allow media from S3/Wasabi
-              "media-src 'self' blob: data: https://voicestudio.s3.eu-south-1.wasabisys.com https://*.wasabisys.com https://*.amazonaws.com",
-              // Allow fetch/XHR to same origin and external services
+              "media-src 'self' blob: data: https://*.wasabisys.com https://*.amazonaws.com",
               "connect-src 'self' blob: https://*.wasabisys.com https://*.amazonaws.com wss: ws: https://*.hasura.io https://*.ghaymah.systems https://cloud.umami.is https://us.i.posthog.com",
-              // Allow styles inline (needed by many libraries)
+              "img-src 'self' blob: data: https://*.wasabisys.com https://*.amazonaws.com https://images.unsplash.com",
               "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-              // Allow Google Fonts
               "font-src 'self' https://fonts.gstatic.com data:",
+              "frame-src 'none'",
+              "object-src 'none'",
             ].join('; '),
-          },
-          {
-            key: "Cross-Origin-Embedder-Policy",
-            value: "require-corp",
-          },
-          {
-            key: "Cross-Origin-Opener-Policy",
-            value: "same-origin",
           },
         ],
       },
@@ -101,10 +89,7 @@ const nextConfig = {
       {
         source: '/api/asset-proxy',
         headers: [
-          {
-            key: "Cross-Origin-Resource-Policy",
-            value: "cross-origin",
-          },
+          { key: "Cross-Origin-Resource-Policy", value: "cross-origin" },
         ],
       },
     ]

@@ -2768,79 +2768,7 @@ export default function StudioPageClient() {
         setVideoTrackItems(prev => [...prev, newItem]);
         toast.success(`${type === 'video' ? 'Video' : 'Image'} added to timeline`);
 
-        // If it's a video, kick off transcription in the background!
-        if (type === 'video') {
-            const formData = new FormData();
-            formData.append('file', file);
-            
-            toast('AI Transcription started in background...', { icon: '🤖' });
-
-            // Launch background async task without blocking UI
-            (async () => {
-                try {
-                    const uploadRes = await fetch('/api/transcript', {
-                        method: 'POST',
-                        body: formData
-                    });
-                    
-                    if (!uploadRes.ok) throw new Error('Upload to API failed');
-                    const uploadData = await uploadRes.json();
-                    
-                    // Sometimes it's instant:
-                    if (uploadData.transcript) {
-                        setVideoTrackItems(prev => prev.map(item => item.id === newItemId ? {
-                            ...item,
-                            transcript: uploadData.transcript,
-                            transcriptSegments: uploadData.segments,
-                            transcriptStatus: 'done'
-                        } : item));
-                        toast.success('AI Transcript is ready!', { icon: '📝' });
-                        return;
-                    }
-                    
-                    const uploadId = uploadData.uploadId;
-                    if (!uploadId) throw new Error('No upload ID returned');
-
-                    // Save the ID so it persists across refreshes
-                    setVideoTrackItems(prev => prev.map(item => item.id === newItemId ? {
-                        ...item, transcriptJobId: uploadId
-                    } : item));
-
-                    // Polling loop
-                    const pollInterval = setInterval(async () => {
-                        try {
-                            const pollRes = await fetch(`/api/transcript/result/${encodeURIComponent(uploadId)}`);
-                            if (!pollRes.ok) return; // Keep trying if 404/500 temporarily
-                            const pollData = await pollRes.json();
-                            
-                            if (pollData.status === 'done') {
-                                clearInterval(pollInterval);
-                                setVideoTrackItems(prev => prev.map(item => item.id === newItemId ? {
-                                    ...item,
-                                    transcript: pollData.text,
-                                    transcriptSegments: pollData.segments,
-                                    transcriptStatus: 'done'
-                                } : item));
-                                toast.success('AI Transcript is ready!', { icon: '📝' });
-                            } else if (pollData.status === 'error') {
-                                clearInterval(pollInterval);
-                                setVideoTrackItems(prev => prev.map(item => item.id === newItemId ? { ...item, transcriptStatus: 'error' } : item));
-                                toast.error('Transcription failed.');
-                            }
-                        } catch (err) {
-                            console.error('Polling error:', err);
-                        }
-                    }, 5000); // Check every 5 seconds
-                    
-                    // Stop polling after 5 minutes to prevent infinite loops
-                    setTimeout(() => clearInterval(pollInterval), 5 * 60 * 1000);
-
-                } catch (err) {
-                    console.error('Transcription background task error:', err);
-                    setVideoTrackItems(prev => prev.map(item => item.id === newItemId ? { ...item, transcriptStatus: 'error' } : item));
-                }
-            })();
-        }
+        console.log(`[StudioPageClient] Media added to timeline: ${file.name} (${type})`);
 
         // Reset input
         if (fileInputRef.current) fileInputRef.current.value = '';
@@ -2863,6 +2791,7 @@ export default function StudioPageClient() {
 
     const handleUpdateItemSpeed = useCallback((newSpeed: number) => {
         if (activeCardId) {
+            console.log(`[StudioPageClient] Updating card speed: ${activeCardId} -> ${newSpeed}x`);
             // [Undo/Redo] Update voice card speed
             handleCardsUpdate((prev: StudioBlock[]) => prev.map(c => {
                 if (c.id === activeCardId) {
@@ -2876,6 +2805,7 @@ export default function StudioPageClient() {
         const targetId = activeVideoId || activeMedia?.id;
         if (!targetId) return;
 
+        console.log(`[StudioPageClient] Updating video speed: ${targetId} -> ${newSpeed}x`);
         handleVideoTrackUpdate(prev => prev.map(item => {
             if (item.id === targetId) {
                 // Ensure we have sourceDuration (original duration at 1x)
@@ -2904,15 +2834,17 @@ export default function StudioPageClient() {
 
 
     const handleManualSave = useCallback(async () => {
+        console.log('[StudioPageClient] Manual save initiated...');
         const toastId = toast.loading('Saving project...');
         try {
             await Promise.all([
                 saveVoiceBlocks(cards),
                 saveTimeline(videoTrackItems)
             ]);
+            console.log('[StudioPageClient] Manual save SUCCESS.');
             toast.success('Project saved successfully!', { id: toastId });
         } catch (error) {
-            console.error(error);
+            console.error('[StudioPageClient] Manual save FAILED:', error);
             toast.error('Failed to save project', { id: toastId });
         }
     }, [cards, videoTrackItems, saveVoiceBlocks, saveTimeline]);

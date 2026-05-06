@@ -59,6 +59,9 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 
+# [PRODUCTION] Install ffmpeg for server-side media merging (TTS segments)
+RUN apk add --no-cache ffmpeg
+
 # Run as non-root for security
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nextjs
@@ -67,7 +70,8 @@ RUN adduser --system --uid 1001 nextjs
 RUN mkdir .next && chown nextjs:nodejs .next
 
 # Copy only what the standalone server needs
-# public/ — static assets, FFmpeg wasm, transcriber worker, etc.
+# Copy static assets (FFmpeg WASM, fonts, etc.)
+# Note: AI worker logic is bundled into .next/static automatically.
 COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 # standalone/ — the self-contained Node.js server (no node_modules needed)
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./

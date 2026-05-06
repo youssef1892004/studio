@@ -1,7 +1,7 @@
 // public/transcriber.worker.js
 // Whisper-Medium | WebGPU + Wasm fallback | Multilingual | Chunk-level progress
 
-import { pipeline, env } from '@xenova/transformers';
+import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
 
 // Always pull from the Hugging Face Hub (uses OPFS browser cache after first download)
 env.allowLocalModels = false;
@@ -42,15 +42,18 @@ class PipelineFactory {
     // 1. Detect hardware
     const device = await detectDevice();
     this.deviceUsed = device;
+    console.log(`[transcriber.worker] Hardware detected: ${device}`);
 
     // 2. Post the device decision back to the main thread so the UI can show it
     self.postMessage({ status: 'device', device });
 
     // 3. Load the pipeline on the chosen device
+    console.log('[transcriber.worker] Loading pipeline (Xenova/whisper-medium)...');
     this.instance = await pipeline(this.task, this.model, {
       progress_callback,
       device,
     });
+    console.log('[transcriber.worker] Pipeline ready.');
 
     return this.instance;
   }
@@ -63,9 +66,13 @@ self.addEventListener('message', async (event) => {
   const { audioData } = event.data;
 
   if (!audioData) {
+    console.error('[transcriber.worker] Error: No audio data received.');
     self.postMessage({ status: 'error', message: 'No audio data received by worker.' });
     return;
   }
+
+  console.log(`[transcriber.worker] Received audio data: ${audioData.length} samples.`);
+  const startTime = performance.now();
 
   try {
     // Load (or reuse) the model — fires progress_callback for each file downloaded
@@ -87,6 +94,7 @@ self.addEventListener('message', async (event) => {
         chunkIndex += 1;
         // partial.chunks is the array of segments decoded so far
         const latestChunk = partial.chunks?.[partial.chunks.length - 1];
+        console.log(`[transcriber.worker] Decoded chunk ${chunkIndex}: "${latestChunk?.text?.trim()?.slice(0, 30)}..."`);
         self.postMessage({
           status: 'chunk',
           chunkIndex,
@@ -96,6 +104,9 @@ self.addEventListener('message', async (event) => {
         });
       },
     });
+
+    const endTime = performance.now();
+    console.log(`[transcriber.worker] Inference COMPLETE. Time taken: ${((endTime - startTime) / 1000).toFixed(2)}s`);
 
     // Final result — send everything back to the orchestrator
     self.postMessage({ status: 'complete', result });

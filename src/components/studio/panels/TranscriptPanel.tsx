@@ -9,7 +9,6 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { processVideoForTranscription } from '@/lib/mediaOrchestrator';
-import { useDirectUpload } from '@/hooks/useDirectUpload';
 
 interface Segment {
   start: number;
@@ -30,7 +29,7 @@ interface TranscriptResult {
   transcriptError?: string;
 }
 
-type UploadStatus = 'idle' | 'uploading' | 'success' | 'error';
+type TranscriptStatus = 'idle' | 'processing' | 'success' | 'error';
 type InputMode = 'upload' | 'library';
 
 interface ProjectAsset {
@@ -65,7 +64,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   // Tracks which device Whisper ran on (set during onProgress callbacks)
   const deviceLabelRef = useRef<string>('');
 
-  const [status, setStatus] = useState<UploadStatus>('idle');
+  const [status, setStatus] = useState<TranscriptStatus>('idle');
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -223,7 +222,6 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     return m > 0 ? `${m}:${s.padStart(4, '0')}` : `${s}s`;
   };
 
-  const { uploadFile } = useDirectUpload();
   const [progressMsg, setProgressMsg] = useState<string>('');
 
   // Upload new file
@@ -232,7 +230,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       toast.error('Only MP4 and MOV files are supported');
       return;
     }
-    setStatus('uploading');
+    console.log(`[TranscriptPanel] Starting local-only transcription for: ${file.name}`);
+    setStatus('processing');
     setError(null);
     deviceLabelRef.current = '';
     setProgressMsg('Initializing...');
@@ -240,15 +239,9 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     const toastId = toast.loading(`Processing ${file.name}…`);
 
     try {
-      // Path A + Path B run in parallel:
-      //   Path A — S3 upload (background, fire-and-forget)
-      //   Path B — local Whisper-Medium transcription (primary)
-      const s3UploadPromise = uploadFile(file).catch((e) => {
-        console.warn('[TranscriptPanel] S3 upload failed (non-blocking):', e);
-        return null; // Don't let S3 failure block the transcript
-      });
-
-      // Path B: Local AI transcription (blocks until done, fires progress updates)
+      // [PRODUCTION] Removed Path A (S3 Upload) — Local-only for speed and privacy.
+      
+      // Local AI transcription (blocks until done, fires progress updates)
       const result = await processVideoForTranscription(file, (msg) => {
         // Capture the device label from progress messages so we can show it in the toast
         if (msg.includes('WebGPU')) deviceLabelRef.current = '⚡ WebGPU';
@@ -256,13 +249,9 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
         setProgressMsg(msg);
       });
 
-      // Wait for S3 (likely already done; if not, wait now)
-      setProgressMsg('Finalizing cloud upload…');
-      const fileKey = await s3UploadPromise;
-
-      const url = fileKey
-        ? `https://${process.env.NEXT_PUBLIC_AWS_S3_BUCKET_NAME || 's3.amazonaws.com'}/${fileKey}`
-        : '';
+      console.log('[TranscriptPanel] Transcription result received:', result);
+      const url = URL.createObjectURL(file); // Use local blob for timeline
+      const fileKey = crypto.randomUUID(); // Mock ID since we aren't using S3
 
       // Format Whisper chunks into UI segments
       const segments = result.chunks?.map((chunk: any) => ({
@@ -301,14 +290,14 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     } catch (err: any) {
       setError(err.message || 'Processing failed');
       setStatus('error');
-      toast.error(err.message || 'Processing failed', { id: toastId });
     }
-  }, [onAddVideo, onAddSubtitles, uploadFile]);
+  }, [onAddVideo, onAddSubtitles]);
 
   // Transcribe existing library video
   const handleTranscribeAsset = useCallback(async (asset: ProjectAsset) => {
     if (!asset.url) return;
-    setStatus('uploading');
+    console.log(`[TranscriptPanel] Transcribing library asset: ${asset.name}`);
+    setStatus('processing');
     setError(null);
     setProgressMsg('Downloading video for local processing...');
 
@@ -392,9 +381,9 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     }
   };
 
-  const isUploading = status === 'uploading';
+  const isProcessing = status === 'processing';
   const processingResult = results.find(r => r.transcriptStatus === 'processing');
-  const hasActiveOperation = isUploading || !!processingResult;
+  const hasActiveOperation = isProcessing || !!processingResult;
 
   return (
     <div className="h-full flex flex-col overflow-hidden">
@@ -402,7 +391,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       {/* Sticky Active Operation Banner — always visible when something is running */}
       {hasActiveOperation && (
         <div className="shrink-0 mx-4 mt-4 mb-0 bg-primary/10 border border-primary/30 rounded-xl p-3">
-          {isUploading ? (
+          {isProcessing ? (
             <div className="space-y-2">
               <div className="flex items-center gap-2 text-sm font-medium text-primary">
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -468,14 +457,14 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           onDrop={handleDrop}
           onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
           onDragLeave={() => setIsDragging(false)}
-          onClick={() => !isUploading && fileInputRef.current?.click()}
+          onClick={() => !isProcessing && fileInputRef.current?.click()}
           className={`
             border-2 border-dashed rounded-xl p-6 flex flex-col items-center justify-center text-center transition-all cursor-pointer
-            ${isDragging ? 'border-primary bg-primary/10' : isUploading ? 'border-muted-foreground/20 cursor-not-allowed' : 'border-muted-foreground/30 hover:border-primary/50 hover:bg-primary/5'}
+            ${isDragging ? 'border-primary bg-primary/10' : isProcessing ? 'border-muted-foreground/20 cursor-not-allowed' : 'border-muted-foreground/30 hover:border-primary/50 hover:bg-primary/5'}
           `}
         >
-          <input ref={fileInputRef} type="file" accept="video/mp4,video/quicktime,.mp4,.mov" className="hidden" onChange={handleFileSelect} disabled={isUploading} />
-          {isUploading ? (
+          <input ref={fileInputRef} type="file" accept="video/mp4,video/quicktime,.mp4,.mov" className="hidden" onChange={handleFileSelect} disabled={isProcessing} />
+          {isProcessing ? (
             <>
               <Loader2 className="w-8 h-8 text-primary animate-spin mb-2" />
               <p className="text-sm font-medium text-foreground">{progressMsg || 'Processing...'}</p>
@@ -525,10 +514,10 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           {selectedAsset && (
             <button
               onClick={() => handleTranscribeAsset(selectedAsset)}
-              disabled={isUploading}
+              disabled={isProcessing}
               className="w-full py-2.5 bg-primary text-white text-sm font-medium rounded-xl hover:bg-primary/90 disabled:opacity-50 transition-colors mt-2"
             >
-              {isUploading ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : '🎬 Transcribe Selected Video'}
+              {isProcessing ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : '🎬 Transcribe Selected Video'}
             </button>
           )}
         </div>

@@ -1163,35 +1163,12 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             }
 
             const file = supportedFiles[0];
+            console.log(`[Timeline] File dropped from OS: ${file.name} (${file.type})`);
             const url = URL.createObjectURL(file);
             const type = file.type.startsWith('image/') ? 'image' : file.type.startsWith('video/') ? 'video' : 'audio';
 
-            // Auto-upload the local drop to S3 behind the scenes
-            const uploadToS3 = async (tempId: string) => {
-                const projectId = document.location.pathname.split('/').pop()?.split('?')[0]; // best effort project id extraction
-                if (!projectId) return null;
-
-                const formData = new FormData();
-                formData.append('file', file);
-                formData.append('project_id', projectId);
-
-                try {
-                    const res = await fetch('/api/upload', {
-                        method: 'POST',
-                        body: formData
-                    });
-                    if (res.ok) {
-                        const data = await res.json();
-                        // Update the timeline tracking variable async
-                        if (onVideoTrackUpdate && data.url) {
-                            onVideoTrackUpdate(prev => prev.map(i => i.id === tempId ? { ...i, audioUrl: data.url } : i));
-                        }
-                        return data.url;
-                    }
-                } catch (e) {
-                    console.error("Timeline local drop upload failed:", e);
-                }
-            };
+            // [PRODUCTION] Removed background S3 upload for local drops.
+            // Items stay as local blobs for performance.
 
             if (type === 'audio') {
                 if (onVideoTrackUpdate) {
@@ -1210,8 +1187,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     getDurationCached(url, 'audio').then(d => {
                         onVideoTrackUpdate(prev => prev.map(i => i.id === newItem.id ? { ...i, duration: d, sourceDuration: d, isDurationResolved: true } : i));
                     });
-                    uploadToS3(newItem.id);
-                    toast.success('Added and uploading to cloud...');
+                    toast.success('Audio added to timeline');
                 }
             } else {
                 if (trackType === 'music') {
@@ -1232,8 +1208,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                         getDurationCached(url, 'audio').then(d => {
                             onVideoTrackUpdate(prev => prev.map(i => i.id === newItem.id ? { ...i, duration: d, sourceDuration: d, isDurationResolved: true } : i));
                         });
-                        uploadToS3(newItem.id);
-                        toast.success('Converted to Audio and uploading...');
+                        toast.success('Converted to Audio');
                     }
                 } else {
                     if (onVideoTrackUpdate) {
@@ -1258,8 +1233,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                 onVideoTrackUpdate(prev => prev.map(i => i.id === newItem.id ? { ...i, duration: d, sourceDuration: d, isDurationResolved: true } : i));
                             });
                         }
-                        uploadToS3(newItem.id);
-                        toast.success('Added and uploading to cloud...');
+                        toast.success('Added to timeline');
                     }
                 }
             }
