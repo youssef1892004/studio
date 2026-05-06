@@ -319,6 +319,9 @@ export const UPDATE_PROJECT_ASSETS = `
   }
 `;
 
+
+// Uncomment this after testing {BATOL}
+
 export const getProjectById = async (projectId: string): Promise<Project | null> => {
   const query = `
       query GetProjectById($id: uuid!) {

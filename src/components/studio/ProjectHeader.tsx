@@ -1,10 +1,11 @@
 // src/components/studio/ProjectHeader.tsx
 'use client';
 
-import { ArrowRight, Download, Play, LoaderCircle, Save, ChevronDown } from 'lucide-react';
+import { ArrowRight, Download, Play, LoaderCircle, Save, ChevronDown, ArrowLeft } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { Subscription, ASPECT_RATIO_PRESETS } from '@/lib/types';
 import SubscriptionStatus from '@/components/SubscriptionStatus';
+// import { mockProjects } from './StudioPageClient';
 
 interface ProjectHeaderProps {
   projectTitle: string;
@@ -16,6 +17,8 @@ interface ProjectHeaderProps {
   handleGenerate: () => void;
   handleDownloadAll: () => void;
   handleSave?: () => void;
+  //   Uncomment this after testing {BATOL}
+
   subscription: Subscription | null;
   activePresetId: string;
   setActivePresetId: (id: string) => void;
@@ -28,20 +31,29 @@ export default function ProjectHeader({
 
   return (
     <div className="flex items-center justify-between px-4 h-full w-full overflow-x-auto">
-      <div className="flex items-center gap-4 whitespace-nowrap">
-        <button onClick={() => router.push('/projects')} className="p-2 hover:bg-studio-panel rounded-lg transition-colors" title="Back to projects">
-          <ArrowRight className="w-5 h-5 text-studio-text-muted" />
+      <div className="flex items-center gap-6 whitespace-nowrap">
+        <button onClick={() => router.push('/projects')} className="p-2 hover:bg-gray-800 rounded-lg transition-colors" title="Back to projects">
+          <ArrowLeft className="w-5 h-5 text-studio-text" />
         </button>
         <div className="flex flex-col">
           <input
             type="text"
+            // TEMPORARY - Delete this after testing {BATOL}
+            // value={mockProjects[0].name}
+            // onChange={(e) => mockProjects[0].name}
+
+            //   Uncomment this after testing {BATOL}
+
             value={projectTitle}
             onChange={(e) => setProjectTitle(e.target.value)}
-            className="text-h2 bg-transparent focus:outline-none focus:ring-0 border-0 p-0 text-studio-text"
+
+            className="text-2xl bg-transparent focus:outline-none focus:ring-0 border-0 p-0 text-studio-text"
             placeholder="Project name"
           />
         </div>
       </div>
+
+{/* //   Uncomment this after testing {BATOL} */}
 
       <div className="flex items-center gap-4 whitespace-nowrap">
         {subscription && <SubscriptionStatus subscription={subscription} />}
@@ -55,8 +67,18 @@ export default function ProjectHeader({
         <button onClick={handleDownloadAll} className="p-2 bg-studio-panel hover:bg-studio-panel/80 rounded-lg transition-colors border border-studio-border" title="Download All">
           <Download className="w-5 h-5 text-studio-text" />
         </button>
-
       </div>
+
+      {/* TEMPORARY - Delete this after testing {BATOL} */}
+      {/* <div className="flex items-center gap-6 whitespace-nowrap">
+
+      <button className="p-2 bg-studio-panel hover:bg-gray-800 rounded-lg transition-colors border border-studio-border" title="Save Project">
+            <Save className="w-6 h-6 text-gray-400" />
+          </button>
+          <button className="p-2 bg-studio-panel hover:bg-gray-800 rounded-lg transition-colors border border-studio-border" title="Download All">
+          <Download className="w-6 h-6 text-gray-400" />
+        </button>
+        </div> */}
     </div>
   );
 }

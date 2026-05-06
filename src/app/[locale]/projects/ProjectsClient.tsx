@@ -66,6 +66,7 @@ export default function ProjectsClient() {
     const authContext = useAuth();
     const router = useRouter();
 
+    // Uncomment this after testing {BATOL}
     useEffect(() => {
         if (authContext.user?.id && authContext.token) {
             getProjectsByUserId(authContext.user.id, authContext.token)
@@ -80,9 +81,35 @@ export default function ProjectsClient() {
                 .then(setUsageStats)
                 .catch(err => console.error("Failed to fetch usage stats", err));
         } else if (!authContext.isLoading) {
-            router.push('/');
+            router.push('/login');
         }
     }, [authContext.user, authContext.isLoading, authContext.token, router]);
+
+    // TEMPORARY - Delete this after testing {BATOL}
+// useEffect(() => {
+//     setProjects([
+//         {
+//             id: "550e8400-e29b-41d4-a716-446655440000", name: "Demo Project",
+//             description: 'This is a demo project for testing purposes',
+//             created_at: '2026-05-02T17:13:36+03:00',
+//             user_id: '1'
+//         },
+//         {
+//             id: "550e8400-e29b-41d4-a716-446655440001", name: "Test Project",
+//             description: 'This is a test project for testing purposes',
+//             created_at: '2026-05-02T17:13:36+03:00',
+//             user_id: '1'
+//         }
+//     ]);
+
+//     setUsageStats({
+//         charsUsed: 120,
+//         projectsCount: 2
+//     });
+
+//     setIsLoading(false);
+// }, []);
+
 
     const openCreateModal = (type?: string | React.MouseEvent) => {
         setWizardInitialType(typeof type === 'string' ? type : undefined);
@@ -196,7 +223,7 @@ export default function ProjectsClient() {
                 <aside className={`fixed inset-y-0 left-0 z-50 w-64 border-r border-[#1E293B] transform transition-transform duration-300 lg:translate-x-0 lg:sticky lg:top-0 lg:flex flex-col h-screen overflow-y-auto custom-scrollbar ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}>
                     {/* User Workspace Selector */}   {/*change it to muejam icon*/}
                     <div className="p-3 mb-4 border-b border-[#1E293B]">
-                        <Link href="/" className="flex w-full flex items-center p-2 ml-2 gap-3 rounded-lg hover:bg-[#1E293B] transition-colors">
+                        <Link href="/" className="flex w-full items-center p-2 ml-2 gap-3 rounded-lg hover:bg-[#1E293B] transition-colors">
                             <Image src="/logo.svg" alt="Logo" width={21} height={21}/>
                             <span className="font-semibold text-lg text-slate-200">Muejam</span>
                             <span className="px-2 py-0.5 rounded shadow-sm bg-yellow-500/10 text-yellow-500 text-[10px] font-bold border border-yellow-500/20 uppercase tracking-widest mt-0.5 ml-auto mr-4">Beta</span>

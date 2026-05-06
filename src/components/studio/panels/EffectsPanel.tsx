@@ -190,7 +190,7 @@ const EffectsPanel: React.FC = () => {
     };
 
     return (
-        <div className="h-full flex flex-col bg-[#1A1A1A] text-white overflow-hidden custom-scrollbar">
+        <div className="h-full flex flex-col text-white overflow-hidden custom-scrollbar">
             {/* Top Tabs */}
             <div className="flex items-center gap-6 px-5 pt-4 pb-0 border-b border-white/5">
                 {['ALL', 'MUSIC', 'SOUND EFFECTS'].map(tab => (
@@ -211,7 +211,7 @@ const EffectsPanel: React.FC = () => {
                     {/* Big Upload Button */}
                     <button 
                         onClick={handleUploadClick}
-                        className="w-full flex flex-col items-center justify-center gap-2 py-6 bg-[#262626] hover:bg-[#333333] transition-colors rounded-xl border border-white/5"
+                        className="w-full flex flex-col items-center justify-center gap-2 py-6 bg-[#4b5a65] hover:bg-[#5c6b77] transition-colors rounded-xl border border-white/5"
                     >
                         <Upload className="w-6 h-6 text-white/70" strokeWidth={1.5} />
                         <span className="text-sm font-medium text-white/90">Upload or Paste a Link</span>
@@ -230,7 +230,7 @@ const EffectsPanel: React.FC = () => {
                     <div className="grid grid-cols-2 gap-3">
                         <button 
                             onClick={handleUploadClick}
-                            className="flex flex-col items-center justify-center gap-2 py-5 bg-[#262626] hover:bg-[#333333] transition-colors rounded-xl border border-white/5"
+                            className="flex flex-col items-center justify-center gap-2 py-5 bg-[#4b5a65] hover:bg-[#5c6b77] transition-colors rounded-xl border border-white/5"
                         >
                             <div className="w-5 h-5 rounded-full border-2 border-white/70 flex items-center justify-center">
                                 <div className="w-2 h-2 rounded-full bg-white/70" />
@@ -240,7 +240,7 @@ const EffectsPanel: React.FC = () => {
                         
                         <button 
                             disabled
-                            className="flex flex-col items-center justify-center gap-2 py-5 bg-[#262626] opacity-50 cursor-not-allowed rounded-xl border border-white/5 relative overflow-hidden group"
+                            className="flex flex-col items-center justify-center gap-2 py-5 bg-[#4b5a65] opacity-50 cursor-not-allowed rounded-xl border border-white/5 relative overflow-hidden group"
                         >
                             <Mic className="w-5 h-5 text-white/70" strokeWidth={1.5} />
                             <span className="text-xs font-medium text-white/90">Text to Speech</span>
@@ -249,14 +249,14 @@ const EffectsPanel: React.FC = () => {
                             </div>
                         </button>
 
-                        <button className="flex flex-col items-center justify-center gap-2 py-5 bg-[#262626] hover:bg-[#333333] transition-colors rounded-xl border border-white/5">
+                        <button className="flex flex-col items-center justify-center gap-2 py-5 bg-[#4b5a65] hover:bg-[#5c6b77] transition-colors rounded-xl border border-white/5">
                             <Languages className="w-5 h-5 text-white/70" strokeWidth={1.5} />
                             <span className="text-xs font-medium text-white/90">Dub Video</span>
                         </button>
 
                         <button 
                             disabled
-                            className="flex flex-col items-center justify-center gap-2 py-5 bg-[#262626] opacity-50 cursor-not-allowed rounded-xl border border-white/5 relative overflow-hidden group"
+                            className="flex flex-col items-center justify-center gap-2 py-5 bg-[#4b5a65] opacity-50 cursor-not-allowed rounded-xl border border-white/5 relative overflow-hidden group"
                         >
                             <User className="w-5 h-5 text-white/70" strokeWidth={1.5} />
                             <span className="text-xs font-medium text-white/90">Clone Voice</span>
@@ -281,7 +281,7 @@ const EffectsPanel: React.FC = () => {
                         {/* Tags */}
                         <div className="flex gap-2 overflow-x-auto pb-2 custom-scrollbar hide-scroll-arrows">
                             {['Upbeat', 'Lofi', 'Hopeful', 'Instrumental', 'RnB'].map(tag => (
-                                <button key={tag} className="px-3 py-1.5 bg-[#262626] hover:bg-[#333333] rounded-md text-xs font-medium text-white/80 whitespace-nowrap">
+                                <button key={tag} className="px-3 py-1.5 bg-[#4b5a65] hover:bg-[#5c6b77] rounded-md text-xs font-medium text-white/80 whitespace-nowrap">
                                     {tag}
                                 </button>
                             ))}
@@ -332,7 +332,7 @@ const EffectsPanel: React.FC = () => {
                             })}
                         </div>
                         
-                        <button className="w-full py-2.5 bg-[#262626] hover:bg-[#333333] transition-colors rounded-lg text-xs font-semibold text-white/90">
+                        <button className="w-full py-2.5 bg-[#4b5a65] hover:bg-[#5c6b77] transition-colors rounded-lg text-xs font-semibold text-white/90">
                             See More
                         </button>
                     </div>
@@ -352,7 +352,7 @@ const EffectsPanel: React.FC = () => {
                         {/* Tags */}
                         <div className="flex gap-2 overflow-x-auto pb-2 custom-scrollbar hide-scroll-arrows">
                             {['Transition', 'Animation', 'Meme', 'Win', 'Gaming'].map(tag => (
-                                <button key={tag} className="px-3 py-1.5 bg-[#262626] hover:bg-[#333333] rounded-md text-xs font-medium text-white/80 whitespace-nowrap">
+                                <button key={tag} className="px-3 py-1.5 bg-[#4b5a65] hover:bg-[#5c6b77] rounded-md text-xs font-medium text-white/80 whitespace-nowrap">
                                     {tag}
                                 </button>
                             ))}
@@ -377,7 +377,7 @@ const EffectsPanel: React.FC = () => {
                                         }}
                                         className="group flex items-center gap-3 p-2 rounded-lg hover:bg-white/5 transition-colors cursor-grab"
                                     >
-                                        <div className="relative w-12 h-12 bg-[#262626] border border-white/5 rounded flex-shrink-0 flex items-center justify-center">
+                                        <div className="relative w-12 h-12 bg-[#4b5a65] border border-white/5 rounded flex-shrink-0 flex items-center justify-center">
                                             <button 
                                                 onClick={() => togglePlay(url, effect.id)}
                                                 className="relative z-10 w-6 h-6 flex items-center justify-center rounded-full bg-white/20 text-white hover:bg-white/30 transition-colors"

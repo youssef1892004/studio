@@ -385,17 +385,17 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                         const bgItem = displayLayers.find(layer => !!layer.isBackground || ((layer.type === 'video' || layer.type === 'scene') && (layer.layerIndex ?? 0) === minLayerIndex));
                         if (!bgItem) return null;
                         return (
-                           <div className="absolute inset-0 w-full h-full overflow-hidden" style={{ zIndex: -10 }}>
-                              <MediaLayer
-                                  item={{ ...bgItem, fit: 'cover' }} 
-                                  currentTime={currentTime}
-                                  isPlaying={isPlaying}
-                                  playbackRate={bgItem.playbackRate || playbackRate}
-                                  isActive={false}
-                                  isBackground={true}
-                              />
-                              <div className="absolute inset-0 backdrop-blur-[40px] bg-black/10" />
-                           </div>
+                            <div className="absolute inset-0 w-full h-full overflow-hidden" style={{ zIndex: -10 }}>
+                                <MediaLayer
+                                    item={{ ...bgItem, fit: 'cover' }} 
+                                    currentTime={currentTime}
+                                    isPlaying={isPlaying}
+                                    playbackRate={bgItem.playbackRate || playbackRate}
+                                    isActive={false}
+                                    isBackground={true}
+                                />
+                                <div className="absolute inset-0 backdrop-blur-[40px] bg-black/10" />
+                            </div>
                         );
                     })()}
 
@@ -692,7 +692,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                             );
                         })
                     ) : (
-                        <div className="flex items-center justify-center h-full pointer-events-none w-full h-full relative">
+                        <div className="flex items-center justify-center h-full pointer-events-none w-full relative">
                             <div className="text-center opacity-50 absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
                                 <Play className="w-12 h-12 mx-auto mb-2 text-primary" />
                                 <p>No media selected</p>

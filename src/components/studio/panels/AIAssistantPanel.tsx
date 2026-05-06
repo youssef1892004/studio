@@ -78,12 +78,12 @@ const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({ project, videoTrack
     };
 
     return (
-        <div className="h-full flex flex-col bg-[#0d1117] text-white overflow-hidden">
+        <div className="h-full flex flex-col bg-[#03131F] text-white overflow-hidden">
             <div className="p-4 border-b border-[#1a2332] flex items-center justify-between shadow-sm z-10 shrink-0">
-                <div className="flex items-center gap-2">
+                {/* <div className="flex items-center gap-2">
                     <Sparkles className="w-5 h-5 text-indigo-400" />
                     <h2 className="text-sm font-semibold tracking-wide">AI Assistant</h2>
-                </div>
+                </div> */}
             </div>
             
             <div className="flex-1 overflow-y-auto p-4 custom-scrollbar space-y-4">
@@ -118,7 +118,7 @@ const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({ project, videoTrack
                         <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${msg.role === 'assistant' ? 'bg-indigo-500/20 text-indigo-400' : 'bg-gray-700 text-gray-300'}`}>
                             {msg.role === 'assistant' ? <Bot className="w-4 h-4" /> : <User className="w-4 h-4" />}
                         </div>
-                        <div className={`p-3 rounded-2xl max-w-[85%] leading-relaxed whitespace-pre-wrap ${msg.role === 'user' ? 'bg-indigo-600 text-white rounded-tr-sm' : 'bg-[#1e2532] text-gray-200 border border-[#2a3441] rounded-tl-sm'}`}>
+                        <div className={`p-3 rounded-2xl max-w-[85%] leading-relaxed whitespace-pre-wrap ${msg.role === 'user' ? 'bg-indigo-600 text-white rounded-tr-sm' : 'bg-[#03131F] text-gray-200 border border-[#2a3441] rounded-tl-sm'}`}>
                             {msg.content}
                         </div>
                     </div>
@@ -139,7 +139,7 @@ const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({ project, videoTrack
             </div>
 
             {/* Input area */}
-            <div className="p-3 border-t border-[#1a2332] shrink-0 bg-[#0d1117]">
+            <div className="p-3 border-t border-[#1a2332] shrink-0 bg-[#0d11103131F7]">
                 <div className="relative">
                     <input
                         type="text"

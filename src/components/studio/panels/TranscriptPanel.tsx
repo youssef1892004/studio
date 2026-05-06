@@ -488,10 +488,10 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
       {/* Header */}
       <div>
-        <h2 className="text-xl font-bold text-foreground flex items-center gap-2">
+        {/* <h2 className="text-xl font-bold text-foreground flex items-center gap-2">
           <FileText className="w-5 h-5 text-primary" />
           Transcript
-        </h2>
+        </h2> */}
         <p className="text-sm text-muted-foreground mt-1">Upload or select a video to transcribe</p>
       </div>
 

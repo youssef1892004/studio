@@ -218,12 +218,17 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
     // 2. Fallback Sync: project.image_url 
     const serverSig = useMemo(() => {
         const arr = project?.image_url || [];
+        //  Uncomment this after testing {BATOL}
+
         return arr.map((x: any) => (x.id || x.url)).join('|');
+
     }, [project?.image_url]);
 
     useEffect(() => {
         if (!project?.image_url) return;
         const rawList = project.image_url as any[];
+
+        //  Uncomment this after testing {BATOL}
         const fallbackAssets = rawList.map(item => ({
             clientId: item.id || item.url,
             id: item.id,
@@ -404,6 +409,7 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
     };
 
     return (
+        // <h1> Uploads Panel </h1>
         <div className={`h-full flex flex-col bg-transparent space-y-4 overflow-y-auto custom-scrollbar relative ${isHeadless ? 'p-0' : 'p-6'}`}>
             {/* Header - Hidden in Headless */}
             {!isHeadless && (
@@ -447,7 +453,7 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                     {/* Upload Area */}
                     <div
                         onClick={() => !isUploading && fileInputRef.current?.click()}
-                        className={`border border-dashed border-[studio-border] bg-[studio-panel]/30 rounded-xl p-8 flex flex-col items-center justify-center text-center transition-all cursor-pointer ${isUploading ? 'opacity-50 cursor-not-allowed' : 'hover:bg-[studio-panel]/50 hover:border-[studio-border]'}`}
+                        className={`border border-dashed border-[studio-border] bg-[#03131F] rounded-xl p-5 flex flex-col items-center justify-center text-center transition-all cursor-pointer ${isUploading ? 'opacity-50 cursor-not-allowed' : 'hover:bg-[#03131F]/60 hover:border-[studio-border]'}`}
                     >
                         <input
                             type="file"
@@ -457,7 +463,7 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                             accept="image/*,audio/*,video/*"
                             multiple // Supported!
                         />
-                        <div className="p-3 bg-[studio-border]/50 rounded-full mb-3">
+                        <div className="p-3 bg-[studio-border]/50 rounded-full mb-1">
                             {isUploading ? <Loader2 className="w-6 h-6 text-studio-text animate-spin" /> : <UploadCloud className="w-6 h-6 text-studio-text" />}
                         </div>
                         <div className="space-y-1">

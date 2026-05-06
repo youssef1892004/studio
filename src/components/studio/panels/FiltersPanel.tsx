@@ -53,7 +53,7 @@ const FiltersPanel: React.FC<FiltersPanelProps> = ({ activeFilter, onUpdateFilte
             <div className="p-4 border-b border-border space-y-4">
                 <div className="flex items-center justify-between">
                     <div>
-                        <h2 className="text-xl font-bold text-foreground">Filters</h2>
+                        {/* <h2 className="text-xl font-bold text-foreground">Filters</h2> */}
                         <p className="text-sm text-muted-foreground">Apply global timeline effects</p>
                     </div>
                 </div>

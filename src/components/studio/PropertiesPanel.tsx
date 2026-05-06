@@ -133,11 +133,11 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 
     if (!selectedItem) {
         return (
-            <div className="h-full w-full bg-[#121212] flex flex-col text-gray-300 select-none border-l border-[#333]/30">
-                <div className="h-14 flex items-center justify-between px-4 border-b border-[#333]/50 bg-[#121212]">
+            <div className="h-full w-full bg-[#03131F] flex flex-col gap-4 text-gray-300 select-none border-l border-[#333]/30 pt-2">
+                <div className="h-18 flex items-center justify-between border-b border-[#333]/50 p-2">
                     <div className="flex flex-col justify-center">
                         <h2 className="text-sm font-semibold text-white tracking-wide">Canvas Properties</h2>
-                        <span className="text-[10px] text-gray-500 uppercase tracking-wider font-medium">Global Settings</span>
+                        <span className="text-[10px] text-gray-500 uppercase tracking-wider font-medium ">Global Settings</span>
                     </div>
                 </div>
                 <div className="flex-1 overflow-y-auto custom-scrollbar pb-8">
@@ -254,9 +254,9 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
     }
 
     return (
-        <div className="h-full w-full bg-[#121212] flex flex-col text-gray-300 select-none border-l border-[#333]/30">
+        <div className="h-full w-full bg-[#03131F] flex flex-col text-gray-300 select-none border-l border-[#333]/30">
             {/* Header */}
-            <div className="h-14 flex items-center justify-between px-4 border-b border-[#333]/50 bg-[#121212]">
+            <div className="h-14 flex items-center justify-between px-4 border-b border-[#333]/50 bg-[#03131F]">
                 <div className="flex flex-col justify-center">
                     <h2 className="text-sm font-semibold text-white tracking-wide">Properties</h2>
                     <span className="text-[10px] text-gray-500 uppercase tracking-wider font-medium">
@@ -430,7 +430,7 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                                         <div className="flex flex-wrap gap-2">
                                             {TEXT_COLORS.map((color) => (
                                                 <button key={color} onClick={() => upd({ color })}
-                                                    className={`w-6 h-6 rounded-md border border-white/10 transition-all ${ts.color === color ? 'ring-2 ring-primary ring-offset-2 ring-offset-[#121212] scale-110' : 'hover:scale-105'}`}
+                                                    className={`w-6 h-6 rounded-md border border-white/10 transition-all ${ts.color === color ? 'ring-2 ring-primary ring-offset-2 ring-offset-[#03131F] scale-110' : 'hover:scale-105'}`}
                                                     style={{ backgroundColor: color }} />
                                             ))}
                                             <div className="relative w-6 h-6 rounded-md overflow-hidden border border-white/10 cursor-pointer hover:scale-105 transition-all">

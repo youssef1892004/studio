@@ -16,7 +16,7 @@ const MediaPanel: React.FC<MediaPanelProps> = ({ project, onAssetsUpdated, onAdd
         <div className="h-full flex flex-col bg-[studio-bg] text-studio-text">
             {/* Header / Tabs */}
         <div className="p-4 pb-2">
-            <h2 className="text-center font-semibold text-white mb-4 text-base tracking-wide">Media</h2>
+            {/* <h2 className="text-center font-semibold text-white mb-4 text-base tracking-wide">Media</h2> */}
 
             {/* Pill-style Tab Bar */}
             <div className="flex gap-2">
