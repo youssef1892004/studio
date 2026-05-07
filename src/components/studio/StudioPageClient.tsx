@@ -76,9 +76,11 @@ const MAINTENANCE_VOICES = ["0", "1", "2", "3"];
 // View Modes merged into types.ts ASPECT_RATIO_PRESETS
 
 // Helper to normalize transform (Fix Legacy 0,0 -> 50,50)
+const DEFAULT_TRANSFORM = { scale: 1, x: 50, y: 50, rotation: 0 };
+
 const normalizeTransform = (t?: any) => {
   if (!t) {
-    return { scale: 1, x: 50, y: 50, rotation: 0 };
+    return DEFAULT_TRANSFORM;
   }
   return {
     scale: t.scale ?? 1,
@@ -3849,7 +3851,7 @@ export default function StudioPageClient() {
                 </div>
 
                 {/* Panel Header */}
-                <div className="h-screen border border-[#e4ebf04d] m-1 rounded-lg">
+                <div className="h-screen flex flex-col border border-[#e4ebf04d] m-1 rounded-lg">
                   <div className="h-12 border-b border-border flex items-center px-4 justify-between bg-muted/10 shrink-0">
                     <h2 className="text-lg font-semibold text-foreground flex items-center gap-2">
                       {activeLeftTool === "properties" ? (
@@ -3913,7 +3915,7 @@ export default function StudioPageClient() {
                   </div>
 
                   {/* Panel Body - Scrollable */}
-                  <div className="flex-1 overflow-y-auto custom-scrollbar border-t border-[#e4ebf034] mt-2">
+                  <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar border-t border-[#e4ebf034] mt-2 pb-16">
                     {activeLeftTool === "properties" ? (
                       <PropertiesPanel
                         selectedItem={selectedItem as any}
@@ -4106,11 +4108,11 @@ export default function StudioPageClient() {
                     activeTransform={
                       activeVideoId
                         ? videoTrackItems.find((i) => i.id === activeVideoId)
-                            ?.transform || normalizeTransform(undefined)
+                            ?.transform || DEFAULT_TRANSFORM
                         : activeMedia?.id
                           ? videoTrackItems.find((i) => i.id === activeMedia.id)
-                              ?.transform || normalizeTransform(undefined)
-                          : normalizeTransform(undefined)
+                              ?.transform || DEFAULT_TRANSFORM
+                          : DEFAULT_TRANSFORM
                     }
                     onEditItem={(id, type) => {
                       if (id) {
@@ -4141,7 +4143,7 @@ export default function StudioPageClient() {
                   {!hasDismissedEmptyOverlay &&
                     videoTrackItems.length === 0 &&
                     cards.length === 0 && (
-                      <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-studio-bg/90 backdrop-blur-md">
+                      <div className="absolute inset-0 z-30 flex flex-col items-center justify-center backdrop-blur-md">
                         <div className="flex flex-col items-center gap-8">
                           {/* Aspect Ratio Selection */}
                           <div className="flex gap-5">
@@ -4151,8 +4153,8 @@ export default function StudioPageClient() {
                                 onClick={() => setActivePresetId(preset.id)}
                                 className={`flex flex-col items-center gap-2 p-3 rounded-xl border-2 transition-all ${
                                   activePresetId === preset.id
-                                    ? "border-studio-accent bg-studio-accent/20 text-studio-text"
-                                    : "border-transparent hover:bg-studio-panel text-studio-text-muted"
+                                    ? "border-studio-accent text-studio-text"
+                                    : "border-transparent text-studio-text-muted"
                                 }`}
                               >
                                 <div
@@ -4195,7 +4197,7 @@ export default function StudioPageClient() {
                           />
                           <button
                             onClick={() => setHasDismissedEmptyOverlay(true)}
-                            className="mt-4 text-studio-text-muted hover:text-white transition-colors text-sm underline underline-offset-4"
+                            className="mb-9 text-studio-text-muted hover:text-white transition-colors text-sm underline underline-offset-4"
                           >
                             Start with a blank canvas
                           </button>
@@ -4205,7 +4207,7 @@ export default function StudioPageClient() {
                 </div>
 
                 {/* Timeline Section - Attached to bottom of Right Area */}
-                <div className="flex-shrink-0 border-t border-studio-border bg-studio-panel z-30 w-full relative flex flex-col">
+                <div className="flex-shrink-0 border-t border-studio-border z-30 w-full relative flex flex-col">
                   {/* Timeline Resize Handle */}
                   <div
                     className="absolute -top-1.5 left-0 w-full h-3 cursor-ns-resize z-50 group flex items-center justify-center"

@@ -78,13 +78,13 @@ const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({ project, videoTrack
     };
 
     return (
-        <div className="h-full flex flex-col bg-[#03131F] text-white overflow-hidden">
-            <div className="p-4 border-b border-[#1a2332] flex items-center justify-between shadow-sm z-10 shrink-0">
-                {/* <div className="flex items-center gap-2">
+        <div dir="rtl" className="text-right h-full flex flex-col bg-[#03131F] text-white overflow-hidden">
+            {/* <div className="p-4 border-b border-[#1a2332] flex  justify-between shadow-sm z-10 shrink-0">
+                <div className="flex items-center gap-2">
                     <Sparkles className="w-5 h-5 text-indigo-400" />
                     <h2 className="text-sm font-semibold tracking-wide">AI Assistant</h2>
-                </div> */}
-            </div>
+                </div>
+            </div> */}
             
             <div className="flex-1 overflow-y-auto p-4 custom-scrollbar space-y-4">
                 {/* Intro bubble */}
@@ -99,15 +99,15 @@ const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({ project, videoTrack
                 
                 {/* Dynamic Context Overview */}
                 {(project?.description || videoTrackItems.some(i => i.transcript)) && (
-                    <div className="bg-[#161b22] border border-[#21262d] p-3 rounded-lg flex flex-col gap-1.5 opacity-80">
-                        <span className="text-[10px] text-gray-500 uppercase font-bold tracking-wider flex items-center gap-1">
+                    <div dir="rtl" className="bg-indigo-600/20  border border-indigo-500/30 p-3 rounded-lg flex flex-col gap-1.5 opacity-80">
+                        <span className="text-[10px] uppercase font-bold tracking-wider flex items-center gap-1">
                             <Bot className="w-3 h-3" /> السياق المقروء تلقائياً
                         </span>
                         {project?.description && (
-                            <p className="text-[11px] text-gray-400 line-clamp-2">رؤية المشروع متوفرة.</p>
+                            <p className="text-[11px] text-gray-200 line-clamp-2">رؤية المشروع متوفرة</p>
                         )}
                         {videoTrackItems.some(i => i.transcript) && (
-                            <p className="text-[11px] text-gray-400 line-clamp-2">تفريغ الفيديوهات (الترانسكريبت) متاح لتحليله.</p>
+                            <p className="text-[11px] text-gray-200 line-clamp-2">تفريغ الفيديوهات (الترانسكريبت) متاح لتحليله.</p>
                         )}
                     </div>
                 )}
@@ -139,7 +139,7 @@ const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({ project, videoTrack
             </div>
 
             {/* Input area */}
-            <div className="p-3 border-t border-[#1a2332] shrink-0 bg-[#0d11103131F7]">
+            <div className="p-3 border-t border-[#1a2332] shrink-0 bg-[#0d11103]">
                 <div className="relative">
                     <input
                         type="text"
@@ -147,14 +147,14 @@ const AIAssistantPanel: React.FC<AIAssistantPanelProps> = ({ project, videoTrack
                         onChange={(e) => setInputValue(e.target.value)}
                         onKeyDown={(e) => e.key === 'Enter' && handleSend()}
                         placeholder="اسأل الذكاء الاصطناعي عن الفيديوهات المرفوعة..."
-                        className="w-full bg-[#161b22] border border-[#30363d] rounded-lg pl-4 pr-12 py-3 text-sm focus:outline-none focus:border-indigo-500 transition-colors placeholder:text-gray-600"
+                        className="w-full bg-[#4b5a65] border border-[#30363d] rounded-lg pl-4 pr-12 py-3 text-sm focus:outline-none focus:border-indigo-500 transition-colors placeholder:text-gray-400"
                     />
                     <button 
                         onClick={handleSend}
                         disabled={isLoading || !inputValue.trim()}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-indigo-400 hover:text-indigo-300 hover:bg-indigo-500/10 rounded-md transition-colors disabled:opacity-50 disabled:hover:bg-transparent"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-white hover:text-indigo-400 cursor-pointer disabled:opacity-50 disabled:hover:bg-transparent"
                     >
-                        <Send className="w-4 h-4" />
+                        <Send className="w-5 h-5" />
                     </button>
                 </div>
             </div>
