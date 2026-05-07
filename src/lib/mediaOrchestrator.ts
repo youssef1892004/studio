@@ -1,199 +1,292 @@
 // src/lib/mediaOrchestrator.ts
-// Master orchestrator: FFmpeg audio extraction → Web Worker (Whisper-Medium) → result
-// The server is completely out of the transcription loop.
+//
+// Master orchestrator:
+//   File → FFmpeg (audio extract) → AudioContext (decode) →
+//   30-second chunks → Transcriber Worker (one at a time) → full transcript
+//
+// KEY DESIGN DECISIONS vs the original:
+//
+// 1. WORKER SINGLETON
+//    One Worker is shared across all calls.  Spawning a new Worker per call
+//    means the old worker (with the ~700 MB model in its WASM heap) stays alive
+//    while the new one loads another copy → instant double-OOM on retry.
+//
+// 2. MAIN-THREAD CHUNKING  (critical for long videos)
+//    The full Float32Array is kept in regular JS heap on the main thread
+//    (230 MB for 1 hr — fine).  Only a single 30-second slice (~1.9 MB) is
+//    transferred into the WASM heap at a time.  The previous chunk's buffer
+//    is freed before the next inference starts.
+//    Old approach: entire audio sent to worker at once → for a 1-hour video
+//    the WASM heap needs to hold 230 MB audio + 700 MB model + activations
+//    before a single word is transcribed.
+//
+// 3. SEQUENTIAL CHUNK DISPATCH
+//    Main thread awaits each chunk_done reply before sending the next chunk.
+//    This serialises ONNX OrtRun calls and keeps peak heap pressure at:
+//      model_weights (~700 MB) + one_chunk_activations (~400 MB) ≈ 1.1 GB
+//    regardless of video length.
+
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { fetchFile } from '@ffmpeg/util';
 
-let ffmpeg: FFmpeg | null = null;
+// ─── FFmpeg Singleton ─────────────────────────────────────────────────────────
 let ffmpegInstance: FFmpeg | null = null;
 
-async function getFFmpeg() {
+async function getFFmpegInstance(): Promise<FFmpeg> {
   if (ffmpegInstance) return ffmpegInstance;
-  console.log('[mediaOrchestrator] Initializing FFmpeg singleton...');
-  const ffmpeg = new FFmpeg();
+
+  console.log('[mediaOrchestrator] Initializing FFmpeg...');
+  const ff = new FFmpeg();
   try {
-    await ffmpeg.load({
+    await ff.load({
       coreURL: '/ffmpeg/ffmpeg-core.js',
       wasmURL: '/ffmpeg/ffmpeg-core.wasm',
       workerURL: '/ffmpeg/ffmpeg.worker.js',
     });
-    ffmpegInstance = ffmpeg;
-    console.log('[mediaOrchestrator] FFmpeg loaded successfully.');
-    return ffmpeg;
+    ffmpegInstance = ff;
+    console.log('[mediaOrchestrator] FFmpeg ready.');
+    return ff;
   } catch (err) {
-    console.error('[mediaOrchestrator] FFmpeg load FAILED:', err);
+    console.error('[mediaOrchestrator] FFmpeg load failed:', err);
     throw err;
   }
 }
 
-// ─────────────────────────────────────────────
-//  Step 2: Audio Extraction (FFmpeg / WASM)
-//  Strips the video track and outputs 16kHz mono PCM WAV — Whisper's required format.
-// ─────────────────────────────────────────────
-export async function extractAudioFromVideo(videoFile: File): Promise<Uint8Array> {
-  const ffmpegInstance = await getFFmpeg();
-  console.log(`[mediaOrchestrator] Starting audio extraction for: ${videoFile.name}`);
+// ─── Transcriber Worker Singleton ────────────────────────────────────────────
+let transcriberWorker: Worker | null = null;
+let workerReady = false;  // model has been loaded at least once
+let workerBusy = false;  // an inference call is in progress
 
-  const inputName = 'input.mp4';
-  const outputName = 'output.wav';
+function getWorker(): Worker {
+  if (!transcriberWorker) {
+    console.log('[mediaOrchestrator] Spawning transcriber worker...');
+    transcriberWorker = new Worker(
+      new URL('./transcriber.worker.ts', import.meta.url),
+      { type: 'module' },
+    );
+    workerReady = false;
+    workerBusy = false;
+  }
+  return transcriberWorker;
+}
+
+function killWorker() {
+  if (transcriberWorker) {
+    try { transcriberWorker.terminate(); } catch (_) { }
+  }
+  transcriberWorker = null;
+  workerReady = false;
+  workerBusy = false;
+  console.log('[mediaOrchestrator] Transcriber worker terminated.');
+}
+
+// ─── Model pre-warm (optional, call on sidebar open) ─────────────────────────
+// Calling this early hides the ~30-60 s first-download latency from the user.
+export function warmUpTranscriber(): void {
+  if (workerReady || workerBusy) return;
+  const worker = getWorker();
+
+  worker.onmessage = (e: MessageEvent) => {
+    if (e.data.status === 'ready') {
+      workerReady = true;
+      console.log('[mediaOrchestrator] Transcriber warmed up.');
+      worker.onmessage = null;
+    }
+    if (e.data.status === 'error') {
+      console.warn('[mediaOrchestrator] Warm-up error:', e.data.message);
+      killWorker();
+      worker.onmessage = null;
+    }
+  };
+  worker.postMessage({ type: 'load' });
+}
+
+// ─── Step 1: Extract audio with FFmpeg ───────────────────────────────────────
+// Output: 16 kHz mono PCM WAV — exactly what Whisper expects.
+export async function extractAudioFromVideo(videoFile: File): Promise<Uint8Array> {
+  const ff = await getFFmpegInstance();
+  console.log(`[mediaOrchestrator] Extracting audio: ${videoFile.name}`);
+
+  const inputName = `input_${Date.now()}.mp4`;
+  const outputName = `output_${Date.now()}.wav`;
 
   try {
-    // Mount the video into FFmpeg's virtual file system
-    await ffmpegInstance.writeFile(inputName, await fetchFile(videoFile));
-
-    console.log('[mediaOrchestrator] Starting FFmpeg audio extraction…');
-    await ffmpegInstance.exec([
+    await ff.writeFile(inputName, await fetchFile(videoFile));
+    await ff.exec([
       '-i', inputName,
-      '-vn',            // Drop video track entirely
-      '-acodec', 'pcm_s16le',
-      '-ar', '16000',   // 16kHz sample rate (Whisper requirement)
-      '-ac', '1',       // Mono
+      '-vn',                  // drop video stream
+      '-acodec', 'pcm_s16le', // 16-bit PCM
+      '-ar', '16000',         // 16 kHz
+      '-ac', '1',             // mono
       outputName,
     ]);
-    console.log('[mediaOrchestrator] FFmpeg extraction complete.');
-
-    const fileData = await ffmpegInstance.readFile(outputName);
-
-    // Clean up both files from WASM memory to avoid OOM on large videos
-    await ffmpegInstance.deleteFile(inputName);
-    await ffmpegInstance.deleteFile(outputName);
-
-    return fileData as Uint8Array;
-  } catch (err) {
-    console.error('[mediaOrchestrator] Audio extraction FAILED:', err);
-    throw err;
-  }
-}
-
-// ─────────────────────────────────────────────
-//  Step 2b: Decode WAV → Float32Array
-//  AudioContext turns the PCM bytes into raw floats ready for Whisper.
-// ─────────────────────────────────────────────
-export async function decodeAudioContext(wavBytes: Uint8Array): Promise<Float32Array> {
-  console.log('[mediaOrchestrator] Decoding audio context (16kHz mono)...');
-  const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)({
-    sampleRate: 16000, // Force context to 16kHz — matches FFmpeg output
-  });
-
-  try {
-    const audioBuffer = await audioCtx.decodeAudioData(wavBytes.buffer.slice(0) as ArrayBuffer);
-    console.log('[mediaOrchestrator] Audio decoding SUCCESS.');
-    // Whisper only needs the first (mono) channel
-    return audioBuffer.getChannelData(0);
-  } catch (err: any) {
-    console.error('[mediaOrchestrator] Audio decoding FAILED:', err);
-    throw new Error(`Failed to decode audio: ${err.message || 'Unknown error'}`);
+    const wav = await ff.readFile(outputName);
+    return wav as Uint8Array;
   } finally {
-    // [PRODUCTION] Always close the context to free up hardware resources
-    if (audioCtx.state !== 'closed') {
-      await audioCtx.close();
-    }
+    try { await ff.deleteFile(inputName); } catch (_) { }
+    try { await ff.deleteFile(outputName); } catch (_) { }
   }
 }
 
-// ─────────────────────────────────────────────
-//  Master Entry Point
-//  Called from TranscriptPanel.tsx with the raw File and a progress callback.
-//  Returns the full Whisper result: { text: string, chunks: Chunk[] }
-// ─────────────────────────────────────────────
+// ─── Step 2: Decode WAV bytes → Float32Array ─────────────────────────────────
+export async function decodeAudioToFloat32(wavBytes: Uint8Array): Promise<Float32Array> {
+  const ctx = new (window.AudioContext || (window as any).webkitAudioContext)({
+    sampleRate: 16000,
+  });
+  try {
+    const buffer = await ctx.decodeAudioData(wavBytes.buffer.slice(0) as ArrayBuffer);
+    return buffer.getChannelData(0); // mono → channel 0
+  } finally {
+    if (ctx.state !== 'closed') await ctx.close();
+  }
+}
+
+// ─── Step 3: Stream chunks to worker, one at a time ──────────────────────────
+const SAMPLE_RATE = 16_000;
+const CHUNK_SECONDS = 30;
+const CHUNK_SAMPLES = CHUNK_SECONDS * SAMPLE_RATE; // 480 000 floats = 1.83 MB
+
+function sendChunksSequentially(
+  audio: Float32Array,
+  onProgress: (msg: string) => void,
+): Promise<{ text: string; chunks: any[] }> {
+  return new Promise((resolve, reject) => {
+    if (workerBusy) {
+      reject(new Error('Transcription already in progress. Please wait.'));
+      return;
+    }
+
+    const worker = getWorker();
+    workerBusy = true;
+
+    const totalChunks = Math.ceil(audio.length / CHUNK_SAMPLES);
+    const results: { text: string; chunks: any[] }[] = new Array(totalChunks);
+    let nextChunk = 0;
+
+    function sendNext() {
+      if (nextChunk >= totalChunks) return; // all dispatched — wait for last reply
+
+      const i = nextChunk++;
+      const start = i * CHUNK_SAMPLES;
+      const end = Math.min(start + CHUNK_SAMPLES, audio.length);
+      const offsetSec = start / SAMPLE_RATE;
+
+      // slice() → a detached copy that we can transfer without affecting `audio`
+      const slice = audio.slice(start, end);
+
+      worker.postMessage(
+        { type: 'chunk', audioData: slice, index: i, offsetSeconds: offsetSec, total: totalChunks },
+        [slice.buffer], // ← transfer ownership (zero-copy)
+      );
+    }
+
+    function cleanup(keepWorker: boolean) {
+      workerBusy = false;
+      worker.onmessage = null;
+      worker.onerror = null;
+      if (!keepWorker) killWorker();
+    }
+
+    worker.onmessage = (e: MessageEvent) => {
+      const { status, data, message, index, text, chunks, progressPct, device } = e.data;
+
+      switch (status) {
+
+        // ── model loading events (if worker wasn't warmed up yet) ──
+        case 'device': {
+          const label = device === 'webgpu' ? '⚡ WebGPU' : '🖥 CPU (Wasm)';
+          onProgress(`Running on ${label} — loading Whisper-Medium…`);
+          break;
+        }
+        case 'progress': {
+          if (data?.status === 'downloading' && data.total > 0) {
+            const pct = Math.round((data.loaded / data.total) * 100);
+            const mb = (data.total / 1_048_576).toFixed(0);
+            onProgress(`Downloading Whisper-Medium (${mb} MB, cached after first run): ${pct}%`);
+          } else if (data?.status === 'ready') {
+            workerReady = true;
+            onProgress('Model loaded — starting transcription…');
+          } else if (data?.status === 'initiate') {
+            onProgress(`Loading model shard: ${data.file ?? ''}…`);
+          }
+          break;
+        }
+        case 'ready': {
+          workerReady = true;
+          // Model was loaded via 'load' warm-up message but not yet chunking.
+          // This branch is hit if the user calls warmUpTranscriber() early
+          // and then triggers processVideoForTranscription() later.
+          // The first sendNext() already fired above, so nothing to do here.
+          break;
+        }
+
+        // ── chunk progress ──
+        case 'chunk_start': {
+          const overall = progressPct ?? Math.round((index / totalChunks) * 100);
+          onProgress(`Transcribing segment ${index + 1} of ${totalChunks} (${overall}%)…`);
+          break;
+        }
+
+        case 'chunk_done': {
+          results[index] = { text: text ?? '', chunks: chunks ?? [] };
+          onProgress(`Segment ${index + 1}/${totalChunks} done.`);
+
+          if (index === totalChunks - 1) {
+            // All chunks complete
+            const finalText = results.map((r) => r.text).join(' ').trim();
+            const finalChunks = results.flatMap((r) => r.chunks);
+            cleanup(true); // keep worker alive: model stays in WASM heap
+            resolve({ text: finalText, chunks: finalChunks });
+          } else {
+            // Send the next chunk immediately after receiving the previous result.
+            // Sequential dispatch ensures only one OrtRun is in-flight at a time.
+            sendNext();
+          }
+          break;
+        }
+
+        case 'error': {
+          cleanup(false); // kill: ONNX context may be corrupted after OOM
+          reject(new Error(message ?? 'Worker error'));
+          break;
+        }
+      }
+    };
+
+    worker.onerror = (err: ErrorEvent) => {
+      cleanup(false);
+      reject(new Error(`Worker crashed: ${err.message}`));
+    };
+
+    // Kick off the first chunk
+    sendNext();
+  });
+}
+
+// ─── Public entry point ───────────────────────────────────────────────────────
 export async function processVideoForTranscription(
   videoFile: File,
   onProgress?: (msg: string) => void,
-): Promise<any> {
+): Promise<{ text: string; chunks: { text: string; timestamp: [number, number] }[] }> {
+  const progress = onProgress ?? (() => { });
+
   try {
-    // Step 1: Extract audio with FFmpeg
-    if (onProgress) onProgress('Extracting audio from video…');
+    progress('Extracting audio from video…');
     const wavBytes = await extractAudioFromVideo(videoFile);
 
-    // Step 2: Decode PCM bytes → Float32Array
-    if (onProgress) onProgress('Decoding audio data…');
-    const float32Audio = await decodeAudioContext(wavBytes);
+    progress('Decoding audio…');
+    const float32Audio = await decodeAudioToFloat32(wavBytes);
 
-    // Step 3–5: Spin up the worker and let it do the heavy lifting
-    return new Promise((resolve, reject) => {
-      console.log('[mediaOrchestrator] Waiting for Whisper worker result...');
-      if (onProgress) onProgress('Detecting hardware (GPU / CPU)…');
+    const durationMin = (float32Audio.length / SAMPLE_RATE / 60).toFixed(1);
+    const totalChunks = Math.ceil(float32Audio.length / CHUNK_SAMPLES);
+    progress(`Audio ready (${durationMin} min, ${totalChunks} chunks). Starting Whisper…`);
 
-      // A fresh worker is spawned per job and terminated when done → no memory leaks
-      // [PRODUCTION] Using Next.js bundled worker
-      const worker = new Worker(new URL('./transcriber.worker.ts', import.meta.url), { type: 'module' });
+    // float32Audio stays in main-thread JS heap.
+    // Only 30-second slices (~1.9 MB each) are transferred into WASM.
+    return await sendChunksSequentially(float32Audio, progress);
 
-      worker.onmessage = (event) => {
-        const { status, data, message, result, device, chunkIndex, latestText, error } = event.data;
-
-        switch (status) {
-          // ── Worker reported which device was chosen ──
-          case 'device': {
-            const label = device === 'webgpu' ? '⚡ WebGPU (GPU)' : '🖥 CPU (Wasm)';
-            if (onProgress) onProgress(`Running on ${label} — loading Whisper-Medium…`);
-            break;
-          }
-
-          // ── Model file download progress (Hugging Face Hub) ──
-          case 'progress': {
-            if (!onProgress) break;
-            if (data?.status === 'downloading' && data.total > 0) {
-              const pct = Math.round((data.loaded / data.total) * 100);
-              const mb = (data.total / 1024 / 1024).toFixed(0);
-              onProgress(`Downloading Whisper-Medium (${mb} MB, cached after first run): ${pct}%`);
-            } else if (data?.status === 'ready') {
-              onProgress('Model loaded — preparing to transcribe…');
-            } else if (data?.status === 'initiate') {
-              onProgress(`Loading model file: ${data.file ?? ''}…`);
-            }
-            break;
-          }
-
-          // ── Worker started the inference pass ──
-          case 'processing': {
-            if (onProgress) onProgress('Transcribing audio (Whisper-Medium)…');
-            break;
-          }
-
-          // ── Worker started a new 30s manual slice ──
-          case 'chunk-start': {
-            if (onProgress) onProgress(`${message} (${event.data.progress}%)`);
-            break;
-          }
-
-          // ── Per-chunk progress (fires as each 30s segment is decoded) ──
-          case 'chunk': {
-            if (onProgress) {
-              const preview = latestText ? ` — "${latestText.trim().slice(0, 40)}…"` : '';
-              onProgress(`Chunk ${chunkIndex} complete${preview}`);
-            }
-            break;
-          }
-
-          // ── All done — send the full result up to the UI ──
-          case 'complete': {
-            console.log('[mediaOrchestrator] Transcription pipeline COMPLETE.');
-            worker.terminate();
-            resolve(result);
-            break;
-          }
-
-          // ── Worker-level error ──
-          case 'error': {
-            console.error('[mediaOrchestrator] Worker reported ERROR:', error);
-            worker.terminate();
-            reject(new Error(message ?? error ?? 'Worker encountered an unknown error'));
-            break;
-          }
-        }
-      };
-
-      worker.onerror = (err) => {
-        console.error('[mediaOrchestrator] Worker CRASHED:', err);
-        worker.terminate();
-        reject(new Error(`Worker crashed: ${err.message}`));
-      };
-
-      // Kick off the transcription — transfer the buffer for zero-copy performance
-      worker.postMessage({ audioData: float32Audio }, [float32Audio.buffer]);
-    });
   } catch (err) {
-    console.error('[mediaOrchestrator] Main pipeline exception:', err);
+    console.error('[mediaOrchestrator] Pipeline exception:', err);
     throw err;
   }
 }

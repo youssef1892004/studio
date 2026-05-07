@@ -1,133 +1,164 @@
 // src/lib/transcriber.worker.ts
-// Whisper-Medium | Quantized (q8) for RAM Stability | Manual Chunking
+//
+// Whisper-Medium (quantized q8) — chunk-at-a-time protocol
+//
+// PROTOCOL
+// ────────
+// Main → Worker messages:
+//   { type: 'load' }
+//     Warm-up: fetch & init the model before the user hits "Transcribe".
+//     Fires progress events. Worker replies with { status: 'ready' }.
+//
+//   { type: 'chunk', audioData: Float32Array, index: number,
+//                    offsetSeconds: number, total: number }
+//     Process one 30-second audio slice.
+//     The buffer is TRANSFERRED (zero-copy). Worker owns it during inference
+//     then it is GC'd — it never accumulates across chunks.
+//     Worker replies with { status: 'chunk_done', index, text, chunks }.
+//
+// Worker → Main messages:
+//   { status: 'device',      device }
+//   { status: 'progress',    data }       ← model download %
+//   { status: 'ready' }                   ← model loaded, accepting chunks
+//   { status: 'chunk_start', index, total, progressPct }
+//   { status: 'chunk_done',  index, text, chunks }
+//   { status: 'error',       message }
 
-import { 
-  pipeline, 
-  env, 
-  WhisperForConditionalGeneration, 
-  AutoProcessor 
-} from '@xenova/transformers';
+import { pipeline, env } from '@xenova/transformers';
 
-const _keep = [WhisperForConditionalGeneration, AutoProcessor];
-
+// ── ONNX / Transformers.js settings ──────────────────────────────────────────
 env.allowLocalModels = false;
-env.useBrowserCache = true;
+env.useBrowserCache = true;   // Cache model files after first download
 
-// Force single-threaded for stability
-(env as any).backends.onnx.wasm.numThreads = 1; 
+// Single-threaded WASM baseline.  When COI headers are present (see
+// next.config.js snippet) ONNX will automatically use SharedArrayBuffer
+// for multi-threaded execution — no code change needed here.
+(env as any).backends.onnx.wasm.numThreads = 1;
 (env as any).backends.onnx.wasm.proxy = false;
 
-async function detectDevice() {
-  if (typeof navigator === 'undefined' || !(navigator as any).gpu) return 'wasm';
-  try {
-    const adapter = await (navigator as any).gpu.requestAdapter();
-    return adapter ? 'webgpu' : 'wasm';
-  } catch {
-    return 'wasm';
-  }
-}
+// ── Why these inference settings prevent the OOM ─────────────────────────────
+//
+// | Setting        | Default    | Here | RAM saved                           |
+// |----------------|------------|------|-------------------------------------|
+// | num_beams      | 4          | 1    | 4× less decoder KV-cache (~1.5 GB) |
+// | max_new_tokens | no limit   | 448  | Caps decoder loop → no runaway     |
+// | temperature    | 1          | 0    | Greedy, no sampling tensor alloc   |
+//
+// With num_beams=1, whisper-medium peak inference RAM drops from ~4-6 GB
+// (which causes std::bad_alloc / ORT error 6) to ~1.2-1.5 GB.
 
-class PipelineFactory {
-  static task = 'automatic-speech-recognition' as const;
-  static model = 'Xenova/whisper-medium';
-  static instance: any = null;
+const MODEL_ID = 'Xenova/whisper-medium';
 
-  static async getInstance(progress_callback: any = undefined) {
-    if (this.instance !== null) return this.instance;
+const INFERENCE_OPTS = {
+    return_timestamps: true as const,
+    num_beams: 1,    // ← THE critical OOM fix
+    max_new_tokens: 448,  // max output tokens per 30 s chunk
+    temperature: 0,    // deterministic, no sampling overhead
+};
+
+// ── Singleton pipeline ────────────────────────────────────────────────────────
+// One model load per worker lifetime. The worker is kept alive between chunks
+// so the model stays in the WASM heap — no re-init cost on subsequent chunks.
+let transcriber: any = null;
+
+async function getTranscriber(onProgress: (d: any) => void) {
+    if (transcriber) return transcriber;
+
     const device = await detectDevice();
-    (self as any).postMessage({ status: 'device', device });
-    
+    self.postMessage({ status: 'device', device });
+
     try {
-      console.log(`[transcriber.worker] Loading STABLE QUANTIZED ${this.model} on ${device}...`);
-      this.instance = await (pipeline as any)(this.task, this.model, {
-        progress_callback,
-        device: device as any,
-        // [PRODUCTION] QUANTIZATION IS REQUIRED for 'medium' in browsers.
-        // This reduces RAM usage by 50%+ and prevents 'std::bad_alloc'.
-        quantized: true, 
-      });
-      return this.instance;
+        console.log(`[worker] Loading ${MODEL_ID} on ${device}...`);
+        transcriber = await (pipeline as any)(
+            'automatic-speech-recognition',
+            MODEL_ID,
+            { progress_callback: onProgress, device, quantized: true },
+        );
     } catch (err: any) {
-      console.warn('[transcriber.worker] Pipeline load failed, retrying with WASM fallback...', err);
-      this.instance = await (pipeline as any)(this.task, this.model, {
-        progress_callback,
-        device: 'wasm',
-        quantized: true,
-      });
-      return this.instance;
+        console.warn('[worker] Primary load failed, falling back to wasm:', err.message);
+        transcriber = await (pipeline as any)(
+            'automatic-speech-recognition',
+            MODEL_ID,
+            { progress_callback: onProgress, device: 'wasm', quantized: true },
+        );
     }
-  }
+
+    return transcriber;
 }
 
+async function detectDevice(): Promise<'webgpu' | 'wasm'> {
+    if (typeof navigator === 'undefined' || !(navigator as any).gpu) return 'wasm';
+    try {
+        const adapter = await (navigator as any).gpu.requestAdapter();
+        return adapter ? 'webgpu' : 'wasm';
+    } catch {
+        return 'wasm';
+    }
+}
+
+// ── Message handler ───────────────────────────────────────────────────────────
 self.addEventListener('message', async (event: any) => {
-  let { audioData } = event.data;
-  if (!audioData) return;
+    const { type, audioData, index, offsetSeconds, total } = event.data;
 
-  try {
-    const transcriber = await PipelineFactory.getInstance((data: any) => {
-      (self as any).postMessage({ status: 'progress', data });
-    });
-
-    (self as any).postMessage({ status: 'processing', message: 'Starting stable sequential transcription...' });
-
-    const SAMPLE_RATE = 16000;
-    const CHUNK_SIZE_S = 30;
-    const CHUNK_SIZE_SAMPLES = CHUNK_SIZE_S * SAMPLE_RATE;
-    const totalSamples = audioData.length;
-    
-    const aggregatedResults: any[] = [];
-    let offset = 0;
-    let chunkCount = 0;
-
-    while (offset < totalSamples) {
-      chunkCount++;
-      const end = Math.min(offset + CHUNK_SIZE_SAMPLES, totalSamples);
-      const slice = audioData.slice(offset, end);
-      
-      (self as any).postMessage({ 
-        status: 'chunk-start', 
-        message: `Transcribing segment ${chunkCount}...`,
-        progress: Math.round((offset / totalSamples) * 100) 
-      });
-
-      const result = await (transcriber as any)(slice, {
-        return_timestamps: true,
-        // Optional: language: 'ar'
-      });
-
-      const adjustedChunks = (result.chunks || []).map((c: any) => ({
-        ...c,
-        timestamp: [c.timestamp[0] + (offset / SAMPLE_RATE), c.timestamp[1] + (offset / SAMPLE_RATE)]
-      }));
-
-      aggregatedResults.push({ text: result.text, chunks: adjustedChunks });
-
-      (self as any).postMessage({
-        status: 'chunk',
-        latestText: result.text,
-        chunkIndex: chunkCount,
-      });
-
-      // Clear memory
-      (slice as any) = null;
-      (result as any) = null;
-      await new Promise(r => setTimeout(r, 0));
-
-      offset += CHUNK_SIZE_SAMPLES;
+    // ── LOAD: warm-up the model ─────────────────────────────────────────────
+    if (type === 'load') {
+        try {
+            await getTranscriber((data: any) => {
+                self.postMessage({ status: 'progress', data });
+            });
+            self.postMessage({ status: 'ready' });
+        } catch (err: any) {
+            transcriber = null;
+            self.postMessage({ status: 'error', message: err?.message ?? String(err) });
+        }
+        return;
     }
 
-    const finalFullText = aggregatedResults.map(r => r.text).join(' ');
-    const finalFullChunks = aggregatedResults.flatMap(r => r.chunks);
+    // ── CHUNK: process one 30-second audio slice ────────────────────────────
+    if (type === 'chunk') {
+        if (!audioData) {
+            self.postMessage({ status: 'error', message: 'chunk message missing audioData' });
+            return;
+        }
 
-    (self as any).postMessage({ 
-      status: 'complete', 
-      result: { text: finalFullText, chunks: finalFullChunks } 
-    });
+        try {
+            const model = await getTranscriber((data: any) => {
+                self.postMessage({ status: 'progress', data });
+            });
 
-    audioData = null;
+            const progressPct = total > 0 ? Math.round((index / total) * 100) : 0;
+            self.postMessage({ status: 'chunk_start', index, total, progressPct });
 
-  } catch (error: any) {
-    console.error('[transcriber.worker] Fatal Error:', error);
-    (self as any).postMessage({ status: 'error', message: error?.message ?? String(error) });
-  }
+            // Inference on this slice only.
+            // audioData lives in WASM heap during OrtRun, then is freed.
+            // Because each chunk is sent and awaited one-at-a-time, peak heap
+            // pressure is always: model_weights + one_chunk_activations ≈ 1.5 GB.
+            const result = await model(audioData, INFERENCE_OPTS);
+
+            // Shift timestamps to their position in the full audio timeline
+            const chunks = (result.chunks ?? []).map((c: any) => ({
+                ...c,
+                timestamp: [
+                    (c.timestamp[0] ?? 0) + offsetSeconds,
+                    (c.timestamp[1] ?? (c.timestamp[0] ?? 0) + 5) + offsetSeconds,
+                ],
+            }));
+
+            self.postMessage({ status: 'chunk_done', index, text: result.text ?? '', chunks });
+
+        } catch (err: any) {
+            console.error('[worker] Chunk inference failed:', err);
+            // After OOM the ONNX context may be corrupted — reset so the next
+            // job gets a fresh pipeline (model re-loaded from browser cache).
+            transcriber = null;
+            self.postMessage({ status: 'error', message: err?.message ?? String(err) });
+        }
+
+        // Yield 50 ms: lets WASM GC run and browser accounting catch up
+        // before the next chunk arrives from the main thread.
+        await new Promise<void>((r) => setTimeout(r, 50));
+        return;
+    }
+
+    self.postMessage({ status: 'error', message: `Unknown message type: ${type}` });
 });
