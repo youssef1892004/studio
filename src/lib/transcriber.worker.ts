@@ -72,14 +72,24 @@ async function getTranscriber(onProgress: (d: any) => void) {
         transcriber = await (pipeline as any)(
             'automatic-speech-recognition',
             MODEL_ID,
-            { progress_callback: onProgress, device, quantized: true },
+            {
+                progress_callback: onProgress,
+                device: device,
+                // WebGPU requires fp16. WASM fallback requires q4 to prevent RAM crash.
+                dtype: device === 'webgpu' ? 'fp16' : 'q4'
+            },
         );
     } catch (err: any) {
         console.warn('[worker] Primary load failed, falling back to wasm:', err.message);
         transcriber = await (pipeline as any)(
             'automatic-speech-recognition',
             MODEL_ID,
-            { progress_callback: onProgress, device: 'wasm', quantized: true },
+            {
+                progress_callback: onProgress,
+                device: 'wasm',
+                // Force smallest 4-bit quantization for CPU fallback
+                dtype: 'q4'
+            },
         );
     }
 
@@ -89,7 +99,10 @@ async function getTranscriber(onProgress: (d: any) => void) {
 async function detectDevice(): Promise<'webgpu' | 'wasm'> {
     if (typeof navigator === 'undefined' || !(navigator as any).gpu) return 'wasm';
     try {
-        const adapter = await (navigator as any).gpu.requestAdapter();
+        // Force Windows/Chrome to route to the RTX 3050 Ti instead of integrated graphics
+        const adapter = await (navigator as any).gpu.requestAdapter({
+            powerPreference: 'high-performance'
+        });
         return adapter ? 'webgpu' : 'wasm';
     } catch {
         return 'wasm';
