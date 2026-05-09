@@ -240,13 +240,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       const elapsedSecs = Math.round((count * POLL_INTERVAL_MS + INITIAL_DELAY_MS) / 1000);
       elapsedRef.current[uploadId] = elapsedSecs;
 
-      // Calculate estimated progress based on elapsed time and video duration
-      // Kimi typically takes ~8s per second of video (observed empirically: 124s for 15s video)
-      const estimatedTotal = Math.max(30, (videoDurationSecs || 15) * 8);
-      const pct = Math.min(95, Math.round((elapsedSecs / estimatedTotal) * 100));
-      setPollingProgress(prev => ({ ...prev, [uploadId]: pct }));
-
       try {
+        // Start polling status
         const res = await fetch(`/api/transcript/result/${encodeURIComponent(uploadId)}`);
         const data = await res.json();
 
@@ -294,7 +289,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
     let prog = 0;
     const progressTimer = setInterval(() => {
-      prog = Math.min(prog + Math.random() * 8, 92);
+      prog = Math.min(prog + 5, 90); // Simple upload progress up to 90%
       setProgress(Math.round(prog));
     }, 400);
 
@@ -315,9 +310,12 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
       const data = await res.json();
 
-      // Add video to timeline instantly after upload
+      // Add video to timeline instantly after upload if not present
       if (onAddVideo && data.url) {
-        onAddVideo({ url: data.url, type: file.type });
+        const isAlreadyInTimeline = videoTrackItems?.some(item => item.url === data.url);
+        if (!isAlreadyInTimeline) {
+          onAddVideo({ url: data.url, type: file.type });
+        }
       }
 
       const newResult: TranscriptResult = {
@@ -359,9 +357,12 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     setStatus('uploading');
     setError(null);
 
-    // Add video to timeline immediately
+    // Add video to timeline immediately if not already there
     if (onAddVideo) {
-      onAddVideo({ url: asset.url, type: asset.type || 'video/mp4' });
+      const isAlreadyInTimeline = videoTrackItems?.some(item => item.url === asset.url);
+      if (!isAlreadyInTimeline) {
+        onAddVideo({ url: asset.url, type: asset.type || 'video/mp4' });
+      }
     }
 
     const toastId = toast.loading(`Fetching transcript for ${asset.name || 'video'}...`);
@@ -446,38 +447,34 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
       {/* Sticky Active Operation Banner — always visible when something is running */}
       {hasActiveOperation && (
-        <div className="shrink-0 mx-4 mt-4 mb-0 bg-primary/10 border border-primary/30 rounded-xl p-3">
+        <div className="shrink-0 mx-4 mt-4 mb-0 bg-primary/10 border border-primary/30 rounded-xl p-4">
           {isUploading ? (
-            <div className="space-y-2">
+            <div className="space-y-3">
               <div className="flex items-center gap-2 text-sm font-medium text-primary">
-                <Loader2 className="w-4 h-4 animate-spin" />
-                Uploading & transcribing...
+                <Loader2 className="w-5 h-5 animate-spin" />
+                <span>جاري رفع الملف للسيرفر...</span>
               </div>
-              <div className="w-full bg-muted/50 rounded-full h-1.5 overflow-hidden">
+              <div className="w-full bg-muted/50 rounded-full h-2 overflow-hidden">
                 <div className="h-full bg-primary transition-all duration-300 rounded-full" style={{ width: `${progress}%` }} />
               </div>
-              <p className="text-xs text-muted-foreground">{progress}%</p>
             </div>
           ) : processingResult ? (
-            <div className="space-y-2">
-              <div className="flex items-center gap-2 text-sm text-yellow-400">
-                <RefreshCw className="w-4 h-4 animate-spin" />
-                <span className="font-medium">AI Transcribing...</span>
-                <span className="ml-auto font-bold text-yellow-300">
-                  {pollingProgress[processingResult.uploadId] ?? 0}%
+            <div className="space-y-3">
+              <div className="flex items-center gap-3 text-sm text-yellow-400">
+                <RefreshCw className="w-5 h-5 animate-spin" />
+                <div className="flex flex-col">
+                  <span className="font-bold">جاري تحليل الصوت بالذكاء الاصطناعي...</span>
+                  <span className="text-xs text-yellow-500/80">
+                    هذه العملية قد تستغرق بضع دقائق حسب طول الفيديو
+                  </span>
+                </div>
+                <span className="ml-auto font-mono text-xs font-bold text-yellow-300 bg-yellow-400/10 px-2 py-1 rounded">
+                  {formatTime(elapsedRef.current[processingResult.uploadId] ?? 0)}
                 </span>
               </div>
               <div className="w-full bg-muted/50 rounded-full h-1.5 overflow-hidden">
-                <div
-                  className="h-full bg-yellow-400 transition-all duration-500 rounded-full"
-                  style={{ width: `${pollingProgress[processingResult.uploadId] ?? 0}%` }}
-                />
+                <div className="h-full w-1/3 bg-yellow-400 rounded-full animate-[pulse_2s_ease-in-out_infinite] translate-x-full" style={{ animation: 'indeterminate 2s infinite ease-in-out' }} />
               </div>
-              <p className="text-xs text-muted-foreground">
-                {processingResult.fileName?.slice(0, 25)}
-                {(processingResult.fileName?.length ?? 0) > 25 ? '…' : ''}
-                {' '}· {elapsedRef.current[processingResult.uploadId] ?? 0}s elapsed
-              </p>
             </div>
           ) : null}
         </div>
@@ -633,29 +630,35 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
               {r.transcriptStatus === 'done' && r.transcriptText && (
                 <div className="border-t border-border/30 p-3">
                   <div className="flex items-center justify-between mb-2">
-                    <p className="text-xs font-semibold text-foreground/70 uppercase tracking-wide">Transcript</p>
-                    <button onClick={() => copyToClipboard(r.transcriptText!, 'Transcript copied!')}
-                      className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-                      <Copy className="w-3 h-3" /> Copy
+                    <p className="text-xs font-semibold text-foreground/70 tracking-wide">النص المستخرج (قابل للتعديل)</p>
+                    <button onClick={() => copyToClipboard(r.transcriptText!, 'تم نسخ النص!')}
+                      className="flex items-center gap-1 text-xs text-primary hover:text-primary/80">
+                      <Copy className="w-3 h-3" /> نسخ
                     </button>
                   </div>
-                  <p className="text-sm text-foreground/80 leading-relaxed whitespace-pre-wrap max-h-40 overflow-y-auto custom-scrollbar">
-                    {r.transcriptText}
-                  </p>
+                  <textarea 
+                    className="w-full bg-black/20 border border-border/50 text-sm text-foreground/90 leading-relaxed p-2 rounded-lg resize-y min-h-[100px] max-h-60 overflow-y-auto custom-scrollbar focus:ring-1 focus:ring-primary focus:outline-none"
+                    value={r.transcriptText}
+                    onChange={(e) => {
+                      setResults(prev => prev.map(item => 
+                        item.uploadId === r.uploadId ? { ...item, transcriptText: e.target.value } : item
+                      ));
+                    }}
+                  />
 
                   {/* Segments with timestamps */}
                   {r.transcriptSegments && r.transcriptSegments.length > 0 && (
                     <details className="mt-3">
                       <summary className="text-xs text-muted-foreground cursor-pointer hover:text-foreground flex items-center gap-1">
-                        <ChevronDown className="w-3 h-3" /> Segments ({r.transcriptSegments.length})
+                        <ChevronDown className="w-3 h-3" /> التوقيتات ({r.transcriptSegments.length})
                       </summary>
                       <div className="mt-2 space-y-1 max-h-40 overflow-y-auto custom-scrollbar">
                         {r.transcriptSegments.map((seg, i) => (
-                          <div key={i} className="flex gap-2 text-xs p-1 rounded hover:bg-muted/20 transition-colors">
-                            <span className="text-primary/70 shrink-0 font-mono bg-primary/10 px-1.5 py-0.5 rounded text-[10px]">
+                          <div key={i} className="flex gap-2 text-xs p-1.5 rounded hover:bg-muted/20 transition-colors border-b border-border/20 last:border-0">
+                            <span className="text-primary/70 shrink-0 font-mono bg-primary/10 px-1.5 py-0.5 rounded text-[10px] self-start mt-0.5">
                               {formatTime(seg.start)}–{formatTime(seg.end)}
                             </span>
-                            <span className="text-foreground/70">{seg.text}</span>
+                            <span className="text-foreground/80 leading-relaxed" dir="auto">{seg.text}</span>
                           </div>
                         ))}
                       </div>
@@ -666,9 +669,9 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                   {(r.transcriptSegments?.length ?? 0) > 0 && onAddSubtitles && (
                     <button
                       onClick={() => handleAddToTimeline(r)}
-                      className="mt-3 w-full py-2 text-xs bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-400 border border-emerald-500/30 rounded-lg transition-colors font-medium"
+                      className="mt-3 w-full py-2.5 text-xs bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-500 border border-emerald-500/20 rounded-lg transition-colors font-semibold flex justify-center items-center gap-2"
                     >
-                      ➕ Add subtitles to timeline
+                      <Plus className="w-4 h-4" /> إدراج كنصوص في التايم لاين
                     </button>
                   )}
                 </div>

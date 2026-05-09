@@ -619,30 +619,33 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     isCreatorMode = false, creatorPlatform = 'tiktok'
 }, ref) => {
 
-    // [FIX] Centralized media URL helper - supports http, blob, relative paths
+    // [FIX] Centralized media URL helper - supports http, blob, relative paths, and UUIDs
     const getMediaUrl = (item: TimelineItem): string | null => {
         const a = typeof item.audioUrl === 'string' && item.audioUrl.trim();
-        if (a) return a;
-
+        const u = typeof item.url === 'string' && item.url.trim();
         const c = typeof item.content === 'string' && item.content.trim();
-        if (!c) return null;
+        
+        // Prioritize explicit URLs before falling back to content string
+        const urlToResolve = a || u || c;
+        
+        if (!urlToResolve) return null;
 
         // allow blob, relative, http(s), and relative without leading /
-        if (c.startsWith('http') || c.startsWith('blob:') || c.startsWith('/') || c.startsWith('uploads/')) return c;
+        if (urlToResolve.startsWith('http') || urlToResolve.startsWith('blob:') || urlToResolve.startsWith('/') || urlToResolve.startsWith('uploads/')) return urlToResolve;
 
         // [FIX] Reconstruct Wasabi S3 URLs for legacy or mobile-dropped assets saved as bare UUIDs
-        if (c.match(/^[a-f0-9-]{36}(\.[a-zA-Z0-9]+)?$/i)) {
+        if (urlToResolve.match(/^[a-f0-9-]{36}(\.[a-zA-Z0-9]+)?$/i)) {
             // Attempt to extract project ID from current URL pathname
             const projectIdMatch = document.location.pathname.match(/\/studio\/([a-f0-9-]+)/i);
             const projectId = projectIdMatch ? projectIdMatch[1] : null;
             if (projectId) {
                 const endpoint = process.env.NEXT_PUBLIC_AWS_S3_ENDPOINT || 'https://s3.eu-south-1.wasabisys.com';
                 const bucket = process.env.NEXT_PUBLIC_AWS_S3_BUCKET_NAME || 'voicestudio';
-                return `${endpoint}/${bucket}/studio-uploads/${projectId}/${c}`;
+                return `${endpoint}/${bucket}/studio-uploads/${projectId}/${urlToResolve}`;
             }
         }
 
-        return null;
+        return urlToResolve;
     };
 
     // Legacy alias for compatibility
@@ -976,12 +979,6 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
         return [
             ...videoTracks,
-            {
-                id: 't-voice',
-                type: 'voice',
-                name: 'Voiceover',
-                items: displayVoiceItems // Use the display (reordered) items
-            },
             {
                 id: 't-music',
                 type: 'music',
@@ -1549,10 +1546,11 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             currentTime >= item.start && currentTime < (item.start + item.duration)
         );
 
-        if (activeAudioItem && activeAudioItem.audioUrl) {
-            const targetSrc = activeAudioItem.audioUrl.startsWith('http')
-                ? `/api/proxy-audio?url=${encodeURIComponent(activeAudioItem.audioUrl)}`
-                : activeAudioItem.audioUrl;
+        const activeVoiceMediaUrl = activeAudioItem ? getMediaUrl(activeAudioItem) : null;
+        if (activeAudioItem && activeVoiceMediaUrl) {
+            const targetSrc = activeVoiceMediaUrl.startsWith('http')
+                ? `/api/asset-proxy?url=${encodeURIComponent(activeVoiceMediaUrl)}`
+                : activeVoiceMediaUrl;
 
             if (audioRef.current) {
                 // Switch source if needed (Check ID first for stability)
@@ -1611,10 +1609,11 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             currentTime >= item.start && currentTime < (item.start + item.duration)
         );
 
-        if (activeMusicItem && activeMusicItem.audioUrl) {
-            const musicSrc = activeMusicItem.audioUrl.startsWith('http')
-                ? `/api/proxy-audio?url=${encodeURIComponent(activeMusicItem.audioUrl)}`
-                : activeMusicItem.audioUrl;
+        const activeMusicMediaUrl = activeMusicItem ? getMediaUrl(activeMusicItem) : null;
+        if (activeMusicItem && activeMusicMediaUrl) {
+            const musicSrc = activeMusicMediaUrl.startsWith('http')
+                ? `/api/asset-proxy?url=${encodeURIComponent(activeMusicMediaUrl)}`
+                : activeMusicMediaUrl;
 
             if (musicAudioRef.current) {
                 // Check if Src changed (ID Check)
@@ -2560,10 +2559,10 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                         </button>
                                                     )}
                                                     {track.type === 'voice' ? (
-                                                        item.audioUrl ? (
+                                                        getMediaUrl(item) ? (
                                                             // Voice Waveform
                                                             <WaveformSegment
-                                                                audioUrl={item.audioUrl}
+                                                                audioUrl={getMediaUrl(item)!}
                                                                 duration={item.duration}
                                                                 isPlaying={isPlaying && currentTime >= item.start && currentTime < item.start + item.duration}
                                                                 color={isPlaying && currentTime >= item.start && currentTime < item.start + item.duration ? '#00A6FB' : '#475569'}
@@ -2597,10 +2596,10 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                             </div>
                                                         )
                                                     ) : track.type === 'music' ? (
-                                                        item.audioUrl ? (
+                                                        getMediaUrl(item) ? (
                                                             // Music Waveform [FIX: Separate handling for Music]
                                                             <WaveformSegment
-                                                                audioUrl={item.audioUrl}
+                                                                audioUrl={getMediaUrl(item)!}
                                                                 duration={item.duration}
                                                                 isPlaying={isPlaying && currentTime >= item.start && currentTime < item.start + item.duration}
                                                                 color={isPlaying && currentTime >= item.start && currentTime < item.start + item.duration ? '#00A6FB' : '#475569'}

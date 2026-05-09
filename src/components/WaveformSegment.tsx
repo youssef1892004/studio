@@ -70,7 +70,8 @@ const WaveformSegment: React.FC<WaveformSegmentProps> = ({
           // 🔗 روابط Wasabi أو سيرفر - نستخدم البروكسي لتجاوز مشاكل CORS/403
           console.log("🌐 جارٍ تحميل من الخادم عبر البروكسي...");
           const origin = window.location.origin;
-          const proxyUrl = `${origin}/api/proxy-audio?url=${encodeURIComponent(audioUrl)}`;
+          // Use asset-proxy instead of proxy-audio for robust S3 fetch
+          const proxyUrl = `${origin}/api/asset-proxy?url=${encodeURIComponent(audioUrl)}`;
           const response = await fetch(proxyUrl);
           if (!response.ok) throw new Error(`فشل تحميل الصوت: ${response.status}`);
           arrayBuffer = await response.arrayBuffer();
@@ -221,26 +222,41 @@ const WaveformSegment: React.FC<WaveformSegmentProps> = ({
     // مسح Canvas
     ctx.clearRect(0, 0, width, height);
 
-    // رسم الموجة
+    // رسم الموجة بشكل عصري (Rounded Bars)
     const barWidth = width / waveformData.length;
     const centerY = height / 2;
+    
+    // حساب الفراغات وعرض العمود ودوران الحواف ديناميكياً
+    const gap = barWidth > 4 ? 2 : barWidth > 2 ? 1 : 0.5;
+    const actualBarWidth = Math.max(barWidth - gap, 1.5);
+    const radius = Math.min(actualBarWidth / 2, 4);
 
     waveformData.forEach((amplitude, index) => {
-      const barHeight = amplitude * height * 0.85;
+      // إعطاء أقل ارتفاع للبارات حتى في أوقات الصمت ليعطي شكلاً جمالياً متصلاً
+      const minHeight = 4;
+      const barHeight = Math.max(amplitude * height * 0.85, minHeight);
       const x = index * barWidth;
       const y = centerY - barHeight / 2;
 
       const barProgress = index / waveformData.length;
 
-      // لون البار حسب التقدم
+      // لون البار حسب التقدم مع تدرج شفافية عصري
       if (barProgress < progress) {
         ctx.fillStyle = progressColor;
       } else {
+        // استخدام اللون الأساسي مع شفافية 60% للأجزاء التي لم يتم تشغيلها
         ctx.fillStyle = color;
+        ctx.globalAlpha = 0.6;
       }
 
-      // رسم البار
-      ctx.fillRect(x, y, Math.max(barWidth - 1, 1), barHeight);
+      ctx.beginPath();
+      if (ctx.roundRect) {
+        ctx.roundRect(x + (gap / 2), y, actualBarWidth, barHeight, radius);
+      } else {
+        ctx.rect(x + (gap / 2), y, actualBarWidth, barHeight);
+      }
+      ctx.fill();
+      ctx.globalAlpha = 1.0; // إعادة الشفافية للحالة الأصلية
     });
 
     // رسم المنطقة المحددة

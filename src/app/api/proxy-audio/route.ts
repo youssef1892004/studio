@@ -35,12 +35,25 @@ export async function GET(request: NextRequest) {
 
         const range = request.headers.get('range') || undefined;
 
-        // ✅ forward auth context if needed
+        // ✅ forward auth context if needed (only for our own backend)
         const headersToUpstream: Record<string, string> = {};
-        const cookie = request.headers.get('cookie');
-        if (cookie) headersToUpstream.cookie = cookie;
-        const auth = request.headers.get('authorization');
-        if (auth) headersToUpstream.authorization = auth;
+        
+        // Do NOT send our app's cookies/auth to S3, it will cause 403 Forbidden
+        const isS3 = parsed.hostname.includes('amazonaws.com') || parsed.hostname.includes('wasabisys.com');
+        if (!isS3) {
+            const cookie = request.headers.get('cookie');
+            if (cookie) headersToUpstream.cookie = cookie;
+            const auth = request.headers.get('authorization');
+            if (auth) headersToUpstream.authorization = auth;
+        }
+
+        // Always forward User-Agent and Referer to bypass hotlink protection on S3
+        const userAgent = request.headers.get('user-agent');
+        if (userAgent) headersToUpstream['user-agent'] = userAgent;
+        
+        const referer = request.headers.get('referer');
+        if (referer) headersToUpstream.referer = referer;
+
         if (range) headersToUpstream.range = range;
 
         const upstream = await fetch(targetUrl, {

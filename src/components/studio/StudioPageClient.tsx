@@ -783,6 +783,39 @@ export default function StudioPageClient() {
 
 
 
+    const handleDetachAudio = useCallback(() => {
+        const targetId = activeVideoId || activeMedia?.id;
+        if (!targetId) return;
+
+        const videoItem = videoTrackItems.find(i => i.id === targetId);
+        if (!videoItem || videoItem.type !== 'video' || !videoItem.url) {
+            toast.error("Can only detach audio from videos.");
+            return;
+        }
+
+        // 1. Mute the original video
+        handleVideoTrackUpdate(prev =>
+            prev.map(item => (item.id === targetId ? { ...item, isMuted: true, volume: 0 } : item))
+        );
+
+        // 2. Create a new audio block on the audio track
+        const newAudioId = `audio-${Date.now()}`;
+        const newAudioItem: TimelineItem = {
+            id: newAudioId,
+            type: 'music', 
+            url: videoItem.url || videoItem.audioUrl,
+            audioUrl: videoItem.url || videoItem.audioUrl,
+            content: "Detached Audio",
+            start: videoItem.start,
+            duration: videoItem.duration,
+            volume: 1,
+            playbackRate: 1
+        };
+
+        handleVideoTrackUpdate(prev => [...prev, newAudioItem]);
+        
+        toast.success("تم فصل الصوت بنجاح! (Detached Audio)");
+    }, [activeVideoId, activeMedia?.id, videoTrackItems, handleVideoTrackUpdate]);
 
     const handleUpdateVolume = useCallback((vol: number) => {
         // Voice block
@@ -3160,6 +3193,7 @@ export default function StudioPageClient() {
                                             canvasSettings={canvasSettings}
                                             onUpdateCanvasSettings={setCanvasSettings}
                                             currentGlobalSpeed={selectedItem?.playbackRate ?? playbackRate}
+                                            onDetachAudio={handleDetachAudio}
                                             onUpdateVolume={handleUpdateVolume}
                                             onUpdateSpeed={handleUpdateItemSpeed}
                                             onDelete={handleDeleteSelection}

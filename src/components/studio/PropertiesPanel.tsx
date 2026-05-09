@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Trash2, Volume2, VolumeX, Gauge, Maximize2, RotateCcw, Type, Heading1, AlignLeft, AlignCenter, AlignRight, Sparkles, MousePointerClick, Clock, Music2, Mic2, Bold, Italic, Underline, Palette, Crop as CropIcon } from 'lucide-react';
+import { Trash2, Volume2, VolumeX, Gauge, Maximize2, RotateCcw, Type, Heading1, AlignLeft, AlignCenter, AlignRight, Sparkles, MousePointerClick, Clock, Music2, Mic2, Bold, Italic, Underline, Palette, Crop as CropIcon, Scissors } from 'lucide-react';
 import { FaTiktok, FaYoutube, FaInstagram, FaLinkedinIn, FaXTwitter, FaBan, FaGlobe } from 'react-icons/fa6';
 import { TEXT_COLORS } from '@/lib/constants';
 
@@ -61,6 +61,7 @@ interface PropertiesPanelProps {
     onApplyStyleToAllText?: () => void;
     onAnalyzeVideo?: () => void;
     onApplyAutoCut?: () => void;
+    onDetachAudio?: () => void;
     canvasSettings?: {
         bgColor: string;
         blur: boolean;
@@ -104,7 +105,7 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
     onUpdateText, onUpdateTransform, onUpdateVisibility,
     onUpdateAnimation, onUpdateAdjustments, onUpdateCrop,
     onUpdateMute, onUpdateFade, onUpdateTrimStart, onApplyStyleToAllText,
-    onAnalyzeVideo, onApplyAutoCut,
+    onAnalyzeVideo, onApplyAutoCut, onDetachAudio,
     canvasSettings, onUpdateCanvasSettings
 }) => {
     const [animationTab, setAnimationTab] = React.useState<'in' | 'out'>('in');
@@ -859,6 +860,14 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                                             onChange={(e) => onUpdateVolume(parseFloat(e.target.value))}
                                             className="w-full h-1.5 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-primary"
                                         />
+                                        {selectedItem.type === 'video' && onDetachAudio && (
+                                            <button
+                                                onClick={onDetachAudio}
+                                                className="w-full mt-4 flex items-center justify-center gap-2 py-2 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-400 border border-indigo-500/20 rounded-lg text-xs font-medium transition-colors"
+                                            >
+                                                <Scissors className="w-3.5 h-3.5" /> Detach Audio
+                                            </button>
+                                        )}
                                     </div>
                                 )}
                             </div>

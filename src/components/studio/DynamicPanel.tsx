@@ -1,6 +1,6 @@
 import React from 'react';
 import ImageGenerationPanel from './panels/ImageGenerationPanel';
-import VoiceGenerationPanel from './panels/VoiceGenerationPanel';
+
 import SceneBuilderPanel from './panels/SceneBuilderPanel';
 import GenericGridPanel from './panels/GenericGridPanel';
 import UploadsPanel from './panels/UploadsPanel';
@@ -40,17 +40,6 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
                 return <ImageGenerationPanel />;
             case 'text':
                 return <TextPanel onAddText={onAddText} />;
-            case 'voice':
-                return <VoiceGenerationPanel
-                    onGenerate={onGenerateVoice || (async () => { })}
-                    activeBlock={activeBlock}
-                    blockIndex={blockIndex}
-                    voices={voices}
-                    onUpdateBlock={onUpdateBlock}
-                    onDeleteBlock={onDeleteBlock}
-                    onClearSelection={onClearSelection}
-                    onAddGhostBlock={onAddGhostBlock}
-                />;
             case 'scenes':
                 return <SceneBuilderPanel />;
             case 'characters':
@@ -74,17 +63,6 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
             case 'audio':
                 // [FIX] Use EffectsPanel for global sound effects library
                 return <EffectsPanel />;
-            case 'ai_voice':
-                return <VoiceGenerationPanel
-                    onGenerate={onGenerateVoice || (async () => { })}
-                    activeBlock={activeBlock}
-                    blockIndex={blockIndex}
-                    voices={voices}
-                    onUpdateBlock={onUpdateBlock}
-                    onDeleteBlock={onDeleteBlock}
-                    onClearSelection={onClearSelection}
-                    onAddGhostBlock={onAddGhostBlock}
-                />;
             case 'harakat':
                 return (
                     <div className="h-full flex flex-col items-center justify-center text-studio-text-light/50 dark:text-studio-text/50 gap-4 p-8 text-center">
