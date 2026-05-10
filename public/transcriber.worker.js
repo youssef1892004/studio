@@ -1,7 +1,7 @@
 // public/transcriber.worker.js
 // Whisper-Medium | WebGPU + Wasm fallback | Multilingual | Chunk-level progress
 
-import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
+import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.0';
 
 // Always pull from the Hugging Face Hub (uses OPFS browser cache after first download)
 env.allowLocalModels = false;

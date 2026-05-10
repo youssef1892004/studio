@@ -71,6 +71,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   const [results, setResults] = useState<TranscriptResult[]>([]);
   const [resultsLoaded, setResultsLoaded] = useState(false);
   const [inputMode, setInputMode] = useState<InputMode>('upload');
+  const [selectedLanguage, setSelectedLanguage] = useState<string>('auto');
   const [selectedAsset, setSelectedAsset] = useState<ProjectAsset | null>(null);
   const [fetchedAssets, setFetchedAssets] = useState<ProjectAsset[]>([]);
   const [loadingAssets, setLoadingAssets] = useState(false);
@@ -242,12 +243,17 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       // [PRODUCTION] Removed Path A (S3 Upload) — Local-only for speed and privacy.
       
       // Local AI transcription (blocks until done, fires progress updates)
-      const result = await processVideoForTranscription(file, (msg) => {
-        // Capture the device label from progress messages so we can show it in the toast
-        if (msg.includes('WebGPU')) deviceLabelRef.current = '⚡ WebGPU';
-        else if (msg.includes('CPU')) deviceLabelRef.current = '🖥 CPU';
-        setProgressMsg(msg);
-      });
+      const result = await processVideoForTranscription(
+        file, 
+        (msg) => {
+          // Capture the device label from progress messages so we can show it in the toast
+          if (msg.includes('WebGPU')) deviceLabelRef.current = '⚡ WebGPU';
+          else if (msg.includes('CPU')) deviceLabelRef.current = '🖥 CPU';
+          setProgressMsg(msg);
+        },
+        selectedLanguage,
+        'transcribe'
+      );
 
       console.log('[TranscriptPanel] Transcription result received:', result);
       const url = URL.createObjectURL(file); // Use local blob for timeline
@@ -291,7 +297,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       setError(err.message || 'Processing failed');
       setStatus('error');
     }
-  }, [onAddVideo, onAddSubtitles]);
+  }, [onAddVideo, onAddSubtitles, selectedLanguage]);
 
   // Transcribe existing library video
   const handleTranscribeAsset = useCallback(async (asset: ProjectAsset) => {
@@ -316,9 +322,14 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       const file = new File([blob], fileName, { type: asset.type || 'video/mp4' });
 
       // 1. Process Video Locally
-      const result = await processVideoForTranscription(file, (msg) => {
-        setProgressMsg(msg);
-      });
+      const result = await processVideoForTranscription(
+        file, 
+        (msg) => {
+          setProgressMsg(msg);
+        },
+        selectedLanguage,
+        'transcribe'
+      );
 
       // 2. Format results
       const segments = result.chunks?.map((chunk: any) => ({
@@ -355,7 +366,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       setStatus('error');
       toast.error(err.message, { id: toastId });
     }
-  }, [onAddVideo, onAddSubtitles]);
+  }, [onAddVideo, onAddSubtitles, selectedLanguage]);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -433,6 +444,24 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           Transcript
         </h2>
         <p className="text-sm text-muted-foreground mt-1">Upload or select a video to transcribe</p>
+      </div>
+
+      {/* Language Selector */}
+      <div className="flex flex-col gap-1.5">
+        <label className="text-xs font-medium text-foreground/80">Spoken Language</label>
+        <select 
+          value={selectedLanguage}
+          onChange={(e) => setSelectedLanguage(e.target.value)}
+          disabled={isProcessing}
+          className="bg-muted/30 border border-border/50 text-sm rounded-lg px-3 py-2 text-foreground focus:outline-none focus:border-primary transition-colors disabled:opacity-50"
+        >
+          <option value="auto">Auto-detect Language</option>
+          <option value="ar">Arabic (العربية)</option>
+          <option value="en">English</option>
+          <option value="fr">French (Français)</option>
+          <option value="es">Spanish (Español)</option>
+          <option value="de">German (Deutsch)</option>
+        </select>
       </div>
 
       {/* Mode Toggle */}

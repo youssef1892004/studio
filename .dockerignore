@@ -11,6 +11,7 @@ out
 build
 media-engine/target
 media-engine/pkg
+video_to_text
 
 # Environment Variables (sensitive data)
 .env

@@ -149,6 +149,8 @@ const CHUNK_SAMPLES = CHUNK_SECONDS * SAMPLE_RATE; // 480 000 floats = 1.83 MB
 function sendChunksSequentially(
   audio: Float32Array,
   onProgress: (msg: string) => void,
+  language?: string,
+  task?: string
 ): Promise<{ text: string; chunks: any[] }> {
   return new Promise((resolve, reject) => {
     if (workerBusy) {
@@ -156,17 +158,120 @@ function sendChunksSequentially(
       return;
     }
 
-    const worker = getWorker();
+    let worker = getWorker();
     workerBusy = true;
 
     const totalChunks = Math.ceil(audio.length / CHUNK_SAMPLES);
     const results: { text: string; chunks: any[] }[] = new Array(totalChunks);
-    let nextChunk = 0;
+    
+    let pendingIndices = Array.from({ length: totalChunks }, (_, i) => i);
+    let failedIndices: number[] = [];
+    let isCpuPass = false;
+
+    function attachWorkerListeners() {
+      worker.onmessage = (e: MessageEvent) => {
+        const { status, data, message, index, text, chunks, progressPct, device } = e.data;
+
+        switch (status) {
+          // ── model loading events ──
+          case 'device': {
+            const label = device === 'webgpu' ? '⚡ WebGPU' : '🖥 CPU (Wasm)';
+            onProgress(`Running on ${label} — loading Whisper-Medium…`);
+            break;
+          }
+          case 'progress': {
+            if (data?.status === 'downloading' && data.total > 0) {
+              const pct = Math.round((data.loaded / data.total) * 100);
+              const mb = (data.total / 1_048_576).toFixed(0);
+              onProgress(`Downloading Whisper-Medium (${mb} MB): ${pct}%`);
+            } else if (data?.status === 'ready') {
+              workerReady = true;
+              onProgress('Model loaded — starting transcription…');
+            } else if (data?.status === 'initiate') {
+              onProgress(`Loading model shard: ${data.file ?? ''}…`);
+            }
+            break;
+          }
+          case 'ready': {
+            workerReady = true;
+            break;
+          }
+
+          // ── chunk progress ──
+          case 'chunk_start': {
+            const overall = progressPct ?? Math.round((index / totalChunks) * 100);
+            const passLabel = isCpuPass ? '[CPU Fallback] ' : '';
+            onProgress(`${passLabel}Transcribing segment ${index + 1} of ${totalChunks} (${overall}%)…`);
+            break;
+          }
+
+          case 'chunk_done': {
+            results[index] = { text: text ?? '', chunks: chunks ?? [] };
+            onProgress(`Segment ${index + 1}/${totalChunks} done.`);
+            sendNext();
+            break;
+          }
+
+          case 'error': {
+            console.warn(`[mediaOrchestrator] Worker error on segment ${index + 1}: ${message}`);
+            if (index !== undefined) {
+              failedIndices.push(index);
+              onProgress(`Segment ${index + 1} failed. Skipping for now.`);
+            } else {
+              // Fatal error without an index (e.g. initial load failed)
+              cleanup(false);
+              reject(new Error(message ?? 'Worker load error'));
+              return;
+            }
+            // GPU crash likely corrupted the worker state. We must restart it before the next chunk.
+            killWorker();
+            worker = getWorker();
+            attachWorkerListeners();
+            sendNext();
+            break;
+          }
+        }
+      };
+
+      worker.onerror = (err: ErrorEvent) => {
+        console.error('[mediaOrchestrator] Worker crashed hard:', err);
+        // We don't have the current index from an unhandled ErrorEvent easily, 
+        // but we know the current pending chunk is the one that was just shifted out.
+        // To be safe, if we get a hard crash, we reject.
+        cleanup(false);
+        reject(new Error(`Worker crashed: ${err.message}`));
+      };
+    }
 
     function sendNext() {
-      if (nextChunk >= totalChunks) return; // all dispatched — wait for last reply
+      if (pendingIndices.length === 0) {
+        if (!isCpuPass && failedIndices.length > 0) {
+          // ── Pass 1 finished, start Pass 2 (CPU Fallback) ──
+          onProgress(`GPU pass finished. Retrying ${failedIndices.length} failed segments on CPU...`);
+          isCpuPass = true;
+          pendingIndices = [...failedIndices];
+          failedIndices = [];
+          
+          killWorker(); // Ensure fresh state for CPU
+          worker = getWorker();
+          attachWorkerListeners();
+          
+          sendNext(); // Kick off the first CPU chunk
+        } else if (failedIndices.length > 0) {
+          // ── Pass 2 also failed on some chunks ──
+          cleanup(false);
+          reject(new Error(`Transcription failed permanently on segments: ${failedIndices.map(i => i + 1).join(', ')}`));
+        } else {
+          // ── All chunks successfully completed ──
+          const finalText = results.map((r) => r?.text || '').join(' ').trim();
+          const finalChunks = results.flatMap((r) => r?.chunks || []);
+          cleanup(true); // keep worker alive: model stays in WASM heap
+          resolve({ text: finalText, chunks: finalChunks });
+        }
+        return;
+      }
 
-      const i = nextChunk++;
+      const i = pendingIndices.shift()!;
       const start = i * CHUNK_SAMPLES;
       const end = Math.min(start + CHUNK_SAMPLES, audio.length);
       const offsetSec = start / SAMPLE_RATE;
@@ -175,7 +280,16 @@ function sendChunksSequentially(
       const slice = audio.slice(start, end);
 
       worker.postMessage(
-        { type: 'chunk', audioData: slice, index: i, offsetSeconds: offsetSec, total: totalChunks },
+        { 
+          type: 'chunk', 
+          audioData: slice, 
+          index: i, 
+          offsetSeconds: offsetSec, 
+          total: totalChunks,
+          forceDevice: isCpuPass ? 'wasm' : undefined,
+          language,
+          task
+        },
         [slice.buffer], // ← transfer ownership (zero-copy)
       );
     }
@@ -187,78 +301,8 @@ function sendChunksSequentially(
       if (!keepWorker) killWorker();
     }
 
-    worker.onmessage = (e: MessageEvent) => {
-      const { status, data, message, index, text, chunks, progressPct, device } = e.data;
-
-      switch (status) {
-
-        // ── model loading events (if worker wasn't warmed up yet) ──
-        case 'device': {
-          const label = device === 'webgpu' ? '⚡ WebGPU' : '🖥 CPU (Wasm)';
-          onProgress(`Running on ${label} — loading Whisper-Medium…`);
-          break;
-        }
-        case 'progress': {
-          if (data?.status === 'downloading' && data.total > 0) {
-            const pct = Math.round((data.loaded / data.total) * 100);
-            const mb = (data.total / 1_048_576).toFixed(0);
-            onProgress(`Downloading Whisper-Medium (${mb} MB, cached after first run): ${pct}%`);
-          } else if (data?.status === 'ready') {
-            workerReady = true;
-            onProgress('Model loaded — starting transcription…');
-          } else if (data?.status === 'initiate') {
-            onProgress(`Loading model shard: ${data.file ?? ''}…`);
-          }
-          break;
-        }
-        case 'ready': {
-          workerReady = true;
-          // Model was loaded via 'load' warm-up message but not yet chunking.
-          // This branch is hit if the user calls warmUpTranscriber() early
-          // and then triggers processVideoForTranscription() later.
-          // The first sendNext() already fired above, so nothing to do here.
-          break;
-        }
-
-        // ── chunk progress ──
-        case 'chunk_start': {
-          const overall = progressPct ?? Math.round((index / totalChunks) * 100);
-          onProgress(`Transcribing segment ${index + 1} of ${totalChunks} (${overall}%)…`);
-          break;
-        }
-
-        case 'chunk_done': {
-          results[index] = { text: text ?? '', chunks: chunks ?? [] };
-          onProgress(`Segment ${index + 1}/${totalChunks} done.`);
-
-          if (index === totalChunks - 1) {
-            // All chunks complete
-            const finalText = results.map((r) => r.text).join(' ').trim();
-            const finalChunks = results.flatMap((r) => r.chunks);
-            cleanup(true); // keep worker alive: model stays in WASM heap
-            resolve({ text: finalText, chunks: finalChunks });
-          } else {
-            // Send the next chunk immediately after receiving the previous result.
-            // Sequential dispatch ensures only one OrtRun is in-flight at a time.
-            sendNext();
-          }
-          break;
-        }
-
-        case 'error': {
-          cleanup(false); // kill: ONNX context may be corrupted after OOM
-          reject(new Error(message ?? 'Worker error'));
-          break;
-        }
-      }
-    };
-
-    worker.onerror = (err: ErrorEvent) => {
-      cleanup(false);
-      reject(new Error(`Worker crashed: ${err.message}`));
-    };
-
-    // Kick off the first chunk
+    // Initialize listeners and kick off the first chunk
+    attachWorkerListeners();
     sendNext();
   });
 }
@@ -267,6 +311,8 @@ function sendChunksSequentially(
 export async function processVideoForTranscription(
   videoFile: File,
   onProgress?: (msg: string) => void,
+  language?: string,
+  task?: string
 ): Promise<{ text: string; chunks: { text: string; timestamp: [number, number] }[] }> {
   const progress = onProgress ?? (() => { });
 
@@ -283,7 +329,7 @@ export async function processVideoForTranscription(
 
     // float32Audio stays in main-thread JS heap.
     // Only 30-second slices (~1.9 MB each) are transferred into WASM.
-    return await sendChunksSequentially(float32Audio, progress);
+    return await sendChunksSequentially(float32Audio, progress, language, task);
 
   } catch (err) {
     console.error('[mediaOrchestrator] Pipeline exception:', err);

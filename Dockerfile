@@ -48,6 +48,7 @@ ENV NEXT_PUBLIC_POSTHOG_HOST=$NEXT_PUBLIC_POSTHOG_HOST
 
 ENV NEXT_TELEMETRY_DISABLED=1
 
+RUN echo "Bust Cache 6"
 RUN npm run build
 
 # ─────────────────────────────────────────────────────────────────

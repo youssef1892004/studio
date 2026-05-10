@@ -24,7 +24,7 @@
 //   { status: 'chunk_done',  index, text, chunks }
 //   { status: 'error',       message }
 
-import { pipeline, env } from '@xenova/transformers';
+import { pipeline, env } from '@huggingface/transformers';
 
 // ── ONNX / Transformers.js settings ──────────────────────────────────────────
 env.allowLocalModels = false;
@@ -47,7 +47,8 @@ env.useBrowserCache = true;   // Cache model files after first download
 // With num_beams=1, whisper-medium peak inference RAM drops from ~4-6 GB
 // (which causes std::bad_alloc / ORT error 6) to ~1.2-1.5 GB.
 
-const MODEL_ID = 'Xenova/whisper-medium';
+const MEDIUM_MODEL = 'Xenova/whisper-medium';
+const SMALL_MODEL = 'Xenova/whisper-small';
 
 const INFERENCE_OPTS = {
     return_timestamps: true as const,
@@ -61,34 +62,39 @@ const INFERENCE_OPTS = {
 // so the model stays in the WASM heap — no re-init cost on subsequent chunks.
 let transcriber: any = null;
 
-async function getTranscriber(onProgress: (d: any) => void) {
+async function getTranscriber(onProgress: (d: any) => void, forceDevice?: 'wasm' | 'webgpu') {
     if (transcriber) return transcriber;
 
-    const device = await detectDevice();
+    const device = forceDevice ?? await detectDevice();
     self.postMessage({ status: 'device', device });
 
+    // Hybrid fallback logic: 
+    // If orchestrator forces 'wasm', this is the CPU Fallback pass.
+    // Switch to whisper-small (fp16) to avoid the 2GB Wasm memory limit.
+    const isCpuFallback = forceDevice === 'wasm';
+    const activeModel = isCpuFallback ? SMALL_MODEL : MEDIUM_MODEL;
+    const activeDtype = isCpuFallback ? 'fp32' : 'q4'; // fp32 is safer than fp16 for general Wasm compatibility
+
     try {
-        console.log(`[worker] Loading ${MODEL_ID} on ${device}...`);
+        console.log(`[worker] Loading ${activeModel} on ${device} (dtype: ${activeDtype})...`);
         transcriber = await (pipeline as any)(
             'automatic-speech-recognition',
-            MODEL_ID,
+            activeModel,
             {
                 progress_callback: onProgress,
                 device: device,
-                // WebGPU requires fp16. WASM fallback requires q4 to prevent RAM crash.
-                dtype: device === 'webgpu' ? 'fp16' : 'q4'
+                dtype: activeDtype
             },
         );
     } catch (err: any) {
-        console.warn('[worker] Primary load failed, falling back to wasm:', err.message);
+        console.warn(`[worker] Primary load failed, falling back to wasm:`, err.message);
         transcriber = await (pipeline as any)(
             'automatic-speech-recognition',
-            MODEL_ID,
+            activeModel,
             {
                 progress_callback: onProgress,
                 device: 'wasm',
-                // Force smallest 4-bit quantization for CPU fallback
-                dtype: 'q4'
+                dtype: activeDtype
             },
         );
     }
@@ -111,14 +117,14 @@ async function detectDevice(): Promise<'webgpu' | 'wasm'> {
 
 // ── Message handler ───────────────────────────────────────────────────────────
 self.addEventListener('message', async (event: any) => {
-    const { type, audioData, index, offsetSeconds, total } = event.data;
+    const { type, audioData, index, offsetSeconds, total, forceDevice, language, task } = event.data;
 
     // ── LOAD: warm-up the model ─────────────────────────────────────────────
     if (type === 'load') {
         try {
             await getTranscriber((data: any) => {
                 self.postMessage({ status: 'progress', data });
-            });
+            }, forceDevice);
             self.postMessage({ status: 'ready' });
         } catch (err: any) {
             transcriber = null;
@@ -137,7 +143,7 @@ self.addEventListener('message', async (event: any) => {
         try {
             const model = await getTranscriber((data: any) => {
                 self.postMessage({ status: 'progress', data });
-            });
+            }, forceDevice);
 
             const progressPct = total > 0 ? Math.round((index / total) * 100) : 0;
             self.postMessage({ status: 'chunk_start', index, total, progressPct });
@@ -146,7 +152,20 @@ self.addEventListener('message', async (event: any) => {
             // audioData lives in WASM heap during OrtRun, then is freed.
             // Because each chunk is sent and awaited one-at-a-time, peak heap
             // pressure is always: model_weights + one_chunk_activations ≈ 1.5 GB.
-            const result = await model(audioData, INFERENCE_OPTS);
+            const chunkInferenceOpts: any = {
+                ...INFERENCE_OPTS,
+                // Reduce max tokens on CPU fallback to prevent std::bad_alloc memory spikes
+                max_new_tokens: forceDevice === 'wasm' ? 256 : INFERENCE_OPTS.max_new_tokens
+            };
+
+            if (language && language !== 'auto') {
+                chunkInferenceOpts.language = language;
+            }
+            if (task) {
+                chunkInferenceOpts.task = task;
+            }
+
+            const result = await model(audioData, chunkInferenceOpts);
 
             // Shift timestamps to their position in the full audio timeline
             const chunks = (result.chunks ?? []).map((c: any) => ({
@@ -164,7 +183,7 @@ self.addEventListener('message', async (event: any) => {
             // After OOM the ONNX context may be corrupted — reset so the next
             // job gets a fresh pipeline (model re-loaded from browser cache).
             transcriber = null;
-            self.postMessage({ status: 'error', message: err?.message ?? String(err) });
+            self.postMessage({ status: 'error', message: err?.message ?? String(err), index });
         }
 
         // Yield 50 ms: lets WASM GC run and browser accounting catch up
