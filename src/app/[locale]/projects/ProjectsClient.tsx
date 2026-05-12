@@ -4,7 +4,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { getProjectsByUserId, insertProject, deleteProject, updateProject, getUserUsage } from "@/lib/graphql";
 import { Album, Folder, Grid, LayoutGrid, List, Plus, Search, Settings, Share2, Sidebar, Trash2, X, Music, Video, Image as ImageIcon, FileText, MoreVertical, Edit, Mic, Youtube, Instagram, Linkedin, Twitter, Facebook, Upload, Clock, AlertCircle, CheckCircle2, ChevronDown, Bell, User, Users, Sparkles, Home, DollarSign, HelpCircle, FilePlus, Zap, LoaderCircle, UserPlus, Sun, TrendingUp, LogOut, Mail } from 'lucide-react';
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import { Project } from "@/lib/types";
 import { motion, AnimatePresence } from "framer-motion";
@@ -13,6 +13,8 @@ import Image from "next/image"
 import { OtpVerificationModal } from "@/components/auth/OtpVerificationModal";
 import CreateProjectWizard from '@/components/CreateProjectWizard';
 import posthog from 'posthog-js';
+import { useLanguage } from "@/contexts/LanguageContext";
+import { FaGlobe } from 'react-icons/fa6';
 
 const upcomingFeatures = [
     {
@@ -65,6 +67,22 @@ export default function ProjectsClient() {
     const [wizardInitialType, setWizardInitialType] = useState<string | undefined>(undefined);
     const authContext = useAuth();
     const router = useRouter();
+    const { t, locale } = useLanguage();
+    const pathname = usePathname();
+
+    const switchLanguage = () => {
+        const nextLocale = locale === 'ar' ? 'en' : 'ar';
+        const segments = pathname.split('/');
+        // ensure segments[1] is the locale since path is /ar/...
+        if (segments[1] === 'ar' || segments[1] === 'en') {
+            segments[1] = nextLocale;
+            router.push(segments.join('/'));
+            router.refresh();
+        } else {
+            router.push(`/${nextLocale}${pathname}`);
+            router.refresh();
+        }
+    };
 
     // Uncomment this after testing {BATOL}
     useEffect(() => {
@@ -204,7 +222,7 @@ export default function ProjectsClient() {
     }
 
     return (
-        <div className="min-h-screen text-[#F8FAFC] flex flex-col font-sans" style={{ zoom: 1.1 }}>
+        <div dir="ltr" className="min-h-screen text-[#F8FAFC] flex flex-col font-sans" style={{ zoom: 1.1 }}>
             <div className="flex flex-row flex-1">
                 {/* Sidebar */}
                 {/* Mobile Overlay */}
@@ -243,31 +261,31 @@ export default function ProjectsClient() {
 
                     {/* Main Nav */}
                     <nav className="px-3 space-y-1">
-                        <SidebarItem icon={Home} label="Home" href="/projects" active />
-                        <SidebarItem icon={Search} label="Search" badge="قريباً" />
-                        <SidebarItem icon={Sparkles} label="AI tools" badge="قريباً" />
-                        <SidebarItem icon={Settings} label="Settings" href="/profile" />
-                        <SidebarItem icon={DollarSign} label="Pricing" href="/pricing" />
-                        <SidebarItem icon={FileText} label="Documentation" href="/docs" />
+                        <SidebarItem icon={Home} label={t.projects.home} href="/projects" active />
+                        <SidebarItem icon={Search} label={t.projects.search} badge={t.projects.Soon} />
+                        <SidebarItem icon={Sparkles} label={t.projects.aiTools} badge={t.projects.Soon} />
+                        <SidebarItem icon={Settings} label={t.projects.settings} href="/profile" />
+                        <SidebarItem icon={DollarSign} label={t.projects.pricing} href="/pricing" />
+                        <SidebarItem icon={FileText} label={t.projects.docs} href="/docs" />
 
                         <div className="pt-6 pb-2">
-                            <p className="px-3 text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Team Folders</p>
-                            <SidebarItem icon={FilePlus} label="New Folder" badge="قريباً" />
+                            <p className="px-3 text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">{t.projects.teamFolders}</p>
+                            <SidebarItem icon={FilePlus} label={t.projects.newFolder} badge={t.projects.Soon} />
                         </div>
 
                         <div className="pt-4 pb-2">
-                            <p className="px-3 text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Private Folders</p>
-                            <p className="px-3 text-[10px] text-slate-600 mb-2">Projects in these folders are only accessible by you.</p>
-                            <SidebarItem icon={Folder} label="My Projects" href="/projects" />
+                            <p className="px-3 text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">{t.projects.privateFolders}</p>
+                            <p className="px-3 text-[10px] text-slate-600 mb-2">{t.projects.privateDesc}</p>
+                            <SidebarItem icon={Folder} label={t.projects.myProjects} href="/projects" />
                         </div>
                     </nav>
 
                     {/* Footer Nav */}
                     <div className="p-3 border-t border-[#1E293B] shrink-0">
-                        <SidebarItem icon={Users} label="Shared with Me" badge="قريباً" />
-                        <SidebarItem icon={HelpCircle} label="Help and Resources" badge="قريباً" />
-                        <SidebarItem icon={Mail} label="تواصل معنا" href="/contact" />
-                        <SidebarItem icon={LogOut} label="Log Out" onClick={() => authContext.logout()} />
+                        <SidebarItem icon={Users} label={t.projects.sharedWithMe} badge={t.projects.Soon} />
+                        <SidebarItem icon={HelpCircle} label={t.projects.help} badge={t.projects.Soon} />
+                        <SidebarItem icon={Mail} label={t.projects.contactUs} href="/contact" />
+                        <SidebarItem icon={LogOut} label={t.projects.logout} onClick={() => authContext.logout()} />
                         <Link href="/profile" className="mt-2 flex items-center gap-2 p-1.5 rounded-lg hover:bg-[#1E293B] transition-colors cursor-pointer">
                             {authContext.user?.avatarUrl ? (
                                 <img src={authContext.user.avatarUrl} alt="Avatar" className="w-7 h-7 rounded-md object-cover" />
@@ -298,13 +316,20 @@ export default function ProjectsClient() {
 
                         <div className="flex items-center gap-2 sm:gap-4">
                             <button onClick={() => router.push('/pricing')} className="px-3 sm:px-5 py-1.5 bg-gradient-to-r from-[#1F4C6B] to-[#2A658A] text-white text-xs font-bold rounded-full border border-[#38BDF8]/20 hover:opacity-90 transition-opacity flex items-center gap-1.5 shadow-lg shadow-blue-900/20">
-                                UPGRADE <Sparkles className="w-3 h-3 text-yellow-300 hidden sm:block" />
+                                {t.projects.upgrade} <Sparkles className="w-3 h-3 text-yellow-300 hidden sm:block" />
                             </button>
                             <button onClick={() => toast("هذه الميزة تحت التطوير، قريباً!", { icon: "🚀" })} className="hidden sm:block text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Search className="w-5 h-5" /></button>
                             <button onClick={() => toast("الإشعارات تحت التطوير، قريباً!", { icon: "🔔" })} className="hidden sm:block text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Bell className="w-5 h-5" /></button>
                             <button onClick={() => router.push('/profile')} className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Settings className="w-5 h-5" /></button>
                             <button onClick={() => toast("دعوة فريق العمل تحت التطوير، قريباً!", { icon: "🚧" })} className="hidden md:block text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><UserPlus className="w-5 h-5" /></button>
                             <button onClick={() => toast("إدارة فريق العمل تحت التطوير، قريباً!", { icon: "🚧" })} className="hidden md:block text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Users className="w-5 h-5" /></button>
+                            <button 
+                                onClick={switchLanguage}
+                                className="flex items-center gap-2 text-gray-300 hover:text-white font-medium text-sm transition-colors mr-2"
+                            >
+                                <FaGlobe />
+                                <span>{locale === 'ar' ? 'English' : 'عربي'}</span>
+                            </button>
 
                             {/* Theme Toggle Mockup */}
                             <div onClick={() => toast("تغيير المظهر تحت التطوير", { icon: "🎨" })} className="hidden sm:flex items-center bg-[#334155] rounded-full p-1 w-12 h-6 relative cursor-pointer">
@@ -335,7 +360,7 @@ export default function ProjectsClient() {
                         {/* Hero Section */}
                         {/* Hero Section */}
                         <div className="text-center mb-16">
-                            <h1 className="text-4xl md:text-5xl font-bold mb-12 text-slate-100">What are you creating today?</h1>
+                            <h1 className="text-4xl md:text-5xl font-bold mb-12 text-slate-100">{t.projects.whatAreYouCreating}</h1>
                             <div className="grid grid-cols-2 md:grid-cols-4 gap-6 p-10 max-w-6xl mx-auto">
                                 <QuickActionCard
                                     icon={Instagram}
@@ -363,7 +388,7 @@ export default function ProjectsClient() {
                         {/* Recent Projects Toolbar */}
                         {/* Recent Projects Toolbar */}
                         <div className="mb-6">
-                            <h2 className="text-xl font-bold mb-4 text-slate-100">Recent Projects</h2>
+                            <h2 className="text-xl font-bold mb-4 text-slate-100">{t.projects.recentProjects}</h2>
                             <div className="flex flex-col sm:flex-row gap-4 items-end sm:items-center justify-between">
                                 <div className="flex gap-3 w-full sm:w-auto">
                                     <button
@@ -371,12 +396,12 @@ export default function ProjectsClient() {
                                         className="px-5 py-2.5 bg-[#1F4C6B] text-white font-semibold rounded-lg hover:bg-[#2A658A] transition-colors flex items-center gap-2 text-sm shadow-lg shadow-blue-900/20"
                                     >
                                         <Plus className="w-4 h-4" />
-                                        <span>Create new</span>
+                                        <span>{t.projects.createNew}</span>
                                     </button>
                                     <div className="relative inline-block group">
                                         <button className="px-5 py-2.5 bg-[#334155] text-slate-200 font-semibold rounded-lg hover:bg-[#475569] transition-colors flex items-center gap-2 text-sm cursor-not-allowed">
                                             <Zap className="w-4 h-4 text-purple-400" />
-                                            <span>Voice cloning</span>
+                                            <span>{t.projects.voiceCloning}</span>
                                         </button>
                                     {/* <Tooltip>
                                         <TooltipTrigger asChild>
@@ -392,7 +417,7 @@ export default function ProjectsClient() {
                                         {/* Tooltip */}
                                         <div className="absolute -top-3 left-4 translate-x-1/2 -translate-y-full opacity-0 group-hover:opacity-100 transition-all duration-300 pointer-events-none">
                                             <div className="bg-teal-600 text-white text-md px-3 py-1 rounded-md shadow-lg rotate-6">
-                                                Coming soon
+                                                {t.projects.comingSoon}
                                                 <div className="absolute bottom-[-4px] left-14 w-2 h-2 bg-teal-600 rotate-45"></div>
                                             </div>
                                         </div>
@@ -416,13 +441,13 @@ export default function ProjectsClient() {
                                     </div>
 
                                     <div className="relative w-full sm:w-64">
-                                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                                        <Search className={`${locale === 'ar' ? 'absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400' : 'absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400'}`} />
                                         <input
                                             type="text"
-                                            placeholder="search"
+                                            placeholder={t.projects.search}
                                             value={searchQuery}
                                             onChange={(e) => setSearchQuery(e.target.value)}
-                                            className="w-full bg-[#1E293B] border border-[#334155] text-slate-200 text-sm rounded-lg py-2 pl-9 pr-4 focus:outline-none focus:border-blue-500 placeholder-slate-500"
+                                            className={`w-full bg-[#1E293B] border border-[#334155] text-slate-200 text-sm rounded-lg py-2 focus:outline-none focus:border-blue-500 placeholder-slate-500 ${locale === 'ar' ? 'pr-9 pl-4 text-right' : 'pl-9 pr-4 text-left'}`}
                                         />
                                     </div>
                                 </div>
@@ -456,7 +481,7 @@ export default function ProjectsClient() {
                                             onClick={() => setVisibleCount(prev => prev + 8)}
                                             className="px-6 py-2 bg-[#1E293B] hover:bg-[#334155] text-slate-200 text-sm font-medium rounded-full transition-colors flex items-center gap-2"
                                         >
-                                            Show More <ChevronDown className="w-4 h-4" />
+                                            {t.projects.showMore} <ChevronDown className="w-4 h-4" />
                                         </button>
                                     </div>
                                 )}
@@ -464,8 +489,8 @@ export default function ProjectsClient() {
                         ) : (
                             <div className="text-center py-20 rounded-2xl border border-dashed border-[#1E293B]">
                                 <Folder className="w-16 h-16 text-slate-700 mx-auto mb-4" />
-                                <h3 className="text-lg font-bold text-slate-500 mb-2">No projects found</h3>
-                                <button onClick={openCreateModal} className="text-[#00A6FB] font-bold hover:underline">Start your first project</button>
+                                <h3 className="text-lg font-bold text-slate-500 mb-2">{t.projects.noProjectsFound}</h3>
+                                <button onClick={openCreateModal} className="text-[#00A6FB] font-bold hover:underline">{t.projects.startYourFirstProject}</button>
                             </div>
                         )}
 
@@ -619,6 +644,7 @@ export default function ProjectsClient() {
 function SidebarItem({ icon: Icon, label, active, badge, onClick, href }: { icon: any, label: string, active?: boolean, badge?: string, onClick?: () => void, href?: string }) {
     const baseClasses = `w-full flex items-center justify-between px-3 py-2 rounded-lg transition-all duration-200 group text-sm font-medium ${active ? 'bg-[#1E293B] text-[#00A6FB]' : 'text-slate-400 hover:bg-[#1E293B] hover:text-slate-200'}`;
 
+    const { t, locale } = useLanguage();
     if (href) {
         return (
             <Link href={href} className={baseClasses}>

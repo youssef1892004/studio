@@ -1,7 +1,7 @@
-'use client';
+"use client";
 
-import { Voice, StudioBlock } from '@/lib/types';
-import { X, User } from 'lucide-react';
+import { Voice, StudioBlock } from "@/lib/types";
+import { X, User } from "lucide-react";
 
 interface VoiceCardProps {
   cardData: StudioBlock;
@@ -10,19 +10,29 @@ interface VoiceCardProps {
   onRemove: (id: string) => void;
 }
 
-export default function VoiceCard({ cardData, voices, onUpdate, onRemove }: VoiceCardProps) {
+export default function VoiceCard({
+  cardData,
+  voices,
+  onUpdate,
+  onRemove,
+}: VoiceCardProps) {
   // Extract text from content structure
-  const textContent = cardData.content.blocks.map(block => block.data.text || '').join(' ').trim();
-  
+  const textContent = cardData.content.blocks
+    .map((block) => block.data.text || "")
+    .join(" ")
+    .trim();
+
   const handleTextChange = (newText: string) => {
     // Update the content structure with new text
     const updatedContent = {
       ...cardData.content,
-      blocks: [{
-        id: cardData.content.blocks[0]?.id || cardData.id,
-        type: 'paragraph',
-        data: { text: newText }
-      }]
+      blocks: [
+        {
+          id: cardData.content.blocks[0]?.id || cardData.id,
+          type: "paragraph",
+          data: { text: newText },
+        },
+      ],
     };
     onUpdate(cardData.id, { content: updatedContent });
   };
@@ -33,7 +43,10 @@ export default function VoiceCard({ cardData, voices, onUpdate, onRemove }: Voic
       <div className="flex-shrink-0 w-48 mt-2">
         <div className="flex items-center gap-2 px-3 py-3 bg-gray-50 border border-gray-200 rounded-lg">
           <User size={18} className="text-gray-500" />
-          <span className="text-gray-800 font-medium truncate" title={cardData.voice}>
+          <span
+            className="text-gray-800 font-medium truncate"
+            title={cardData.voice}
+          >
             {cardData.voice}
           </span>
         </div>
@@ -47,7 +60,6 @@ export default function VoiceCard({ cardData, voices, onUpdate, onRemove }: Voic
           placeholder="Type or paste text here..."
           className="w-full p-4 bg-white border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent transition duration-200 resize-none text-lg text-gray-700 leading-relaxed"
           rows={3}
-          dir="rtl"
         />
         <button
           onClick={() => onRemove(cardData.id)}

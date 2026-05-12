@@ -11,7 +11,7 @@ export default function StudioProjectPage() {
             </div>
 
             {/* Mobile Block View */}
-            <div className="flex lg:hidden flex-col items-center justify-center h-screen w-screen bg-[#0F172A] p-6 text-center" dir="rtl">
+            <div className="flex lg:hidden flex-col items-center justify-center h-screen w-screen bg-[#0F172A] p-6 text-center">
                 <div className="w-20 h-20 bg-blue-500/10 text-blue-400 rounded-full flex items-center justify-center mb-6">
                     <Smartphone className="w-10 h-10" />
                 </div>

@@ -17,7 +17,7 @@ export default function GlobalError({
     }, [error]);
 
     return (
-        <html lang="ar" dir="rtl" className="dark">
+        <html lang="ar" className="dark">
             <body className="font-sans antialiased">
                 <div className="min-h-screen flex items-center justify-center bg-[#09090b] text-foreground p-6">
                     <div className="max-w-md w-full bg-[#18181b] border border-white/5 rounded-3xl p-8 text-center shadow-2xl relative overflow-hidden">

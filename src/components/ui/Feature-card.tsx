@@ -8,6 +8,7 @@ import {
     FaMagic,
 } from "react-icons/fa";
 import type { IconType } from "react-icons";
+import { useLanguage } from "@/contexts/LanguageContext";
 
 type Feature = {
     id: number;
@@ -16,57 +17,6 @@ type Feature = {
     icon: IconType;
     tags: string[];
 };
-
-const features: Feature[] = [
-    {
-        id: 1,
-        title: "Multi-Track Timeline",
-        description:
-        "Full control over your video with separate tracks for video, text, sound effects, and music. Organize your ideas with professional precision.",
-        icon: FaLayerGroup,
-        tags: ["Split & Trim", "Drag & Drop"],
-    },
-    {
-        id: 2,
-        title: "Audio Transitions",
-        description:
-        "Create smooth fades and seamless audio flow between clips with simple, intuitive controls built for fast editing.",
-        icon: FaVolumeUp,
-        tags: ["Fade In/Out", "Crossfade"],
-    },
-    {
-        id: 3,
-        title: "Color Grading",
-        description:
-        "Enhance every frame with cinematic color tools that help you give your videos a polished, professional look.",
-        icon: FaPalette,
-        tags: ["LUT Support", "Tone Control"],
-    },
-    {
-        id: 4,
-        title: "AI Effects",
-        description:
-        "Use smart effects and automatic enhancements to speed up your workflow and create better visuals effortlessly.",
-        icon: FaMagic,
-        tags: ["Smart Filters", "Auto Enhance"],
-    },
-    {
-        id: 5,
-        title: "Scene Management",
-        description:
-        "Keep your workflow organized with easy scene arrangement and fast access to all parts of your project.",
-        icon: FaLayerGroup,
-        tags: ["Fast Access", "Organized Flow"],
-    },
-    {
-        id: 6,
-        title: "Creative Control",
-        description:
-        "Fine-tune every part of your content with flexible controls built for creators who want more freedom.",
-        icon: FaMagic,
-        tags: ["Flexible Tools", "Precise Editing"],
-    },
-];
 
 type FeatureCardProps = {
     feature: Feature;
@@ -82,15 +32,16 @@ function FeatureCard({
     onClick,
 }: FeatureCardProps) {
     const Icon = feature.icon;
+    const { locale } = useLanguage();
 
     return (
         <button
             type="button"
             onClick={onClick}
-            className={`w-full rounded-[30px] bg-[#e7e7e7] text-left px-4 md:px-6 transition-all duration-300 hover:scale-[1.01]
+            className={`w-full rounded-[30px] bg-[#e7e7e7]  px-4 md:px-6 transition-all duration-300 hover:shadow-[0_25px_70px_rgba(0,0,0,0.22)] hover:-translate-y-2
                 ${isCompact ? "py-4" : "py-6"}
                 ${isActive ? "shadow-[0_20px_60px_rgba(0,0,0,0.18)]" : "shadow-none"}
-            `}
+                ${locale === "ar" ? "text-right" : "text-left"}`}
             >
             <div className="flex items-start gap-4">
                 <div className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0b2f4a] text-white">
@@ -120,7 +71,7 @@ function FeatureCard({
                     {feature.tags.map((tag) => (
                     <span
                         key={tag}
-                        className="inline-flex items-center rounded-full bg-[#0b2f4a] px-3 py-1 text-sm md:text-base text-white"
+                        className="inline-flex items-center rounded-full bg-[#0b2f4a] px-2 py-1 text-sm md:text-base text-white"
                     >
                         {tag}
                     </span>
@@ -134,6 +85,52 @@ function FeatureCard({
 
 export function Features() {
     const [activeId, setActiveId] = useState<number>(0);
+    const { t } = useLanguage();
+
+    const features: Feature[] = [
+    {
+        id: 1,
+        title: t.features.items["1"].title,
+        description: t.features.items["1"].description,
+        icon: FaLayerGroup,
+        tags: t.features.items["1"].tags,
+    },
+    {
+        id: 2,
+        title: t.features.items["2"].title,
+        description: t.features.items["2"].description,
+        icon: FaVolumeUp,
+        tags: t.features.items["2"].tags,
+    },
+    {
+        id: 3,
+        title: t.features.items["3"].title,
+        description: t.features.items["3"].description,
+        icon: FaPalette,
+        tags: t.features.items["3"].tags,
+    },
+    {
+        id: 4,
+        title: t.features.items["4"].title,
+        description: t.features.items["4"].description,
+        icon: FaMagic,
+        tags: t.features.items["4"].tags,
+    },
+    {
+        id: 5,
+        title: t.features.items["5"].title,
+        description: t.features.items["5"].description,
+        icon: FaLayerGroup,
+        tags: t.features.items["5"].tags,
+    },
+    {
+        id: 6,
+        title: t.features.items["6"].title,
+        description: t.features.items["6"].description,
+        icon: FaMagic,
+        tags: t.features.items["6"].tags,
+    },
+];
 
     const handleCardClick = (id: number) => {
         setActiveId((prev) => (prev === id ? 0 : id));
@@ -150,7 +147,7 @@ export function Features() {
         <div className="relative mx-auto max-w-6xl">
             <div className="mb-14 text-center">
             <h2 className="text-4xl md:text-5xl font-semibold text-white">
-                Our Features
+                {t.features.title}
             </h2>
             </div>
 

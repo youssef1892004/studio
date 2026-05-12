@@ -1,16 +1,20 @@
+
+"use client";
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ArrowLeft, Mail, Phone, MapPin, Clock, MessageSquare } from 'lucide-react';
+import { useLanguage } from '@/contexts/LanguageContext';
 
-export const metadata: Metadata = {
-    title: 'تواصل معنا | MuejamStudio',
-    description: 'فريق دعم MuejamStudio هنا لمساعدتك. تواصل معنا للاستفسارات، الدعم الفني، أو طلبات الأعمال.',
-    robots: { index: true, follow: true },
-};
+// export const metadata: Metadata = {
+//     title: 'تواصل معنا | MuejamStudio',
+//     description: 'فريق دعم MuejamStudio هنا لمساعدتك. تواصل معنا للاستفسارات، الدعم الفني، أو طلبات الأعمال.',
+//     robots: { index: true, follow: true },
+// };
 
 export default function ContactPage() {
+    const { t, locale } = useLanguage();
     return (
-        <div className="min-h-screen pt-24 pb-20 bg-background text-foreground font-sans" dir="rtl">
+        <div className="min-h-screen pt-24 pb-20 bg-background text-foreground font-sans">
             <div className="max-w-4xl mx-auto px-6 relative z-10">
 
                 {/* Background blobs */}
@@ -22,17 +26,17 @@ export default function ContactPage() {
                     href="/"
                     className="inline-flex items-center gap-2 text-muted-foreground hover:text-primary transition-colors mb-10 group"
                 >
-                    <ArrowLeft className="w-4 h-4 group-hover:-translate-x-1 transition-transform" />
-                    العودة إلى الرئيسية
+                    <ArrowLeft className={`w-4 h-4  transition-transform ${locale === 'ar' ? 'rotate-180' : ''}`} />
+                    {t.contact.backHome}
                 </Link>
 
                 {/* Header */}
                 <div className="text-center mb-16">
                     <h1 className="text-4xl md:text-6xl font-extrabold mb-6 tracking-tight">
-                        تواصل مع <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary to-blue-400">فريقنا</span>
+                        {t.contact.titlePart1} <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary to-blue-400">{t.contact.titlePart2}</span>
                     </h1>
                     <p className="text-xl text-muted-foreground max-w-2xl mx-auto leading-relaxed">
-                        سواء كان لديك سؤال تقني، اقتراح لتطوير المنصة، أو ترغب في مناقشة شراكة عمل — نحن هنا للاستماع إليك.
+                        {t.contact.description}
                     </p>
                 </div>
 
@@ -48,8 +52,8 @@ export default function ContactPage() {
                             <Mail className="w-7 h-7" />
                         </div>
                         <div>
-                            <h3 className="text-xl font-bold mb-1">البريد الإلكتروني</h3>
-                            <p className="text-muted-foreground text-sm mb-3">للاستفسارات العامة والدعم الفني</p>
+                            <h3 className="text-xl font-bold mb-1">{t.contact.emailTitle}</h3>
+                            <p className="text-muted-foreground text-sm mb-3">{t.contact.emailDesc}</p>
                             <span className="text-primary font-mono text-lg font-bold group-hover:underline">
                                 support@muejam.com
                             </span>
@@ -65,8 +69,8 @@ export default function ContactPage() {
                             <Phone className="w-7 h-7" />
                         </div>
                         <div>
-                            <h3 className="text-xl font-bold mb-1">الهاتف</h3>
-                            <p className="text-muted-foreground text-sm mb-3">للتواصل المباشر بفريق الدعم</p>
+                            <h3 className="text-xl font-bold mb-1">{t.contact.phoneTitle}</h3>
+                            <p className="text-muted-foreground text-sm mb-3">{t.contact.phoneDesc}</p>
                             <span className="text-green-500 font-mono text-lg font-bold group-hover:underline" dir="ltr">
                                 +201555222467
                             </span>
@@ -82,8 +86,8 @@ export default function ContactPage() {
                             <Clock className="w-5 h-5" />
                         </div>
                         <div>
-                            <p className="font-semibold text-sm">ساعات العمل</p>
-                            <p className="text-muted-foreground text-xs mt-0.5">9 ص – 5 م (توقيت القاهرة)</p>
+                            <p className="font-semibold text-sm">{t.contact.workingHours}</p>
+                            <p className="text-muted-foreground text-xs mt-0.5">{t.contact.workingHoursValue}</p>
                         </div>
                     </div>
 
@@ -92,8 +96,8 @@ export default function ContactPage() {
                             <MessageSquare className="w-5 h-5" />
                         </div>
                         <div>
-                            <p className="font-semibold text-sm">وقت الاستجابة</p>
-                            <p className="text-muted-foreground text-xs mt-0.5">خلال 24 ساعة عمل</p>
+                            <p className="font-semibold text-sm">{t.contact.responseTime}</p>
+                            <p className="text-muted-foreground text-xs mt-0.5">{t.contact.responseTimeValue}</p>
                         </div>
                     </div>
 
@@ -102,8 +106,8 @@ export default function ContactPage() {
                             <MapPin className="w-5 h-5" />
                         </div>
                         <div>
-                            <p className="font-semibold text-sm">الموقع</p>
-                            <p className="text-muted-foreground text-xs mt-0.5">القاهرة، جمهورية مصر العربية</p>
+                            <p className="font-semibold text-sm">{t.contact.location}</p>
+                            <p className="text-muted-foreground text-xs mt-0.5">{t.contact.locationValue}</p>
                         </div>
                     </div>
                 </div>
