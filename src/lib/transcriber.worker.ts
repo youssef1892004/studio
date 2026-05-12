@@ -24,7 +24,7 @@
 //   { status: 'chunk_done',  index, text, chunks }
 //   { status: 'error',       message }
 
-// @ts-expect-error — install with: npm install @huggingface/transformers
+// @ts-ignore — install with: npm install @huggingface/transformers
 import { pipeline, env } from '@huggingface/transformers';
 
 // ── ONNX / Transformers.js settings ──────────────────────────────────────────
