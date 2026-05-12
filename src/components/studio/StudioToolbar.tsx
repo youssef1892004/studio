@@ -91,7 +91,7 @@ const StudioToolbar: React.FC<StudioToolbarProps> = ({
     onVolumeChange
 }) => {
     return (
-        <div className="h-14 bg-studio-panel border-t border-b border-studio-border flex items-center justify-between px-6 z-30 select-none relative shadow-sm" dir="ltr">
+        <div className="h-14 border-t border-b border-[#e4ebf04d] flex items-center justify-between px-6 z-30 select-none relative shadow-sm" dir="ltr">
 
             {/* LEFT: History & Creation Tools */}
             <div className="flex items-center gap-3">

@@ -33,11 +33,11 @@ const Navbar = () => {
     const navItems = [
         { label: t.nav?.projects || "Projects", href: `/${locale}/projects` },
         { label: t.nav?.pricing || "Pricing", href: `/${locale}/pricing` },
-        { label: t.nav?.contact || "Verification", href: `/${locale}/verification` },
+        { label: t.nav?.contact || "Contact", href: `/${locale}/contact` },
     ];
 
     return (
-        <nav className="w-full py-4 px-6 md:px-12 lg:px-20">
+        <nav className="w-full py-4 px-6 md:px-12 lg:px-20" dir="ltr">
             <div className="max-w-7xl mx-auto flex items-center justify-between">
                 {/* Logo */}
                 <Link href={`/${locale}`} className="flex items-center gap-2">
@@ -81,7 +81,7 @@ const Navbar = () => {
                         href={`/${locale}/profile`} 
                         className="inline-flex items-center justify-center border border-white px-6 py-2 rounded-lg text-sm font-medium transition-colors hover:shadow-xl duration-300 gap-2 text-white hover:bg-white/5"
                     >
-                        Profile
+                        {t.nav.profile}
                     </Link>
                     </div>
                 ) : (
@@ -90,7 +90,7 @@ const Navbar = () => {
                         href={`/${locale}/register`}
                         className="inline-flex border border-yellow-700 bg-yellow-500 text-gray-800 px-6 py-2 rounded-lg text-sm font-medium hover:bg-yellow-400 transition-colors hover:shadow-xl duration-300 gap-2 focus:bg-yellow-500 focus:text-gray-800 focus:border-yellow-500 focus:border"
                     >
-                        Sign Up
+                        {t.nav.signup}
                     </Link>
                     <Link href={`/${locale}/login`} className="inline-flex border border-white px-6 py-2 rounded-lg text-sm font-medium transition-colors hover:shadow-xl duration-300 gap-2 focus:bg-yellow-500 focus:text-gray-800 focus:border-yellow-500 focus:border">
                         {t.nav?.login || "Login"}
@@ -151,7 +151,7 @@ const Navbar = () => {
                         href={`/${locale}/profile`} 
                         className="w-fit inline-flex items-center border border-white px-6 py-2 rounded-lg text-sm font-medium transition-colors hover:shadow-xl duration-300 gap-2 text-white hover:bg-white/5"
                     >
-                        Profile
+                        {t.nav.profile}
                     </Link>
                     </div>
                     ) : (
@@ -161,7 +161,7 @@ const Navbar = () => {
                         className="w-fit inline-flex border border-yellow-700 bg-yellow-500 text-gray-800 px-4 py-2 rounded-lg text-sm font-medium hover:bg-yellow-400 transition-colors hover:shadow-xl duration-300 gap-2 focus:bg-yellow-500 focus:text-gray-800 focus:border-yellow-500 focus:border"
                         onClick={() => setIsOpen(false)}
                     >
-                        Sign Up
+                        {t.nav.signup}
                     </Link>
                     <Link href={`/${locale}/login`} className="w-fit inline-flex border border-white px-6 py-2 rounded-lg text-sm font-medium transition-colors hover:shadow-xl duration-300 gap-2 focus:bg-yellow-500 focus:text-gray-800 focus:border-yellow-500 focus:border">
                         {t.nav?.login || "Login"}

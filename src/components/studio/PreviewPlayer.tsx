@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { Play, Pause, SkipBack, SkipForward, Maximize, Volume2 } from 'lucide-react';
 import Moveable from 'react-moveable';
 
@@ -272,25 +272,28 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
     const normalizedActive = normalizeTransform(activeTransform);
 
     // Backward compatibility: If no layers passed but activeMedia exists, create a temp layer
-    const displayLayers = layers.length > 0 ? layers : (activeMedia ? [{
-        ...activeMedia,
-        id: activeMedia.id || 'temp',
-        transform: activeTransform, // Expects 50/50 base now if active
-        opacity: 1,
-        visible: true
-    }] : []);
+    const displayLayers = useMemo(() => {
+        return layers.length > 0 ? layers : (activeMedia ? [{
+            ...activeMedia,
+            id: activeMedia.id || 'temp',
+            transform: activeTransform, // Expects 50/50 base now if active
+            opacity: 1,
+            visible: true
+        }] : []);
+    }, [layers, activeMedia, activeTransform]);
 
     useEffect(() => {
         if (activeId) {
             // Give React time to render the ID
-            setTimeout(() => {
+            const timer = setTimeout(() => {
                 const el = document.getElementById(`layer-${activeId}`) as HTMLElement;
                 setTarget(el);
             }, 0);
+            return () => clearTimeout(timer);
         } else {
             setTarget(null);
         }
-    }, [activeId, displayLayers, activeTextItems]);
+    }, [activeId]);
 
     // [UNMOUNT CLEANUP] Cancel any pending rAF when component unmounts
     useEffect(() => {
@@ -303,13 +306,24 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
     }, []);
 
     // Force Moveable to recalculate rect when items change (especially texts)
+    const textItemsIds = useMemo(() => activeTextItems.map(t => t.id).join(','), [activeTextItems]);
     useEffect(() => {
         if (moveableRef.current) {
-            setTimeout(() => {
+            const timer = setTimeout(() => {
                 moveableRef.current?.updateRect();
             }, 50); // Small delay to allow DOM to settle
+            return () => clearTimeout(timer);
         }
-    }, [activeTextItems, activeTransform, activeId]);
+    }, [
+        textItemsIds,
+        activeTransform?.scale,
+        activeTransform?.x,
+        activeTransform?.y,
+        activeTransform?.rotation,
+        activeTransform?.width,
+        activeTransform?.height,
+        activeId
+    ]);
 
     const toggleFullscreen = () => {
         if (!document.fullscreenElement) containerRef.current?.requestFullscreen();
@@ -336,7 +350,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
 
     return (
         <div
-            className="viewer-root flex-1 w-full bg-[#050505] flex items-center justify-center p-4 overflow-hidden relative min-h-[400px]"
+            className="viewer-root flex-1 w-full bg-[#03131F] flex items-center justify-center p-4 overflow-hidden relative min-h-[400px]"
             onPointerDown={(e) => {
                 // [Fix] Click outside to deselect
                 // Only deselect if clicking the direct background buffers
@@ -384,18 +398,19 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                     {canvasSettings?.blur && (() => {
                         const bgItem = displayLayers.find(layer => !!layer.isBackground || ((layer.type === 'video' || layer.type === 'scene') && (layer.layerIndex ?? 0) === minLayerIndex));
                         if (!bgItem) return null;
+
                         return (
-                           <div className="absolute inset-0 w-full h-full overflow-hidden" style={{ zIndex: -10 }}>
-                              <MediaLayer
-                                  item={{ ...bgItem, fit: 'cover' }} 
-                                  currentTime={currentTime}
-                                  isPlaying={isPlaying}
-                                  playbackRate={bgItem.playbackRate || playbackRate}
-                                  isActive={false}
-                                  isBackground={true}
-                              />
-                              <div className="absolute inset-0 backdrop-blur-[40px] bg-black/10" />
-                           </div>
+                            <div className="absolute inset-0 w-full h-full overflow-hidden" style={{ zIndex: -10 }}>
+                                <MediaLayer
+                                    item={{ ...bgItem, fit: 'cover' }} 
+                                    currentTime={currentTime}
+                                    isPlaying={isPlaying}
+                                    playbackRate={bgItem.playbackRate || playbackRate}
+                                    isActive={false}
+                                    isBackground={true}
+                                />
+                                <div className="absolute inset-0 backdrop-blur-[40px] bg-black/10" />
+                            </div>
                         );
                     })()}
 
@@ -692,7 +707,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                             );
                         })
                     ) : (
-                        <div className="flex items-center justify-center h-full pointer-events-none w-full h-full relative">
+                        <div className="flex items-center justify-center h-full pointer-events-none w-full relative">
                             <div className="text-center opacity-50 absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
                                 <Play className="w-12 h-12 mx-auto mb-2 text-primary" />
                                 <p>No media selected</p>

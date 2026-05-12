@@ -2,8 +2,11 @@
 import AuthForm from '@/components/auth/AuthForm'
 import React from 'react'
 import Image from 'next/image'
+import { useLanguage } from '@/contexts/LanguageContext'
+
 
 export default function Login() {
+  const { t } = useLanguage();
   return (
     <>
       {/* main container */}
@@ -14,13 +17,13 @@ export default function Login() {
           {/* Left Side: for image */}
           <div className="flex flex-col space-y-8 z-10 m-auto md:mt-0">
             <div className="hidden md:block">
-              <h1 className="text-4xl font-semibold tracking-tight">Studio</h1>
-              <p className="text-xl mt-1">Turn ideas into motion</p>
+              <h1 className="text-4xl font-semibold tracking-tight">{t.auth.title}</h1>
+              <p className="text-xl mt-1">{t.auth.subTitle}</p>
             </div>
 
             {/* Mobile Title */}
             <h2 className="text-4xl font-semibold mb-4 text-center md:hidden">
-              Welcome back!
+              {t.auth.loginAccount}
             </h2>
 
             <div className="relative aspect-square flex items-center justify-center flex-wrap rounded-full">
@@ -40,7 +43,7 @@ export default function Login() {
           {/* Right Side: for form */}
           <div className="bg-transparent flex flex-col justify-center max-w-lg mx-auto w-full md:mb-14 z-10">
             {/* Desktop Title */}
-            <h2 className="text-4xl font-semibold mb-24 hidden md:block">Welcome back!</h2>
+            <h2 className="text-4xl font-semibold mb-24 hidden md:block">{t.auth.loginAccount}</h2>
             <AuthForm mode="login" />
           </div>
         </div>

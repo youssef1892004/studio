@@ -16,18 +16,20 @@ import {
 } from 'lucide-react';
 import { OtpVerificationModal } from '@/components/auth/OtpVerificationModal';
 import toast from 'react-hot-toast';
+import { useLanguage } from '@/contexts/LanguageContext';
 
 export default function ProfilePage() {
   const { user, subscription, logout } = useAuth();
   const [activeTab, setActiveTab] = useState<'profile' | 'security' | 'subscription'>('profile');
   const [isVerifyModalOpen, setIsVerifyModalOpen] = useState(false);
+  const {t, locale} = useLanguage()
 
   if (!user) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#FAFAFA] dark:bg-[#030712]">
         <div className="flex flex-col items-center gap-4">
           <div className="w-16 h-16 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />
-          <p className="text-muted-foreground font-medium animate-pulse text-sm">جاري تحميل البيانات...</p>
+          <p className="text-muted-foreground font-medium animate-pulse text-sm">{t.profile.loading}</p>
         </div>
       </div>
     );
@@ -44,10 +46,10 @@ export default function ProfilePage() {
         {/* Page Header */}
         <div className="mb-12 text-center lg:text-right animate-in fade-in slide-in-from-top-6 duration-700">
           <h1 className="text-4xl lg:text-5xl font-black tracking-tight mb-3 text-gray-900 dark:text-white">
-            <span className="bg-clip-text text-transparent bg-gradient-to-l from-primary to-blue-500">إعدادات</span> حسابك
+            <span className="bg-clip-text text-transparent bg-gradient-to-l from-primary to-blue-500">{t.profile.title}</span> {t.profile.subtitle}
           </h1>
           <p className="text-muted-foreground text-lg max-w-2xl lg:ml-auto select-none">
-            تحكم في بياناتك الشخصية، الخصوصية، واشتراكاتك من واجهة واحدة متكاملة.
+            {t.profile.description}
           </p>
         </div>
 
@@ -110,9 +112,9 @@ export default function ProfilePage() {
               {/* Navigation */}
               <div className="p-4 space-y-1.5">
                 {[
-                  { id: 'profile', icon: Settings, label: 'البيانات الشخصية', desc: 'إدارة الهوية والتواصل' },
-                  { id: 'security', icon: Lock, label: 'كلمة المرور والأمان', desc: 'تغيير المرور وحماية الحساب' },
-                  { id: 'subscription', icon: CreditCard, label: 'الاشتراكات والباقات', desc: 'متابعة وتجديد خطتك' },
+                  { id: 'profile', icon: Settings, label: t.profile.tabs.profile, desc: t.profile.tabs.profileDesc },
+                  { id: 'security', icon: Lock, label: t.profile.tabs.security, desc: t.profile.tabs.securityDesc },
+                  { id: 'subscription', icon: CreditCard, label: t.profile.tabs.subscription, desc: t.profile.tabs.subscriptionDesc },
                 ].map((item) => (
                   <button 
                     key={item.id}
@@ -126,12 +128,12 @@ export default function ProfilePage() {
                     <div className={`p-2 rounded-xl transition-colors ${activeTab === item.id ? 'bg-white dark:bg-primary/20 shadow-sm' : 'bg-gray-100 dark:bg-zinc-800'}`}>
                        <item.icon className={`w-5 h-5 ${activeTab === item.id ? 'text-primary' : ''}`} />
                     </div>
-                    <div className="text-right">
+                    <div className={` ${locale === 'ar' ? 'text-right' : 'text-left'}`}>
                       <div className="font-bold text-sm">{item.label}</div>
                       <div className="text-[11px] opacity-70 mt-0.5">{item.desc}</div>
                     </div>
                     {activeTab === item.id && (
-                       <ChevronLeft className="w-5 h-5 absolute left-4 opacity-50" />
+                       <ChevronLeft className={`w-5 h-5 absolute  opacity-50 ${locale === 'ar' ? 'left-4' : 'right-4'}`} />
                     )}
                   </button>
                 ))}
@@ -143,7 +145,7 @@ export default function ProfilePage() {
                   className="w-full flex items-center justify-center gap-2 px-4 py-3.5 rounded-2xl text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-500/10 hover:bg-red-100 dark:hover:bg-red-500/20 border border-red-100 dark:border-red-500/10 transition-all font-bold text-sm shadow-sm active:scale-95"
                 >
                   <LogOut className="w-4 h-4" />
-                  <span>تسجيل الخروج الآمن</span>
+                  <span>{t.profile.logout}</span>
                 </button>
               </div>
             </div>
@@ -239,10 +241,11 @@ function ProfileSettingsTab({ user }: { user: any }) {
     }
   };
 
+  const {t} = useLanguage();
   return (
     <div className="animate-in fade-in zoom-in-95 duration-500">
-      <h2 className="text-3xl font-black mb-2 text-gray-900 dark:text-white">المعلومات الشخصية</h2>
-      <p className="text-gray-500 dark:text-gray-400 mb-8 font-medium">قم بتحديث صورتك، اسمك، وطرق التواصل الخاصة بك.</p>
+      <h2 className="text-3xl font-black mb-2 text-gray-900 dark:text-white">{t.profile.profileTab.title}</h2>
+      <p className="text-gray-500 dark:text-gray-400 mb-8 font-medium">{t.profile.profileTab.desc}</p>
       
       {/* Avatar Section */}
       <div className="flex flex-col sm:flex-row items-center gap-6 mb-10 p-6 bg-white dark:bg-zinc-900/50 rounded-3xl border border-gray-100 dark:border-zinc-800 shadow-sm">
@@ -264,19 +267,19 @@ function ProfileSettingsTab({ user }: { user: any }) {
            )}
            <div className="absolute inset-0 bg-black/40 backdrop-blur-sm opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center transition-all duration-300 rounded-[2rem]">
              <Camera className="w-6 h-6 text-white mb-1" />
-             <span className="text-[10px] font-bold text-white uppercase tracking-wider">تغيير</span>
+             <span className="text-[10px] font-bold text-white uppercase tracking-wider">{t.profile.profileTab.cam}</span>
            </div>
         </div>
-        <div className="text-center sm:text-right">
-          <h3 className="font-bold text-lg text-gray-900 dark:text-white">الصورة الشخصية</h3>
+        <div className="">
+          <h3 className="font-bold text-lg text-gray-900 dark:text-white">{t.profile.profileTab.avatarTitle}</h3>
           <p className="text-sm text-gray-500 dark:text-gray-400 mt-1 max-w-sm leading-relaxed">
-            تعبر صورتك عن هويتك في مساحة العمل. يُفضل استخدام صورة مربعة (أقل من 2MB بصيغة PNG أو JPG).
+            {t.profile.profileTab.avatarDesc}
           </p>
           <button 
             onClick={() => fileInputRef.current?.click()}
             className="mt-3 text-sm font-bold text-primary hover:text-blue-600 transition-colors"
           >
-            تصفح الملفات &rarr;
+            {t.profile.profileTab.browse}
           </button>
         </div>
       </div>
@@ -284,7 +287,7 @@ function ProfileSettingsTab({ user }: { user: any }) {
       <form onSubmit={handleUpdate} className="space-y-6 max-w-2xl">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
           <div className="space-y-2">
-            <label className="text-sm font-bold text-gray-700 dark:text-gray-300 ml-1">الاسم المرئي</label>
+            <label className="text-sm font-bold text-gray-700 dark:text-gray-300 ml-1">{t.profile.profileTab.name}</label>
             <input 
               type="text" 
               value={displayName}
@@ -294,7 +297,7 @@ function ProfileSettingsTab({ user }: { user: any }) {
             />
           </div>
           <div className="space-y-2">
-            <label className="text-sm font-bold text-gray-700 dark:text-gray-300 ml-1">رقم الهاتف</label>
+            <label className="text-sm font-bold text-gray-700 dark:text-gray-300 ml-1">{t.profile.profileTab.phone}</label>
             <input 
               type="tel" 
               value={phoneNumber}
@@ -308,15 +311,15 @@ function ProfileSettingsTab({ user }: { user: any }) {
 
         <div className="space-y-2 pt-2">
           <label className="text-sm font-bold text-gray-500 dark:text-gray-400 ml-1 flex items-center justify-between">
-            <span>البريد الإلكتروني الأساسي</span>
-            <span className="text-[10px] bg-gray-200 text-gray-600 dark:bg-zinc-800 dark:text-gray-400 px-2 py-0.5 rounded-md">مُقفل للتعديل</span>
+            <span>{t.profile.profileTab.email}</span>
+            <span className="text-[10px] bg-gray-200 text-gray-600 dark:bg-zinc-800 dark:text-gray-400 px-2 py-0.5 rounded-md">{t.profile.profileTab.emailLocked}</span>
           </label>
           <div className="relative">
             <input 
               type="email" 
               value={user.email}
               readOnly
-              className="w-full px-5 py-4 bg-gray-100/50 dark:bg-zinc-900/80 border border-gray-200/50 dark:border-zinc-800 rounded-2xl text-gray-500 outline-none cursor-not-allowed shadow-none"
+              className="w-full px-12 py-4 bg-gray-100/50 dark:bg-zinc-900/80 border border-gray-200/50 dark:border-zinc-800 rounded-2xl text-gray-500 outline-none cursor-not-allowed shadow-none"
               dir="ltr"
             />
             {user.emailVerified && (
@@ -332,7 +335,7 @@ function ProfileSettingsTab({ user }: { user: any }) {
           >
             <span className="relative z-10 flex items-center justify-center gap-2">
               {isUpdating && <Loader2 className="w-5 h-5 animate-spin" />}
-              {isUpdating ? "جاري الحفظ..." : "حفظ التغييرات"}
+              {isUpdating ? t.profile.profileTab.saving : t.profile.profileTab.save}
             </span>
             <div className="absolute inset-0 bg-white/20 translate-y-full group-hover:translate-y-0 transition-transform duration-300 ease-in-out" />
           </button>
@@ -368,6 +371,7 @@ function SecuritySettingsTab() {
     }
   };
 
+  const {t} = useLanguage();
   return (
     <div className="animate-in fade-in zoom-in-95 duration-500">
       <div className="flex items-center gap-4 mb-2">
@@ -375,8 +379,8 @@ function SecuritySettingsTab() {
           <ShieldCheck className="w-8 h-8" />
         </div>
         <div>
-          <h2 className="text-3xl font-black text-gray-900 dark:text-white">الأمان وحماية الحساب</h2>
-          <p className="text-gray-500 dark:text-gray-400 font-medium mt-1">تحديث كلمة المرور لضمان أقصى درجات الأمان.</p>
+          <h2 className="text-3xl font-black text-gray-900 dark:text-white">{t.profile.securityTab.title}</h2>
+          <p className="text-gray-500 dark:text-gray-400 font-medium mt-1">{t.profile.securityTab.desc}</p>
         </div>
       </div>
       
@@ -384,31 +388,29 @@ function SecuritySettingsTab() {
 
       <form onSubmit={handleChangePassword} className="space-y-6 max-w-xl">
         <div className="space-y-2">
-          <label className="text-sm font-bold text-gray-700 dark:text-gray-300 ml-1">كلمة المرور الحالية</label>
+          <label className="text-sm font-bold text-gray-700 dark:text-gray-300 ml-1">{t.profile.securityTab.current}</label>
           <input 
             type="password" 
             value={oldPassword}
             onChange={(e) => setOldPassword(e.target.value)}
             required
             placeholder="••••••••"
-            className="w-full px-5 py-4 bg-gray-50/50 dark:bg-zinc-900/50 border border-gray-200 dark:border-zinc-800 rounded-2xl focus:ring-4 focus:ring-primary/10 focus:border-primary dark:focus:border-primary outline-none transition-all duration-300 text-gray-900 dark:text-white font-mono text-left shadow-sm"
-            dir="ltr"
+            className="w-full px-5 py-4 bg-gray-50/50 dark:bg-zinc-900/50 border border-gray-200 dark:border-zinc-800 rounded-2xl focus:ring-4 focus:ring-primary/10 focus:border-primary dark:focus:border-primary outline-none transition-all duration-300 text-gray-900 dark:text-white font-mono shadow-sm"
           />
         </div>
         
         <div className="space-y-2 pt-2">
-          <label className="text-sm font-bold text-gray-700 dark:text-gray-300 ml-1">كلمة المرور الجديدة</label>
+          <label className="text-sm font-bold text-gray-700 dark:text-gray-300 ml-1">{t.profile.securityTab.new}</label>
           <input 
             type="password" 
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             required
             placeholder="••••••••"
-            className="w-full px-5 py-4 bg-gray-50/50 dark:bg-zinc-900/50 border border-gray-200 dark:border-zinc-800 rounded-2xl focus:ring-4 focus:ring-primary/10 focus:border-primary dark:focus:border-primary outline-none transition-all duration-300 text-gray-900 dark:text-white font-mono text-left shadow-sm"
-            dir="ltr"
+            className="w-full px-5 py-4 bg-gray-50/50 dark:bg-zinc-900/50 border border-gray-200 dark:border-zinc-800 rounded-2xl focus:ring-4 focus:ring-primary/10 focus:border-primary dark:focus:border-primary outline-none transition-all duration-300 text-gray-900 dark:text-white font-mono shadow-sm"
           />
           <p className="text-xs text-gray-500 dark:text-gray-400 mt-2 font-medium flex items-center gap-1.5 before:content-[''] before:w-1.5 before:h-1.5 before:bg-primary before:rounded-full">
-            يجب أن تحتوي على 8 أحرف على الأقل وتتضمن حروف كبيرة وصغيرة وأرقام.
+            {t.profile.securityTab.hint}
           </p>
         </div>
         
@@ -419,7 +421,7 @@ function SecuritySettingsTab() {
           >
             <span className="relative z-10 flex items-center justify-center gap-2">
               {isUpdating && <Loader2 className="w-5 h-5 animate-spin" />}
-              {isUpdating ? "جاري التحديث..." : "تحديث كلمة المرور"}
+              {isUpdating ? t.profile.securityTab.updating : t.profile.securityTab.update}
             </span>
           </button>
         </div>
@@ -430,6 +432,7 @@ function SecuritySettingsTab() {
 
 function SubscriptionSettingsTab({ subscription }: { subscription: any }) {
   const isFree = !subscription || subscription.status !== 'active';
+  const {t} = useLanguage();
 
   return (
     <div className="animate-in fade-in zoom-in-95 duration-500 h-full flex flex-col">
@@ -438,8 +441,8 @@ function SubscriptionSettingsTab({ subscription }: { subscription: any }) {
           <Zap className="w-8 h-8" />
         </div>
         <div>
-          <h2 className="text-3xl font-black text-gray-900 dark:text-white">الاشتراكات والباقات</h2>
-          <p className="text-gray-500 dark:text-gray-400 font-medium mt-1">تفاصيل خطتك الحالية وتاريخ التجديد.</p>
+          <h2 className="text-3xl font-black text-gray-900 dark:text-white">{t.profile.subscriptionTab.title}</h2>
+          <p className="text-gray-500 dark:text-gray-400 font-medium mt-1">{t.profile.subscriptionTab.desc}</p>
         </div>
       </div>
       
@@ -453,13 +456,13 @@ function SubscriptionSettingsTab({ subscription }: { subscription: any }) {
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-6">
             <div>
               <span className={`px-4 py-1.5 text-xs font-black tracking-wide rounded-full mb-5 inline-block ${isFree ? 'bg-gray-200 text-gray-700 dark:bg-zinc-800 dark:text-gray-300 uppercase' : 'bg-gradient-to-r from-primary to-blue-600 text-white shadow-lg shadow-primary/30 uppercase'}`}>
-                {isFree ? "الخطة القياسية" : "PRO PLAN"}
+                {isFree ? t.profile.subscriptionTab.freePlan.badge : t.profile.subscriptionTab.proPlan.badge}
               </span>
               <h3 className="text-4xl font-black mb-3 text-gray-900 dark:text-white">
-                {isFree ? "باقة المتدرب" : "باقة المحترفين"}
+                {isFree ? t.profile.subscriptionTab.freePlan.title : t.profile.subscriptionTab.proPlan.title}
               </h3>
               <p className="text-gray-500 dark:text-gray-400 text-lg max-w-md leading-relaxed font-medium">
-                {isFree ? "أنت تستخدم مساحة العمل المجانية. قم بالترقية للوصول للميزات الاحترافية وأعلى جودة في التصدير والاستخدام." : "حسابك مفعّل وممتع بكامل المزايا المتقدمة، لا قيود على إبداعك."}
+                {isFree ? t.profile.subscriptionTab.freePlan.desc : t.profile.subscriptionTab.proPlan.desc}
               </p>
             </div>
             
@@ -472,12 +475,12 @@ function SubscriptionSettingsTab({ subscription }: { subscription: any }) {
             {isFree ? (
               <button className="w-full sm:w-auto px-10 py-4 bg-gradient-to-r from-gray-900 to-gray-800 dark:from-white dark:to-gray-200 text-white dark:text-gray-900 rounded-2xl font-black text-lg shadow-xl hover:shadow-2xl hover:-translate-y-1 transition-all duration-300 active:scale-95 flex items-center justify-center gap-3 group">
                 <Zap className="w-5 h-5 text-yellow-400 group-hover:scale-110 transition-transform" />
-                ترقية الاشتراك الآن
+                {t.profile.subscriptionTab.upgrade}
               </button>
             ) : (
               <div className="bg-white/50 dark:bg-zinc-950/50 backdrop-blur-md rounded-2xl p-5 border border-gray-100 dark:border-zinc-800 inline-flex items-center gap-4">
                 <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                <p className="text-sm font-semibold text-gray-600 dark:text-gray-300">سيتم التجديد التلقائي في: <span className="font-black text-gray-900 dark:text-white bg-gray-100 dark:bg-zinc-800 px-3 py-1 rounded-lg ml-2 border border-gray-200 dark:border-zinc-700">01 ديسمبر 2026</span></p>
+                <p className="text-sm font-semibold text-gray-600 dark:text-gray-300">{t.profile.subscriptionTab.renew} <span className="font-black text-gray-900 dark:text-white bg-gray-100 dark:bg-zinc-800 px-3 py-1 rounded-lg ml-2 border border-gray-200 dark:border-zinc-700">01 ديسمبر 2026</span></p>
               </div>
             )}
           </div>

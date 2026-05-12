@@ -1,10 +1,12 @@
 import React from 'react';
+import Image from 'next/image';
 import {
     Cloud, Type, SlidersHorizontal, Filter,
     Wand2, Music, Mic, Sparkles,
-    Undo2, Redo2, LogOut, Save, Download, FileText, Layers, Image
+    Undo2, Redo2, LogOut, Save, Download, FileText, Layers
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+
 
 interface SidebarItem {
     id: string;
@@ -47,12 +49,13 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
     onSave
 }) => {
     return (
-        <div className="w-[68px] bg-[#0d1117] border-r border-[#1a2332] flex flex-col items-center py-3 gap-0.5 z-20 shadow-xl shrink-0 overflow-y-auto custom-scrollbar">
+        <div className="w-[60px] h-screen bg-[#0A1C29] flex flex-col items-center py-3 gap-0.5 z-20 shadow-xl shrink-0 overflow-y-auto custom-scrollbar">
+            <Image src="/logo.svg" alt="Logo" width={23} height={23} className="mb-4 mt-3" />
             {sidebarItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeItem === item.id;
                 const isUnderConstruction = item.id === 'ai_voice';
-
+                
                 return (
                     <button
                         key={item.id}
