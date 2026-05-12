@@ -1095,6 +1095,12 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
         return [
             ...videoTracks,
+            {
+                id: 't-voice',
+                type: 'voice' as const,
+                name: 'Voiceover',
+                items: displayVoiceItems
+            },
             ...musicTracks
         ];
     }, [displayVoiceItems, videoTrackItems, manualLayerCount, layers]);

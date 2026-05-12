@@ -1,0 +1,65 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# docker-compose.yml — Voice Studio
+#
+# Single service. Transcription is 100% local/client-side (Whisper-Medium runs
+# in the browser via Web Worker + WebAssembly). No backend AI containers needed.
+# The server handles: auth, S3 pre-signed URLs, TTS proxy, GraphQL proxy.
+# ──────────────────────────────────────────────────────────────────────────────
+
+services:
+  studio:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # NEXT_PUBLIC_* vars must be passed at BUILD TIME so Next.js can inline
+      # them into the client bundle. Runtime-only env vars (secrets) go below.
+      args:
+        NEXT_PUBLIC_HASURA_GRAPHQL_URL: ${NEXT_PUBLIC_HASURA_GRAPHQL_URL}
+        NEXT_PUBLIC_HASURA_ADMIN_SECRET: ${NEXT_PUBLIC_HASURA_ADMIN_SECRET}
+        NEXT_PUBLIC_AWS_S3_BUCKET_NAME: ${NEXT_PUBLIC_AWS_S3_BUCKET_NAME}
+        NEXT_PUBLIC_AWS_REGION: ${NEXT_PUBLIC_AWS_REGION}
+        NEXT_PUBLIC_AWS_S3_ENDPOINT: ${NEXT_PUBLIC_AWS_S3_ENDPOINT}
+        NEXT_PUBLIC_WEBSITE_IS_FREE: ${NEXT_PUBLIC_WEBSITE_IS_FREE}
+        NEXT_PUBLIC_POSTHOG_KEY: ${NEXT_PUBLIC_POSTHOG_KEY:-}
+        NEXT_PUBLIC_POSTHOG_HOST: ${NEXT_PUBLIC_POSTHOG_HOST:-}
+
+    container_name: nextjs_studio
+
+    ports:
+      - "3000:3000"
+
+    environment:
+      NODE_ENV: production
+      # ── Runtime secrets (server-side only, never sent to the browser) ──────
+      # TTS service
+      TTS_API_BASE_URL: ${TTS_API_BASE_URL}
+      TTS_API_USERNAME: ${TTS_API_USERNAME}
+      TTS_API_PASSWORD: ${TTS_API_PASSWORD}
+      TTS_PROVIDER_NAME: ${TTS_PROVIDER_NAME}
+      INTERNAL_APP_URL: ${INTERNAL_APP_URL:-http://localhost:3000}
+      # Hasura (server-side)
+      HASURA_GRAPHQL_URL: ${HASURA_GRAPHQL_URL}
+      HASURA_ADMIN_SECRET: ${HASURA_ADMIN_SECRET}
+      HASURA_GRAPHQL_JWT_SECRET: ${HASURA_GRAPHQL_JWT_SECRET}
+      # Wasabi / S3 (server-side, for pre-signed URL generation)
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      AWS_S3_BUCKET_NAME: ${AWS_S3_BUCKET_NAME}
+      AWS_REGION: ${AWS_REGION}
+      AWS_S3_ENDPOINT: ${AWS_S3_ENDPOINT}
+      # Paymob
+      PAYMOB_IFRAME_ID: ${PAYMOB_IFRAME_ID}
+      PAYMOB_HMAC_SECRET: ${PAYMOB_HMAC_SECRET}
+      PAYMOB_API_KEY: ${PAYMOB_API_KEY}
+      PAYMOB_INTEGRATION_ID: ${PAYMOB_INTEGRATION_ID}
+      PAYMOB_WALLET_INTEGRATION_ID: ${PAYMOB_WALLET_INTEGRATION_ID}
+
+    restart: unless-stopped
+
+    # Resource limits — the server is lightweight since all AI runs in the browser
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 256M
