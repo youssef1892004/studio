@@ -62,6 +62,8 @@ interface PropertiesPanelProps {
     onAnalyzeVideo?: () => void;
     onApplyAutoCut?: () => void;
     onDetachAudio?: () => void;
+    onSplitAtPlayhead?: () => void;
+    onAutoRemoveSilence?: () => void;
     canvasSettings?: {
         bgColor: string;
         blur: boolean;
@@ -105,7 +107,7 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
     onUpdateText, onUpdateTransform, onUpdateVisibility,
     onUpdateAnimation, onUpdateAdjustments, onUpdateCrop,
     onUpdateMute, onUpdateFade, onUpdateTrimStart, onApplyStyleToAllText,
-    onAnalyzeVideo, onApplyAutoCut, onDetachAudio,
+    onAnalyzeVideo, onApplyAutoCut, onDetachAudio, onSplitAtPlayhead, onAutoRemoveSilence,
     canvasSettings, onUpdateCanvasSettings
 }) => {
     const [animationTab, setAnimationTab] = React.useState<'in' | 'out'>('in');
@@ -930,6 +932,25 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                                     />
                                 </div>
                             )}
+
+                            {/* Quick Actions */}
+                            <div className="space-y-3 pt-2 border-t border-white/5">
+                                <span className="text-[10px] uppercase text-gray-500 font-semibold tracking-wider">Quick Actions</span>
+                                
+                                <button
+                                    onClick={() => onSplitAtPlayhead?.()}
+                                    className="w-full flex items-center justify-center gap-2 py-2 bg-[#1A1A1A] hover:bg-white/5 border border-white/5 rounded-lg text-xs font-medium text-gray-300 hover:text-white transition-colors"
+                                >
+                                    <Scissors className="w-3.5 h-3.5 text-primary" /> Cut at Playhead (Remove Noise)
+                                </button>
+
+                                <button
+                                    onClick={() => onAutoRemoveSilence?.()}
+                                    className="w-full flex items-center justify-center gap-2 py-2 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/20 rounded-lg text-xs font-medium text-indigo-400 transition-colors"
+                                >
+                                    <Sparkles className="w-3.5 h-3.5" /> Auto-Remove Silence (AI)
+                                </button>
+                            </div>
 
                             {/* Fade In/Out */}
                             <div className="space-y-3 pt-2 border-t border-white/5">

@@ -2,10 +2,77 @@
 
 import { Voice, StudioBlock, TimelineItem, TimelineLayer } from '@/lib/types';
 import { MAX_TIMELINE_DURATION } from '@/lib/constants';
-import { Play, Pause, ZoomIn, ZoomOut, Volume2, VolumeX, Eye, EyeOff, Lock, Unlock, Scissors, ChevronRight, ChevronLeft, Settings, SkipBack, SkipForward, Plus, Wand2, Trash2, Undo2, Redo2, MousePointer2, Layers } from 'lucide-react';
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import dynamic from 'next/dynamic';
+import { Play, Pause, ZoomIn, ZoomOut, Volume2, VolumeX, Eye, EyeOff, Lock, Unlock, Scissors, ChevronRight, ChevronLeft, Settings, SkipBack, SkipForward, Plus, Wand2, Trash2, Undo2, Redo2, MousePointer2, Layers } from 'lucide-react';
+
+// --- Timeline Audio Player Component ---
+const TimelineAudioPlayer = React.memo(({ item, currentTime, isPlaying, playbackRate, masterVolume }: any) => {
+    const audioRef = useRef<HTMLAudioElement>(null);
+    const lastIdRef = useRef<string | null>(null);
+
+    useEffect(() => {
+        if (!audioRef.current || !item) return;
+        const el = audioRef.current;
+
+        // 1. Resolve URL
+        let url = item.audioUrl || item.src || item.url || '';
+        
+        if (!url) return;
+        
+        const targetSrc = url.startsWith('http')
+            ? `/api/asset-proxy?url=${encodeURIComponent(url)}`
+            : url;
+
+        // 2. Set src if changed
+        if (lastIdRef.current !== item.id || !el.src) {
+            lastIdRef.current = item.id;
+            el.src = targetSrc;
+            if (isPlaying) el.play().catch(() => {});
+        }
+
+        // 3. Sync Time
+        const itemOffset = item.mediaStartOffset || 0;
+        const trackOffset = Math.max(0, currentTime - item.start + itemOffset);
+        if (Math.abs(el.currentTime - trackOffset) > 0.25) {
+            el.currentTime = trackOffset;
+        }
+
+        // 4. Sync Speed
+        const itemSpeed = item.playbackRate ?? 1;
+        const finalRate = playbackRate * itemSpeed;
+        if (Math.abs(el.playbackRate - finalRate) > 0.01) {
+            el.playbackRate = finalRate;
+        }
+
+        // 5. Sync Volume
+        const tInClip = Math.max(0, currentTime - item.start);
+        const clipDur = Math.max(0.001, item.duration);
+        const baseVol = item.isMuted ? 0 : (item.volume ?? 1);
+        const fadeIn = item.fadeIn ?? 0;
+        const fadeOut = item.fadeOut ?? 0;
+        
+        let multiplier = 1;
+        if (tInClip < fadeIn) multiplier = tInClip / fadeIn;
+        else if (tInClip > clipDur - fadeOut) multiplier = (clipDur - tInClip) / fadeOut;
+        multiplier = Math.max(0, Math.min(1, multiplier));
+
+        const vol = Math.max(0, Math.min(1, baseVol * multiplier * masterVolume));
+        if (Math.abs(el.volume - vol) > 0.01) {
+            el.volume = vol;
+        }
+
+        // 6. Play/Pause
+        if (isPlaying && el.paused) {
+            el.play().catch(() => {});
+        } else if (!isPlaying && !el.paused) {
+            el.pause();
+        }
+    }, [item, currentTime, isPlaying, playbackRate, masterVolume]);
+
+    return <audio ref={audioRef} preload="auto" className="hidden" />;
+});
 import toast from 'react-hot-toast';
 import Button from '@/components/ui/Button';
 import { usePerformance } from '@/contexts/PerformanceContext';
@@ -339,7 +406,18 @@ const TimeRuler = ({
 // [FIX] Memoize TimeRuler to prevent rerenders on parent scroll state changes
 const MemoTimeRuler = React.memo(TimeRuler);
 
-const TrackHeader = ({ track, onToggleMute, onToggleHide, onToggleLock, onDelete, onRename, isActive }: { track: Track, onToggleMute: () => void, onToggleHide: () => void, onToggleLock: () => void, onDelete: () => void, onRename: (name: string) => void, isActive?: boolean }) => {
+interface TrackHeaderProps {
+    track: Track;
+    onToggleMute: () => void;
+    onToggleHide: () => void;
+    onToggleLock: () => void;
+    onDelete: () => void;
+    onRename: (name: string) => void;
+    onVolumeChange?: (volume: number) => void;
+    isActive?: boolean;
+}
+
+const TrackHeader: React.FC<TrackHeaderProps> = ({ track, isActive, onToggleMute, onToggleHide, onToggleLock, onDelete, onRename, onVolumeChange }) => {
     const [isEditing, setIsEditing] = useState(false);
     const [editName, setEditName] = useState(track.name);
 
@@ -393,21 +471,40 @@ const TrackHeader = ({ track, onToggleMute, onToggleHide, onToggleLock, onDelete
                         {track.name}
                     </span>
                 )}
-                <span className="text-xs text-muted-foreground capitalize mt-0.5">{track.type}</span>
+                <div className="flex items-center justify-between w-full mt-0.5">
+                    <span className="text-xs text-muted-foreground capitalize">{track.type}</span>
+                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity" onClick={e => e.stopPropagation()} onMouseDown={e => e.stopPropagation()}>
+                        <Volume2 size={10} className="text-gray-500" />
+                        <input
+                            type="range"
+                            min="0"
+                            max="2"
+                            step="0.01"
+                            value={track.items.length > 0 ? (track.items[0] as any).volume ?? 1 : 1}
+                            onChange={(e) => onVolumeChange?.(parseFloat(e.target.value))}
+                            className="w-12 h-1 accent-primary cursor-pointer outline-none bg-gray-700 rounded-lg appearance-none [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-2 [&::-webkit-slider-thumb]:h-2 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:rounded-full"
+                            title="Track Volume"
+                        />
+                    </div>
+                </div>
             </div>
-            <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                <button onClick={onToggleHide} className={`p-1 rounded hover:bg-white/10 ${track.isHidden ? 'text-primary' : 'text-gray-400'}`}>
-                    {track.isHidden ? <EyeOff size={14} /> : <Eye size={14} />}
-                </button>
-                <button onClick={onToggleMute} className={`p-1 rounded hover:bg-white/10 ${track.isMuted ? 'text-primary' : 'text-gray-400'}`}>
-                    {track.isMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-                </button>
-                <button onClick={onToggleLock} className={`p-1 rounded hover:bg-white/10 ${track.isLocked ? 'text-primary' : 'text-gray-400'}`}>
-                    {track.isLocked ? <Lock size={14} /> : <Unlock size={14} />}
-                </button>
-                <button onClick={(e) => { e.stopPropagation(); onDelete(); }} className="p-1 rounded hover:bg-red-500/20 text-gray-400 hover:text-red-500" title="Delete Layer">
-                    <Trash2 size={14} />
-                </button>
+            <div className="flex gap-1 flex-col items-end justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                <div className="flex gap-1">
+                    <button onClick={onToggleHide} className={`p-1 rounded hover:bg-white/10 ${track.isHidden ? 'text-primary' : 'text-gray-400'}`}>
+                        {track.isHidden ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
+                    <button onClick={onToggleMute} className={`p-1 rounded hover:bg-white/10 ${track.isMuted ? 'text-primary' : 'text-gray-400'}`}>
+                        {track.isMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                    </button>
+                </div>
+                <div className="flex gap-1 mt-0.5">
+                    <button onClick={onToggleLock} className={`p-1 rounded hover:bg-white/10 ${track.isLocked ? 'text-primary' : 'text-gray-400'}`}>
+                        {track.isLocked ? <Lock size={14} /> : <Unlock size={14} />}
+                    </button>
+                    <button onClick={(e) => { e.stopPropagation(); onDelete(); }} className="p-1 rounded hover:bg-red-500/20 text-gray-400 hover:text-red-500" title="Delete Layer">
+                        <Trash2 size={14} />
+                    </button>
+                </div>
             </div>
         </div>
     );
@@ -521,6 +618,9 @@ interface TimelineProps {
     activeBlockId?: string | null;
     onActiveMediaChange: (media: { id: string, type: string, url: string, isPlaying?: boolean, start: number, volume?: number, mediaStartOffset?: number } | null) => void;
     onTimeUpdate?: (time: number) => void;
+    onLayersChange?: (layers: TimelineLayer[]) => void;
+    onTrackVolumeChange?: (trackId: string, volume: number) => void;
+    masterVolume?: number;
     onIsPlayingChange?: (isPlaying: boolean) => void;
     onPlaybackRateChange?: (rate: number) => void;
     selectedItemIds?: string[];
@@ -610,7 +710,7 @@ const calculateDropTime = (
 const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     cards, voices, onCardsUpdate, isBlocksProcessing, onBlockClick,
     onAddBlock, onGenerateAll, videoTrackItems = [], onVideoTrackUpdate,
-    activeBlockId, onActiveMediaChange, onTimeUpdate, onIsPlayingChange,
+    activeBlockId, onActiveMediaChange, onTimeUpdate, onIsPlayingChange, onTrackVolumeChange, masterVolume = 1,
     selectedItemIds = [], onVideoClick, onPlaybackRateChange, activeTool,
     onSplit, onToolChange, onDelete, onUndo, onRedo, canUndo, canRedo,
     zoomLevel = 50, manualLayerCount = 2, layers, onLayerUpdate, onRequestAddLayer, onLayerReorder,
@@ -827,7 +927,6 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
     // --- Refs ---
     const audioRef = useRef<HTMLAudioElement>(null);
-    const musicAudioRef = useRef<HTMLAudioElement>(null); // NEW: Music Player Ref
     const activeVoiceIdRef = useRef<string | null>(null);
     const activeMusicIdRef = useRef<string | null>(null);
     const timelineScrollRef = useRef<HTMLDivElement>(null);
@@ -977,14 +1076,26 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             });
         }
 
+        const musicItems = videoTrackItems.filter(i => i.type === 'music');
+        let maxMusicLayer = 0;
+        musicItems.forEach(i => maxMusicLayer = Math.max(maxMusicLayer, i.layerIndex || 0));
+        
+        // Always ensure at least 2 audio tracks for flexibility, plus an extra empty one at the bottom if maxLayer is reached
+        const audioLayerCount = Math.max(2, maxMusicLayer + 2);
+        
+        const musicTracks: Track[] = [];
+        for (let i = 0; i < audioLayerCount; i++) {
+            musicTracks.push({
+                id: `t-music-${i}`,
+                type: 'music',
+                name: `Audio / SFX ${i + 1}`,
+                items: musicItems.filter(item => (item.layerIndex || 0) === i)
+            });
+        }
+
         return [
             ...videoTracks,
-            {
-                id: 't-music',
-                type: 'music',
-                name: 'Music / SFX',
-                items: videoTrackItems.filter(i => i.type === 'music')
-            }
+            ...musicTracks
         ];
     }, [displayVoiceItems, videoTrackItems, manualLayerCount, layers]);
 
@@ -1324,10 +1435,14 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             const dropAt = dropTime;
 
             // Resolve target layer
-            const targetLayer =
-                trackId?.startsWith('t-video-')
-                    ? parseInt(trackId.replace('t-video-', ''), 10)
-                    : (layers?.length ? Math.max(...layers.map(l => l.order || 0)) : 0);
+            let targetLayer = 0;
+            if (trackId?.startsWith('t-video-')) {
+                 targetLayer = parseInt(trackId.replace('t-video-', ''), 10);
+            } else if (trackId?.startsWith('t-music-')) {
+                 targetLayer = parseInt(trackId.replace('t-music-', ''), 10);
+            } else if (layers?.length) {
+                 targetLayer = Math.max(...layers.map(l => l.order || 0));
+            }
 
             // [LIMIT] Check against MAX_TIMELINE_DURATION
             // Default duration is 5s for images/scenes, variable for others.
@@ -1415,6 +1530,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     audioUrl: data.url,
                     content: data.url || data.name || 'Audio',
                     volume: 1,
+                    layerIndex: targetLayer,
                     isDurationResolved: false,
                     sourceDuration: 0
                 };
@@ -1473,8 +1589,13 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         } else if (data.type === 'move-video' && onVideoTrackUpdate) {
             const movingItem = videoTrackItems.find(i => i.id === data.id);
             if (movingItem) {
-                const isTargetMusic = trackId === 't-music';
-                const targetLayer = (!isTargetMusic && trackId && trackId.startsWith('t-video-')) ? parseInt(trackId.replace('t-video-', '')) : (movingItem.layerIndex || 0);
+                const isTargetMusic = trackId?.startsWith('t-music-') || trackId === 't-music';
+                let targetLayer = movingItem.layerIndex || 0;
+                if (trackId?.startsWith('t-video-')) {
+                     targetLayer = parseInt(trackId.replace('t-video-', ''), 10);
+                } else if (trackId?.startsWith('t-music-')) {
+                     targetLayer = parseInt(trackId.replace('t-music-', ''), 10);
+                }
 
                 // Use unified dropTime (Already includes Snap calculation)
                 const clampedTime = dropTime;
@@ -1576,7 +1697,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 const baseVol = activeAudioItem.isMuted ? 0 : (activeAudioItem.volume ?? 1);
                 const fadeIn = activeAudioItem.fadeIn ?? 0;
                 const fadeOut = activeAudioItem.fadeOut ?? 0;
-                const vol = applyFade(tInClip, clipDur, baseVol, fadeIn, fadeOut);
+                const vol = Math.max(0, Math.min(1, applyFade(tInClip, clipDur, baseVol, fadeIn, fadeOut) * masterVolume));
                 if (Math.abs(audioRef.current.volume - vol) > 0.01) {
                     audioRef.current.volume = vol;
                 }
@@ -1603,67 +1724,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         }
 
         // --- NEW: Sync Music Track ---
-        // Find active music item (filtered from videoTrackItems)
-        const activeMusicItem = videoTrackItems.find(item =>
-            item.type === 'music' &&
-            currentTime >= item.start && currentTime < (item.start + item.duration)
-        );
-
-        const activeMusicMediaUrl = activeMusicItem ? getMediaUrl(activeMusicItem) : null;
-        if (activeMusicItem && activeMusicMediaUrl) {
-            const musicSrc = activeMusicMediaUrl.startsWith('http')
-                ? `/api/asset-proxy?url=${encodeURIComponent(activeMusicMediaUrl)}`
-                : activeMusicMediaUrl;
-
-            if (musicAudioRef.current) {
-                // Check if Src changed (ID Check)
-                if (activeMusicIdRef.current !== activeMusicItem.id || !musicAudioRef.current.src) {
-                    activeMusicIdRef.current = activeMusicItem.id;
-                    musicAudioRef.current.src = musicSrc;
-                    // musicAudioRef.current.load(); // Not strictly needed if src set
-                    if (isPlaying) musicAudioRef.current.play().catch(() => { });
-                }
-
-                // [FIX] Account for mediaStartOffset (Trim) for music playback
-                const itemOffset = activeMusicItem.mediaStartOffset || 0;
-                const musicOffset = Math.max(0, currentTime - activeMusicItem.start + itemOffset);
-
-                if (Math.abs(musicAudioRef.current.currentTime - musicOffset) > 0.25) {
-                    musicAudioRef.current.currentTime = musicOffset;
-                }
-
-                // [FIX] Apply per-item playbackRate to music player
-                const itemSpeed = activeMusicItem.playbackRate ?? 1;
-                const finalRate = playbackRate * itemSpeed;
-
-                // Allow small epsilon diff to avoid spamming the setter
-                if (Math.abs(musicAudioRef.current.playbackRate - finalRate) > 0.01) {
-                    musicAudioRef.current.playbackRate = finalRate;
-                }
-
-                // Play/Pause
-                if (isPlaying && musicAudioRef.current.paused) {
-                    musicAudioRef.current.play().catch(() => { });
-                } else if (!isPlaying && !musicAudioRef.current.paused) {
-                    musicAudioRef.current.pause();
-                }
-
-                // Sync Volume with fade and mute [Audio Inspector]
-                const tInClip = Math.max(0, currentTime - activeMusicItem.start);
-                const clipDur = Math.max(0.001, activeMusicItem.duration);
-                const baseVol = activeMusicItem.isMuted ? 0 : (activeMusicItem.volume ?? 1);
-                const fadeIn = activeMusicItem.fadeIn ?? 0;
-                const fadeOut = activeMusicItem.fadeOut ?? 0;
-                const vol = applyFade(tInClip, clipDur, baseVol, fadeIn, fadeOut);
-                if (Math.abs(musicAudioRef.current.volume - vol) > 0.01) {
-                    musicAudioRef.current.volume = vol;
-                }
-            }
-        } else {
-            // No active music
-            activeMusicIdRef.current = null;
-            musicAudioRef.current?.pause();
-        }
+        // DELETED: Handled by individual <TimelineAudioPlayer /> instances now.
 
     }, [isPlaying, currentTime, voiceTrackItems, videoTrackItems, playbackRate]); // Added videoTrackItems dependency
 
@@ -2247,7 +2308,18 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         <div className="flex flex-col h-full bg-[var(--timeline-bg)] text-[var(--foreground)] select-none" dir="ltr">
             {/* Hidden Audio Players */}
             <audio ref={audioRef} className="hidden" />
-            <audio ref={musicAudioRef} className="hidden" />
+            
+            {/* Dynamic Music Players */}
+            {videoTrackItems.filter(item => item.type === 'music').map(item => (
+                <TimelineAudioPlayer
+                    key={item.id}
+                    item={item}
+                    currentTime={currentTime}
+                    isPlaying={isPlaying}
+                    playbackRate={playbackRate}
+                    masterVolume={masterVolume}
+                />
+            ))}
 
             {/* Context Menu */}
             {contextMenu && (
@@ -2357,6 +2429,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                         onToggleHide={() => handleToggleVisibility(track.id)}
                                         onToggleLock={() => handleToggleLock(track.id)}
                                         onRename={(name) => handleRenameLayer(track.id, name)}
+                                        onVolumeChange={(volume) => onTrackVolumeChange?.(track.id, volume)}
                                         onDelete={() => {
                                             // [FIX] Use layer.id not track.id
                                             const match = track.id.match(/^t-video-(\d+)$/);

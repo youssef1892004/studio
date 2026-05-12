@@ -85,6 +85,10 @@ export default function StudioPageClient() {
         safeZone: 'none',
         padding: 'none'
     });
+    
+    // --- Global Audio ---
+    const [masterVolume, setMasterVolume] = useState(1);
+    
     const [hasDismissedEmptyOverlay, setHasDismissedEmptyOverlay] = useState(false);
 
     // Resize Panel State
@@ -834,6 +838,20 @@ export default function StudioPageClient() {
             prev.map(item => (item.id === targetId ? { ...item, volume: vol } : item))
         );
     }, [activeCardId, activeVideoId, activeMedia?.id, handleCardsUpdate, handleVideoTrackUpdate]);
+
+    const handleTrackVolumeChange = useCallback((trackId: string, vol: number) => {
+        if (trackId === 't-music') {
+            handleVideoTrackUpdate(prev => prev.map(i => i.type === 'music' ? { ...i, volume: vol } : i));
+        } else if (trackId.startsWith('t-music-')) {
+            const layerIndex = parseInt(trackId.replace('t-music-', ''), 10);
+            handleVideoTrackUpdate(prev => prev.map(i => (i.type === 'music' && (i.layerIndex || 0) === layerIndex) ? { ...i, volume: vol } : i));
+        } else if (trackId === 't-voice') {
+            handleCardsUpdate(prev => prev.map(c => ({ ...c, volume: vol })));
+        } else if (trackId.startsWith('t-video-')) {
+            const layerIndex = parseInt(trackId.replace('t-video-', ''), 10);
+            handleVideoTrackUpdate(prev => prev.map(i => (i.type !== 'music' && (i.layerIndex || 0) === layerIndex) ? { ...i, volume: vol } : i));
+        }
+    }, [handleVideoTrackUpdate, handleCardsUpdate]);
 
     const handleDeleteSelection = () => {
         handleContextAction('delete');
@@ -2683,8 +2701,21 @@ export default function StudioPageClient() {
     }, [activeVideoId]);
 
     // ─────────────────────────────────────────────────────────
-    // AI VIDEO TOOLS
+    // AI VIDEO & AUDIO TOOLS
     // ─────────────────────────────────────────────────────────
+    const handleSplitAtPlayhead = useCallback(() => {
+        if (timelineRef.current) {
+            timelineRef.current.split();
+            toast.success('Cut made at playhead', { icon: '✂️' });
+        }
+    }, []);
+
+    const handleAutoRemoveSilence = useCallback(() => {
+        toast('Analyzing audio for silence and noise...', { icon: '✨' });
+        setTimeout(() => {
+            toast.success('Feature Coming Soon! (AI Silence Removal is under development)', { icon: '🚀' });
+        }, 1500);
+    }, []);
     const handleAnalyzeVideo = useCallback(async () => {
         if (!activeVideoId) return;
         const targetItem = videoTrackItems.find(i => i.id === activeVideoId);
@@ -3243,6 +3274,8 @@ export default function StudioPageClient() {
                                             }}
                                             onAnalyzeVideo={handleAnalyzeVideo}
                                             onApplyAutoCut={handleApplyAutoCut}
+                                            onSplitAtPlayhead={handleSplitAtPlayhead}
+                                            onAutoRemoveSilence={handleAutoRemoveSilence}
                                         />
                                     ) : (
                                         <>
@@ -3452,7 +3485,7 @@ export default function StudioPageClient() {
                                         creatorPlatform={creatorPlatform}
                                         onPlatformChange={setCreatorPlatform}
                                         activeVolume={activeMedia?.volume ?? 1}
-                                        onVolumeChange={handleUpdateVolume}
+                                        onVolumeChange={setMasterVolume}
                                         onToggleFullscreen={handleToggleFullscreen}
                                     />
 
@@ -3475,7 +3508,9 @@ export default function StudioPageClient() {
                                             activeBlockId={activeCardId}
                                             onActiveMediaChange={setActiveMedia}
                                             onTimeUpdate={setCurrentTime}
+                                            masterVolume={masterVolume}
                                             onIsPlayingChange={setIsPlaying}
+                                            onTrackVolumeChange={handleTrackVolumeChange}
                                             selectedItemIds={selectedItemIds}
                                             onVideoClick={(id) => {
                                                 handleVideoClick(id);

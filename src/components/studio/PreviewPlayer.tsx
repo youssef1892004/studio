@@ -98,7 +98,7 @@ const MediaLayer: React.FC<{
                 vid.playbackRate = playbackRate;
             }
 
-            vid.volume = item.volume ?? 1;
+            vid.volume = Math.max(0, Math.min(1, item.volume ?? 1));
         }
     }, [item, currentTime, isPlaying, playbackRate]);
 
