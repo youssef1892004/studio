@@ -621,6 +621,7 @@ interface TimelineProps {
     onLayersChange?: (layers: TimelineLayer[]) => void;
     onTrackVolumeChange?: (trackId: string, volume: number) => void;
     masterVolume?: number;
+    onVolumeChange?: (vol: number) => void;
     onIsPlayingChange?: (isPlaying: boolean) => void;
     onPlaybackRateChange?: (rate: number) => void;
     selectedItemIds?: string[];

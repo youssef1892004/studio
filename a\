@@ -1,0 +1,31 @@
+[33mcommit 47de8f5891315a39939ca897cca795e570502047[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mmain[m[33m)[m
+Merge: a9b311b 5dddf02
+Author: youssef amr <essayoussef82@gmail.com>
+Date:   Wed May 13 01:25:28 2026 +0300
+
+    chore: save local changes before merge
+
+[33mcommit a9b311b09417e1f5d234e6036fd28cf3419bed23[m[33m ([m[1;31morigin/main[m[33m)[m
+Merge: 4b0b3a9 0ba0bf9
+Author: youssef amr <essayoussef82@gmail.com>
+Date:   Wed May 13 01:09:48 2026 +0300
+
+    merge: resolve transcript branch conflicts — keep main (HEAD) for all conflicts, add voice track to timeline, keep Whisper transcription worker from transcript
+
+[33mcommit 4b0b3a9712e66a006cce83ac57d8dc5e49e0dc22[m
+Author: youssef amr <essayoussef82@gmail.com>
+Date:   Wed May 13 00:49:14 2026 +0300
+
+    v163
+
+[33mcommit 5dddf02967b6e38ff806688cf72b0d98e600470c[m[33m ([m[1;31morigin/projects[m[33m)[m
+Author: Bat0al-k <batoalkaram0@gmail.com>
+Date:   Tue May 12 21:07:05 2026 +0300
+
+    feat: implement i18n for entire project
+
+[33mcommit 0ba0bf9990c2344dfaad1301b4d05c106e864aff[m[33m ([m[1;31morigin/transcript[m[33m, [m[1;32mtranscript[m[33m)[m
+Author: tariq126 <tariqmotawea10@gmail.com>
+Date:   Sun May 10 03:43:38 2026 +0300
+
+    Update transcription pipeline and project configuration
