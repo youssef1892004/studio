@@ -18,7 +18,6 @@ export interface KnowledgeEdge {
 export interface AIKnowledgeGraph {
   nodes: KnowledgeNode[];
   edges: KnowledgeEdge[];
-  buildTimestamp: string;
 }
 
 /**
@@ -47,8 +46,7 @@ export class KnowledgeGraphBuilder {
 
     return {
       nodes,
-      edges,
-      buildTimestamp: new Date().toISOString()
+      edges
     };
   }
 }

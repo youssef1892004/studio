@@ -13,7 +13,6 @@ export class AIContextEngine {
    */
   private buildGlobalContext() {
     return {
-      systemTime: new Date().toISOString(),
       platformVersion: '1.0'
     };
   }
@@ -31,13 +30,14 @@ export class AIContextEngine {
 
   /**
    * Layer 3: Project Context
-   * Data specific to the current project (metadata, base state).
+   * Data specific to the current project (metadata).
+   * Note: blocks_json is excluded here to avoid Cache Busting. 
+   * Specific required artifacts are loaded into resolvedArtifacts below.
    */
   private buildProjectContext(project: any) {
     return {
       projectId: project?.id,
-      projectName: project?.name,
-      baseState: project?.blocks_json || {}
+      projectName: project?.name
     };
   }
 
@@ -46,9 +46,7 @@ export class AIContextEngine {
    * Data specific to the current editing session (e.g. selected items, transient UI state).
    */
   private buildSessionContext(selections: any) {
-    return {
-      activeSelections: selections || {}
-    };
+    return {};
   }
 
   /**

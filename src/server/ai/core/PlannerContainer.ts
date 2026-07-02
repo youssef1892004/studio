@@ -15,12 +15,7 @@ export interface ILLMProvider {
   generate(prompt: string, context: any): Promise<any>;
 }
 
-/**
- * Interface representing the Rules Engine dependency.
- */
-export interface IRuleEngine {
-  runRules(data: any, context: any): Promise<{ data: any, report: any }>;
-}
+import { RuleEngine, IRuleEngine, MaxDensityRule, SafeAreaRule, AssetExistsRule } from './RuleEngine';
 
 export interface PlannerDependencies {
   llm: ILLMProvider;
@@ -58,9 +53,11 @@ export class PlannerContainer {
       generate: async () => ({})
     };
     
-    this.ruleEngine = {
-      runRules: async (data) => ({ data, report: {} })
-    };
+    const engine = new RuleEngine();
+    engine.registerPlugin(new MaxDensityRule());
+    engine.registerPlugin(new SafeAreaRule());
+    engine.registerPlugin(new AssetExistsRule());
+    this.ruleEngine = engine;
   }
 
   public static getInstance(): PlannerContainer {

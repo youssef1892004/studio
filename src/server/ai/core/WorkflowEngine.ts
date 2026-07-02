@@ -13,7 +13,7 @@ import { EventBus } from './EventBus';
 export class WorkflowEngine {
   private resolver = new PlannerResolver();
   private executionEngine = new ExecutionEngine();
-  private activeExecutions = new Map<string, WorkflowExecution>();
+  private activePromises = new Map<string, Promise<WorkflowExecution>>();
   
   constructor(private eventBus: EventBus) {}
 
@@ -22,17 +22,34 @@ export class WorkflowEngine {
     project: any, 
     user: any,
     strategy: ResolutionStrategy = 'stable'
-  ) {
-    const executionId = crypto.randomUUID();
+  ): Promise<WorkflowExecution> {
+    const runKey = `${project.id}:${workflow.id}`;
     
-    // Cancellation Check: Cancel previously running instances of this workflow for this project
-    for (const [id, exec] of this.activeExecutions.entries()) {
-      if (exec.workflowId === workflow.id && exec.state === 'RUNNING') {
-        exec.state = 'CANCELLED';
-        await this.eventBus.emit('WorkflowCancelled', project.id, { workflowId: workflow.id, executionId: id });
-      }
+    // Cancellation Check: Parallel Execution handling
+    // If the workflow is already running for this project, join it.
+    if (this.activePromises.has(runKey)) {
+      console.log(`[WorkflowEngine] Joining existing workflow execution for ${runKey}`);
+      return this.activePromises.get(runKey)!;
     }
 
+    const promise = this._executeWorkflow(workflow, project, user, strategy);
+    this.activePromises.set(runKey, promise);
+
+    try {
+      return await promise;
+    } finally {
+      this.activePromises.delete(runKey);
+    }
+  }
+
+  private async _executeWorkflow(
+    workflow: WorkflowDefinition, 
+    project: any, 
+    user: any,
+    strategy: ResolutionStrategy
+  ): Promise<WorkflowExecution> {
+    const executionId = crypto.randomUUID();
+    
     const execution: WorkflowExecution = {
       id: executionId,
       workflowId: workflow.id,
@@ -40,15 +57,13 @@ export class WorkflowEngine {
       startedAt: new Date().toISOString(),
       nodeStates: {},
       results: {},
-      errors: {}
+      errors: {},
+      telemetry: {}
     };
 
-    this.activeExecutions.set(executionId, execution);
     await this.eventBus.emit('WorkflowStarted', project.id, { workflowId: workflow.id, executionId });
 
     try {
-      // Very naive topological DAG execution for demonstration.
-      // In production, this would traverse `node.dependsOn` properly.
       for (const node of workflow.nodes) {
         if (execution.state === 'CANCELLED') break;
 
@@ -57,21 +72,23 @@ export class WorkflowEngine {
         // 1. Resolve Planner
         const planner = this.resolver.resolve(node.plannerId, strategy);
         
-        // 2. Gather inputs from previous nodes if needed
+        // 2. Gather inputs
         const inputData = {}; 
 
         // 3. Execute via Execution Engine
         const result = await this.executionEngine.execute(planner, project, user, inputData);
         
         execution.results[node.id] = result.artifact.id;
+        execution.telemetry[node.id] = result.telemetry;
         execution.nodeStates[node.id] = 'COMPLETED';
       }
 
       if (execution.state !== 'CANCELLED') {
         execution.state = 'COMPLETED';
         execution.completedAt = new Date().toISOString();
-        await this.eventBus.emit('WorkflowFinished', project.id, { workflowId: workflow.id, executionId });
+        await this.eventBus.emit('WorkflowFinished', project.id, { workflowId: workflow.id, executionId, telemetry: execution.telemetry });
       }
+      return execution;
     } catch (error) {
       execution.state = 'FAILED';
       await this.eventBus.emit('WorkflowCancelled', project.id, { workflowId: workflow.id, error: String(error) });

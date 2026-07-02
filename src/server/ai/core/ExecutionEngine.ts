@@ -22,18 +22,51 @@ export class ExecutionEngine {
     inputData: any
   ): Promise<PlannerResult> {
     
-    const context = { project, user, inputData, planner };
+    // 1. Precompute Fingerprint
+    const fingerprintPayload = await planner.computeFingerprint(project, user, inputData);
+    console.log(`[ExecutionEngine] ${planner.manifest.id} Fingerprint: ${fingerprintPayload.fingerprint}`);
 
-    // 1. Evaluate all policies
+    const context = { project, user, inputData, planner, fingerprintPayload };
+
+    // 2. Evaluate all policies
     for (const policy of this.policies) {
-      const canProceed = await policy.evaluateBefore(context);
-      if (!canProceed) {
-        throw new Error(`[ExecutionEngine] Execution blocked by Policy: ${policy.id}`);
+      const evaluation = await policy.evaluateBefore(context);
+      
+      if (evaluation.action === 'halt') {
+        throw new Error(`[ExecutionEngine] Execution blocked by Policy: ${policy.id}. Reason: ${evaluation.reason}`);
+      }
+      
+      if (evaluation.action === 'return' && evaluation.result) {
+        const cachedResult = evaluation.result as PlannerResult;
+        cachedResult.telemetry = { ...cachedResult.telemetry, cacheHit: true, durationMs: 0 };
+
+        // Restore artifact into project state for downstream dependencies
+        if (project && project.blocks_json && cachedResult.artifact) {
+          const artifacts = project.blocks_json.aiArtifacts || [];
+          if (!artifacts.some((a: any) => a.id === cachedResult.artifact.id)) {
+            artifacts.push(cachedResult.artifact);
+            project.blocks_json.aiArtifacts = artifacts;
+          }
+          
+          const selections = project.blocks_json.currentSelections || {};
+          const type = cachedResult.artifact.type;
+          if (type) {
+             selections[`${type}Id`] = cachedResult.artifact.id;
+             project.blocks_json.currentSelections = selections;
+          }
+        }
+
+        return cachedResult;
       }
     }
 
-    // 2. Execute Planner
+    // 3. Execute Planner
     console.log(`[ExecutionEngine] Launching Planner: ${planner.manifest.id}@${planner.manifest.version}`);
-    return await planner.execute(project, user, inputData);
+    const result = await planner.execute(project, user, inputData, fingerprintPayload);
+    
+    // 4. Update L1 Cache
+    CachePolicy.setL1Cache(fingerprintPayload.fingerprint, result);
+
+    return result;
   }
 }

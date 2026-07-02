@@ -38,4 +38,5 @@ export interface WorkflowExecution {
   nodeStates: Record<string, ExecutionState>;
   results: Record<string, any>;
   errors: Record<string, string>;
+  telemetry: Record<string, any>;
 }

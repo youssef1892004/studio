@@ -50,18 +50,76 @@ export abstract class BasePlanner<TArtifact = any> {
     };
   }
 
+  private isRetryableError(error: any): boolean {
+    const msg = String(error).toLowerCase();
+    // Do NOT retry: Rule Engine, Missing Dependency, Context Build
+    if (msg.includes('rule engine') || msg.includes('missing dependency') || msg.includes('context build')) {
+      return false;
+    }
+    // Retry: Timeout, Rate Limit, Network, Invalid JSON, Schema Validation
+    if (
+      msg.includes('timeout') || 
+      msg.includes('rate limit') || 
+      msg.includes('network') || 
+      msg.includes('json') || 
+      msg.includes('schema validation')
+    ) {
+      return true;
+    }
+    // Fallback: don't retry unknown errors just in case
+    return false;
+  }
+
+  // Schema version (can be overridden by subclass)
+  protected get schemaVersion(): string { return '1.0'; }
+
+  /**
+   * Computes the exact deterministic cache footprint of this planner execution.
+   */
+  public async computeFingerprint(project: any, user: any, inputData: any): Promise<{ fingerprint: string, snapshot: any, hash: string }> {
+    const { snapshot, hash } = await this.deps.contextEngine.buildPlannerContext(
+      project, 
+      user, 
+      this.manifest.requiredContext
+    );
+
+    // Extract just the required artifacts to hash them explicitly
+    const requiredArtifactsFingerprint = crypto.subtle
+      ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(snapshot.resolvedArtifacts))))).map(b => b.toString(16).padStart(2, '0')).join('')
+      : 'fallback-artifacts';
+
+    const fingerprintPayloadString = JSON.stringify({ 
+      plannerVersion: this.manifest.version,
+      schemaVersion: this.schemaVersion,
+      promptVersion: 'v1',
+      contextVersion: hash, 
+      requiredArtifactsFingerprint,
+      plannerSettings: inputData // Includes Density, Goal, etc.
+    });
+    
+    console.log(`[BasePlanner] ${this.manifest.id} Fingerprint Payload: ${fingerprintPayloadString}`);
+
+    const fingerprint = crypto.subtle
+      ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(fingerprintPayloadString)))).map(b => b.toString(16).padStart(2, '0')).join('')
+      : Buffer.from(fingerprintPayloadString).toString('base64');
+
+    return { fingerprint, snapshot, hash };
+  }
+
   /**
    * The unchangeable 10-step lifecycle execution pipeline.
    */
-  public async execute(project: any, user: any, inputData: any): Promise<PlannerResult> {
+  public async execute(project: any, user: any, inputData: any, precomputed?: { fingerprint: string, snapshot: any, hash: string }): Promise<PlannerResult> {
+    const { fingerprint, snapshot, hash } = precomputed || await this.computeFingerprint(project, user, inputData);
+
     const telemetryContext: TelemetryContext = {
       plannerId: this.manifest.id,
       plannerName: this.manifest.name,
       plannerVersion: this.manifest.version,
       capability: this.manifest.capabilities[0] || 'Unknown',
       promptVersion: 'v1', // Should be dynamic based on subclass
-      contextVersion: 'v1',
-      fingerprint: crypto.randomUUID() // Stub
+      contextVersion: hash,
+      fingerprint: fingerprint 
     };
 
     const telemetry = new TelemetryLogger(telemetryContext);
@@ -71,40 +129,52 @@ export abstract class BasePlanner<TArtifact = any> {
       await this.beforeRun(inputData);
       await this.deps.eventBus.emit('PlannerStarted', project.id, { plannerId: this.manifest.id });
 
-      // 2. buildContext
-      const { snapshot, hash } = await this.deps.contextEngine.buildPlannerContext(
-        project, 
-        user, 
-        this.manifest.requiredContext
-      );
-
-      telemetryContext.contextVersion = hash; // Simple mock of context versioning
-
+      // 2. buildContext (skipped since precomputed)
+      
       // 3. buildPrompt
       const prompt = await this.buildPrompt(snapshot);
-      
-      // Compute deterministic fingerprint
-      const fingerprintPayload = JSON.stringify({ prompt, hash, inputData });
-      telemetryContext.fingerprint = crypto.subtle 
-        ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(fingerprintPayload)))).map(b => b.toString(16).padStart(2, '0')).join('')
-        : 'fallback-fingerprint';
 
-      // 4. callLLM
-      const rawOutput = await this.deps.llm.generate(prompt, snapshot);
-      
-      // Telemetry update (mock values)
-      telemetry.recordTokens(1000, 0.002);
+      let rawOutput: any;
+      let normalizedData: any;
+      let retries = 0;
+      const MAX_RETRIES = 3;
 
-      // 5. validate
-      const isValid = await this.validate(rawOutput);
-      if (!isValid) {
-        telemetry.recordSchemaFailure();
-        await this.onValidationFailed(new Error('Schema Validation Failed'));
-        throw new Error('Validation failed');
+      while (true) {
+        try {
+          // 4. callLLM
+          rawOutput = await this.deps.llm.generate(prompt, snapshot);
+          
+          // Telemetry update (mock values)
+          telemetry.recordTokens(1000, 0.002);
+
+          // 5. validate
+          const isValid = await this.validate(rawOutput);
+          if (!isValid) {
+            throw new Error('Schema Validation Failed');
+          }
+
+          // 6. normalize
+          normalizedData = await this.normalize(rawOutput);
+          break; // Success! Break out of the retry loop.
+        } catch (error: any) {
+          const isRetryable = this.isRetryableError(error);
+          if (isRetryable && retries < MAX_RETRIES) {
+             retries++;
+             telemetry.recordRetry();
+             if (String(error).includes('Schema Validation')) {
+                telemetry.recordSchemaFailure();
+             }
+             console.log(`[BasePlanner] Retry ${retries}/${MAX_RETRIES} due to: ${error}`);
+             continue; // Retry
+          }
+          
+          // Max retries exceeded or not retryable
+          if (String(error).includes('Schema Validation')) {
+             await this.onValidationFailed(error);
+          }
+          throw error;
+        }
       }
-
-      // 6. normalize
-      const normalizedData = await this.normalize(rawOutput);
 
       // 7. runRules
       const { data: finalData, report: ruleReport } = await this.deps.ruleEngine.runRules(normalizedData, snapshot);
