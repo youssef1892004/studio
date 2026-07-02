@@ -94,6 +94,34 @@ func (w *TranscriberWorker) processTask(ctx context.Context, payload string) err
 		zap.String("job_id", task.JobID),
 		zap.Int("segment", task.SegmentIndex))
 
+	// 0. Check for Cancellation
+	details, detailsErr := w.store.GetJobDetails(ctx, task.JobID)
+	if detailsErr == nil && (details.Status == "cancelled" || details.Status == "cancel_requested") {
+		logger.Log.Info("Skipping cancelled job task", zap.String("job_id", task.JobID))
+		if details.Status == "cancel_requested" {
+			w.store.MarkJobCancelled(ctx, task.JobID)
+		}
+		return nil // Drop the task gracefully
+	}
+
+	// Start Heartbeat
+	hbCtx, hbCancel := context.WithCancel(ctx)
+	defer hbCancel()
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		// Initial heartbeat
+		w.store.UpdateHeartbeat(ctx, task.JobID)
+		for {
+			select {
+			case <-ticker.C:
+				w.store.UpdateHeartbeat(ctx, task.JobID)
+			case <-hbCtx.Done():
+				return
+			}
+		}
+	}()
+
 	startTime := time.Now()
 
 	// 1. Transcribe with Retry
@@ -130,7 +158,18 @@ func (w *TranscriberWorker) processTask(ctx context.Context, payload string) err
 			logger.Log.Error("Failed to mark segment failed", zap.Error(cerr))
 		}
 
-		if cerr := w.store.PushDLQ(ctx, payload); cerr != nil {
+		// Enriched DLQ Payload
+		dlqData := map[string]interface{}{
+			"jobId":      task.JobID,
+			"segment":    task.SegmentIndex,
+			"error":      err.Error(),
+			"retryCount": maxRetries,
+			"failedAt":   time.Now().Unix(),
+			"payload":    payload,
+		}
+		dlqJSON, _ := json.Marshal(dlqData)
+
+		if cerr := w.store.PushDLQ(ctx, string(dlqJSON)); cerr != nil {
 			logger.Log.Error("Failed to push to DLQ", zap.Error(cerr))
 		}
 		// Proceed to increment progress

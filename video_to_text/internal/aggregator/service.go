@@ -3,11 +3,15 @@ package aggregator
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/Starttoaster/video_to_text/internal/config"
@@ -207,7 +211,7 @@ func (a *Aggregator) Process(ctx context.Context, jobID string, totalSegments in
 	a.sendCallbacks(ctx, jobID, s3Key, sourceKey)
 
 	// Mark Job Completed in Redis
-	a.store.UpdateJobStatus(ctx, jobID, "COMPLETED")
+	a.store.CompleteJob(ctx, jobID)
 
 	return nil
 }
@@ -262,8 +266,9 @@ func (a *Aggregator) sendCallbacks(ctx context.Context, jobID, transcriptKey, so
 
 func (a *Aggregator) sendRequest(ctx context.Context, method, url string, payload interface{}, headers map[string]string) {
 	var bodyReader *bytes.Reader
+	var body []byte
 	if payload != nil {
-		body, _ := json.Marshal(payload)
+		body, _ = json.Marshal(payload)
 		bodyReader = bytes.NewReader(body)
 	} else {
 		bodyReader = bytes.NewReader([]byte{})
@@ -279,6 +284,23 @@ func (a *Aggregator) sendRequest(ctx context.Context, method, url string, payloa
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
+
+	// Add Security Headers (HMAC + Timestamp)
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	req.Header.Set("X-Timestamp", timestamp)
+
+	var payloadBytes []byte
+	if body != nil {
+		payloadBytes = body
+	}
+	
+	// Signature = HMAC_SHA256(secret, timestamp + body)
+	mac := hmac.New(sha256.New, []byte(a.cfg.InternalSecret))
+	mac.Write([]byte(timestamp))
+	mac.Write(payloadBytes)
+	signature := hex.EncodeToString(mac.Sum(nil))
+	
+	req.Header.Set("X-Signature", signature)
 
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)

@@ -28,10 +28,11 @@ function StepsCard() {
 
             <div className="rounded-lg overflow-hidden">
               <Image
-                src="/rhythm.svg"
+                src="/rhythm.webp"
                 width={20}
                 height={20}
                 alt="Wave visualization"
+                loading="lazy"
                 className="w-full h-24 object-contain"
               />
             </div>
@@ -48,10 +49,11 @@ function StepsCard() {
 
             <div className="rounded-lg overflow-hidden">
               <Image
-                src="/rhythm.svg"
+                src="/rhythm.webp"
                 width={20}
                 height={20}
                 alt="Wave visualization"
+                loading="lazy"
                 className="w-full h-24 object-contain"
               />
             </div>
@@ -80,10 +82,11 @@ function StepsCard() {
 
               <div className="rounded-lg overflow-hidden md:w-76">
                 <Image
-                  src="/rhythm.svg"
+                  src="/rhythm.webp"
                   width={22}
                   height={22}
                   alt="Wave visualization"
+                  loading="lazy"
                   className="w-full h-30 object-contain"
                 />
               </div>

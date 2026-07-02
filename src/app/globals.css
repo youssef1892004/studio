@@ -258,6 +258,39 @@
         transform: translateY(-5px);
       }
     }
+
+    @keyframes slideUpFade {
+      0% { transform: translateY(100%); opacity: 0; }
+      10% { transform: translateY(0); opacity: 1; }
+      90% { transform: translateY(0); opacity: 1; }
+      100% { transform: translateY(-100%); opacity: 0; }
+    }
+    .animate-slideUpFade {
+      animation: slideUpFade 2.5s infinite ease-in-out;
+    }
+
+    @keyframes float-particle {
+      0% { transform: translateY(0) translateX(0); opacity: 0; }
+      20% { opacity: 0.15; }
+      80% { opacity: 0.15; }
+      100% { transform: translateY(-100px) translateX(20px); opacity: 0; }
+    }
+    .animate-float-particle {
+      animation: float-particle infinite linear;
+    }
+
+    @keyframes fadeUp {
+      0% { opacity: 0; transform: translateY(20px); }
+      100% { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fadeUp-delay-1 {
+      animation: fadeUp 0.8s ease-out 0.5s forwards;
+      opacity: 0;
+    }
+    .animate-fadeUp-delay-2 {
+      animation: fadeUp 0.8s ease-out 0.8s forwards;
+      opacity: 0;
+    }
   }
 
   /* ======================================================= */

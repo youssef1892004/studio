@@ -34,14 +34,21 @@ export function PHProvider({ children }: { children: React.ReactNode }) {
 
     useEffect(() => {
         // Initialize PostHog client-side only
-        const key = getEnv('NEXT_PUBLIC_POSTHOG_KEY');
-        const host = getEnv('NEXT_PUBLIC_POSTHOG_HOST');
+        // IMPORTANT: Use explicit process.env.NEXT_PUBLIC_* so Next.js Webpack can statically replace them at build time.
+        // getEnv uses process.env[key] which breaks in browser (process is not defined) and misses build args.
+        const key = process.env.NEXT_PUBLIC_POSTHOG_KEY || getEnv('NEXT_PUBLIC_POSTHOG_KEY');
+        const host = process.env.NEXT_PUBLIC_POSTHOG_HOST || getEnv('NEXT_PUBLIC_POSTHOG_HOST') || "https://api.muejam.com";
 
         if (key && !posthog.__loaded) {
             posthog.init(key, {
                 api_host: host,
+                ui_host: "https://us.posthog.com",
                 debug: false, // process.env.NODE_ENV === 'development',
                 capture_pageview: false,
+                loaded: (ph) => {
+                    console.log('POSTHOG LOADED', ph);
+                    console.log('POSTHOG DISTINCT ID', ph.get_distinct_id());
+                }
             });
         }
     }, []);

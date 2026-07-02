@@ -107,8 +107,8 @@ export const ASPECT_RATIO_PRESETS: AspectRatioPreset[] = [
   {
     id: 'tiktok',
     name: 'TikTok / Reels',
-    width: 1080,
-    height: 1920,
+    width: 720,
+    height: 1280,
     ratio: 9 / 16,
     description: '9:16 Vertical',
     icon: 'smartphone'
@@ -168,6 +168,8 @@ export interface CropRect {
   height: number; // %
 }
 
+export type TrackType = 'image' | 'video' | 'scene' | 'effect' | 'text' | 'music';
+
 export interface TimelineItem {
   id: string;
   type: 'video' | 'image' | 'text' | 'audio' | 'scene' | 'voice' | 'effect' | 'music';
@@ -190,13 +192,21 @@ export interface TimelineItem {
     y: number;
     scale: number;
     rotation: number;
-    width?: number; // Original width
-    height?: number; // Original height
+    baseWidthPercent?: number; // Base width as % of Canvas Width
+    baseHeightPercent?: number; // Base height as % of Canvas Height
+    width?: number; // @deprecated in V2 (pixels)
+    height?: number; // @deprecated in V2 (pixels)
   };
   opacity?: number;
   volume?: number;
   playbackRate?: number;
   mediaStartOffset?: number; // Trimming offset
+
+  // AI Voice Metadata
+  sourceType?: 'ai_voice' | 'imported' | 'voice_clone' | 'dubbed';
+  provider?: 'elevenlabs' | 'openai' | 'custom';
+  generationId?: string;
+
   sourceDuration?: number; // Original media duration for limiting resize
   isDurationResolved?: boolean; // True if metadata has been confirmed
   durationFallback?: boolean; // True if metadata failed and we used a safe default
@@ -306,5 +316,6 @@ export interface MuejamProjectFile {
   content: {
     voiceBlocks: StudioBlock[];
     timelineItems: TimelineItem[];
+    layersState?: TimelineLayer[];
   };
 }

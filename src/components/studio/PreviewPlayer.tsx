@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
+import { useAssetBuffer } from './hooks/useAssetBuffer';
 import { Play, Pause, SkipBack, SkipForward, Maximize, Volume2 } from 'lucide-react';
 import Moveable from 'react-moveable';
 
@@ -19,8 +20,8 @@ interface PreviewPlayerProps {
     activeTextItems?: { id: string; content: string; style: any; animation?: any; start?: number; duration?: number }[];
     onTextUpdate?: (id: string, newStyle: any) => void;
     aspectRatio?: number;
-    activeTransform?: { scale: number; x: number; y: number; rotation: number; width?: number; height?: number }; // x/y are percentages (0-100), Center=50,50
-    onTransformUpdate?: (transform: { scale: number; x: number; y: number; rotation: number; width?: number; height?: number }) => void;
+    activeTransform?: { scale: number; x: number; y: number; rotation: number; baseWidthPercent?: number; baseHeightPercent?: number }; // x/y are percentages (0-100), Center=50,50
+    onTransformUpdate?: (transform: { scale: number; x: number; y: number; rotation: number; baseWidthPercent?: number; baseHeightPercent?: number }) => void;
     onEditItem?: (id: string | null, type?: 'text' | 'media') => void;
     onMediaMetaUpdate?: (id: string, meta: { w: number; h: number; dur?: number }) => void;
     globalFilter?: string;
@@ -32,13 +33,14 @@ const normalizeTransform = (t?: any) => {
     return {
         scale: t?.scale ?? 1,
         rotation: t?.rotation ?? 0,
-        // IMPORTANT: 0 is a valid value now
         x: t?.x ?? 50,
         y: t?.y ?? 50,
-        width: t?.width,
-        height: t?.height,
+        baseWidthPercent: t?.baseWidthPercent,
+        baseHeightPercent: t?.baseHeightPercent,
     };
 };
+
+const globalVideoPool = new Map<string, HTMLVideoElement>();
 
 const MediaLayer: React.FC<{
     item: any;
@@ -51,82 +53,44 @@ const MediaLayer: React.FC<{
     isDraggingRef?: React.MutableRefObject<boolean>;
     currentX?: number;
     currentY?: number;
-}> = ({ item, currentTime, isPlaying, playbackRate, isActive, isDraggingRef, isBackground, onMeta, currentX = 50, currentY = 50 }) => {
-    const videoRef = useRef<HTMLVideoElement>(null);
-
-    // Sync Logic for Video
+    videoPoolKey?: string;
+}> = ({ item, currentTime, isPlaying, playbackRate, isActive, isDraggingRef, isBackground, onMeta, currentX = 50, currentY = 50, videoPoolKey }) => {
+    
+    // [DIAGNOSTIC] Log Component Mount/Unmount and Video Audit
     useEffect(() => {
-        if (item.type === 'video' || item.type === 'scene') {
-            const vid = videoRef.current;
-            if (!vid) return;
+        console.log("[MediaLayer] MOUNT COMPONENT", item.id, "poolKey:", videoPoolKey);
+        const videos = document.querySelectorAll("video");
+        console.log(
+            "[VIDEO AUDIT]",
+            [...videos].map(v => ({
+                src: v.currentSrc,
+                preload: v.preload
+            }))
+        );
 
-            // Handle play/pause state FIRST
-            if (isPlaying && vid.paused) {
-                vid.playbackRate = playbackRate;
-                vid.play().catch(() => { });
-            } else if (!isPlaying && !vid.paused) {
-                vid.pause();
-            }
+        return () => {
+            console.log("[MediaLayer] UNMOUNT COMPONENT", item.id, "poolKey:", videoPoolKey);
+        };
+    }, []); // Empty dependency array to only log true mounts/unmounts
 
-            if (isDraggingRef?.current) return;
+    const videoRef = useRef<HTMLVideoElement | null>(null);
+    const containerRef = useRef<HTMLDivElement>(null);
+    const lastSourceRef = useRef<string>();
 
-            // [Fix] Robust offset handling: Calculate offset in real media seconds mapped to timeline duration
-            const offset = (typeof item.mediaStartOffset === 'number' && !isNaN(item.mediaStartOffset)) ? item.mediaStartOffset : 0;
-
-            // mediaTimeConsumed on timeline = (timeline playhead relative to start)
-            const timelineElapsed = Math.max(0, currentTime - item.start);
-
-            // The video element's actual position should be the offset + (timeline elapsed * speed)
-            const rawTargetTime = offset + (timelineElapsed * playbackRate);
-
-            // Phase 8.7: Media Hold Behavior
-            let finalTime = rawTargetTime;
-            if (item.sourceDuration) {
-                const epsilon = 0.04;
-                if (finalTime >= item.sourceDuration) {
-                    finalTime = Math.max(0, item.sourceDuration - epsilon);
-                }
-            }
-            finalTime = Math.max(0, finalTime);
-
-            // Allow 0.25s of drift before forcing a seek
-            if (Math.abs(vid.currentTime - finalTime) > 0.25) {
-                vid.currentTime = finalTime;
-            }
-
-            if (Math.abs(vid.playbackRate - playbackRate) > 0.01) {
-                vid.playbackRate = playbackRate;
-            }
-
-            vid.volume = Math.max(0, Math.min(1, item.volume ?? 1));
-        }
-    }, [item, currentTime, isPlaying, playbackRate]);
-
-    // Wrapper Style is handled by parent for positioning, but here we enforce 100% filling if BG
-    const wrapperStyle: React.CSSProperties = {
-        position: 'relative',
-        width: '100%',
-        height: '100%',
-        pointerEvents: 'none',
-        zIndex: item.layerIndex || 0,
-        opacity: item.type === 'text' ? 1 : (item.opacity ?? 1),
-    };
-
-    // [Fix] Background Defaults to Cover
     const fit = item.fit ?? (isBackground ? 'cover' : 'contain');
     const src = item.url || item.source || item.audioUrl;
     const isBlob = src?.startsWith('blob:');
+    const bufferedUrl = useAssetBuffer(isBlob ? undefined : src);
+    const finalSrc = isBlob ? src : (bufferedUrl || '');
 
-    // Pan Backgrounds using Object Position based on user Transform
     const customPos = isBackground ? `${currentX}% ${currentY}%` : 'center';
-
     const objectFit = fit === 'native' ? 'none' : (fit === 'contain' ? 'contain' : 'cover');
 
     const mediaStyle: React.CSSProperties = {
         width: '100%',
         height: '100%',
         objectFit: objectFit as any,
-        objectPosition: customPos, // Important for 'native' mode and Background panning
+        objectPosition: customPos,
         pointerEvents: 'none',
         userSelect: 'none',
         filter: item.adjustments
@@ -139,65 +103,138 @@ const MediaLayer: React.FC<{
             : undefined,
     };
 
-    const proxySrc = isBlob
-        ? src
-        : (src ? `/api/asset-proxy?url=${encodeURIComponent(src)}` : '');
+    const wrapperStyle: React.CSSProperties = {
+        position: 'relative',
+        width: '100%',
+        height: '100%',
+        pointerEvents: 'none',
+        zIndex: item.layerIndex || 0,
+        opacity: item.type === 'text' ? 1 : (item.opacity ?? 1),
+    };
+
+    // Video Pool Management and Sync Logic
+    useEffect(() => {
+        if (item.type === 'video' || item.type === 'scene') {
+            if (!videoPoolKey || !containerRef.current) return;
+
+            let video = globalVideoPool.get(videoPoolKey);
+            if (!video) {
+                video = document.createElement('video');
+                video.playsInline = true;
+                video.preload = "auto";
+                
+                // Add event listener once to update meta
+                video.addEventListener('loadedmetadata', (e) => {
+                    const v = e.currentTarget as HTMLVideoElement;
+                    onMeta?.(item.id, { w: v.videoWidth, h: v.videoHeight, dur: v.duration });
+                });
+                
+                globalVideoPool.set(videoPoolKey, video);
+            }
+
+            // Sync Source
+            if (finalSrc && lastSourceRef.current !== finalSrc) {
+                video.src = finalSrc;
+                lastSourceRef.current = finalSrc;
+                console.log("[MediaLayer] VIDEO SRC SET TO:", finalSrc);
+            }
+            
+            // Periodically log the source to prove it's a blob
+            if (!video.dataset.loggedSrc) {
+                video.dataset.loggedSrc = "true";
+                setTimeout(() => {
+                    console.log("[MediaLayer] VIDEO CURRENT SRC AFTER 5 SEC:", video.currentSrc);
+                }, 5000);
+            }
+
+            // Sync Styles
+            Object.assign(video.style, mediaStyle);
+            video.muted = !isPlaying;
+
+            // Handle play/pause state FIRST
+            if (isPlaying && video.paused) {
+                video.playbackRate = playbackRate;
+                video.play().catch(() => { });
+            } else if (!isPlaying && !video.paused) {
+                video.pause();
+            }
+
+            if (isDraggingRef?.current) return;
+
+            // Sync Timeline Position
+            const offset = (typeof item.mediaStartOffset === 'number' && !isNaN(item.mediaStartOffset)) ? item.mediaStartOffset : 0;
+            const timelineElapsed = Math.max(0, currentTime - item.start);
+            const rawTargetTime = offset + (timelineElapsed * playbackRate);
+
+            let finalTime = rawTargetTime;
+            if (item.sourceDuration) {
+                const epsilon = 0.04;
+                if (finalTime >= item.sourceDuration) {
+                    finalTime = Math.max(0, item.sourceDuration - epsilon);
+                }
+            }
+            finalTime = Math.max(0, finalTime);
+
+            const driftThreshold = isPlaying ? 0.2 : 0.03;
+            
+            if (Math.abs(video.currentTime - finalTime) > driftThreshold) {
+                const now = performance.now();
+                if (!isPlaying) {
+                    // @ts-ignore
+                    if (now - (video._lastScrubTime || 0) < 32) {
+                        return;
+                    }
+                    // @ts-ignore
+                    video._lastScrubTime = now;
+                }
+                video.currentTime = finalTime;
+            }
+
+            if (Math.abs(video.playbackRate - playbackRate) > 0.01) {
+                video.playbackRate = playbackRate;
+            }
+
+            let currentVolume = item.volume ?? 1;
+            if (item.fadeIn && timelineElapsed < item.fadeIn) {
+                currentVolume *= (timelineElapsed / item.fadeIn);
+            } else if (item.fadeOut && timelineElapsed > item.duration - item.fadeOut) {
+                const fadeOutElapsed = timelineElapsed - (item.duration - item.fadeOut);
+                currentVolume *= (1 - (fadeOutElapsed / item.fadeOut));
+            }
+            if (item.isMuted) currentVolume = 0;
+            video.volume = Math.max(0, Math.min(1, currentVolume));
+
+            // Ensure video is in DOM
+            if (video.parentElement !== containerRef.current) {
+                containerRef.current.appendChild(video);
+            }
+            videoRef.current = video;
+        }
+    }, [item, currentTime, isPlaying, playbackRate, videoPoolKey, finalSrc, JSON.stringify(mediaStyle)]);
 
     if (item.type === 'video' || item.type === 'scene') {
         return (
-            <div style={wrapperStyle}>
-                <video
-                    key={`${proxySrc}-${item.id}`} // Force remount on split
-                    ref={videoRef}
-                    src={proxySrc || undefined}
-                    style={mediaStyle}
-                    muted={!isPlaying} // Mute when not playing to prevent noise
-                    playsInline
-                    preload="auto"
-                    onLoadedMetadata={(e) => {
-                        const v = e.currentTarget;
-                        // Still pass dur: v.duration so StudioPageClient knows the TRUE file length for clamping
-                        onMeta?.(item.id, { w: v.videoWidth, h: v.videoHeight, dur: v.duration });
-
-                        // [Fix] Enforce initial seek immediately on metadata load
-                        const offset = (typeof item.mediaStartOffset === 'number' && !isNaN(item.mediaStartOffset)) ? item.mediaStartOffset : 0;
-                        const timelineElapsed = Math.max(0, currentTime - item.start);
-                        const initialTime = offset + (timelineElapsed * playbackRate);
-
-                        if (Number.isFinite(initialTime)) {
-                            v.currentTime = Math.max(0, initialTime);
-                        }
-                    }}
-                    onCanPlay={(e) => {
-                        // [Fix] Double-check seek on 'canplay' to ensure it stuck
-                        const v = e.currentTarget;
-                        const offset = (typeof item.mediaStartOffset === 'number' && !isNaN(item.mediaStartOffset)) ? item.mediaStartOffset : 0;
-                        const timelineElapsed = Math.max(0, currentTime - item.start);
-                        const targetTime = offset + (timelineElapsed * playbackRate);
-
-                        if (Math.abs(v.currentTime - targetTime) > 0.1) {
-                            v.currentTime = Math.max(0, targetTime);
-                        }
-                    }}
-                />
-
+            <div style={wrapperStyle} ref={containerRef}>
+                {/* Video injected dynamically */}
             </div>
         );
     }
 
     if (item.type === 'image') {
         return (
-            <div style={wrapperStyle} key={proxySrc}>
-                <img
-                    src={proxySrc}
-                    alt="Layer"
-                    style={mediaStyle}
-                    draggable={false}
-                    onLoad={(e) => {
-                        const im = e.currentTarget;
-                        onMeta?.(item.id, { w: im.naturalWidth, h: im.naturalHeight });
-                    }}
-                />
+            <div style={wrapperStyle} key={finalSrc || 'empty'}>
+                {finalSrc ? (
+                    <img
+                        src={finalSrc}
+                        alt="Layer"
+                        style={mediaStyle}
+                        draggable={false}
+                        onLoad={(e) => {
+                            const im = e.currentTarget;
+                            onMeta?.(item.id, { w: im.naturalWidth, h: im.naturalHeight });
+                        }}
+                    />
+                ) : null}
             </div>
         );
     }
@@ -239,6 +276,16 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
     const dragSnapRef = useRef<{ x: number; y: number } | null>(null); // Store snapped final position
     const interactionModeRef = useRef<'none' | 'drag' | 'scale' | 'rotate'>('none'); // Track current interaction mode
 
+    const prevLayersRef = useRef<any[]>(layers);
+    useEffect(() => {
+        const time = new Date().toISOString().substring(11, 23);
+        console.log(`[Timeline Report] ${time} PreviewPlayer render | received layers count=${layers.length} | activeId=${activeId}`);
+        if (layers !== prevLayersRef.current) {
+            console.log(`[Timeline Report] ${time} PreviewPlayer layers array identity changed! IDs: [${layers.map(l => l.id).join(', ')}]`);
+            prevLayersRef.current = layers;
+        }
+    });
+
     // [rAF THROTTLE] Single scheduled frame pattern with pending coords
     const rafRef = useRef<number | null>(null);
     const pendingMoveRef = useRef<{ x: number; y: number } | null>(null);
@@ -259,6 +306,14 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
 
     // [SOLUTION B] STATE for visual drag offset in pixels - triggers React re-renders
     const [liveDragPos, setLiveDragPos] = useState<{ id: string; dx: number; dy: number; rawX?: number; rawY?: number } | null>(null);
+
+    // [DIAGNOSTIC] Log number of video elements in DOM
+    useEffect(() => {
+        const interval = setInterval(() => {
+            console.log(`[DOM DIAGNOSTIC] Total <video> elements currently in DOM:`, document.querySelectorAll('video').length);
+        }, 2000);
+        return () => clearInterval(interval);
+    }, []);
 
     // [Meta]
     const [metaMap, setMetaMap] = useState<Record<string, { w: number; h: number; dur?: number }>>({});
@@ -320,8 +375,8 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
         activeTransform?.x,
         activeTransform?.y,
         activeTransform?.rotation,
-        activeTransform?.width,
-        activeTransform?.height,
+        activeTransform?.baseWidthPercent,
+        activeTransform?.baseHeightPercent,
         activeId
     ]);
 
@@ -417,6 +472,14 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                     {displayLayers.length > 0 ? (
                         displayLayers.map((layer, index) => {
                             const isActive = activeId && layer.id === activeId;
+                            
+                            // [FIX] Separate Video Pool Key and React Key
+                            // Video Pool Key groups identical sources + layers so they share the HTMLVideoElement
+                            const videoPoolKey = `${layer.url}-${layer.layerIndex ?? index}`;
+                            
+                            // Use videoPoolKey as the stable key for videos so cuts of the same video reuse the component
+                            const stableKey = (layer.type === 'video' || layer.type === 'scene') ? videoPoolKey : layer.id;
+
                             // Apply normalization to Fix Legacy 0,0 -> 50,50
                             const tf = normalizeTransform(
                                 isActive ? activeTransform : layer.transform
@@ -449,9 +512,9 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                     : baseTransform;
                             }
 
-                            // [FIX] Use stable width/height - prefer activeTransform for active layer
-                            const effectiveW = isActive ? (activeTransform?.width ?? tf.width ?? layer.width) : (tf.width ?? layer.width);
-                            const effectiveH = isActive ? (activeTransform?.height ?? tf.height ?? layer.height) : (tf.height ?? layer.height);
+                            // [FIX] Use stable base width/height in percentages
+                            const effectiveWPct = isActive ? (activeTransform?.baseWidthPercent ?? tf.baseWidthPercent) : tf.baseWidthPercent;
+                            const effectiveHPct = isActive ? (activeTransform?.baseHeightPercent ?? tf.baseHeightPercent) : tf.baseHeightPercent;
 
                             const paddingVal = canvasSettings?.padding || 'none';
                             const bgPaddingStyles = {
@@ -475,8 +538,8 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 } : {
                                     left: `${tf.x}%`,
                                     top: `${tf.y}%`,
-                                    width: effectiveW ? `${effectiveW}px` : '320px',
-                                    height: effectiveH ? `${effectiveH}px` : '180px',
+                                    width: effectiveWPct !== undefined ? `${effectiveWPct}%` : '50%',
+                                    height: effectiveHPct !== undefined ? `${effectiveHPct}%` : 'auto',
                                     transform: finalWrapperTransform,
                                 }),
                                 maxWidth: '100%',
@@ -492,7 +555,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
 
                             return (
                                 <div
-                                    key={layer.id || index}
+                                    key={stableKey}
                                     id={`layer-${layer.id}`}
                                     style={layerStyle}
                                     onPointerDown={(e) => {
@@ -702,6 +765,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                         onMeta={handleMeta}
                                         currentX={currentX}
                                         currentY={currentY}
+                                        videoPoolKey={videoPoolKey}
                                     />
                                 </div>
                             );
@@ -1326,11 +1390,24 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                             onResizeEnd={({ target, lastEvent }) => {
                                 if (!lastEvent || !activeId) return;
                                 const { width, height } = lastEvent;
+                                
+                                // Calculate percentages based on container's client dimensions (avoids border/scrollbars)
+                                let baseWidthPercent = undefined;
+                                let baseHeightPercent = undefined;
+                                if (containerRef.current) {
+                                    const cw = containerRef.current.clientWidth;
+                                    const ch = containerRef.current.clientHeight;
+                                    if (cw > 0 && ch > 0) {
+                                        baseWidthPercent = (width / cw) * 100;
+                                        baseHeightPercent = (height / ch) * 100;
+                                    }
+                                }
+
                                 if (onTransformUpdate && activeTransform) {
                                     onTransformUpdate({
                                         ...activeTransform,
-                                        width: width,
-                                        height: height
+                                        baseWidthPercent,
+                                        baseHeightPercent
                                     });
                                 }
                             }}

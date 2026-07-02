@@ -13,9 +13,6 @@ export default function Loading() {
                 </div>
             </div>
 
-            <p className="text-muted-foreground font-medium animate-pulse text-sm tracking-wide">
-                LOADING STUDIO...
-            </p>
         </div>
     );
 }

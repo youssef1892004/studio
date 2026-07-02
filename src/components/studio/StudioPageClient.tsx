@@ -4,7 +4,6 @@ import { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { v4 as uuidv4 } from "uuid";
 import { MAX_TIMELINE_DURATION } from "@/lib/constants";
-import { fetchVoices } from "@/lib/tts";
 import {
   Voice,
   StudioBlock,
@@ -32,11 +31,11 @@ import {
   flattenTimelineData,
 } from "@/lib/timeline-adapters";
 
-import { uploadAudioSegment } from "@/lib/tts";
 import toast from "react-hot-toast";
 import posthog from "posthog-js";
 import ProjectHeader from "@/components/studio/ProjectHeader";
 import StudioSidebar from "@/components/studio/Sidebar";
+import AssistantSidebar from "@/components/studio/AssistantSidebar";
 import StudioToolbar from "./StudioToolbar";
 import Timeline, {
   TimelineHandle,
@@ -64,7 +63,6 @@ import StudioContextMenu from "@/components/studio/StudioContextMenu";
 import PropertiesPanel from "@/components/studio/PropertiesPanel";
 import { useStudioHistory } from "@/hooks/useStudioHistory";
 
-import { getApiUrl } from "@/lib/tts";
 import { notFound } from "next/navigation";
 import { PerformanceProvider } from "@/contexts/PerformanceContext";
 import ExportModal, { ExportSettings } from "./ExportModal";
@@ -157,6 +155,7 @@ export default function StudioPageClient() {
 
   const [activeLeftTool, setActiveLeftTool] = useState<string>("media");
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [isAssistantOpen, setIsAssistantOpen] = useState(false);
 
   const [canvasSettings, setCanvasSettings] = useState<{
     bgColor: string;
@@ -251,7 +250,9 @@ export default function StudioPageClient() {
   } = useStudioHistory<{
     cards: StudioBlock[];
     videoTrackItems: TimelineItem[];
-  }>({ cards: [], videoTrackItems: [] });
+    layersState: TimelineLayer[];
+    manualLayerCount: number;
+  }>({ cards: [], videoTrackItems: [], layersState: [], manualLayerCount: 1 });
 
   // Canvas Selection Helper
   useEffect(() => {
@@ -262,12 +263,14 @@ export default function StudioPageClient() {
 
   // History Helper (Ref-Safe)
   const recordHistory = useCallback(
-    (newCards?: StudioBlock[], newItems?: TimelineItem[]) => {
+    (newCards?: StudioBlock[], newItems?: TimelineItem[], newLayers?: TimelineLayer[], newLayerCount?: number) => {
       // [Ref-Safe] Use provided value OR fall back to current ref
       // This handles cases where one state is closure-stale (passed as undefined)
       pushState({
         cards: newCards ?? cardsRef.current,
         videoTrackItems: newItems ?? videoRef.current,
+        layersState: newLayers ?? layersStateRef.current,
+        manualLayerCount: newLayerCount ?? manualLayerCountRef.current,
       });
     },
     [pushState],
@@ -278,6 +281,8 @@ export default function StudioPageClient() {
     if (state) {
       setCards(state.cards);
       setVideoTrackItems(state.videoTrackItems);
+      setLayersState(state.layersState);
+      setManualLayerCount(state.manualLayerCount);
     }
   };
 
@@ -286,6 +291,8 @@ export default function StudioPageClient() {
     if (state) {
       setCards(state.cards);
       setVideoTrackItems(state.videoTrackItems);
+      setLayersState(state.layersState);
+      setManualLayerCount(state.manualLayerCount);
     }
   };
 
@@ -293,7 +300,7 @@ export default function StudioPageClient() {
   const handleVideoTrackUpdate = useCallback(
     (
       newItems: TimelineItem[] | ((prev: TimelineItem[]) => TimelineItem[]),
-      commit = true,
+      commit: any = true,
     ) => {
       setVideoTrackItems((prev) => {
         const next = typeof newItems === "function" ? newItems(prev) : newItems;
@@ -302,7 +309,12 @@ export default function StudioPageClient() {
             `[UndoRedo] TrackUpdate: ${prev.length} -> ${next.length} items`,
           );
           // Use cardsRef.current for latest cards state
-          pushState({ cards: cardsRef.current, videoTrackItems: next });
+          pushState({ 
+            cards: cardsRef.current, 
+            videoTrackItems: next,
+            layersState: layersStateRef.current,
+            manualLayerCount: manualLayerCountRef.current
+          });
         }
         return next;
       });
@@ -326,7 +338,12 @@ export default function StudioPageClient() {
             `[UndoRedo] CardsUpdate: ${prev.length} -> ${next.length} cards`,
           );
           // Use videoRef.current for latest timeline state
-          pushState({ cards: next, videoTrackItems: videoRef.current });
+          pushState({ 
+            cards: next, 
+            videoTrackItems: videoRef.current,
+            layersState: layersStateRef.current,
+            manualLayerCount: manualLayerCountRef.current
+          });
         }
         return next;
       });
@@ -1246,10 +1263,7 @@ export default function StudioPageClient() {
 
         // 2. Fetch Voices
         setLoadingMessage("يتم تحضير الاصوات...");
-        const voicesData = await fetchVoices().catch((e) => {
-          console.error("Voice fetch failed:", e);
-          return [];
-        });
+        const voicesData: any[] = [];
         setLoadingProgress(70);
 
         // 3. Fetch Records/Assets
@@ -1258,7 +1272,7 @@ export default function StudioPageClient() {
         //   Uncomment this after testing {BATOL}
 
         const blocksData = await fetch(
-          getApiUrl(`/api/project/get-records?projectId=${projectId}`),
+          `/api/project/get-records?projectId=${projectId}`,
           {
             cache: "no-store",
             headers: { Authorization: `Bearer ${token}` },
@@ -1422,10 +1436,8 @@ export default function StudioPageClient() {
         resetHistory({
           cards: processedCards,
           videoTrackItems: loadedItems,
-
-          // TEMPORARY - Delete this after testing {BATOL}
-          // cards: [],
-          // videoTrackItems: []
+          layersState: loadedLayers,
+          manualLayerCount: Math.max(1, loadedLayers.length)
         });
       } catch (err) {
         console.error("Failed to fetch project data:", err);
@@ -1449,6 +1461,11 @@ export default function StudioPageClient() {
   useEffect(() => {
     layersStateRef.current = layersState;
   }, [layersState]);
+
+  const manualLayerCountRef = useRef<number>(1);
+  useEffect(() => {
+    manualLayerCountRef.current = manualLayerCount;
+  }, [manualLayerCount]);
 
   // Subscription Effect
   //   Uncomment this after testing {BATOL}
@@ -1834,25 +1851,8 @@ export default function StudioPageClient() {
         setLayersState((prev) => prev.filter((l) => l.id !== layerId));
       }
 
-      // 3. Handle V1 Manual Count reduction
-      if (manualLayerCount > 1) {
-        setManualLayerCount((prev) => prev - 1);
-        // Shift items down if V1
-        if (layerIndex !== -1) {
-          setVideoTrackItems((prev) =>
-            prev.map((item) => {
-              if (
-                item.layerIndex !== undefined &&
-                item.layerIndex !== null &&
-                item.layerIndex > layerIndex
-              ) {
-                return { ...item, layerIndex: item.layerIndex - 1 };
-              }
-              return item;
-            }),
-          );
-        }
-      }
+      // 3. (REMOVED: V1 array index shifting logic to preserve layer stability)
+      // We no longer shift layerIndexes. Layers remain stable.
     },
     [layersState, videoTrackItems, manualLayerCount],
   );
@@ -1883,9 +1883,8 @@ export default function StudioPageClient() {
       if (!layer) return;
 
       const newLayerId = uuidv4();
-      const newOrder = layersState.length; // Add to top? Or below current?
-      // User behavior: usually duplicates below? Or at bottom?
-      // Let's add at bottom (top of stack visually)
+      // Safe new order avoids collisions with deleted layers
+      const newOrder = layersState.length > 0 ? Math.max(...layersState.map(l => l.order)) + 1 : 1;
 
       // Clone Items
       const layerItems = videoTrackItems.filter(
@@ -2743,6 +2742,29 @@ export default function StudioPageClient() {
     });
   };
 
+  const resolveTargetLayer = useCallback((itemType: "visual" | "audio" | "text", layers: TimelineLayer[]) => {
+    const matchingLayers = layers.filter(l => l.type === itemType);
+    if (matchingLayers.length > 0) {
+      const target = matchingLayers.sort((a, b) => a.order - b.order).at(-1);
+      return { layerId: target!.id, layerIndex: target!.order };
+    }
+    const maxOrder = layers.reduce((max, l) => Math.max(max, l.order), 0);
+    const newOrder = layers.length > 0 ? maxOrder + 1 : 0;
+    const newLayerId = `${itemType}-layer-${newOrder}-${uuidv4().slice(0, 5)}`;
+    const autoName = itemType === "text" ? "Subtitles" : (itemType === "audio" ? `Audio ${newOrder + 1}` : `Layer ${newOrder + 1}`);
+    setLayersState(prev => [...prev, {
+      id: newLayerId,
+      name: autoName,
+      order: newOrder,
+      isVisible: true,
+      isLocked: false,
+      type: itemType,
+      clips: []
+    }]);
+    setManualLayerCount(prev => Math.max(prev, newOrder + 1));
+    return { layerId: newLayerId, layerIndex: newOrder };
+  }, []);
+
   const handleAddText = useCallback(
     (
       type: "heading" | "subheading" | "body" | string,
@@ -2781,6 +2803,8 @@ export default function StudioPageClient() {
         }
       }
 
+      const { layerId, layerIndex } = resolveTargetLayer("text", layersState);
+
       const newItem: TimelineItem = {
         id: uuidv4(),
         type: "text",
@@ -2798,7 +2822,8 @@ export default function StudioPageClient() {
           scale: 1,
           rotation: 0,
         },
-        layerIndex: Math.max(0, manualLayerCount - 1),
+        layerId,
+        layerIndex,
       };
 
       setVideoTrackItems((prev) => {
@@ -2808,7 +2833,50 @@ export default function StudioPageClient() {
       });
       toast.success(`Text added`);
     },
-    [currentTime, manualLayerCount, recordHistory],
+    [currentTime, manualLayerCount, recordHistory, layersState, resolveTargetLayer],
+  );
+
+  const handleAddVoice = useCallback(
+    (assetData: {
+      assetId: string;
+      generationId: string;
+      url: string;
+      text: string;
+      duration: number;
+      voiceName?: string;
+    }) => {
+      // [LIMIT] Check against MAX_TIMELINE_DURATION
+      if (currentTime + assetData.duration > MAX_TIMELINE_DURATION) {
+        toast.error(
+          `Cannot add voice here. It would exceed ${MAX_TIMELINE_DURATION}s.`,
+        );
+        return;
+      }
+
+      const { layerId, layerIndex } = resolveTargetLayer("audio", layersState);
+
+      const newItem: TimelineItem = {
+        id: uuidv4(),
+        type: "voice",
+        start: currentTime,
+        duration: assetData.duration,
+        content: assetData.text || assetData.voiceName || "Voice",
+        audioUrl: assetData.url,
+        generationId: assetData.generationId,
+        layerId,
+        layerIndex,
+        isDurationResolved: true,
+        sourceDuration: assetData.duration,
+      };
+
+      setVideoTrackItems((prev) => {
+        const next = [...prev, newItem];
+        recordHistory(undefined, next);
+        return next;
+      });
+      toast.success(`Voice added to timeline`);
+    },
+    [currentTime, layersState, recordHistory, resolveTargetLayer],
   );
 
   const handleAddAsset = useCallback(
@@ -2840,41 +2908,47 @@ export default function StudioPageClient() {
         return;
       }
 
-      const newItem: TimelineItem = {
-        id: uuidv4(),
-        type: assetType, // Dynamic Type
-        start: currentTime,
-        duration: defaultDur, // Default video duration longer
-        content: file.url,
-        url: file.url, // Explicitly provide URL for PreviewPlayer
-        transform: {
-          x: 50,
-          y: 50,
-          scale: autoFitScale,
-          rotation: 0,
-          width: ASSET_W,
-          height: ASSET_H,
-        },
-        opacity: 1,
-        visible: true,
-        // [Fix] Quick Upload Layer Logic: Match Add Asset (Top)
-        layerIndex: Math.max(0, manualLayerCount - 1),
-        // Video specific props
-        sourceDuration: isVideo ? 10 : undefined,
-        volume: isVideo ? 1 : undefined,
-      };
+
+      const newItemId = uuidv4();
 
       setVideoTrackItems((prev) => {
+        const itemType = (assetType === "video" || assetType === "image") ? "visual" : "audio";
+        const { layerId, layerIndex } = resolveTargetLayer(itemType, layersState);
+
+        const newItem: TimelineItem = {
+          id: newItemId,
+          type: assetType, // Dynamic Type
+          start: currentTime,
+          duration: defaultDur, // Default video duration longer
+          content: file.url,
+          url: file.url, // Explicitly provide URL for PreviewPlayer
+          transform: {
+            x: 50,
+            y: 50,
+            scale: autoFitScale,
+            rotation: 0,
+            width: ASSET_W,
+            height: ASSET_H,
+          },
+          opacity: 1,
+          visible: true,
+          layerId,
+          layerIndex,
+          // Video specific props
+          sourceDuration: isVideo ? defaultDur : undefined,
+          volume: isVideo ? 1 : undefined,
+        };
+
         const next = [...prev, newItem];
         recordHistory(undefined, next);
         return next;
       });
-      setSelectedItemIds([newItem.id]);
+      setSelectedItemIds([newItemId]);
       toast.success(
         isVideo ? "Video added to timeline" : "Image added to timeline",
       );
     },
-    [currentTime, manualLayerCount, cards, recordHistory],
+    [currentTime, manualLayerCount, cards, recordHistory, layersState, resolveTargetLayer],
   );
 
   // Tracks the timeline start time of the most recently added transcript video
@@ -2886,38 +2960,58 @@ export default function StudioPageClient() {
     (file: { url: string; type: string; duration?: number }) => {
       // External transcript API videos are at uploads/ prefix in S3 - outside our Wasabi credentials scope.
       // Add directly to timeline using the public URL (no asset-proxy needed).
-      const duration = file.duration || 10;
-      const videoStart = currentTime; // capture current position for subtitle sync
-      transcriptVideoStartRef.current = videoStart;
-      const newItem: TimelineItem = {
-        id: uuidv4(),
-        type: "video",
-        start: videoStart,
-        duration,
-        content: file.url,
-        url: file.url, // use direct public URL, not proxied
-        transform: {
-          x: 50,
-          y: 50,
-          scale: 1,
-          rotation: 0,
-          width: 1920,
-          height: 1080,
-        },
-        opacity: 1,
-        visible: true,
-        layerIndex: Math.max(0, manualLayerCount - 1),
-        sourceDuration: duration,
-        volume: 1,
-      };
       setVideoTrackItems((prev) => {
+        // Deduplication: check if video already exists on the timeline
+        const existingVideo = prev.find(
+          (item) =>
+            item.url === file.url ||
+            item.content === file.url ||
+            ((file as any).assetId && (item as any).assetId === (file as any).assetId) ||
+            ((file as any).uploadId && item.id === (file as any).uploadId)
+        );
+
+        if (existingVideo) {
+          // Only set the start time reference so subtitles map correctly to existing video
+          transcriptVideoStartRef.current = existingVideo.start;
+          return prev;
+        }
+
+        const { layerId, layerIndex } = resolveTargetLayer("visual", layersState);
+
+        const duration = file.duration || 10;
+        const videoStart = currentTime; // capture current position for subtitle sync
+        transcriptVideoStartRef.current = videoStart;
+
+        const newItem: TimelineItem = {
+          id: uuidv4(),
+          type: "video",
+          start: videoStart,
+          duration,
+          content: file.url,
+          url: file.url, // use direct public URL, not proxied
+          transform: {
+            x: 50,
+            y: 50,
+            scale: 1,
+            rotation: 0,
+            width: 1920,
+            height: 1080,
+          },
+          opacity: 1,
+          visible: true,
+          layerId,
+          layerIndex,
+          sourceDuration: duration,
+          volume: 1,
+        };
+
         const next = [...prev, newItem];
         recordHistory(undefined, next);
         return next;
       });
       // NOTE: Toast is shown by TranscriptPanel's own toast flow — no duplicate needed here
     },
-    [currentTime, manualLayerCount, recordHistory],
+    [currentTime, manualLayerCount, recordHistory, layersState, resolveTargetLayer],
   );
 
   // Handler for TranscriptPanel: inject transcript segments as subtitle text items
@@ -2949,7 +3043,7 @@ export default function StudioPageClient() {
               order: subtitleLayer,
               isVisible: true,
               isLocked: false,
-              type: "visual" as const,
+              type: "text" as const,
               clips: [],
             },
           ];
@@ -3532,7 +3626,7 @@ export default function StudioPageClient() {
         transform: { x: 50, y: 50, scale: 1, rotation: 0 },
         opacity: 1,
         visible: true,
-        layerIndex: Math.max(0, manualLayerCount - 1), // Put on top
+        ...resolveTargetLayer(type === "video" || type === "image" ? "visual" : "audio", layersState),
         sourceDuration: type === "video" ? 10 : undefined,
         volume: type === "video" ? 1 : undefined,
         transcriptStatus: type === "video" ? "processing" : undefined,
@@ -3652,7 +3746,7 @@ export default function StudioPageClient() {
       // Reset input
       if (fileInputRef.current) fileInputRef.current.value = "";
     },
-    [currentTime],
+    [currentTime, layersState, resolveTargetLayer],
   );
 
   // --------------------------------------------------------------------------------
@@ -3693,7 +3787,7 @@ export default function StudioPageClient() {
       const targetId = activeVideoId || activeMedia?.id;
       if (!targetId) return;
 
-      handleVideoTrackUpdate((prev) =>
+      setVideoTrackItems((prev) =>
         prev.map((item) => {
           if (item.id === targetId) {
             // Ensure we have sourceDuration (original duration at 1x)
@@ -3712,13 +3806,7 @@ export default function StudioPageClient() {
         }),
       );
     },
-    [
-      activeVideoId,
-      activeMedia,
-      activeCardId,
-      handleCardsUpdate,
-      handleVideoTrackUpdate,
-    ],
+    [activeVideoId, activeMedia, activeCardId, handleCardsUpdate],
   );
 
   const handleManualSave = useCallback(async () => {
@@ -3747,6 +3835,7 @@ export default function StudioPageClient() {
         cards,
         videoTrackItems,
         activePresetId,
+        layersState
       );
 
       // Download
@@ -3768,7 +3857,7 @@ export default function StudioPageClient() {
       console.error(e);
       toast.error("Failed to export project", { id: toastId });
     }
-  }, [projectTitle, cards, videoTrackItems, activePresetId, project]);
+  }, [projectTitle, cards, videoTrackItems, activePresetId, layersState, project]);
 
   const handleImportProject = useCallback(
     async (file: File) => {
@@ -3788,6 +3877,11 @@ export default function StudioPageClient() {
         // But checking types is safer.
         setCards(projectData.content.voiceBlocks);
         setVideoTrackItems(projectData.content.timelineItems);
+
+        if (projectData.content.layersState) {
+          setLayersState(projectData.content.layersState);
+          setManualLayerCount(projectData.content.layersState.length);
+        }
 
         // Auto-Save imported state
         await Promise.all([
@@ -3887,7 +3981,6 @@ export default function StudioPageClient() {
                 setProjectDescription={setProjectDescription}
                 isGenerating={isGenerating}
                 isGenerateDisabled={isExporting}
-                handleGenerate={handleGenerate}
                 handleDownloadAll={handleExportClick}
                 handleSave={handleManualSave}
                 //   Uncomment this after testing {BATOL}
@@ -3895,6 +3988,8 @@ export default function StudioPageClient() {
                 subscription={subscription}
                 activePresetId={activePresetId}
                 setActivePresetId={setActivePresetId}
+                onToggleAssistant={() => setIsAssistantOpen(!isAssistantOpen)}
+                isAssistantOpen={isAssistantOpen}
               />
             </div>
 
@@ -4143,6 +4238,7 @@ export default function StudioPageClient() {
                             activeGlobalFilter={globalFilter}
                             onAddVideo={handleAddTranscriptVideo}
                             onAddSubtitles={handleAddSubtitles}
+                            onAddVoice={handleAddVoice}
                             videoTrackItems={videoTrackItems}
                           />
                         </div>
@@ -4278,7 +4374,21 @@ export default function StudioPageClient() {
                     )}
                 </div>
 
-                {/* Timeline Section - Attached to bottom of Right Area */}
+                {/* 3. Right Assistant Sidebar (Overlaying Preview Only) */}
+                <AssistantSidebar 
+                  project={project}
+                  isOpen={isAssistantOpen}
+                  onClose={() => setIsAssistantOpen(false)}
+                  onActionClick={(actionId) => {
+                    setActiveLeftTool(actionId);
+                    setIsSidebarOpen(true);
+                    if (window.innerWidth < 1024) {
+                      setIsAssistantOpen(false);
+                    }
+                  }}
+                />
+
+              {/* Timeline Section - Attached to bottom of Right Area */}
                 <div className="flex-shrink-0 border-t border-studio-border z-30 w-full relative flex flex-col">
                   {/* Timeline Resize Handle */}
                   <div
@@ -4322,7 +4432,6 @@ export default function StudioPageClient() {
                     <Timeline
                       ref={timelineRef}
                       cards={cards}
-                      voices={voices}
                       onCardsUpdate={(updater: any) =>
                         handleCardsUpdate(updater, true)
                       }
@@ -4333,7 +4442,6 @@ export default function StudioPageClient() {
                         setSubTool("voice");
                       }}
                       onAddBlock={addNewBlock}
-                      onGenerateAll={handleGenerateAll}
                       videoTrackItems={videoTrackItems}
                       onVideoTrackUpdate={handleVideoTrackUpdate}
                       activeBlockId={activeCardId}
@@ -4375,7 +4483,7 @@ export default function StudioPageClient() {
                     />
                   </div>
                 </div>
-              </div>
+                </div>
             </div>
           </div>
         </div>

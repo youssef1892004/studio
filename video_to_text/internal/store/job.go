@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -40,6 +41,9 @@ func (s *Store) CreateJob(ctx context.Context, id, s3Key string, size int64, dur
 
 	// 3. Enqueue
 	pipe.RPush(ctx, QueueSplitter, id)
+
+	// 4. Add to active_jobs
+	pipe.SAdd(ctx, "active_jobs", id)
 
 	_, err := pipe.Exec(ctx)
 	if err != nil {
@@ -93,6 +97,8 @@ func (s *Store) MarkJobFailed(ctx context.Context, jobID, reason string) error {
 	pipe := s.Client.Pipeline()
 	pipe.HSet(ctx, jobKey, "status", "FAILED")
 	pipe.HSet(ctx, jobKey, "error_reason", reason)
+	pipe.SRem(ctx, "active_jobs", jobID)
+	pipe.Incr(ctx, "metrics:failed_jobs")
 	_, err := pipe.Exec(ctx)
 	return err
 }
@@ -203,3 +209,96 @@ func (s *Store) GetSegmentMetadata(ctx context.Context, jobID string, index int)
 	key := fmt.Sprintf("%s%s:segments", JobKeyPrefix, jobID)
 	return s.Client.HGet(ctx, key, fmt.Sprintf("%d", index)).Result()
 }
+
+// JobDetails represents the current state of a job
+type JobDetails struct {
+	JobID        string `json:"jobId"`
+	Status       string `json:"status"`
+	Progress     int    `json:"progress"`
+	CurrentChunk int    `json:"currentChunk"`
+	TotalChunks  int    `json:"totalChunks"`
+}
+
+// GetJobDetails retrieves job status and calculates progress.
+func (s *Store) GetJobDetails(ctx context.Context, jobID string) (*JobDetails, error) {
+	jobKey := JobKeyPrefix + jobID
+
+	results, err := s.Client.HMGet(ctx, jobKey, "status", "processed_segments", "total_segments").Result()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get job details: %w", err)
+	}
+
+	if len(results) != 3 || results[0] == nil {
+		return nil, fmt.Errorf("job not found")
+	}
+
+	status, _ := results[0].(string)
+	
+	var processed, total int
+	if processedStr, ok := results[1].(string); ok {
+		fmt.Sscan(processedStr, &processed)
+	}
+	if totalStr, ok := results[2].(string); ok {
+		fmt.Sscan(totalStr, &total)
+	}
+
+	progress := 0
+	if total > 0 {
+		progress = int((float64(processed) / float64(total)) * 100)
+	} else if status == "COMPLETED" {
+		progress = 100
+	}
+
+	return &JobDetails{
+		JobID:        jobID,
+		Status:       strings.ToLower(status),
+		Progress:     progress,
+		CurrentChunk: processed,
+		TotalChunks:  total,
+	}, nil
+}
+
+// CancelJob updates the job status to CANCEL_REQUESTED.
+func (s *Store) CancelJob(ctx context.Context, jobID string) error {
+	jobKey := JobKeyPrefix + jobID
+	
+	// Check if job exists
+	exists, err := s.Client.Exists(ctx, jobKey).Result()
+	if err != nil || exists == 0 {
+		return fmt.Errorf("job not found")
+	}
+
+	return s.Client.HSet(ctx, jobKey, "status", "CANCEL_REQUESTED").Err()
+}
+
+// CompleteJob gracefully finishes the job and removes it from active list.
+func (s *Store) CompleteJob(ctx context.Context, jobID string) error {
+	pipe := s.Client.Pipeline()
+	pipe.HSet(ctx, JobKeyPrefix+jobID, "status", "COMPLETED")
+	pipe.SRem(ctx, "active_jobs", jobID)
+	pipe.Incr(ctx, "metrics:completed_jobs")
+	_, err := pipe.Exec(ctx)
+	return err
+}
+
+// MarkJobCancelled actually sets it to CANCELLED after worker drops it.
+func (s *Store) MarkJobCancelled(ctx context.Context, jobID string) error {
+	pipe := s.Client.Pipeline()
+	pipe.HSet(ctx, JobKeyPrefix+jobID, "status", "CANCELLED")
+	pipe.SRem(ctx, "active_jobs", jobID)
+	pipe.Incr(ctx, "metrics:cancelled_jobs")
+	_, err := pipe.Exec(ctx)
+	return err
+}
+
+// UpdateHeartbeat sets the last heartbeat timestamp for a job
+func (s *Store) UpdateHeartbeat(ctx context.Context, jobID string) error {
+	key := fmt.Sprintf("job:last_heartbeat:%s", jobID)
+	return s.Client.Set(ctx, key, time.Now().Unix(), 24*time.Hour).Err()
+}
+
+// GetActiveJobs returns all currently tracked active jobs
+func (s *Store) GetActiveJobs(ctx context.Context) ([]string, error) {
+	return s.Client.SMembers(ctx, "active_jobs").Result()
+}
+

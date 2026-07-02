@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Folder, Film, Image as ImageIcon, Music, Plus, ArrowLeft, Trash2 } from 'lucide-react';
 import { executeGraphQL, DELETE_ASSET } from '../../../lib/graphql';
 import toast from 'react-hot-toast';
+import { useVideoThumbnail } from '../hooks/useVideoThumbnail';
 
 interface Asset {
     id: string;
@@ -24,6 +25,24 @@ interface Folder {
     type: 'video' | 'image' | 'audio' | 'mixed';
     assets: Asset[];
 }
+
+const GridVideoThumbnail: React.FC<{ url: string; name: string }> = ({ url, name }) => {
+    const thumbUrl = useVideoThumbnail(url);
+    if (thumbUrl) {
+        return (
+            <img
+                src={thumbUrl}
+                alt={name}
+                className="w-full h-full object-cover"
+            />
+        );
+    }
+    return (
+        <div className="w-full h-full flex items-center justify-center bg-black/5 dark:bg-white/5 fallback">
+            <Film className="w-8 h-8 text-muted-foreground/30" />
+        </div>
+    );
+};
 
 const GenericGridPanel: React.FC<GenericGridPanelProps> = ({ title, description, itemName, items: initialItems = [], projectId }) => {
     // Initial folder structure
@@ -49,11 +68,23 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({ title, description,
                         const videoRaw = (a.video_url && a.video_url.length > 0) ? a.video_url : null;
                         const voiceRaw = (a.voice_url && a.voice_url.length > 0) ? a.voice_url : null;
 
-                        let rawUrl = imageRaw || videoRaw || voiceRaw;
+                        let type = 'image';
+                        let rawUrl = null;
+
+                        if (videoRaw) {
+                            type = 'video';
+                            rawUrl = videoRaw;
+                        } else if (voiceRaw) {
+                            type = 'audio';
+                            rawUrl = voiceRaw;
+                        } else {
+                            type = 'image';
+                            rawUrl = imageRaw;
+                        }
+
                         if (Array.isArray(rawUrl)) rawUrl = rawUrl[0];
                         const url = typeof rawUrl === 'string' ? rawUrl : '';
 
-                        const type = imageRaw ? 'image' : videoRaw ? 'video' : 'audio';
                         const name = url ? (url.split('/').pop() || 'Asset') : 'Asset';
 
                         return { id: a.id, name, type, url };
@@ -190,7 +221,9 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({ title, description,
                                     key={item.id || i}
                                     draggable={!!item.url}
                                     onDragStart={(e) => {
+                                        console.log('[GenericGridPanel] DRAG START INITIATED', { id: item.id, url: item.url, type: item.type });
                                         if (!item.url) {
+                                            console.warn('[GenericGridPanel] Drag blocked because item.url is empty', item);
                                             e.preventDefault();
                                             return;
                                         }
@@ -218,11 +251,12 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({ title, description,
                                                 e.currentTarget.parentElement?.querySelector('.fallback')?.classList.remove('hidden');
                                             }}
                                         />
+                                    ) : item.type === 'video' && item.url ? (
+                                        <GridVideoThumbnail url={item.url} name={item.name} />
                                     ) : (
                                         <div className="w-full h-full flex items-center justify-center bg-black/5 dark:bg-white/5 fallback">
-                                            {item.type === 'video' ? <Film className="w-8 h-8 text-muted-foreground/30" /> :
-                                                item.type === 'audio' ? <Music className="w-8 h-8 text-muted-foreground/30" /> :
-                                                    <div className="w-8 h-8 rounded-full bg-primary/20"></div>}
+                                            {item.type === 'audio' ? <Music className="w-8 h-8 text-muted-foreground/30" /> :
+                                                <div className="w-8 h-8 rounded-full bg-primary/20"></div>}
                                         </div>
                                     )}
                                     <div className="absolute inset-x-0 bottom-0 p-2 bg-black/60 backdrop-blur-sm translate-y-full group-hover:translate-y-0 transition-transform flex items-center justify-between">

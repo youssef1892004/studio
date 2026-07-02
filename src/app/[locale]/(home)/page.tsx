@@ -1,10 +1,9 @@
 import React from 'react'
 import Image from 'next/image'
 import { Features } from '@/components/ui/Feature-card'
-import { ContentEngine } from '@/components/ui/Content-creator-card'
+import CreatorsSection from '../creators/page';
 import SocialCard from '@/components/ui/Social-content-card';
 import StepsCard from '@/components/ui/Steps-card';
-import { ClientsReview } from '@/components/ui/Clients-review';
 import { FAQQuestion } from '@/components/ui/FAQ-question';
 import Script from 'next/script';
 import Hero from '@/components/ui/Hero-section';
@@ -29,8 +28,7 @@ export default function LandingPage() {
                 <SocialCard />
                 <StepsCard />
                 <Features />
-                <ContentEngine />
-                <ClientsReview />
+                <CreatorsSection />
                 <FAQQuestion />
             </div>
         </div>

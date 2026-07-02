@@ -2,11 +2,21 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ArrowLeft, Megaphone, Target, BarChart3, Globe, Languages, Zap, DollarSign } from 'lucide-react';
 
-export const metadata: Metadata = {
-    title: 'للمسوقين والمعلنين | MuejamStudio',
-    description: 'قم بإنشاء إعلانات صوتية وفيديوهات ترويجية بلهجات متعددة وتكلفة منخفضة. الحل الأمثل لوكالات التسويق والتجارة الإلكترونية.',
-    keywords: ['تسويق إلكتروني', 'إعلانات', 'فويس اوفر إعلاني', 'دبلجة إعلانات', 'توطين المحتوى'],
-};
+export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }): Promise<Metadata> {
+    const { locale } = await params;
+    return {
+        title: 'للمسوقين والمعلنين | MuejamStudio',
+        description: 'قم بإنشاء إعلانات صوتية وفيديوهات ترويجية بلهجات متعددة وتكلفة منخفضة. الحل الأمثل لوكالات التسويق والتجارة الإلكترونية.',
+        keywords: ['تسويق إلكتروني', 'إعلانات', 'فويس اوفر إعلاني', 'دبلجة إعلانات', 'توطين المحتوى'],
+        alternates: {
+            canonical: `https://studio.muejam.com/${locale}/solutions/marketers`,
+            languages: {
+                en: `https://studio.muejam.com/en/solutions/marketers`,
+                ar: `https://studio.muejam.com/ar/solutions/marketers`,
+            },
+        },
+    };
+}
 
 export default function MarketersPage() {
     return (

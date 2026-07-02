@@ -11,6 +11,7 @@ import ThemeToggle from "@/components/ThemeToggle";
 import NextTopLoader from "nextjs-toploader";
 
 import CookieConsent from "@/components/CookieConsent";
+import ScrollToTop from "@/components/ScrollToTop";
 
 interface ClientLayoutProps {
   children: React.ReactNode;
@@ -40,10 +41,13 @@ export default function ClientLayout({ children }: ClientLayoutProps) {
           <PostHogPageview />
         </Suspense>
         {!isAuthPage && !isHome && !isStudio && <Navbar />}
-        {children}
+        <main className="flex-1 flex flex-col w-full">
+          {children}
+        </main>
         {!isAuthPage && !isStudio && !isHome && <Footer />}
 
         <CookieConsent />
+        <ScrollToTop />
 
         <Toaster
           position="top-center"

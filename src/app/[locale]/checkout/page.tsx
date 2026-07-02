@@ -1,4 +1,4 @@
-// src/app/checkout/page.tsx
+// src/app/[locale]/checkout/page.tsx
 'use client';
 
 import React, { useState, useEffect, Suspense } from 'react';
@@ -9,20 +9,8 @@ import { executeGraphQL } from '@/lib/graphql';
 import CenteredLoader from '@/components/CenteredLoader';
 import { FaMoneyBillWave, FaShieldAlt, FaCreditCard, FaWallet } from 'react-icons/fa';
 import posthog from 'posthog-js';
-
-// GraphQL query to get plan details by ID
-const GET_PLAN_BY_ID = `
-  query GetPlanById($id: uuid!) {
-    Voice_Studio_Plans_by_pk(id: $id) {
-      id
-      name
-      price
-      max_chars
-      max_vioce_clones
-      support_level
-    }
-  }
-`;
+import { PLANS } from '@/constants/plans';
+import { useLanguage } from '@/contexts/LanguageContext';
 
 const CREATE_FREE_SUBSCRIPTION = `
   mutation CreateFreeSubscription($userId: uuid!, $planId: uuid!, $maxChars: Int!) {
@@ -38,7 +26,7 @@ const CREATE_FREE_SUBSCRIPTION = `
   }
 `;
 
-interface Plan {
+interface PlanDisplay {
   id: string;
   name: string;
   price: string;
@@ -50,7 +38,7 @@ interface Plan {
 const CheckoutPageContent = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [plan, setPlan] = useState<Plan | null>(null);
+  const [plan, setPlan] = useState<PlanDisplay | null>(null);
   const [isFetchingPlan, setIsFetchingPlan] = useState(true);
   const [paymentMethod, setPaymentMethod] = useState('card');
   const [walletPhoneNumber, setWalletPhoneNumber] = useState('');
@@ -59,6 +47,12 @@ const CheckoutPageContent = () => {
   const searchParams = useSearchParams();
   const router = useRouter();
   const planId = searchParams.get('plan_id');
+  const cycle = searchParams.get('cycle') || 'monthly';
+  const { t, locale } = useLanguage();
+
+  const getTranslation = (path: string) => {
+    return path.split('.').reduce((obj: any, key: string) => (obj && obj[key] !== undefined ? obj[key] : path), t);
+  };
 
   useEffect(() => {
     if (!planId) {
@@ -67,29 +61,42 @@ const CheckoutPageContent = () => {
       return;
     }
 
-    const fetchPlan = async () => {
-      try {
-        const response = await executeGraphQL<{ Voice_Studio_Plans_by_pk: Plan }>({
-          query: GET_PLAN_BY_ID,
-          variables: { id: planId },
-        });
+    const foundPlan = PLANS.find(p => p.id === planId);
+    if (!foundPlan) {
+      setError('لم يتم العثور على الخطة.');
+      setIsFetchingPlan(false);
+      return;
+    }
 
-        if (response.errors) {
-          throw new Error(response.errors[0].message);
-        }
-        if (!response.data?.Voice_Studio_Plans_by_pk) {
-          throw new Error('لم يتم العثور على الخطة.');
-        }
-        setPlan(response.data.Voice_Studio_Plans_by_pk);
-      } catch (err: any) {
-        setError(err.message);
-      } finally {
-        setIsFetchingPlan(false);
-      }
+    const isYearly = cycle === 'yearly';
+    const isEgp = locale === 'ar';
+    const priceObj = isYearly ? foundPlan.priceYearly : foundPlan.priceMonthly;
+    const priceValue = isEgp ? priceObj.egp : priceObj.usd;
+    
+    // Amount must be in cents for Paymob
+    const amountCents = priceValue * 100;
+
+    setPlan({
+        id: foundPlan.id,
+        name: getTranslation(foundPlan.nameKey),
+        price: amountCents.toString(),
+        max_chars: foundPlan.ttsMinutes ? foundPlan.ttsMinutes * 1500 : 999999, // dummy mapping for legacy schema
+        max_vioce_clones: foundPlan.voiceClones,
+        support_level: 'Premium',
+    });
+    
+    setIsFetchingPlan(false);
+  }, [planId, cycle, locale, t]);
+
+  const getDbPlanId = (id: string) => {
+    const planUuidMap: Record<string, string> = {
+      'free': 'dead6c08-8596-4be0-a0e0-674e88d0687a',
+      'creator': 'd9a1565c-adce-4384-8122-bf0e2c7ad6be',
+      'pro': 'a9b3ad82-7c63-4648-b8b1-2e19aa0a5140',
+      'business': '67a23eef-cd91-4f51-b35e-74d5232c81cc'
     };
-
-    fetchPlan();
-  }, [planId]);
+    return planUuidMap[id] || id;
+  };
 
   const handleFreeSubscription = async () => {
     if (!user || !plan) return;
@@ -100,14 +107,14 @@ const CheckoutPageContent = () => {
         query: CREATE_FREE_SUBSCRIPTION,
         variables: {
           userId: user.id,
-          planId: plan.id,
+          planId: getDbPlanId(plan.id),
           maxChars: plan.max_chars,
         },
       });
       if (response.errors) {
         throw new Error(response.errors[0].message);
       }
-      router.push('/projects');
+      router.push(`/${locale}/projects`);
     } catch (err: any) {
       setError(err.message);
       setIsLoading(false);
@@ -137,8 +144,8 @@ const CheckoutPageContent = () => {
 
     const orderDetails = {
       amount_cents: plan.price,
-      currency: 'EGP',
-      plan_id: plan.id,
+      currency: locale === 'ar' ? 'EGP' : 'USD',
+      plan_id: getDbPlanId(plan.id),
       items: [{
         name: plan.name,
         amount_cents: plan.price,
@@ -149,7 +156,7 @@ const CheckoutPageContent = () => {
         first_name: user.displayName.split(' ')[0] || 'N/A',
         last_name: user.displayName.split(' ').slice(1).join(' ') || 'N/A',
         email: user.email,
-        phone_number: walletPhoneNumber || "+201111111111", // TODO: This should be fetched from user profile if available
+        phone_number: walletPhoneNumber || "+201111111111",
       },
       payment_method: paymentMethod,
     };
@@ -206,10 +213,11 @@ const CheckoutPageContent = () => {
             <div className="border border-gray-200 rounded-lg p-6 mb-6">
               <div className="flex justify-between items-center mb-4">
                 <h3 className="text-xl font-semibold text-gray-800">{plan.name}</h3>
-                <p className="text-2xl font-bold text-indigo-600">{(parseInt(plan.price) / 100).toFixed(2)} جنيه</p>
+                <p className="text-2xl font-bold text-indigo-600">
+                  {locale === 'ar' ? 'جنيه' : '$'} {(parseInt(plan.price) / 100).toFixed(2)}
+                </p>
               </div>
               <div className="space-y-3 text-gray-600">
-                <p><span className="font-semibold">الحد الأقصى للحروف:</span> {plan.max_chars.toLocaleString()}</p>
                 <p><span className="font-semibold">استنساخ الأصوات:</span> {plan.max_vioce_clones.toLocaleString()}</p>
                 <p><span className="font-semibold">مستوى الدعم:</span> {plan.support_level}</p>
               </div>

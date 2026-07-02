@@ -93,7 +93,8 @@
     "items": {
       "1": {
         "title": "Multi-Track Timeline",
-        "description": "Full control over your video with separate tracks for video, text, sound effects, and music. Organize your ideas with professional precision.",
+        "description": "A comprehensive studio for content creation: video editing, audio dubbing, voice cloning, and realistic Arabic text-to-speech. Create professional videos in seconds.",
+        "hijriLabel": "Hijri",
         "tags": ["Split & Trim", "Drag & Drop"]
       },
       "2": {
@@ -140,12 +141,12 @@
       },
 
       "3": {
-        "title": "Voice Cloning (Soon)",
+        "title": "Voice Cloning",
         "description": "Create a digital replica of your voice to narrate videos flawlessly in any language."
       },
 
       "4": {
-        "title": "Text to Speech (Soon)",
+        "title": "Text to Speech",
         "description": "Transform written text into natural-sounding Arabic speech with diverse, high-fidelity AI voices."
       }
     },
@@ -244,8 +245,8 @@
         "links": {
           "studio": "Studio",
           "pricing": "Pricing",
-          "tts": "Text to Speech (Soon)",
-          "voice": "Voice Cloning (Soon)"
+          "tts": "Text to Speech",
+          "voice": "Voice Cloning"
         }
       },
 
@@ -342,31 +343,52 @@
     }
   },
   "pricing": {
-    "loading": "Loading plans...",
-    "error": "Failed to load pricing plans",
-    "backHome": "Back to Home",
-    "badge": "Professional voice plans",
-    "title1": "Turn your words",
-    "title2": "into pro voices",
-    "subtitle": "Produce realistic AI voices with natural emotion and high quality.",
-    "popular": "Most Popular",
-    "free": "Free",
-    "always": "Always & Forever",
-    "monthly": "monthly",
-    "startFree": "Start Free",
-    "subscribe": "Subscribe Now",
-    "underDevelopment": "Under Development",
-    "trust": "All plans include: Secure SSL · Expert Support · 7-Day Money-Back Guarantee",
-    "contact": "Contact Sales",
-    "chars": "characters",
-    "voiceClones": "Voice Clones",
-    "noVoiceClones": "No Voice Clones",
-    "support": "Support",
-    "mp3Export": "High Quality MP3 Export",
-    "aiVoice": "AI Voice Generation",
-    "unlimitedProjects": "Unlimited Projects",
-    "freeDesc": "For Testing",
-    "proDesc": "For Pros"
+    "title": "Plans & Pricing",
+    "subtitle": "Choose the plan that fits your creative needs",
+    "monthly": "Monthly",
+    "yearly": "Yearly",
+    "savePercent": "Save 17%",
+    "mostPopular": "Most Popular",
+    "currencyEGP": "EGP",
+    "currencyUSD": "USD",
+    "perMonth": "/month",
+    "perYear": "/year",
+    "free": { "name": "Free" },
+    "creator": { "name": "Creator" },
+    "pro": { "name": "Pro" },
+    "business": { "name": "Business" },
+    "cta": {
+      "free": "Start for Free",
+      "creator": "Subscribe Now",
+      "pro": "Subscribe Now",
+      "business": "Contact Sales"
+    },
+    "features": {
+      "ttsMinutes10": "10 min TTS / month",
+      "ttsMinutes200": "200 min TTS / month",
+      "ttsMinutes600": "600 min TTS / month",
+      "ttsUnlimited": "Unlimited TTS",
+      "basicEditor": "Basic Video Editor",
+      "fullEditor": "Full Multi-Track Editor",
+      "voiceClone1": "1 Voice Clone",
+      "voiceClone5": "5 Voice Clones",
+      "voiceClone20": "20 Voice Clones",
+      "voiceClone50": "50+ Voice Clones",
+      "export720p": "720p Export (Watermark)",
+      "export1080p": "1080p Export (No Watermark)",
+      "export4k": "4K Export",
+      "dialects3": "3 Arabic Dialects",
+      "allDialects": "All Arabic Dialects",
+      "subtitles": "Auto Subtitles",
+      "aiEffects": "AI Effects & Transitions",
+      "colorGrading": "Color Grading & LUTs",
+      "commercialLicense": "Commercial License",
+      "team3": "3 Team Accounts",
+      "team10": "10 Team Accounts",
+      "priorityProcessing": "Priority Processing",
+      "api": "API Access",
+      "whiteLabel": "White Label Option"
+    }
   },
   "contact": {
     "backHome": "Back to Home",
@@ -414,5 +436,38 @@
     "startFirstProject": "Start your first project",
     "loading": "Loading Projects...",
     "upgrade": "UPGRADE"
+  },
+  "creators": {
+    "hero": {
+      "title": "Content Creators Video Maker"
+    },
+    "explore": "Explore now",
+    "cards": {
+      "transcript": {
+        "title": "Transcript",
+        "desc": "Responsible for analyzing speech in videos and converting it into text using AI technologies."
+      },
+      "workflow": {
+        "title": "Content Creator Workflow",
+        "desc": "A complete workflow followed by Arabic content creators to produce professional high-quality videos."
+      },
+      "tts": {
+        "title": "Text To Speech (TTS)",
+        "desc": "An AI specialized in converting text into realistic human-like speech."
+      },
+      "clone": {
+        "title": "Voice Clone",
+        "desc": "Responsible for cloning voice prints with high accuracy."
+      }
+    },
+    "aiChat": {
+      "title": "AI Chat",
+      "desc": "Helps with content creation and writing professional scripts for free."
+    },
+    "cta": {
+      "title": "Start creating content in minutes!",
+      "desc": "From idea to publishing — everything you need to create better content faster.",
+      "button": "Try it for free"
+    }
   }
 }

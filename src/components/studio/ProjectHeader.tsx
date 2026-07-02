@@ -1,7 +1,7 @@
 // src/components/studio/ProjectHeader.tsx
 'use client';
 
-import { ArrowRight, Download, Play, LoaderCircle, Save, ChevronDown, ArrowLeft } from 'lucide-react';
+import { ArrowRight, Download, Play, LoaderCircle, Save, ChevronDown, ArrowLeft, Sparkles } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { Subscription, ASPECT_RATIO_PRESETS } from '@/lib/types';
 import SubscriptionStatus from '@/components/SubscriptionStatus';
@@ -14,7 +14,6 @@ interface ProjectHeaderProps {
   setProjectDescription: (description: string) => void;
   isGenerating: boolean;
   isGenerateDisabled?: boolean;
-  handleGenerate: () => void;
   handleDownloadAll: () => void;
   handleSave?: () => void;
   //   Uncomment this after testing {BATOL}
@@ -22,10 +21,12 @@ interface ProjectHeaderProps {
   subscription: Subscription | null;
   activePresetId: string;
   setActivePresetId: (id: string) => void;
+  onToggleAssistant?: () => void;
+  isAssistantOpen?: boolean;
 }
 
 export default function ProjectHeader({
-  projectTitle, setProjectTitle, projectDescription, setProjectDescription, isGenerating, isGenerateDisabled, handleGenerate, handleDownloadAll, handleSave, subscription, activePresetId, setActivePresetId
+  projectTitle, setProjectTitle, projectDescription, setProjectDescription, isGenerating, isGenerateDisabled, handleDownloadAll, handleSave, subscription, activePresetId, setActivePresetId, onToggleAssistant, isAssistantOpen
 }: ProjectHeaderProps) {
   const router = useRouter();
 
@@ -61,6 +62,17 @@ export default function ProjectHeader({
         {handleSave && (
           <button onClick={handleSave} className="p-2 bg-studio-panel hover:bg-studio-panel/80 rounded-lg transition-colors border border-studio-border" title="Save Project">
             <Save className="w-5 h-5 text-studio-text" />
+          </button>
+        )}
+
+        {onToggleAssistant && (
+          <button 
+            onClick={onToggleAssistant} 
+            className={`p-2 rounded-lg transition-colors border flex items-center gap-2 ${isAssistantOpen ? 'bg-purple-900/30 border-purple-500/50 text-purple-400' : 'bg-studio-panel hover:bg-studio-panel/80 border-studio-border text-studio-text'}`} 
+            title="Toggle AI Assistant"
+          >
+            <Sparkles className="w-5 h-5" />
+            <span className="text-sm font-bold">AI Assistant</span>
           </button>
         )}
 

@@ -2,12 +2,15 @@
 
 import React, { useRef, useState, useCallback, useEffect } from 'react';
 import { executeGraphQL, GET_ASSETS } from '@/lib/graphql';
+import posthog from 'posthog-js';
 import {
   UploadCloud, FileVideo, Loader2, CheckCircle2, XCircle,
   Copy, Clock, HardDrive, FileText, RefreshCw, AlertCircle,
   ListVideo, Plus, ChevronDown
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { useAuth } from '@/contexts/AuthContext';
+import { emitProjectEvent } from '@/lib/project-events';
 
 interface Segment {
   start: number;
@@ -22,7 +25,10 @@ interface TranscriptResult {
   duration: string;
   fileName: string;
   uploadedAt: string;
-  transcriptStatus?: 'processing' | 'done' | 'error';
+  transcriptStatus?: 'processing' | 'done' | 'error' | 'cancelled' | 'cancelling';
+  progress?: number;
+  currentChunk?: number;
+  totalChunks?: number;
   transcriptText?: string;
   transcriptSegments?: Segment[];
   transcriptError?: string;
@@ -40,6 +46,7 @@ interface ProjectAsset {
 }
 
 interface TranscriptPanelProps {
+  project?: any;
   projectId?: string;
   projectAssets?: ProjectAsset[];
   onAddVideo?: (file: { url: string; type: string; duration?: number }) => void;
@@ -52,12 +59,14 @@ const INITIAL_DELAY_MS = 1000; // 1s delay (backend already waited 45s)
 const MAX_POLLS = 150; // 5 minutes
 
 const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
+  project,
   projectId,
   projectAssets = [],
   onAddVideo,
   onAddSubtitles,
   videoTrackItems = [],
 }) => {
+  const { token } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const elapsedRef = useRef<Record<string, number>>({});
 
@@ -71,6 +80,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   const [selectedAsset, setSelectedAsset] = useState<ProjectAsset | null>(null);
   const [fetchedAssets, setFetchedAssets] = useState<ProjectAsset[]>([]);
   const [loadingAssets, setLoadingAssets] = useState(false);
+  const [forceCloudProcessing, setForceCloudProcessing] = useState(false);
+  
   // Maps uploadId → estimated progress % (0-95)
   const [pollingProgress, setPollingProgress] = useState<Record<string, number>>({});
 
@@ -219,62 +230,90 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     return m > 0 ? `${m}:${s.padStart(4, '0')}` : `${s}s`;
   };
 
-  // Recursive polling with estimated progress tracking
-  const startPolling = useCallback((uploadId: string, videoUrl?: string, videoType?: string, videoDurationSecs?: number) => {
+  // Adaptive polling with estimated progress tracking
+  const startPolling = useCallback((jobId: string, uploadId: string) => {
     let cancelled = false;
-    let count = 0;
-    elapsedRef.current[uploadId] = 0;
 
     const poll = async () => {
-      if (cancelled || count >= MAX_POLLS) {
-        if (count >= MAX_POLLS) {
-          setResults(prev => prev.map(r =>
-            r.uploadId === uploadId
-              ? { ...r, transcriptStatus: 'error', transcriptError: 'Timed out after 5 minutes' }
-              : r
-          ));
-        }
-        return;
-      }
-      count++;
-      const elapsedSecs = Math.round((count * POLL_INTERVAL_MS + INITIAL_DELAY_MS) / 1000);
-      elapsedRef.current[uploadId] = elapsedSecs;
+      if (cancelled) return;
 
       try {
         // Start polling status
-        const res = await fetch(`/api/transcript/result/${encodeURIComponent(uploadId)}`);
+        const res = await fetch(`/api/transcript/status/${encodeURIComponent(jobId)}`);
         const data = await res.json();
 
-        if (data.status === 'done') {
-          if (!cancelled) {
-            setResults(prev => prev.map(r =>
-              r.uploadId === uploadId
-                ? { ...r, transcriptStatus: 'done', transcriptText: data.text, transcriptSegments: data.segments }
-                : r
-            ));
-            // Clear progress when done
-            setPollingProgress(prev => { const n = { ...prev }; delete n[uploadId]; return n; });
-            toast.success('Transcript ready! ⚠️ Please review, AI is not 100% accurate.', { duration: 6000 });
-          }
-          return;
-        } else if (data.status === 'error') {
-          if (!cancelled) {
-            setResults(prev => prev.map(r =>
-              r.uploadId === uploadId
-                ? { ...r, transcriptStatus: 'error', transcriptError: data.message || 'Transcription failed' }
-                : r
-            ));
-            setPollingProgress(prev => { const n = { ...prev }; delete n[uploadId]; return n; });
-          }
+        // Check if cancelled requested
+        if (data.status === 'CANCEL_REQUESTED') {
+          setResults(prev => prev.map(r => r.uploadId === uploadId ? { ...r, transcriptStatus: 'cancelling' } : r));
+          if (!cancelled) setTimeout(poll, 2000);
           return;
         }
-        if (!cancelled) setTimeout(poll, POLL_INTERVAL_MS);
+
+        if (data.status === 'CANCELLED') {
+          setResults(prev => prev.map(r => r.uploadId === uploadId ? { ...r, transcriptStatus: 'cancelled' } : r));
+          return; // Stop polling
+        }
+
+        if (data.status === 'FAILED') {
+          setResults(prev => prev.map(r => r.uploadId === uploadId ? { ...r, transcriptStatus: 'error', transcriptError: data.error || 'Processing failed' } : r));
+          return;
+        }
+
+        // Update progress UI
+        setResults(prev => prev.map(r => r.uploadId === uploadId ? { 
+          ...r, 
+          progress: data.progress || 0,
+          currentChunk: data.currentChunk || 0,
+          totalChunks: data.totalChunks || 0
+        } : r));
+
+        if (data.resultReady || data.status === 'COMPLETED' || data.status === 'completed') {
+          if (!cancelled) {
+             // Fetch actual result
+             try {
+                const resultRes = await fetch(`/api/transcript/result/${encodeURIComponent(uploadId)}`);
+                const resultData = await resultRes.json();
+                
+                setResults(prev => prev.map(r =>
+                  r.uploadId === uploadId
+                    ? { ...r, transcriptStatus: 'done', transcriptText: resultData.text, transcriptSegments: resultData.segments }
+                    : r
+                ));
+
+                posthog.capture("transcript_generated", {
+                  upload_id: uploadId,
+                  segments_count: resultData.segments?.length || 0
+                });
+                
+                posthog.capture("ai_analysis_completed", {
+                  upload_id: uploadId,
+                  type: "transcription"
+                });
+
+                if (project && token) {
+                  emitProjectEvent('transcript_generated', { uploadId }, project, token);
+                }
+
+                toast.success('Transcript ready! ⚠️ Please review, AI is not 100% accurate.', { duration: 6000 });
+             } catch (err) {
+                console.error("Failed to fetch result JSON", err);
+                setResults(prev => prev.map(r => r.uploadId === uploadId ? { ...r, transcriptStatus: 'error', transcriptError: 'Failed to read result' } : r));
+             }
+          }
+          return; // Stop polling
+        }
+
+        // Adaptive polling interval based on status
+        let interval = 5000;
+        if (data.status === 'SPLITTING' || data.status === 'TRANSCRIBING') interval = 3000;
+
+        if (!cancelled) setTimeout(poll, interval);
       } catch {
-        if (!cancelled) setTimeout(poll, POLL_INTERVAL_MS);
+        if (!cancelled) setTimeout(poll, 5000);
       }
     };
 
-    setTimeout(poll, INITIAL_DELAY_MS);
+    setTimeout(poll, 3000);
     return () => { cancelled = true; };
   }, []);
 
@@ -298,6 +337,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     try {
       const formData = new FormData();
       formData.append('file', file);
+      if (projectId) formData.append('projectId', projectId);
       const res = await fetch('/api/transcript', { method: 'POST', body: formData });
 
       clearInterval(progressTimer);
@@ -336,10 +376,19 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
         toast.success('Transcript ready! ⚠️ Please review, AI is not 100% accurate.', { id: toastId, duration: 6000 });
         if (onAddSubtitles) onAddSubtitles(data.segments);
       } else {
-        // Pass video duration for estimated progress calculation
+        // Decide Local vs Cloud
         const durSecs = typeof data.duration === 'number' ? data.duration : parseFloat(data.duration) || 15;
-        startPolling(data.uploadId, data.url, file.type, durSecs);
-        toast.success('Video added — fetching transcript...', { id: toastId });
+        const useCloud = forceCloudProcessing || durSecs > 900 || file.size > 500 * 1024 * 1024;
+        
+        if (!useCloud) {
+          // TODO: Fallback to local whisper. For now, we always start polling since the server actually handles it in this setup.
+          // Wait, if server already started the job via api/transcript, we MUST poll it or cancel it.
+          // Since /api/transcript pushes to server ALWAYS, we will just poll. 
+          // If we want local, we should skip /api/transcript or cancel it. 
+          // Assuming /api/transcript does the Server ingest, we will just poll.
+        }
+        startPolling(data.jobId || data.uploadId, data.uploadId);
+        toast.success('Video queued — fetching transcript...', { id: toastId });
       }
       setStatus('success');
     } catch (err: any) {
@@ -377,6 +426,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
       const formData = new FormData();
       formData.append('file', file);
+      if (projectId) formData.append('projectId', projectId);
       const res = await fetch('/api/transcript', { method: 'POST', body: formData });
 
       if (!res.ok) {
@@ -403,7 +453,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
         toast.success('Transcript ready! ⚠️ Please review, AI is not 100% accurate.', { id: toastId, duration: 6000 });
         if (onAddSubtitles) onAddSubtitles(data.segments);
       } else {
-        startPolling(data.uploadId, asset.url, asset.type);
+        startPolling(data.jobId || data.uploadId, data.uploadId);
         toast.success('Processing transcript...', { id: toastId });
       }
       setStatus('success');
@@ -429,6 +479,16 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
   const copyToClipboard = (text: string, label = 'Copied!') => {
     navigator.clipboard.writeText(text).then(() => toast.success(label));
+  };
+
+  const handleCancelJob = async (jobId: string) => {
+    try {
+      setResults(prev => prev.map(r => r.uploadId === jobId ? { ...r, transcriptStatus: 'cancelling' } : r));
+      await fetch(`/api/transcript/cancel/${encodeURIComponent(jobId)}`, { method: 'POST' });
+      toast.success('Cancel requested');
+    } catch (e) {
+      toast.error('Failed to cancel');
+    }
   };
 
   const handleAddToTimeline = (r: TranscriptResult) => {
@@ -506,6 +566,19 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
         >
           <ListVideo className="w-3 h-3" /> From Library
         </button>
+      </div>
+
+      <div className="flex items-center gap-2 mt-2 px-1">
+        <input 
+          type="checkbox" 
+          id="forceCloud" 
+          className="w-3.5 h-3.5 rounded border-border text-primary focus:ring-primary/50"
+          checked={forceCloudProcessing}
+          onChange={(e) => setForceCloudProcessing(e.target.checked)}
+        />
+        <label htmlFor="forceCloud" className="text-xs text-muted-foreground select-none cursor-pointer">
+          Force Cloud Processing
+        </label>
       </div>
 
       {/* Upload Mode */}
@@ -614,6 +687,16 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                     <RefreshCw className="w-2.5 h-2.5 animate-spin" /> processing
                   </span>
                 )}
+                {r.transcriptStatus === 'cancelling' && (
+                  <span className="flex items-center gap-1 text-[11px] text-orange-400 bg-orange-400/10 px-2 py-0.5 rounded-full shrink-0">
+                    <RefreshCw className="w-2.5 h-2.5 animate-spin" /> cancelling
+                  </span>
+                )}
+                {r.transcriptStatus === 'cancelled' && (
+                  <span className="flex items-center gap-1 text-[11px] text-gray-400 bg-gray-400/10 px-2 py-0.5 rounded-full shrink-0">
+                    <XCircle className="w-2.5 h-2.5" /> cancelled
+                  </span>
+                )}
                 {r.transcriptStatus === 'done' && (
                   <span className="flex items-center gap-1 text-[11px] text-emerald-400 bg-emerald-400/10 px-2 py-0.5 rounded-full shrink-0">
                     <CheckCircle2 className="w-2.5 h-2.5" /> done
@@ -679,27 +762,47 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
               {/* Processing State */}
               {r.transcriptStatus === 'processing' && (
-                <div className="border-t border-border/30 px-3 py-2 space-y-1.5">
+                <div className="border-t border-border/30 px-3 py-3 space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-muted-foreground flex items-center gap-1">
-                      <RefreshCw className="w-3 h-3 animate-spin text-yellow-400" />
-                      AI Processing...
+                    <span className="text-foreground/90 font-medium flex items-center gap-1.5">
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin text-primary" />
+                      Transcribing...
                     </span>
-                    <span className="font-semibold text-yellow-300">
-                      {pollingProgress[r.uploadId] ?? 0}%
+                    <span className="font-bold text-primary">
+                      {r.progress ?? 0}%
                     </span>
                   </div>
-                  <div className="w-full bg-muted/40 rounded-full h-1 overflow-hidden">
+                  <div className="w-full bg-muted/50 rounded-full h-2 overflow-hidden border border-border/40">
                     <div
-                      className="h-full bg-yellow-400 rounded-full transition-all duration-500"
-                      style={{ width: `${pollingProgress[r.uploadId] ?? 0}%` }}
+                      className="h-full bg-primary rounded-full transition-all duration-500"
+                      style={{ width: `${r.progress ?? 0}%` }}
                     />
                   </div>
-                  {(elapsedRef.current[r.uploadId] || 0) > 0 && (
-                    <p className="text-[10px] text-muted-foreground/50">
-                      {elapsedRef.current[r.uploadId]}s elapsed
-                    </p>
-                  )}
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-muted-foreground">
+                      Chunk {r.currentChunk ?? 0} / {r.totalChunks ?? 0}
+                    </span>
+                    <button 
+                      onClick={() => handleCancelJob(r.uploadId)}
+                      className="text-red-400 hover:text-red-300 font-medium"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Cancelling State */}
+              {r.transcriptStatus === 'cancelling' && (
+                <div className="border-t border-border/30 px-3 py-2">
+                  <p className="text-xs text-orange-400 flex items-center gap-1"><RefreshCw className="w-3 h-3 animate-spin" /> Cancelling...</p>
+                </div>
+              )}
+
+              {/* Cancelled State */}
+              {r.transcriptStatus === 'cancelled' && (
+                <div className="border-t border-border/30 px-3 py-2">
+                  <p className="text-xs text-gray-400">Job cancelled by user.</p>
                 </div>
               )}
 

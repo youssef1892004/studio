@@ -12,6 +12,7 @@ import (
 	"github.com/Starttoaster/video_to_text/internal/config"
 	"github.com/Starttoaster/video_to_text/internal/gateway"
 	"github.com/Starttoaster/video_to_text/internal/logger"
+	"github.com/Starttoaster/video_to_text/internal/storage"
 	"github.com/Starttoaster/video_to_text/internal/store"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.uber.org/zap"
@@ -39,10 +40,25 @@ func main() {
 	}
 	defer redisStore.Close()
 
+	// 3. Start Watcher
+	go gateway.StartJobTimeoutWatcher(redisStore)
+
+	// 3.5. Init S3 Client
+	s3Client, err := storage.NewS3Client(context.Background(), cfg)
+	if err != nil {
+		logger.Log.Fatal("Failed to initialize S3 client", zap.Error(err))
+	}
+
 	// 4. Setup Router
 	mux := http.NewServeMux()
 	mux.HandleFunc("/internal/ingest", gateway.AuthMiddleware(cfg, gateway.IngestHandler(redisStore)))
-	// Health check
+	mux.HandleFunc("/internal/status/", gateway.AuthMiddleware(cfg, gateway.StatusHandler(redisStore)))
+	mux.HandleFunc("/internal/cancel/", gateway.AuthMiddleware(cfg, gateway.CancelHandler(redisStore)))
+	mux.HandleFunc("/internal/result/", gateway.AuthMiddleware(cfg, gateway.ResultHandler(redisStore, s3Client)))
+	mux.HandleFunc("/internal/health", gateway.HealthHandler(redisStore, cfg.MaxConcurrency))
+	mux.HandleFunc("/internal/metrics", gateway.AuthMiddleware(cfg, gateway.MetricsHandler(redisStore, cfg.MaxConcurrency)))
+	
+	// Legacy Health check (keep for backwards compatibility if needed, but internal/health is better)
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("OK"))

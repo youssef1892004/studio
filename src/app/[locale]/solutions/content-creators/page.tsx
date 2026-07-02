@@ -2,11 +2,21 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ArrowLeft, Youtube, Mic, Video, Wand2, TrendingUp, DollarSign } from 'lucide-react';
 
-export const metadata: Metadata = {
-    title: 'لصناع المحتوى واليوتيوبرز | MuejamStudio',
-    description: 'ضاعف إنتاجك من الفيديوهات باستخدام الذكاء الاصطناعي. الحل الأمثل لقنوات "بدون وجه" (Faceless Channels)، البودكاست، والريلز.',
-    keywords: ['قنوات بدون وجه', 'الربح من اليوتيوب', 'صناعة محتوى', 'تيك توك', 'بودكاست', 'فويس اوفر'],
-};
+export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }): Promise<Metadata> {
+    const { locale } = await params;
+    return {
+        title: 'لصناع المحتوى | MuejamStudio',
+        description: 'أدوات ذكاء اصطناعي متكاملة لصناع المحتوى: مونتاج، تفريغ صوتي، وتوليد أصوات.',
+        keywords: ['صناعة المحتوى', 'يوتيوب', 'فيديوهات', 'تفريغ صوتي'],
+        alternates: {
+            canonical: `https://studio.muejam.com/${locale}/solutions/content-creators`,
+            languages: {
+                en: `https://studio.muejam.com/en/solutions/content-creators`,
+                ar: `https://studio.muejam.com/ar/solutions/content-creators`,
+            },
+        },
+    };
+}
 
 export default function ContentCreatorsPage() {
     return (

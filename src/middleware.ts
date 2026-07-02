@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 
 const locales = ['ar', 'en']
-const defaultLocale = 'en'
+const defaultLocale = 'ar'
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
@@ -22,6 +22,6 @@ export function middleware(request: NextRequest) {
 export const config = {
   // Matcher ignoring `/_next/` and `/api/` and all static file extensions dynamically
   matcher: [
-    '/((?!api|_next/static|_next/image|assets|logos|ffmpeg|wasm|.*\\.(?:ico|png|svg|jpg|jpeg|gif|webp|woff|woff2|ttf|eot|mp3|mp4|webm|wasm|json|ts|xml|txt|js|css)$).*)',
+    '/((?!api|_next/static|_next/image|assets|logos|ffmpeg|wasm|.*\\.(?:ico|png|svg|jpg|jpeg|gif|webp|woff|woff2|ttf|eot|mp3|mp4|webm|wasm|json|ts|xml|txt|js|css|webmanifest)$).*)',
   ],
 }

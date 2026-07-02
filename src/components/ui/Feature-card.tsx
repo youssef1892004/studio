@@ -136,10 +136,14 @@ export function Features() {
         setActiveId((prev) => (prev === id ? 0 : id));
     };
 
-    const leftColumn = [features[0], features[3]];
-    const centerTop = features[1];
-    const centerBottom = features[4];
-    const rightColumn = [features[2], features[5]];
+    // Reorder for the single grid so it matches the desktop columns and reads left to right
+    // Column 1: f0, f3
+    // Column 2: f1, f4
+    // Column 3: f2, f5
+    const gridFeatures = [
+        features[0], features[1], features[2],
+        features[3], features[4], features[5]
+    ];
 
     return (
         <section className="relative overflow-hidden px-8 py-20 md:px-16 lg:px-20">
@@ -151,59 +155,23 @@ export function Features() {
             </h2>
             </div>
 
-            {/* Mobile / Tablet */}
-            <div className="grid grid-cols-1 gap-5 lg:hidden">
-            {features.map((feature) => (
-                <FeatureCard
-                key={feature.id}
-                feature={feature}
-                isActive={activeId === feature.id}
-                onClick={() => handleCardClick(feature.id)}
-                />
-            ))}
-            </div>
-
-            {/* Desktop layout */}
-            <div className="hidden lg:grid lg:grid-cols-3 lg:gap-7 lg:items-start">
-            {/* Left column */}
-            <div className="flex flex-col gap-7 pt-10">
-                {leftColumn.map((feature) => (
-                <FeatureCard
-                    key={feature.id}
-                    feature={feature}
-                    isActive={activeId === feature.id}
-                    onClick={() => handleCardClick(feature.id)}
-                />
-                ))}
-            </div>
-
-            {/* Center column */}
-            <div className="flex flex-col gap-8 pt-10">
-                <FeatureCard
-                feature={centerTop}
-                isActive={activeId === centerTop.id}
-                onClick={() => handleCardClick(centerTop.id)}
-                />
-
-                <FeatureCard
-                feature={centerBottom}
-                isActive={activeId === centerBottom.id}
-                isCompact
-                onClick={() => handleCardClick(centerBottom.id)}
-                />
-            </div>
-
-            {/* Right column */}
-            <div className="flex flex-col gap-7 pt-10">
-                {rightColumn.map((feature) => (
-                <FeatureCard
-                    key={feature.id}
-                    feature={feature}
-                    isActive={activeId === feature.id}
-                    onClick={() => handleCardClick(feature.id)}
-                />
-                ))}
-            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 lg:gap-7 items-start pt-10">
+                {gridFeatures.map((feature, index) => {
+                    // Make the center-bottom item compact
+                    const isCenterBottom = index === 4;
+                    // Add specific column spacing or alignment if needed, though grid handles it naturally
+                    
+                    return (
+                        <div key={feature.id} className="flex flex-col">
+                            <FeatureCard
+                                feature={feature}
+                                isActive={activeId === feature.id}
+                                isCompact={isCenterBottom}
+                                onClick={() => handleCardClick(feature.id)}
+                            />
+                        </div>
+                    );
+                })}
             </div>
         </div>
         </section>

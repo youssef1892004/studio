@@ -3,15 +3,16 @@ import Image from "next/image";
 import Link from "next/link";
 import { FaArrowRight , FaArrowLeft} from "react-icons/fa";
 import { useLanguage } from "@/contexts/LanguageContext";
-function ExploreLink({ href }: { href: string }) {
-        const { t, locale } = useLanguage();
+export default function ExploreLink({ href }: { href: string }) {
+    const { t, locale } = useLanguage();
+    href = "/creators";
     return (
         <Link
-        href={href}
+        href={`/${locale}${href}`}
         className="inline-flex items-center gap-2 text-gray-200 underline underline-offset-4 text-sm hover:text-yellow-500 transition-colors"
         >
         {t.content.link}
-        {locale==="ar"?<FaArrowLeft size={14}/>:<FaArrowRight size={14}/>}
+        {locale === "ar" ? <FaArrowLeft size={14} /> : <FaArrowRight size={14} />}
         </Link>
     );
     }

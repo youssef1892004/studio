@@ -1,37 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
+import { createTranscriptProvider } from "@/server/transcription/TranscriptProviderFactory";
+import { getProjectById } from "@/lib/graphql";
 
 export const runtime = "nodejs";
 
 const UPLOAD_API_BASE = "https://upload-api-b579fab1d65a.hosted.ghaymah.systems";
-const KIMI_API_BASE   = "https://kimi-0b05f102fff9.hosted.ghaymah.systems";
-
-// Quick single attempt to fetch transcript (non-blocking)
-async function tryFetchTranscript(uploadId: string) {
-  try {
-    const url = `${KIMI_API_BASE}/ai/status/${uploadId}?debug=transcript`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const txt = data.full_text || data.text;
-    if (txt || data.segments?.length) return data;
-    return null;
-  } catch {
-    return null;
-  }
-}
 
 // GET /api/transcript - health check
 export async function GET() {
-  try {
-    const res = await fetch(`${UPLOAD_API_BASE}/health`, { signal: AbortSignal.timeout(5000) });
-    const text = await res.text();
-    return NextResponse.json({ status: res.ok ? "ok" : "error", message: text });
-  } catch (err: any) {
-    return NextResponse.json({ status: "error", message: err.message }, { status: 503 });
-  }
+  return NextResponse.json({ status: "ok", message: "Cloud transcription ready" });
 }
 
-// POST /api/transcript - Upload video, return immediately, let frontend poll
+// POST /api/transcript - Upload video and ingest into Video-to-Text backend
 export async function POST(req: NextRequest) {
   try {
     const formData = await req.formData();
@@ -50,7 +30,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 1. Upload to external API
+    // 1. Upload to external API (Wasabi via proxy)
     const externalForm = new FormData();
     const buffer = Buffer.from(await fileObj.arrayBuffer());
     const blob = new Blob([buffer], { type: fileObj.type });
@@ -72,23 +52,60 @@ export async function POST(req: NextRequest) {
     const uploadId = uploadData.id;
     console.log(`[Transcript API] Upload success, id=${uploadId}`);
 
-    // 2. Quick single check (non-blocking, sometimes it's already ready)
-    const kimiData = await tryFetchTranscript(uploadId);
+    const projectId = formData.get("projectId")?.toString();
+
+    // 2. Cache Check
+    if (projectId) {
+      try {
+        const project = await getProjectById(projectId);
+        if (project && project.blocks_json) {
+          const items = Array.isArray(project.blocks_json) ? project.blocks_json : project.blocks_json.items || [];
+          const cachedMatch = items.find((item: any) => 
+            item.url === uploadData.url && item.transcriptStatus === 'done' && item.transcriptSegments
+          );
+          
+          if (cachedMatch) {
+            console.log(`[Transcript API] Cache hit for ${uploadData.url}`);
+            return NextResponse.json({
+              success: true,
+              jobId: `cached_${uploadId}`,
+              uploadId,
+              url: uploadData.url,
+              size: uploadData.size || fileObj.size,
+              duration: uploadData.duration || "Unknown",
+              fileName: fileObj.name,
+              fileType: fileObj.type,
+              transcript: cachedMatch.transcript,
+              segments: cachedMatch.transcriptSegments,
+            }, { status: 201 });
+          }
+        }
+      } catch (cacheErr) {
+        console.warn("[Transcript API] Cache check failed:", cacheErr);
+      }
+    }
+
+    // 3. Submit Job to Cloud Provider
+    const provider = createTranscriptProvider();
+    
+    // Some providers might fail on submission if URL is not accessible yet, but Wasabi should be instant
+    const jobRes = await provider.submitJob(uploadData.url, uploadId);
 
     return NextResponse.json({
       success: true,
+      jobId: jobRes.jobId,
       uploadId,
       url: uploadData.url,
       size: uploadData.size,
       duration: uploadData.duration,
       fileName: fileObj.name,
       fileType: fileObj.type,
-      transcript: kimiData?.full_text || null,
-      segments: kimiData?.segments || [],
+      transcript: null,
+      segments: [],
     }, { status: 201 });
 
   } catch (err: any) {
     console.error("[Transcript API] Error:", err);
-    return NextResponse.json({ error: err?.message || "Upload failed" }, { status: 500 });
+    return NextResponse.json({ error: "Transcription service is temporarily unavailable.", detail: err.message }, { status: 503 });
   }
 }

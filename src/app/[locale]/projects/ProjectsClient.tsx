@@ -69,6 +69,35 @@ export default function ProjectsClient() {
     const router = useRouter();
     const { t, locale } = useLanguage();
     const pathname = usePathname();
+    const [showUpgradeBanner, setShowUpgradeBanner] = useState(false);
+
+    useEffect(() => {
+        if (typeof window !== 'undefined') {
+            const searchParams = new URLSearchParams(window.location.search);
+            if (searchParams.get('new') === 'true' || searchParams.get('action') === 'create') {
+                setIsWizardOpen(true);
+                // Clear param so it doesn't reopen
+                const newUrl = window.location.pathname;
+                window.history.replaceState({}, '', newUrl);
+            }
+        }
+    }, []);
+
+    useEffect(() => {
+        if (authContext.subscription === null) {
+            const hiddenUntil = localStorage.getItem('hideUpgradeBanner');
+            if (!hiddenUntil || Date.now() > Number(hiddenUntil)) {
+                setShowUpgradeBanner(true);
+            }
+        } else {
+            setShowUpgradeBanner(false);
+        }
+    }, [authContext.subscription]);
+
+    const hideBanner = () => {
+        setShowUpgradeBanner(false);
+        localStorage.setItem('hideUpgradeBanner', (Date.now() + 7 * 24 * 60 * 60 * 1000).toString());
+    };
 
     const switchLanguage = () => {
         const nextLocale = locale === 'ar' ? 'en' : 'ar';
@@ -264,7 +293,7 @@ export default function ProjectsClient() {
                         <SidebarItem icon={Home} label={t.projects.home} href="/projects" active />
                         <SidebarItem icon={Search} label={t.projects.search} badge={t.projects.Soon} />
                         <SidebarItem icon={Sparkles} label={t.projects.aiTools} badge={t.projects.Soon} />
-                        <SidebarItem icon={Settings} label={t.projects.settings} href="/profile" />
+                        <SidebarItem icon={Settings} label={t.projects.settings} href="/settings" />
                         <SidebarItem icon={DollarSign} label={t.projects.pricing} href="/pricing" />
                         <SidebarItem icon={FileText} label={t.projects.docs} href="/docs" />
 
@@ -286,7 +315,7 @@ export default function ProjectsClient() {
                         <SidebarItem icon={HelpCircle} label={t.projects.help} badge={t.projects.Soon} />
                         <SidebarItem icon={Mail} label={t.projects.contactUs} href="/contact" />
                         <SidebarItem icon={LogOut} label={t.projects.logout} onClick={() => authContext.logout()} />
-                        <Link href="/profile" className="mt-2 flex items-center gap-2 p-1.5 rounded-lg hover:bg-[#1E293B] transition-colors cursor-pointer">
+                        <Link href="/settings" className="mt-2 flex items-center gap-2 p-1.5 rounded-lg hover:bg-[#1E293B] transition-colors cursor-pointer">
                             {authContext.user?.avatarUrl ? (
                                 <img src={authContext.user.avatarUrl} alt="Avatar" className="w-7 h-7 rounded-md object-cover" />
                             ) : (
@@ -320,7 +349,7 @@ export default function ProjectsClient() {
                             </button>
                             <button onClick={() => toast("هذه الميزة تحت التطوير، قريباً!", { icon: "🚀" })} className="hidden sm:block text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Search className="w-5 h-5" /></button>
                             <button onClick={() => toast("الإشعارات تحت التطوير، قريباً!", { icon: "🔔" })} className="hidden sm:block text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Bell className="w-5 h-5" /></button>
-                            <button onClick={() => router.push('/profile')} className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Settings className="w-5 h-5" /></button>
+                            <button onClick={() => router.push('/settings')} className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Settings className="w-5 h-5" /></button>
                             <button onClick={() => toast("دعوة فريق العمل تحت التطوير، قريباً!", { icon: "🚧" })} className="hidden md:block text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><UserPlus className="w-5 h-5" /></button>
                             <button onClick={() => toast("إدارة فريق العمل تحت التطوير، قريباً!", { icon: "🚧" })} className="hidden md:block text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"><Users className="w-5 h-5" /></button>
                             <button 
@@ -352,6 +381,31 @@ export default function ProjectsClient() {
                             >
                                 توثيق الآن
                             </button>
+                        </div>
+                    )}
+
+                    {/* Upgrade Banner */}
+                    {showUpgradeBanner && (
+                        <div className="bg-gradient-to-r from-blue-900/50 to-indigo-900/50 border-b border-blue-500/30 px-6 py-3 flex flex-col sm:flex-row sm:items-center justify-between shadow-inner z-20 relative gap-3">
+                            <div className="flex items-center gap-3">
+                                <Sparkles className="w-5 h-5 text-yellow-400 shrink-0" />
+                                <p className="text-blue-100 text-sm font-medium">
+                                    {locale === 'ar' 
+                                        ? "أنت على الخطة المجانية. قم بالترقية لفتح الأصوات المميزة وتصدير 1080p."
+                                        : "You're on the Free plan. Upgrade to unlock premium voices and 1080p export."}
+                                </p>
+                            </div>
+                            <div className="flex items-center gap-3 self-end sm:self-auto shrink-0">
+                                <button 
+                                    onClick={() => router.push('/pricing')}
+                                    className="px-4 py-1.5 bg-yellow-500 hover:bg-yellow-400 text-slate-900 text-xs font-bold rounded-lg transition-colors shadow-lg"
+                                >
+                                    {locale === 'ar' ? "عرض الخطط" : "View Plans"}
+                                </button>
+                                <button onClick={hideBanner} className="text-blue-300 hover:text-white p-1 rounded hover:bg-white/10 transition-colors">
+                                    <X className="w-4 h-4" />
+                                </button>
+                            </div>
                         </div>
                     )}
 

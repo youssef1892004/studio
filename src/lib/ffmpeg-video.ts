@@ -1244,7 +1244,7 @@ export async function renderTimelineToVideo(
             // B. External Audio (Voice/Music)
             let extAudCount = 0;
             for (const item of audioItems) {
-                let url = item.audioUrl || (typeof item.content === 'string' && (item.content.startsWith('http') || item.content.startsWith('blob') || item.content.startsWith('/')) ? item.content : null);
+                let url = item.audioUrl || (item as any).url || (typeof item.content === 'string' && (item.content.startsWith('http') || item.content.startsWith('blob') || item.content.startsWith('/')) ? item.content : null);
                 if (!url) {
                     console.warn('[FFmpeg] Skipping audio item without valid url:', item.id);
                     continue;

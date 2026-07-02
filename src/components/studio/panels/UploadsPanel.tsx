@@ -23,6 +23,7 @@ interface Asset {
     created_at?: string;
     status: 'uploading' | 'pending' | 'ready' | 'error';
     localUrl?: string; // For cleanup
+    uploadLoadedBytes?: number; // Progress tracking
 }
 
 const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, onAddAsset, isHeadless = false }) => {
@@ -117,11 +118,23 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
         const videoRaw = (item.video_url && item.video_url.length > 0) ? item.video_url : null;
         const voiceRaw = (item.voice_url && item.voice_url.length > 0) ? item.voice_url : null;
 
-        let rawUrl = imageRaw || videoRaw || voiceRaw;
+        let type = 'image';
+        let rawUrl = null;
+
+        if (videoRaw) {
+            type = 'video';
+            rawUrl = videoRaw;
+        } else if (voiceRaw) {
+            type = 'audio';
+            rawUrl = voiceRaw;
+        } else {
+            type = 'image';
+            rawUrl = imageRaw;
+        }
+
         if (Array.isArray(rawUrl)) rawUrl = rawUrl[0];
         const url = typeof rawUrl === 'string' ? rawUrl : '';
 
-        const type = imageRaw ? 'image' : videoRaw ? 'video' : 'audio';
         // Fallback name parsing if not explicit
         const name = item.name || (url ? (url.split('/').pop() || 'Asset') : item.id);
 
@@ -342,45 +355,71 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
 
         // Helper: Upload Single File
         const uploadSingle = async (asset: Asset, file: File) => {
-            try {
+            return new Promise((resolve, reject) => {
                 const formData = new FormData();
                 formData.append('file', file);
                 formData.append('project_id', project?.id || 'temp');
 
-                const res = await fetch('/api/upload', {
-                    method: 'POST',
-                    body: formData
-                });
+                const xhr = new XMLHttpRequest();
+                xhr.open('POST', '/api/upload');
 
-                if (!res.ok) {
-                    const errorData = await res.json().catch(() => ({}));
-                    throw new Error(errorData.error || errorData.message || `Upload failed with status ${res.status}`);
-                }
-
-                const data = await res.json();
-
-                if (data.warning || data.dbError) {
-                    console.warn(`[${file.name}] Upload Warning:`, data.warning, data.dbError);
-                    // Optional: Show aggregated warning?
-                }
-
-                setAssets(prev => prev.map(a => {
-                    if (a.clientId === asset.clientId) {
-                        return {
-                            ...a,
-                            id: data.id || a.id,
-                            url: data.url,
-                            created_at: data.created_at || a.created_at,
-                            status: 'pending' as const,
-                        };
+                xhr.upload.onprogress = (e) => {
+                    if (e.lengthComputable) {
+                        setAssets(prev => prev.map(a => 
+                            a.clientId === asset.clientId 
+                                ? { ...a, uploadLoadedBytes: e.loaded } 
+                                : a
+                        ));
                     }
-                    return a;
-                }));
-            } catch (error) {
-                console.error(`[${file.name}] Failed:`, error);
-                setAssets(prev => prev.map(a => a.clientId === asset.clientId ? { ...a, status: 'error' } : a));
-                throw error; // Re-throw to count failures
-            }
+                };
+
+                xhr.onload = () => {
+                    if (xhr.status >= 200 && xhr.status < 300) {
+                        try {
+                            const data = JSON.parse(xhr.responseText);
+                            
+                            if (data.warning || data.dbError) {
+                                console.warn(`[${file.name}] Upload Warning:`, data.warning, data.dbError);
+                            }
+
+                            setAssets(prev => prev.map(a => {
+                                if (a.clientId === asset.clientId) {
+                                    return {
+                                        ...a,
+                                        id: data.id || a.id,
+                                        url: data.url,
+                                        created_at: data.created_at || a.created_at,
+                                        status: 'pending' as const,
+                                        uploadLoadedBytes: undefined
+                                    };
+                                }
+                                return a;
+                            }));
+                            resolve(data);
+                        } catch (err) {
+                            reject(err);
+                        }
+                    } else {
+                        let errorMessage = `Upload failed with status ${xhr.status}`;
+                        try {
+                            const errorData = JSON.parse(xhr.responseText);
+                            errorMessage = errorData.error || errorData.message || errorMessage;
+                        } catch (e) {}
+                        
+                        console.error(`[${file.name}] Failed:`, errorMessage);
+                        setAssets(prev => prev.map(a => a.clientId === asset.clientId ? { ...a, status: 'error', uploadLoadedBytes: undefined } : a));
+                        reject(new Error(errorMessage));
+                    }
+                };
+
+                xhr.onerror = () => {
+                    console.error(`[${file.name}] Failed: Network Error`);
+                    setAssets(prev => prev.map(a => a.clientId === asset.clientId ? { ...a, status: 'error', uploadLoadedBytes: undefined } : a));
+                    reject(new Error('Network Error'));
+                };
+
+                xhr.send(formData);
+            });
         };
 
         // 2. Process All
@@ -507,7 +546,7 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                                                     action: 'add',
                                                     url: fullUrl,
                                                     name: file.name,
-                                                    type: file.type.startsWith('image/') ? 'image' : file.type.startsWith('video/') ? 'video' : 'audio'
+                                                    type: file.type
                                                 });
                                                 e.dataTransfer.setData('application/json', payload);
                                                 e.dataTransfer.setData('text/plain', payload);
@@ -564,9 +603,15 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                                                         {file.name}
                                                     </p>
                                                     <div className="flex items-center gap-2">
-                                                        <p className="text-[10px] text-studio-text-muted">
-                                                            {formatSize(file.size || 0)}
-                                                        </p>
+                                                        {file.status === 'uploading' && file.uploadLoadedBytes !== undefined ? (
+                                                            <p className="text-[10px] text-studio-text-muted whitespace-nowrap">
+                                                                {formatSize(file.uploadLoadedBytes)} / {formatSize(file.size || 0)}
+                                                            </p>
+                                                        ) : (
+                                                            <p className="text-[10px] text-studio-text-muted">
+                                                                {formatSize(file.size || 0)}
+                                                            </p>
+                                                        )}
                                                         {file.status === 'uploading' && <span className="text-[10px] text-studio-text">جاري الرفع...</span>}
                                                         {file.status === 'pending' && <span className="text-[10px] text-yellow-500/70">مزامنة...</span>}
                                                         {file.status === 'error' && <span className="text-[10px] text-red-500">فشل الرفع</span>}

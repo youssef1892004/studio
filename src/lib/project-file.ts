@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import { MuejamProjectFile, StudioBlock } from './types';
+import { MuejamProjectFile, StudioBlock, TimelineLayer } from './types';
 
 // Helper to fetch blob from URL
 async function fetchBlob(url: string): Promise<{ blob: Blob; type: string }> {
@@ -30,7 +30,8 @@ export async function createMuejamFile(
     projectTitle: string,
     cards: StudioBlock[],
     timelineItems: any[],
-    activePresetId: string
+    activePresetId: string,
+    layersState?: TimelineLayer[]
 ): Promise<Blob> {
     const zip = new JSZip();
     const assetsFolder = zip.folder("assets");
@@ -96,7 +97,8 @@ export async function createMuejamFile(
         },
         content: {
             voiceBlocks: processedCards,
-            timelineItems: processedItems
+            timelineItems: processedItems,
+            layersState: layersState
         }
     };
 

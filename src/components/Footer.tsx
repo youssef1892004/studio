@@ -11,6 +11,7 @@ import {
   FaPhoneAlt,
 } from "react-icons/fa";
 import { useLanguage } from "@/contexts/LanguageContext";
+import HijriDate from "./HijriDate";
 
 const Footer = () => {
   const { t, locale } = useLanguage();
@@ -27,11 +28,11 @@ const Footer = () => {
       },
       {
         label: t.footer.sections.product.links.tts,
-        href: "#",
+        href: "/creators/tts",
       },
       {
         label: t.footer.sections.product.links.voice,
-        href: "#",
+        href: "/creators/clone",
       },
     ],
 
@@ -60,11 +61,11 @@ const Footer = () => {
     [t.footer.sections.legal.title]: [
       {
         label: t.footer.sections.legal.links.privacy,
-        href: "/privacy",
+        href: "/legal#privacy",
       },
       {
         label: t.footer.sections.legal.links.terms,
-        href: "/terms",
+        href: "/legal#terms",
       },
     ],
   };
@@ -107,7 +108,7 @@ const Footer = () => {
               </Link>
 
               <Link
-                href="https://instagram.com"
+                href="https://instagram.com/muejam"
                 target="_blank"
                 rel="noreferrer"
                 className="text-gray-400 hover:text-white transition-colors"
@@ -161,23 +162,18 @@ const Footer = () => {
 
         {/* Bottom Bar */}
         <div className="mt-12 pt-8 border-t border-gray-400 flex flex-col md:flex-row items-center justify-between gap-4">
-          <p className="text-gray-400 text-sm">
-            © {new Date().getFullYear()} Muejam.{" "}
-            {t.footer.allRightsReserved}
+          <p className="text-gray-400 text-sm flex items-center flex-wrap gap-2">
+            <span>© {new Date().getFullYear()} Muejam. {t.footer.allRightsReserved}</span>
+            <span className="hidden sm:inline">•</span>
+            <HijriDate />
           </p>
 
           <div className="flex items-center gap-6">
-            <Link
-              href="/privacy"
-              className="text-gray-400 text-sm hover:text-gray-400 transition-colors"
-            >
+            <Link href="/legal#privacy" className="hover:text-blue-500 transition-colors">
               {t.footer.privacyPolicy}
             </Link>
-
-            <Link
-              href="/terms"
-              className="text-gray-400 text-sm hover:text-gray-400 transition-colors"
-            >
+            <span className="text-gray-600">•</span>
+            <Link href="/legal#terms" className="hover:text-blue-500 transition-colors">
               {t.footer.termsOfService}
             </Link>
           </div>

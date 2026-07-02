@@ -1,6 +1,7 @@
 // src/components/WaveformSegment.tsx
 'use client';
 import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { useAssetBuffer } from './studio/hooks/useAssetBuffer';
 import { Scissors, Trash2, Check, X } from 'lucide-react';
 
 interface WaveformSegmentProps {
@@ -20,7 +21,10 @@ interface WaveformSegmentProps {
   quality?: 'low' | 'high';
 }
 
-const WaveformSegment: React.FC<WaveformSegmentProps> = ({
+// Global cache to prevent re-fetching and re-decoding when virtualized
+const waveformCache = new Map<string, { peaks: number[], duration: number }>();
+
+const WaveformSegment: React.FC<WaveformSegmentProps> = React.memo(({
   audioUrl,
   duration,
   isPlaying,
@@ -45,6 +49,8 @@ const WaveformSegment: React.FC<WaveformSegmentProps> = ({
   const [selectedRegion, setSelectedRegion] = useState<{ start: number; end: number } | null>(null);
   const [isDragging, setIsDragging] = useState<'start' | 'end' | 'middle' | null>(null);
 
+  const bufferedUrl = useAssetBuffer(audioUrl);
+
   // توليد موجة حقيقية من الصوت
   useEffect(() => {
     let mounted = true;
@@ -54,6 +60,18 @@ const WaveformSegment: React.FC<WaveformSegmentProps> = ({
         console.log("🎵 بدء تحميل الموجة لـ:", audioUrl);
 
         if (!audioUrl || typeof audioUrl !== "string" || audioUrl.trim() === "") {
+          setIsLoaded(true);
+          return;
+        }
+
+        // Check Cache First
+        if (waveformCache.has(audioUrl)) {
+          const cached = waveformCache.get(audioUrl)!;
+          console.log("⚡ استرجاع الموجة من الكاش:", audioUrl);
+          setWaveformData(cached.peaks);
+          if (onDurationLoaded) {
+            setTimeout(() => onDurationLoaded(cached.duration), 0);
+          }
           setIsLoaded(true);
           return;
         }
@@ -69,10 +87,8 @@ const WaveformSegment: React.FC<WaveformSegmentProps> = ({
         } else {
           // 🔗 روابط Wasabi أو سيرفر - نستخدم البروكسي لتجاوز مشاكل CORS/403
           console.log("🌐 جارٍ تحميل من الخادم عبر البروكسي...");
-          const origin = window.location.origin;
-          // Use asset-proxy instead of proxy-audio for robust S3 fetch
-          const proxyUrl = `${origin}/api/asset-proxy?url=${encodeURIComponent(audioUrl)}`;
-          const response = await fetch(proxyUrl);
+          if (!bufferedUrl) return;
+          const response = await fetch(bufferedUrl);
           if (!response.ok) throw new Error(`فشل تحميل الصوت: ${response.status}`);
           arrayBuffer = await response.arrayBuffer();
         }
@@ -82,13 +98,15 @@ const WaveformSegment: React.FC<WaveformSegmentProps> = ({
         }
 
         // --- Calculate Duration ---
+        let audioDuration = 0;
         try {
           const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
           // Decode a copy of the buffer to allow reused for waveform generation
           const decodedBuffer = await audioCtx.decodeAudioData(arrayBuffer.slice(0));
+          audioDuration = decodedBuffer.duration;
           if (onDurationLoaded) {
             // Call with a small delay to avoid state update overlaps or ensure parent is ready
-            setTimeout(() => onDurationLoaded(decodedBuffer.duration), 0);
+            setTimeout(() => onDurationLoaded(audioDuration), 0);
           }
         } catch (durErr) {
           console.warn("فشل حساب مدة الصوت:", durErr);
@@ -111,7 +129,9 @@ const WaveformSegment: React.FC<WaveformSegmentProps> = ({
 
           if (peaks && peaks.length > 0) {
             console.log("✅ تم توليد الموجة بواسطة Wasm:", peaks.length);
-            setWaveformData(Array.from(peaks)); // Convert Float32Array to number[]
+            const peaksArray = Array.from(peaks as Float32Array) as number[];
+            waveformCache.set(audioUrl, { peaks: peaksArray, duration: audioDuration }); // Cache
+            setWaveformData(peaksArray); // Convert Float32Array to number[]
             setIsLoaded(true);
             return;
           }
@@ -157,6 +177,7 @@ const WaveformSegment: React.FC<WaveformSegmentProps> = ({
         const maxAmplitude = Math.max(...filteredData, 0.0001);
         const normalized = filteredData.map((n) => Math.min(n / maxAmplitude, 1));
 
+        waveformCache.set(audioUrl, { peaks: normalized, duration: audioBuffer.duration }); // Cache
         setWaveformData(normalized);
         setIsLoaded(true);
       } catch (error) {
@@ -225,7 +246,7 @@ const WaveformSegment: React.FC<WaveformSegmentProps> = ({
     // رسم الموجة بشكل عصري (Rounded Bars)
     const barWidth = width / waveformData.length;
     const centerY = height / 2;
-    
+
     // حساب الفراغات وعرض العمود ودوران الحواف ديناميكياً
     const gap = barWidth > 4 ? 2 : barWidth > 2 ? 1 : 0.5;
     const actualBarWidth = Math.max(barWidth - gap, 1.5);
@@ -458,6 +479,6 @@ const WaveformSegment: React.FC<WaveformSegmentProps> = ({
 
     </div>
   );
-};
+});
 
 export default WaveformSegment;

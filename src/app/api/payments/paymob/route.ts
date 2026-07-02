@@ -118,6 +118,16 @@ export async function POST(req: Request) {
       }
     `;
 
+    const getDbPlanId = (id: string) => {
+      const planUuidMap: Record<string, string> = {
+        'free': 'dead6c08-8596-4be0-a0e0-674e88d0687a',
+        'creator': 'd9a1565c-adce-4384-8122-bf0e2c7ad6be',
+        'pro': 'a9b3ad82-7c63-4648-b8b1-2e19aa0a5140',
+        'business': '67a23eef-cd91-4f51-b35e-74d5232c81cc'
+      };
+      return planUuidMap[id] || id;
+    };
+
     const hasuraResponse = await fetch(process.env.NEXT_PUBLIC_HASURA_GRAPHQL_URL!, {
         method: 'POST',
         headers: {
@@ -130,7 +140,7 @@ export async function POST(req: Request) {
                 userId: userId,
                 amount: parseInt(amount_cents),
                 orderId: orderId.toString(),
-                planId: plan_id,
+                planId: getDbPlanId(plan_id),
                 createdAt: new Date().toISOString(),
             },
         }),

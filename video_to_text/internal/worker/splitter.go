@@ -77,6 +77,33 @@ func (w *Splitter) Start(ctx context.Context) {
 }
 
 func (w *Splitter) processJob(ctx context.Context, jobID string) error {
+	// 0. Check for Cancellation
+	details, err := w.store.GetJobDetails(ctx, jobID)
+	if err == nil && (details.Status == "cancelled" || details.Status == "cancel_requested") {
+		logger.Log.Info("Skipping cancelled job in splitter", zap.String("job_id", jobID))
+		if details.Status == "cancel_requested" {
+			w.store.MarkJobCancelled(ctx, jobID)
+		}
+		return nil // Drop the job gracefully
+	}
+
+	// Start Heartbeat
+	hbCtx, hbCancel := context.WithCancel(ctx)
+	defer hbCancel()
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		w.store.UpdateHeartbeat(ctx, jobID)
+		for {
+			select {
+			case <-ticker.C:
+				w.store.UpdateHeartbeat(ctx, jobID)
+			case <-hbCtx.Done():
+				return
+			}
+		}
+	}()
+
 	// 1. Update Status -> PROCESSING
 	if err := w.store.UpdateJobStatus(ctx, jobID, "PROCESSING"); err != nil {
 		return fmt.Errorf("failed to update status: %w", err)

@@ -45,7 +45,15 @@ export function structureTimelineData(
 
         // Auto-name: subtitle layers get "Subtitles", others get "Layer N"
         const hasTextItems = groupItems.some(i => i.type === 'text');
-        const autoName = hasTextItems ? 'Subtitles' : `Layer ${originalIndex + 1}`;
+        const hasAudioItems = groupItems.some(i => i.type === 'audio' || i.type === 'voice' || i.type === 'music');
+        
+        let layerType: 'text' | 'visual' | 'audio' = 'visual';
+        if (hasTextItems) layerType = 'text';
+        else if (hasAudioItems && !groupItems.some(i => i.type === 'video' || i.type === 'image' || i.type === 'scene')) {
+            layerType = 'audio';
+        }
+
+        const autoName = hasTextItems ? 'Subtitles' : (layerType === 'audio' ? `Audio ${originalIndex + 1}` : `Layer ${originalIndex + 1}`);
 
         const layerId = existingLayer ? existingLayer.id : `layer-${originalIndex}-${uuidv4().slice(0, 8)}`;
 
@@ -59,7 +67,7 @@ export function structureTimelineData(
 
         layers.push({
             id: layerId,
-            type: hasTextItems ? 'text' : 'visual',
+            type: layerType,
             order: originalIndex, // Preserve original index
             name: existingLayer?.name || autoName,
             isLocked: existingLayer?.isLocked || false,

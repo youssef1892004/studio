@@ -34,6 +34,10 @@ export default function EditorCanvas({
     );
 
     function handleDragEnd({ active, over }: DragEndEvent) {
+        console.log("[DND KIT] onDragEnd", {
+            active: active?.id,
+            over: over?.id
+        });
         if (over && active.id !== over.id) {
             const oldIndex = cards.findIndex(item => item.id === active.id);
             const newIndex = cards.findIndex(item => item.id === over.id);

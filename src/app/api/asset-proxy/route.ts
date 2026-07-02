@@ -23,6 +23,17 @@ function guessMime(u: string) {
     return 'application/octet-stream';
 }
 
+export const dynamic = 'force-dynamic';
+
+const s3Client = new S3Client({
+    region: AWS_REGION,
+    endpoint: WASABI_ENDPOINT,
+    credentials: {
+        accessKeyId: AWS_ACCESS_KEY_ID || '',
+        secretAccessKey: AWS_SECRET_ACCESS_KEY || '',
+    } 
+});
+
 export async function GET(request: NextRequest) {
     try {
         const { searchParams } = new URL(request.url);
@@ -43,6 +54,14 @@ export async function GET(request: NextRequest) {
         }
 
         // URL parser based extraction for robust S3 / Wasabi parsing
+        console.log(
+            "[ASSET_PROXY]", 
+            fileUrl, 
+            "Range:", request.headers.get("range"),
+            "Dest:", request.headers.get("sec-fetch-dest"),
+            "Ref:", request.headers.get("referer")
+        );
+
         let key = '';
         try {
             const parsedUrl = new URL(fileUrl);
@@ -77,14 +96,6 @@ export async function GET(request: NextRequest) {
 
         console.log('[asset-proxy] Extracted key:', key, 'from:', fileUrl);
 
-        const s3Client = new S3Client({
-            region: AWS_REGION,
-            endpoint: WASABI_ENDPOINT,
-            credentials: {
-                accessKeyId: AWS_ACCESS_KEY_ID,
-                secretAccessKey: AWS_SECRET_ACCESS_KEY,
-            }
-        });
 
         const range = request.headers.get('range'); // Capture Client Range Request
 
@@ -100,9 +111,29 @@ export async function GET(request: NextRequest) {
             return NextResponse.json({ error: 'File not found' }, { status: 404 });
         }
 
-        // Convert stream to Web Response
-        // @ts-ignore
-        const stream = response.Body.transformToWebStream();
+        // Convert stream to Web Response safely handling client aborts
+        const nodeStream = response.Body as any;
+        const stream = new ReadableStream({
+            async start(controller) {
+                try {
+                    for await (const chunk of nodeStream) {
+                        controller.enqueue(chunk);
+                    }
+                    controller.close();
+                } catch (e: any) {
+                    if (e?.code === 'ERR_INVALID_STATE') {
+                        // Client aborted the request, ignore
+                        return;
+                    }
+                    controller.error(e);
+                }
+            },
+            cancel() {
+                if (typeof nodeStream.destroy === 'function') {
+                    nodeStream.destroy();
+                }
+            }
+        });
 
         const headers: Record<string, string> = {
             'Access-Control-Allow-Origin': '*',

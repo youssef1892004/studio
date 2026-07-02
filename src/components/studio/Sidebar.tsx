@@ -3,7 +3,7 @@ import Image from 'next/image';
 import {
     Cloud, Type, SlidersHorizontal, Filter,
     Wand2, Music, Mic, Sparkles,
-    Undo2, Redo2, LogOut, Save, Download, FileText, Layers
+    Undo2, Redo2, LogOut, Save, Download, FileText, Layers, Stethoscope
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -17,11 +17,13 @@ interface SidebarItem {
 const sidebarItems: SidebarItem[] = [
     { id: 'media',      label: 'Media',      icon: Cloud },
     { id: 'text',       label: 'Text',       icon: Type },
+    { id: 'voice',      label: 'Voice',      icon: Mic },
     { id: 'properties', label: 'Properties', icon: SlidersHorizontal },
     { id: 'filter',     label: 'Filter',     icon: Filter },
     { id: 'ai_assistant', label: 'AI Assistant', icon: Sparkles },
     { id: 'audio',      label: 'Audio',      icon: Music },
     { id: 'transcript', label: 'Transcript', icon: FileText },
+    { id: 'ai_audit',   label: 'AI Audit',   icon: Stethoscope },
     { id: 'layers',     label: 'Layers',     icon: Layers },
 ];
 

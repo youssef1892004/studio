@@ -44,3 +44,4 @@ next-env.d.ts
 target/
 **/*.rs.bk
 .env.local
+a\\
