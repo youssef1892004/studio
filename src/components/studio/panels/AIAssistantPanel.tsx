@@ -58,30 +58,37 @@ export default function AIAssistantPanel({
     hasLoadedRef.current = true;
   }, [project?.id, project?.blocks_json?.aiAssistantMessages]);
 
-  // 2. Persist messages to Database & LocalStorage on updates (after initial load)
+  // 2. Persist messages to Database & LocalStorage on updates (debounced to avoid flooding DB during streaming)
   useEffect(() => {
     if (!hasLoadedRef.current || !project?.id || messages.length === 0) return;
     try {
       localStorage.setItem(`studo_assistant_msgs_${project.id}`, JSON.stringify(messages));
       
-      // Save directly to Hasura Database blocks_json
-      if (messages.length > 1 || (messages.length === 1 && messages[0].id !== "welcome")) {
-        fetch('/api/projects/update-blocks', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            projectId: project.id,
-            blocks_json: {
-              ...(project.blocks_json || {}),
-              aiAssistantMessages: messages
-            }
-          })
-        }).catch(err => console.warn('Failed to persist assistant messages to DB:', err));
-      }
+      // Do not make DB requests while actively receiving streaming tokens
+      if (isLoading) return;
+
+      // Debounce DB write so it only saves once after streaming completes
+      const timeoutId = setTimeout(() => {
+        if (messages.length > 1 || (messages.length === 1 && messages[0].id !== "welcome")) {
+          fetch('/api/projects/update-blocks', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              projectId: project.id,
+              blocks_json: {
+                ...(project.blocks_json || {}),
+                aiAssistantMessages: messages
+              }
+            })
+          }).catch(err => console.warn('Failed to persist assistant messages to DB:', err));
+        }
+      }, 1000);
+
+      return () => clearTimeout(timeoutId);
     } catch (e) {
       console.warn("Failed to save assistant messages:", e);
     }
-  }, [messages, project?.id]);
+  }, [messages, project?.id, isLoading]);
 
   // 3. Auto-resize textarea height as user types
   useLayoutEffect(() => {
