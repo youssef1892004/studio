@@ -1,0 +1,14 @@
+[
+  {
+    "id": "pod_headphones_emoji",
+    "name": "Headphones Emoji",
+    "category": "emoji",
+    "keywords": ["headphones", "listen", "audio", "sound"],
+    "style": "3d_emoji",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["podcast"],
+    "relativePath": "emoji/pod_headphones_emoji.png",
+    "version": "1.0.0"
+  }
+]

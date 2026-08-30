@@ -1,0 +1,14 @@
+[
+  {
+    "id": "fin_dollar_bag",
+    "name": "Money Bag",
+    "category": "icons",
+    "keywords": ["money", "dollar", "wealth", "cash", "invest", "finance"],
+    "style": "flat_vector",
+    "language": "en",
+    "supportedPlatforms": ["web", "mobile"],
+    "tags": ["finance"],
+    "relativePath": "icons/fin_dollar_bag.svg",
+    "version": "1.0.0"
+  }
+]

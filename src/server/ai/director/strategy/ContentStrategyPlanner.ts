@@ -30,6 +30,7 @@ export class ContentStrategyPlanner extends BasePlanner {
   }
 
   protected async normalize(rawOutput: any): Promise<any> {
+    if (rawOutput && Object.keys(rawOutput).length > 0) return rawOutput;
     return {
       structure: {
         hook: 'Did you know...',

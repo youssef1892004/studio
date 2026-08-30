@@ -76,9 +76,8 @@ const Footer = () => {
         <div className="grid grid-cols-2 md:grid-cols-6 gap-35">
           {/* Logo & Social */}
           <div className="col-span-2">
-            <Link href="/" className="flex items-center gap-2 mb-4">
-              <Image src="/logo.svg" alt="Logo" width={20} height={20} />
-              <span className="font-semibold text-lg">Muejam</span>
+            <Link href="/" className="flex items-center mb-4">
+              <Image src="/logo-full.png" alt="Muejam Studio Logo" width={200} height={200} className="h-20 w-auto object-contain" />
             </Link>
 
             <p className="text-gray-400 text-sm mb-4 max-w-xs">

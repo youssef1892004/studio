@@ -1,11 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { LLMProviderFactory } from '@/server/providers/llm/LLMProviderFactory';
-import crypto from 'crypto';
+import { getUserId } from '@/lib/server-auth';
+import { recordAIUsage } from '@/server/ai/usage';
+import { reserveCredits, settleCredits, releaseCredits } from '@/server/credits/credits.service';
 
 export async function POST(req: NextRequest) {
+  const userId = getUserId(req);
+
+  if (!userId) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  const requiredCredits = 10;
+  let reservationId: string | undefined = undefined;
+
   try {
     const body = await req.json();
-    const { rewriteContext, mode } = body;
+    const { rewriteContext, mode, languageProfile, projectId } = body;
 
     if (!rewriteContext || !rewriteContext.transcriptText) {
       return NextResponse.json({ error: 'Missing rewriteContext or transcriptText' }, { status: 400 });
@@ -15,71 +26,131 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid mode' }, { status: 400 });
     }
 
+    const resolvedProjectId = projectId || rewriteContext?.projectId || null;
+    const speakerDialect = languageProfile?.dialect || rewriteContext?.languageProfile?.dialect || 'egyptian';
+    const speakerLanguage = languageProfile?.language || rewriteContext?.languageProfile?.language || 'ar';
+
+    // Pre-flight Atomic Credit Reservation Guard
+    const reservation = await reserveCredits(userId, 'rewrite_script', requiredCredits);
+    if (!reservation.allowed) {
+      return NextResponse.json(
+        {
+          error: 'CREDITS_LIMIT_REACHED',
+          message: 'You have reached your monthly credit limit.',
+          usage: reservation.status,
+        },
+        { status: 429 }
+      );
+    }
+    reservationId = reservation.reservationId;
+
     const provider = LLMProviderFactory.getProvider();
 
     let modeInstructions = '';
     switch (mode) {
       case 'improve':
         modeInstructions = `MODE: IMPROVE
-Your goal is to gently fix the script's weaknesses (identified in the context) while preserving the original meaning, tone, and approximate length. Do not rewrite everything; only fix what is broken.`;
+Your goal is to surgically fix script weaknesses (identified in the context) while strictly preserving the original dialect, natural rhythm, and approximate length. Do not rewrite unaffected sentences.`;
         break;
       case 'aggressive':
         modeInstructions = `MODE: AGGRESSIVE REWRITE
-Your goal is to completely rewrite the script for maximum viewer retention and virality.
-CRITICAL GUARDRAILS (DO NOT VIOLATE):
-- DO NOT change the core offer or the product name.
-- DO NOT change the brand identity.
-- DO NOT invent factual claims or promises that are not present in the original script.
-You MUST change the hook, the structure, the phrasing, and the CTA to make it as engaging and high-performing as possible.`;
+Your goal is to dynamically rewrite the script for viral retention and crisp pacing while STRICTLY preserving the speaker's original dialect and identity.`;
         break;
       case 'hook_only':
         modeInstructions = `MODE: HOOK ONLY
-Your goal is to replace ONLY the first 3-10 seconds of the script (the hook) with a highly engaging new hook (use the 'improvedHook' from the context as inspiration or directly). Keep the rest of the script exactly the same as the original.`;
+Replace ONLY the opening 3-8 seconds (the hook). Generate a powerful hook that fits the detected dialect. Keep all subsequent lines unchanged.`;
         break;
       case 'cta_only':
         modeInstructions = `MODE: CTA ONLY
-Your goal is to replace ONLY the ending (the Call to Action) with a much stronger CTA (use the 'improvedCTA' from the context). Keep the rest of the script exactly the same as the original.`;
+Replace ONLY the ending Call to Action with a compelling, contextual CTA tailored in the speaker's dialect. Keep preceding lines unchanged.`;
         break;
     }
 
     const systemPrompt = `
-You are a Staff-Level AI Content Writer.
-You will be provided with a Rewrite Context containing the original script, weaknesses, and recommendations from an AI Audit.
+You are a Staff-Level AI Content Editor and Director.
+You will rewrite the provided script based on the weaknesses and recommendations from an AI Content Audit.
+
+==================================================
+HARD INVARIANTS & DIALECT PRESERVATION (NON-NEGOTIABLE)
+==================================================
+1. DETECTED SPEAKER DIALECT: "${speakerDialect}" (Language: "${speakerLanguage}").
+2. STRICT DIALECT PRESERVATION:
+   - If Egyptian Arabic -> The rewrite MUST remain natural Egyptian Arabic ("بص يا معلم", "هقولك", "علشان"). NEVER convert to formal MSA!
+   - If Saudi / Gulf -> The rewrite MUST remain Saudi / Gulf ("شوف يا طويل العمر", "إذا ودك"). NEVER convert to formal MSA!
+   - If English -> Keep natural English.
+   - If Mixed Arabic/English -> Preserve natural code-switching (keep technical terms like "Docker", "DevOps", "CI/CD", "Backend" in English).
+3. TRUTHFULNESS & ACCURACY:
+   - Never invent statistics, fake numbers, or unsupported claims.
+   - Never alter product names or brand promises.
 
 ${modeInstructions}
 
-Generate the rewritten script in STRICT JSON FORMAT matching the exact schema below. Do not include markdown code blocks, do not explain your response. Only return a raw JSON object.
+==================================================
+OUTPUT SCHEMA
+==================================================
+Return a STRICT, RAW JSON object matching this exact schema without markdown codeblocks:
 
-REQUIRED SCHEMA:
 {
-  "rewrittenScript": "<The final script text. No stage directions, just spoken text>",
-  "changesSummary": ["Summarize change 1", "Summarize change 2"],
-  "estimatedBeforeScore": <number 0-100, the estimated score of the original script>,
-  "estimatedAfterScore": <number 0-100, the estimated score of the new script>,
-  "estimatedDuration": <number, the estimated duration in seconds of the spoken text at normal reading speed (e.g. 150 words per minute)>
+  "rewrittenScript": "<The final script text. Natural spoken audio only, no stage directions>",
+  "changesSummary": ["Specific change 1", "Specific change 2"],
+  "estimatedBeforeScore": <number 0-100>,
+  "estimatedAfterScore": <number 0-100>,
+  "estimatedDuration": <number in seconds>,
+  "dialectPreserved": "${speakerDialect}"
 }
 `;
 
     const userPrompt = `
-REWRITE CONTEXT:
+REWRITE CONTEXT & ORIGINAL TRANSCRIPT:
 ${JSON.stringify(rewriteContext, null, 2)}
-    `;
+`;
 
-    const resultString = await provider.generateCompletion([
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userPrompt }
-    ], true);
+    const messages = [
+      { role: 'system' as const, content: systemPrompt },
+      { role: 'user' as const, content: userPrompt }
+    ];
+
+    let completionResult;
+    try {
+      completionResult = provider.generateCompletionWithUsage
+        ? await provider.generateCompletionWithUsage(messages, true)
+        : { content: await provider.generateCompletion(messages, true), usage: null };
+    } catch (llmError) {
+      if (reservationId) {
+        await releaseCredits(reservationId, 'llm_generation_failed');
+        reservationId = undefined;
+      }
+      throw llmError;
+    }
+
+    // Settle credits in Hasura
+    if (reservationId) {
+      await settleCredits(reservationId, requiredCredits, { operation: 'rewrite_script' });
+      reservationId = undefined;
+    }
+
+    // Record usage telemetry asynchronously
+    recordAIUsage({
+      userId,
+      projectId: resolvedProjectId,
+      operation: 'rewrite_script',
+      model: 'deepseek-v4-pro',
+      usage: completionResult.usage,
+    });
 
     try {
-      const parsedJSON = JSON.parse(resultString);
+      const parsedJSON = JSON.parse(completionResult.content);
       return NextResponse.json(parsedJSON);
     } catch (parseError) {
-      console.error("Failed to parse LLM response as JSON:", resultString);
+      console.error('Failed to parse LLM response as JSON:', completionResult.content);
       return NextResponse.json({ error: 'LLM returned invalid JSON' }, { status: 500 });
     }
 
   } catch (error: any) {
-    console.error("Rewrite Script Error:", error);
+    if (reservationId) {
+      await releaseCredits(reservationId, 'rewrite_script_failed');
+    }
+    console.error('Rewrite Script Error:', error);
     return NextResponse.json(
       { error: error.message || 'Internal server error' },
       { status: 500 }

@@ -12,6 +12,7 @@ import TranscriptPanel from './panels/TranscriptPanel';
 import AIAssistantPanel from './panels/AIAssistantPanel';
 import VoiceStudioPanel from './VoiceStudioPanel';
 import AIAuditPanel from './panels/AIAuditPanel';
+import AIReviewPanel from './panels/AIReviewPanel';
 
 interface DynamicPanelProps {
     activeTool: string;
@@ -41,9 +42,10 @@ interface DynamicPanelProps {
         duration: number;
         voiceName?: string;
     }) => void;
+    onVideoTrackUpdate?: (newItems: any[]) => void;
 }
 
-const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice, activeBlock, onUpdateBlock, onDeleteBlock, onClearSelection, onAddGhostBlock, project, onAssetsUpdated, blockIndex, voices = [], onAddText, onAddImage, activeGlobalFilter, onUpdateGlobalFilter, onAddVideo, onAddSubtitles, videoTrackItems = [], onAddVoice }) => {
+const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice, activeBlock, onUpdateBlock, onDeleteBlock, onClearSelection, onAddGhostBlock, project, onAssetsUpdated, blockIndex, voices = [], onAddText, onAddImage, activeGlobalFilter, onUpdateGlobalFilter, onAddVideo, onAddSubtitles, videoTrackItems = [], onAddVoice, onVideoTrackUpdate }) => {
     const renderPanel = () => {
         switch (activeTool) {
             case 'image':
@@ -66,9 +68,11 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
             case 'media':
                 return <MediaPanel project={project} onAssetsUpdated={onAssetsUpdated} onAddAsset={onAddImage} />;
             case 'ai_assistant':
-                return <AIAssistantPanel project={project} videoTrackItems={videoTrackItems} />;
+                return null; // AIAssistantPanel rendered persistently outside switch
             case 'ai_audit':
-                return <AIAuditPanel project={project} videoTrackItems={videoTrackItems} />;
+                return null; // AIAuditPanel rendered persistently outside switch
+            case 'ai_review':
+                return <AIReviewPanel project={project} videoTrackItems={videoTrackItems} onVideoTrackUpdate={onVideoTrackUpdate as any} />;
             case 'transcript':
                 return null; // TranscriptPanel rendered persistently outside switch
             case 'voice':
@@ -107,9 +111,9 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
     };
 
     return (
-        <div className="flex-1 bg-card border-t border-border overflow-hidden h-full relative">
+        <div className="flex-1 bg-card border-t border-border overflow-hidden h-full flex flex-col min-h-0 relative">
             {/* TranscriptPanel is ALWAYS mounted to preserve upload/polling state across tab switches */}
-            <div style={{ display: activeTool === 'transcript' ? 'block' : 'none' }} className="h-full">
+            <div style={{ display: activeTool === 'transcript' ? 'flex' : 'none' }} className="h-full flex-1 min-h-0 flex flex-col overflow-hidden">
                 <TranscriptPanel
                     project={project}
                     projectId={project?.id}
@@ -119,8 +123,22 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
                     videoTrackItems={videoTrackItems}
                 />
             </div>
+            {/* AIAuditPanel is ALWAYS mounted to preserve AI background analysis & loaded results across tab switches */}
+            <div style={{ display: activeTool === 'ai_audit' ? 'flex' : 'none' }} className="h-full flex-1 min-h-0 flex flex-col overflow-hidden">
+                <AIAuditPanel 
+                    project={project} 
+                    videoTrackItems={videoTrackItems} 
+                />
+            </div>
+            {/* AIAssistantPanel is ALWAYS mounted to preserve conversation state across tab switches */}
+            <div style={{ display: activeTool === 'ai_assistant' ? 'flex' : 'none' }} className="h-full flex-1 min-h-0 flex flex-col overflow-hidden">
+                <AIAssistantPanel 
+                    project={project} 
+                    videoTrackItems={videoTrackItems} 
+                />
+            </div>
             {/* Other panels render normally */}
-            {activeTool !== 'transcript' && renderPanel()}
+            {activeTool !== 'transcript' && activeTool !== 'ai_audit' && activeTool !== 'ai_assistant' && renderPanel()}
         </div>
     );
 };

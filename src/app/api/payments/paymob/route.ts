@@ -46,23 +46,51 @@ async function getUserIdFromSession(req: Request): Promise<string | null> {
 }
 
 
+import { PLANS } from "@/constants/plans";
+import { getUserId } from "@/lib/server-auth";
+
 export async function POST(req: Request) {
   try {
-    const { amount_cents, currency, items, billing_data, plan_id, payment_method } = await req.json();
+    const body = await req.json();
+    const { billing_data, plan_id, payment_method, cycle = 'monthly' } = body;
 
-    if (!amount_cents || !items || !billing_data || !plan_id || !payment_method) {
+    if (!billing_data || !plan_id || !payment_method) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
 
-    const userId = await getUserIdFromSession(req);
+    const userId = getUserId(req) || await getUserIdFromSession(req);
     if (!userId) {
-        return NextResponse.json({ error: 'User is not authenticated' }, { status: 401 });
+      return NextResponse.json({ error: 'User is not authenticated' }, { status: 401 });
     }
+
+    // SERVER-SIDE AUTHORITATIVE PLAN RESOLUTION
+    const targetPlan = PLANS.find(p => p.id === plan_id || p.id === plan_id?.toLowerCase());
+    if (!targetPlan) {
+      return NextResponse.json({ error: 'Invalid or unsupported plan' }, { status: 400 });
+    }
+
+    const isYearly = cycle === 'yearly';
+    const isEgp = true; // Default EGP pricing for Paymob integration
+    const priceValue = isYearly ? targetPlan.priceYearly.egp : targetPlan.priceMonthly.egp;
+    
+    // Server derives exact amount_cents and currency
+    const serverAmountCents = priceValue * 100;
+    const serverCurrency = 'EGP';
+
+    if (serverAmountCents <= 0) {
+      return NextResponse.json({ error: 'Free plan does not require payment processing' }, { status: 400 });
+    }
+
+    const serverItems = [{
+      name: `Muejam Studio - ${targetPlan.id.toUpperCase()} Plan`,
+      amount_cents: serverAmountCents,
+      description: `Subscription for ${targetPlan.monthlyCredits} Monthly Credits`,
+      quantity: '1',
+    }];
 
     // =================================================================
     // Step 1: Authentication Request
     // =================================================================
-    console.log("PAYMOB_API_KEY:", process.env.PAYMOB_API_KEY);
     const authResponse = await fetch('https://accept.paymob.com/api/auth/tokens', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -86,9 +114,9 @@ export async function POST(req: Request) {
       body: JSON.stringify({
         auth_token: token,
         delivery_needed: 'false',
-        amount_cents: amount_cents,
-        currency: currency || 'EGP',
-        items: items,
+        amount_cents: serverAmountCents,
+        currency: serverCurrency,
+        items: serverItems,
       }),
     });
     const orderData = await orderResponse.json();
@@ -99,7 +127,7 @@ export async function POST(req: Request) {
     }
     
     // =================================================================
-    // الخطوة 2.5: إنشاء سجل في جدول "payments" بحالة "pending"
+    // Step 2.5: Create record in "payments" table with status "pending"
     // =================================================================
     const CREATE_PAYMENT = `
       mutation CreatePayment($userId: uuid!, $amount: float8!, $orderId: String!, $planId: uuid!, $createdAt: timestamptz!) {
@@ -121,6 +149,7 @@ export async function POST(req: Request) {
     const getDbPlanId = (id: string) => {
       const planUuidMap: Record<string, string> = {
         'free': 'dead6c08-8596-4be0-a0e0-674e88d0687a',
+        'starter': 'e1b2c3d4-5678-90ab-cdef-111111111111',
         'creator': 'd9a1565c-adce-4384-8122-bf0e2c7ad6be',
         'pro': 'a9b3ad82-7c63-4648-b8b1-2e19aa0a5140',
         'business': '67a23eef-cd91-4f51-b35e-74d5232c81cc'
@@ -138,9 +167,9 @@ export async function POST(req: Request) {
             query: CREATE_PAYMENT,
             variables: {
                 userId: userId,
-                amount: parseInt(amount_cents),
+                amount: serverAmountCents,
                 orderId: orderId.toString(),
-                planId: getDbPlanId(plan_id),
+                planId: getDbPlanId(targetPlan.id),
                 createdAt: new Date().toISOString(),
             },
         }),
@@ -158,14 +187,12 @@ export async function POST(req: Request) {
         ? process.env.PAYMOB_WALLET_INTEGRATION_ID 
         : process.env.PAYMOB_INTEGRATION_ID;
 
-    console.log("Using integration_id:", integration_id);
-
     const paymentKeyResponse = await fetch('https://accept.paymob.com/api/acceptance/payment_keys', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         auth_token: token,
-        amount_cents: amount_cents,
+        amount_cents: serverAmountCents,
         expiration: 3600,
         order_id: orderId,
         billing_data: {
@@ -174,7 +201,7 @@ export async function POST(req: Request) {
           shipping_method: "NA", postal_code: "NA", city: "NA",
           country: "NA", state: "NA",
         },
-        currency: currency || 'EGP',
+        currency: serverCurrency,
         integration_id: integration_id,
         lock_order_when_paid: 'false',
       }),

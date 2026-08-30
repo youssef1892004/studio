@@ -6,6 +6,9 @@ import Button from "@/components/ui/Button";
 import toast from "react-hot-toast";
 import { useAuth } from '@/contexts/AuthContext';
 import { emitProjectEvent } from '@/lib/project-events';
+import { useCredits } from '@/hooks/useCredits';
+import CreditsLimitModal from '@/components/studio/CreditsLimitModal';
+import { calculateVoiceGenerationCredits } from '@/server/credits/credits.pricing';
 
 interface Voice {
   voiceId: string;
@@ -29,16 +32,21 @@ interface VoiceStudioPanelProps {
 
 export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, videoTrackItems = [] }: VoiceStudioPanelProps) {
   const { token } = useAuth();
+  const { remainingCredits, refreshCredits } = useCredits();
   const [activeTab, setActiveTab] = useState<"generate" | "history">("generate");
   const [text, setText] = useState("");
   const [voices, setVoices] = useState<Voice[]>([]);
   const [selectedVoice, setSelectedVoice] = useState<string>("");
   const [isLoadingVoices, setIsLoadingVoices] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isLimitModalOpen, setIsLimitModalOpen] = useState(false);
   
   const [history, setHistory] = useState<any[]>([]);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [isDeleting, setIsDeleting] = useState<Record<string, boolean>>({});
+
+  const requiredCredits = calculateVoiceGenerationCredits(text);
+  const isInsufficientCredits = remainingCredits < requiredCredits;
 
   const [generatedAsset, setGeneratedAsset] = useState<{
     assetId: string;
@@ -66,7 +74,6 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
   useEffect(() => {
     if (project?.blocks_json?.aiRewrites) {
       const rewrites = project.blocks_json.aiRewrites;
-      // Find the one selected for voice, or fallback to the first approved one
       const selected = rewrites.find((r: any) => r.selectedForVoice) || rewrites.find((r: any) => r.status === 'approved');
       
       if (selected && !text.trim()) {
@@ -122,6 +129,11 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
       return;
     }
 
+    if (isInsufficientCredits) {
+      setIsLimitModalOpen(true);
+      return;
+    }
+
     setIsGenerating(true);
     setGeneratedAsset(null);
 
@@ -141,6 +153,11 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
 
       const data = await res.json();
 
+      if (res.status === 429 || data.error === "CREDITS_LIMIT_REACHED") {
+        setIsLimitModalOpen(true);
+        return;
+      }
+
       if (data.success) {
         const audio = new Audio(data.url);
         audio.addEventListener("loadedmetadata", () => {
@@ -151,7 +168,6 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
             duration: audio.duration || (text.split(' ').length / 150) * 60,
             voiceName: voiceObj?.name
           });
-          // Refresh history silently if they switch tabs later
           fetchHistory();
         });
         audio.addEventListener("error", () => {
@@ -164,10 +180,13 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
           });
           fetchHistory();
         });
-        // Try to trigger project event if possible
+
         if (project && token) {
           emitProjectEvent('voice_generated', { generationId: data.generationId }, project, token);
         }
+
+        // Refresh user credits status after generation
+        await refreshCredits();
 
         toast.success("Voice generated!");
       } else {
@@ -323,25 +342,41 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
                 placeholder="Type what you want the AI to say..."
                 className="w-full h-32 bg-[#2A2A2A] border border-[#3A3A3A] text-sm rounded-md p-3 resize-none focus:border-[#8B5CF6] focus:outline-none focus:ring-1 focus:ring-[#8B5CF6] disabled:opacity-50"
               />
-              <div className="text-right text-[10px] text-gray-500">
-                {text.length} characters
+              <div className="flex justify-between items-center text-[10px]">
+                <span className={isInsufficientCredits ? "text-amber-400 font-bold" : "text-gray-400"}>
+                  {text.trim() ? `التكلفة: ${requiredCredits} رصيد` : "1 رصيد / 10 حروف"}
+                </span>
+                <span className="text-gray-500">
+                  {text.length} characters
+                </span>
               </div>
             </div>
 
             <Button 
               onClick={handleGenerate} 
               disabled={isGenerating || !text.trim() || !selectedVoice}
-              className="w-full bg-[#8B5CF6] hover:bg-[#7C3AED] text-white py-2 rounded-md transition-colors flex items-center justify-center font-medium"
+              className={`w-full text-white py-2 rounded-md transition-colors flex items-center justify-center font-medium ${
+                isInsufficientCredits ? 'bg-amber-600 hover:bg-amber-700' : 'bg-[#8B5CF6] hover:bg-[#7C3AED]'
+              }`}
             >
               {isGenerating ? (
                 <>
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                   Generating...
                 </>
+              ) : isInsufficientCredits ? (
+                `رصيدك لا يكفي (يحتاج ${requiredCredits} رصيد)`
               ) : (
-                "Generate Voice"
+                `توليد الصوت (${requiredCredits} رصيد)`
               )}
             </Button>
+
+            <CreditsLimitModal
+              isOpen={isLimitModalOpen}
+              onClose={() => setIsLimitModalOpen(false)}
+              requiredCredits={requiredCredits}
+              remainingCredits={remainingCredits}
+            />
 
             {generatedAsset && (
               <div className="mt-6 p-4 bg-[#222222] border border-[#333333] rounded-lg space-y-4">

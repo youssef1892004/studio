@@ -3,6 +3,7 @@
 import { StudioBlock, TimelineItem, TimelineLayer, TrackType } from '@/lib/types';
 import { MAX_TIMELINE_DURATION } from '@/lib/constants';
 import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react';
+import { MediaClassifier } from '@/lib/media/MediaClassifier';
 import { useAssetBuffer, ensureAssetBuffered } from './studio/hooks/useAssetBuffer';
 import { useVideoThumbnail } from './studio/hooks/useVideoThumbnail';
 import { PerformanceHUD, generateStressTestClips } from './timeline/PerformanceHUD';
@@ -298,6 +299,10 @@ const normalizeCacheKey = (url: string) => {
 };
 
 const resolveMediaDuration = async (url: string, kind: 'audio' | 'video'): Promise<number> => {
+    if (!url) return 5;
+    if (MediaClassifier.isImage(url)) {
+        return 5;
+    }
     let finalUrl = url;
     try {
         finalUrl = await ensureAssetBuffered(url);
@@ -735,7 +740,8 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
 
     const getKind = (item: TimelineItem): 'audio' | 'video' => {
-        return (item.type === 'music' || item.type === 'voice' || item.type === 'audio') ? 'audio' : 'video';
+        const mediaType = MediaClassifier.getMediaType(item);
+        return (mediaType === 'audio' || item.type === 'music' || item.type === 'voice' || item.type === 'audio') ? 'audio' : 'video';
     };
 
     const getDurationCached = useCallback(async (url: string | null, kind: 'audio' | 'video'): Promise<number> => {
@@ -812,7 +818,8 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         for (const item of videoTrackItems) {
             // [FIX] Only video/scene/music/voice/audio can have resolvable media duration
             const isDurationResolvable =
-                item.type === 'video' || item.type === 'scene' || item.type === 'music' || item.type === 'voice' || item.type === 'audio';
+                (item.type === 'video' || item.type === 'scene' || item.type === 'music' || item.type === 'voice' || item.type === 'audio') &&
+                !MediaClassifier.isImage(item);
 
             const brokenDuration =
                 !Number.isFinite(item.duration) || (item.duration ?? 0) <= 0 || (item.duration ?? 0) >= 36000;

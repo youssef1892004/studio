@@ -1,0 +1,14 @@
+[
+  {
+    "id": "edu_star_sticker",
+    "name": "Gold Star Sticker",
+    "category": "stickers",
+    "keywords": ["star", "grade", "excellent", "sticker"],
+    "style": "animated_sticker",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["education"],
+    "relativePath": "stickers/edu_star_sticker.json",
+    "version": "1.0.0"
+  }
+]

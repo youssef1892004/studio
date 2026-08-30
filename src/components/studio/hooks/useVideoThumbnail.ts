@@ -1,10 +1,17 @@
 import { useState, useEffect } from 'react';
+import { MediaClassifier } from '@/lib/media/MediaClassifier';
 
 const globalThumbnailCache = new Map<string, string>();
 const pendingThumbnails = new Map<string, Promise<string>>();
 
+const isImageFile = (url?: string) => {
+    if (!url) return false;
+    return MediaClassifier.isImage(url);
+};
+
 export async function generateVideoThumbnail(url: string, time: number = 0): Promise<string> {
     if (!url) return '';
+    if (isImageFile(url)) return url;
     
     // We cache by URL. If you want time-specific caching, append ?t=time to the key
     const cacheKey = `${url}?t=${time}`;
@@ -30,7 +37,7 @@ export async function generateVideoThumbnail(url: string, time: number = 0): Pro
                 // Use a smaller dimension for thumbnails to save memory
                 const aspect = video.videoWidth / video.videoHeight;
                 canvas.width = 320;
-                canvas.height = 320 / aspect;
+                canvas.height = 320 / (aspect || 1);
                 
                 const ctx = canvas.getContext('2d');
                 if (ctx) {
@@ -59,7 +66,7 @@ export async function generateVideoThumbnail(url: string, time: number = 0): Pro
 
         const cleanup = () => {
             video.removeEventListener('seeked', onSeeked);
-            video.removeEventListener('loadeddata', onLoadedMetadata); // using loadeddata instead of loadedmetadata is safer for seeking
+            video.removeEventListener('loadeddata', onLoadedMetadata);
             video.removeEventListener('error', onError);
             pendingThumbnails.delete(cacheKey);
             video.src = '';
@@ -75,7 +82,7 @@ export async function generateVideoThumbnail(url: string, time: number = 0): Pro
         video.addEventListener('loadeddata', onLoadedMetadata);
         video.addEventListener('error', onError);
 
-        if (!url.startsWith('blob:') && !url.startsWith('data:')) {
+        if (!url.startsWith('blob:') && !url.startsWith('data:') && !url.startsWith('/')) {
             video.src = `/api/asset-proxy?url=${encodeURIComponent(url)}`;
         } else {
             video.src = url;
@@ -95,6 +102,10 @@ export function useVideoThumbnail(url?: string, time: number = 0) {
     useEffect(() => {
         if (!url) {
             setThumbnailUrl(undefined);
+            return;
+        }
+        if (isImageFile(url)) {
+            setThumbnailUrl(url);
             return;
         }
 

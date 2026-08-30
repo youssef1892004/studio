@@ -45,3 +45,7 @@ target/
 **/*.rs.bk
 .env.local
 a\\
+scratch/
+*.mp3
+*.mp4
+video_to_text/pkg/whisper.cpp/bindings/java/bin/

@@ -6,6 +6,8 @@ import {
 } from './ITranscriptProvider';
 
 export class KimiTranscriptProvider implements ITranscriptProvider {
+  readonly providerType = 'async' as const;
+
   private get baseUrl(): string {
     return "https://kimi-0b05f102fff9.hosted.ghaymah.systems";
   }

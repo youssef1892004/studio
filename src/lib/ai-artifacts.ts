@@ -16,7 +16,8 @@ export type ArtifactType =
   | 'visualLanguage'
   | 'motionPlan'
   | 'directorReview'
-  | 'motionAssets';
+  | 'motionAssets'
+  | 'timelinePlan';
 
 export type ArtifactStatus = 'processing' | 'completed' | 'failed' | 'rejected' | 'approved' | 'draft';
 
@@ -68,6 +69,8 @@ export interface CurrentSelections {
   visualLanguageId?: string;
   motionPlanId?: string;
   directorReviewId?: string;
+  motionAssetsId?: string;
+  timelinePlanId?: string;
   exportPreset?: string;
   themeId?: string;
   language?: string;

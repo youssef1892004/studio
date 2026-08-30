@@ -114,23 +114,30 @@ export function resolveTranscript(project: any, videoTrackItems: any[] = []): Tr
 
   // 3. Check Video Asset Layer Items (What the UI often stores locally)
   for (const item of videoTrackItems) {
-    if (item.type === 'video') {
-      if (item.transcriptStatus === 'done' && item.transcriptText) {
-        return {
-          text: item.transcriptText,
-          segments: item.transcriptSegments || null,
-          status: 'completed',
-          source: 'videoTrackItem'
-        };
-      }
-      if (item.transcriptSegments && item.transcriptSegments.length > 0) {
-        return {
-          text: item.transcriptSegments.map((s: any) => s.text).join(' '),
-          segments: item.transcriptSegments,
-          status: 'completed',
-          source: 'videoTrackItem'
-        };
-      }
+    if (item.transcriptStatus === 'done' && (item.transcriptText || item.transcript)) {
+      return {
+        text: item.transcriptText || item.transcript,
+        segments: item.transcriptSegments || item.segments || null,
+        status: 'completed',
+        source: 'videoTrackItem'
+      };
+    }
+    if ((item.transcriptSegments && item.transcriptSegments.length > 0) || (item.segments && item.segments.length > 0)) {
+      const segs = item.transcriptSegments || item.segments;
+      return {
+        text: item.transcriptText || item.transcript || segs.map((s: any) => s.text).join(' '),
+        segments: segs,
+        status: 'completed',
+        source: 'videoTrackItem'
+      };
+    }
+    if (item.transcript && typeof item.transcript === 'string') {
+      return {
+        text: item.transcript,
+        segments: item.segments || item.transcriptSegments || null,
+        status: 'completed',
+        source: 'videoTrackItem'
+      };
     }
   }
 
@@ -167,13 +174,50 @@ export function resolveLatestAudit(project: any) {
   
   if (selections.auditId) {
      const art = index.byId.get(selections.auditId);
-     if (art) return art.metadata;
+     if (art) return art.metadata || art.content;
   } else {
      const latestAudit = index.latestByType.get('audit');
-     if (latestAudit) return latestAudit.metadata;
+     if (latestAudit) return latestAudit.metadata || latestAudit.content;
   }
 
-  return project?.blocks_json?.aiAuditResult || null;
+  if (project?.blocks_json?.aiAuditResult) {
+    return project.blocks_json.aiAuditResult;
+  }
+
+  // Fallback to localStorage / sessionStorage cache for seamless tab switching
+  if (typeof window !== 'undefined') {
+    try {
+      const pId = project?.id || 'default';
+      const stored = localStorage.getItem(`studo_audit_${pId}`) || 
+                     localStorage.getItem('studo_latest_audit') || 
+                     sessionStorage.getItem(`studo_audit_${pId}`) || 
+                     sessionStorage.getItem('studo_latest_audit');
+      if (stored) return JSON.parse(stored);
+    } catch (e) {}
+  }
+
+  return null;
+}
+
+/**
+ * 2.5 ASSISTANT MESSAGES
+ */
+export function resolveAssistantMessages(project: any) {
+  if (project?.blocks_json?.aiAssistantMessages && Array.isArray(project.blocks_json.aiAssistantMessages) && project.blocks_json.aiAssistantMessages.length > 0) {
+    return project.blocks_json.aiAssistantMessages;
+  }
+
+  if (typeof window !== 'undefined' && project?.id) {
+    try {
+      const stored = localStorage.getItem(`studo_assistant_msgs_${project.id}`);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (e) {}
+  }
+
+  return null;
 }
 
 /**

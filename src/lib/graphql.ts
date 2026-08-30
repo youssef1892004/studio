@@ -124,14 +124,32 @@ export async function executeGraphQL<T>({ query, variables, headers = {} }: Exec
     }
   }
 
-  const response = await fetch(HASURA_GRAPHQL_URL, {
-    method: 'POST',
-    headers: {
-      ...defaultHeaders,
-      ...headers,
-    },
-    body: JSON.stringify({ query, variables }),
-  });
+  let response: Response | undefined;
+  let attempts = 0;
+  const maxAttempts = 2;
+
+  while (attempts < maxAttempts) {
+    try {
+      response = await fetch(HASURA_GRAPHQL_URL, {
+        method: 'POST',
+        headers: {
+          ...defaultHeaders,
+          ...headers,
+        },
+        body: JSON.stringify({ query, variables }),
+      });
+      break;
+    } catch (err: any) {
+      attempts++;
+      if (attempts >= maxAttempts) throw err;
+      console.warn(`[GraphQL Fetch] Retrying Hasura connection (attempt ${attempts + 1})...`, err?.message || err);
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+
+  if (!response) {
+    throw new Error('Failed to connect to GraphQL backend');
+  }
 
   if (!response.ok) {
     if (response.status >= 500 && response.status < 600) {

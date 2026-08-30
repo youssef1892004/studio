@@ -52,7 +52,7 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
 }) => {
     return (
         <div className="w-[60px] h-screen bg-[#0A1C29] flex flex-col items-center py-3 gap-0.5 z-20 shadow-xl shrink-0 overflow-y-auto custom-scrollbar">
-            <Image src="/logo.svg" alt="Logo" width={23} height={23} className="mb-4 mt-3" />
+            <Image src="/logo-icon.jpg" alt="Logo" width={40} height={40} className="mb-4 mt-3 mix-blend-screen w-10 h-auto rounded-xl" />
             {sidebarItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeItem === item.id;

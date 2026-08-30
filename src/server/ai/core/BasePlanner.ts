@@ -73,6 +73,11 @@ export abstract class BasePlanner<TArtifact = any> {
   // Schema version (can be overridden by subclass)
   protected get schemaVersion(): string { return '1.0'; }
 
+  // Optional: Hook to allow subclasses to run rules per-item (e.g., per suggestion)
+  protected async runRulePipeline(data: any, snapshot: any): Promise<{ data: any, report: any }> {
+    return this.deps.ruleEngine.runRules(data, snapshot);
+  }
+
   /**
    * Computes the exact deterministic cache footprint of this planner execution.
    */
@@ -177,7 +182,7 @@ export abstract class BasePlanner<TArtifact = any> {
       }
 
       // 7. runRules
-      const { data: finalData, report: ruleReport } = await this.deps.ruleEngine.runRules(normalizedData, snapshot);
+      const { data: finalData, report: ruleReport } = await this.runRulePipeline(normalizedData, snapshot);
       if (ruleReport.hasViolations) {
         telemetry.recordRuleFailure();
         await this.onRuleViolation(ruleReport);

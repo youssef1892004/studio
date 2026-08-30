@@ -35,16 +35,44 @@ export async function POST(req: Request) {
       return NextResponse.json({ message: 'HMAC verification failed' }, { status: 401 });
     }
 
-    // =================================================================
-    // تم التحقق بنجاح - تحديث قاعدة البيانات
-    // =================================================================
-    
-    const isSuccess = obj.success;
+    // Step 4: Verification success - Check Idempotency First
     const orderId = obj.order.id; // paymob_order_id
     const transactionId = obj.id; // paymob_transaction_id
+    const isSuccess = obj.success;
     const newStatus = isSuccess ? "successful" : "failed";
 
-    // 1. تحديث جدول "payments"
+    // Check existing payment status to guarantee idempotency
+    const CHECK_EXISTING_PAYMENT = `
+      query CheckPayment($orderId: String!) {
+        Voice_Studio_payments(where: { transaction_id: { _eq: $orderId } }, limit: 1) {
+          id
+          user_id
+          plan_id
+          status
+        }
+      }
+    `;
+
+    const checkRes = await fetch(process.env.NEXT_PUBLIC_HASURA_GRAPHQL_URL!, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-hasura-admin-secret': process.env.HASURA_ADMIN_SECRET!,
+      },
+      body: JSON.stringify({
+        query: CHECK_EXISTING_PAYMENT,
+        variables: { orderId: orderId.toString() }
+      }),
+    });
+    const checkResult = await checkRes.json();
+    const existingPayment = checkResult.data?.Voice_Studio_payments?.[0];
+
+    if (existingPayment && existingPayment.status === 'successful') {
+      console.log(`[Paymob Callback] Payment ${orderId} already marked successful. Skipping duplicate processing.`);
+      return NextResponse.json({ message: 'Callback received - Payment already processed' }, { status: 200 });
+    }
+
+    // 1. Update status in "payments" table
     const UPDATE_PAYMENT = `
       mutation UpdatePayment($orderId: String!, $status: String!, $transactionId: String!) {
         update_Voice_Studio_payments(
@@ -82,66 +110,50 @@ export async function POST(req: Request) {
 
     if (hasuraResult.errors) {
         console.error("Failed to update payment in Hasura:", hasuraResult.errors);
-        // لا نرجع خطأ 500 هنا، لنمنع Paymob من إعادة الإرسال
     }
 
-    // 2. تفعيل الاشتراك إذا نجح الدفع
-    if (isSuccess && hasuraResult.data?.update_Voice_Studio_payments?.returning[0]) {
-        const payment = hasuraResult.data.update_Voice_Studio_payments.returning[0];
+    // 2. Activate Subscription and Grant Credits if payment succeeded
+    if (isSuccess && (hasuraResult.data?.update_Voice_Studio_payments?.returning[0] || existingPayment)) {
+        const payment = hasuraResult.data?.update_Voice_Studio_payments?.returning[0] || existingPayment;
         const paidUserId = payment.user_id;
         const paidPlanId = payment.plan_id;
 
-        // 2أ. جلب تفاصيل الخطة (max_chars)
-        const GET_PLAN_DETAILS = `
-          query GetPlanDetails($planId: uuid!) {
-            Voice_Studio_Plans_by_pk(id: $planId) {
-              max_chars
-            }
-          }
-        `;
-        const planResponse = await fetch(process.env.NEXT_PUBLIC_HASURA_GRAPHQL_URL!, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'x-hasura-admin-secret': process.env.HASURA_ADMIN_SECRET!,
-            },
-            body: JSON.stringify({
-                query: GET_PLAN_DETAILS,
-                variables: { planId: paidPlanId }
-            }),
-        });
-        const planData = await planResponse.json();
-        const maxChars = planData.data.Voice_Studio_Plans_by_pk.max_chars;
+        // Resolve plan details & monthly credits
+        const planUuidMap: Record<string, { planName: string, credits: number }> = {
+          'dead6c08-8596-4be0-a0e0-674e88d0687a': { planName: 'free', credits: 100 },
+          'e1b2c3d4-5678-90ab-cdef-111111111111': { planName: 'starter', credits: 1000 },
+          'd9a1565c-adce-4384-8122-bf0e2c7ad6be': { planName: 'creator', credits: 2500 },
+          'a9b3ad82-7c63-4648-b8b1-2e19aa0a5140': { planName: 'pro', credits: 6000 },
+          '67a23eef-cd91-4f51-b35e-74d5232c81cc': { planName: 'business', credits: 20000 },
+        };
+        const resolvedPlan = planUuidMap[paidPlanId] || { planName: 'starter', credits: 1000 };
 
-        // 2ب. حساب تواريخ الاشتراك (مثال: 30 يوم)
-        const startDate = new Date().toISOString().split('T')[0]; // Format as YYYY-MM-DD
-        const endDate = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]; // Format as YYYY-MM-DD
+        const startDate = new Date().toISOString().split('T')[0];
+        const endDate = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 
-
-        // 2ج. تفعيل الاشتراك (Upsert: تحديث أو إنشاء)
+        // Activate Hasura subscription object (legacy compatibility)
         const ACTIVATE_SUBSCRIPTION = `
-          mutation ActivateSubscription($userId: uuid!, $planId: uuid!, $startDate: date!, $endDate: date!, $maxChars: Int!) {
+          mutation ActivateSubscription($userId: uuid!, $planId: uuid!, $startDate: date!, $endDate: date!) {
             insert_Voice_Studio_subscriptions(
               objects: {
                 user_id: $userId,
                 plan_id: $planId,
                 start_date: $startDate,
                 end_date: $endDate,
-                remaining_chars: $maxChars,
+                remaining_chars: 999999,
                 active: true,
                 auto_renew: false
               },
               on_conflict: {
                 constraint: Voice_Studio_subscriptions_user_id_key,
-                update_columns: [plan_id, start_date, end_date, remaining_chars, active]
+                update_columns: [plan_id, start_date, end_date, active]
               }
             ) {
               returning { id }
             }
           }
         `;
-        console.log('Attempting to activate subscription via ACTIVATE_SUBSCRIPTION mutation...');
-        const subscriptionMutationResponse = await fetch(process.env.NEXT_PUBLIC_HASURA_GRAPHQL_URL!, {
+        await fetch(process.env.NEXT_PUBLIC_HASURA_GRAPHQL_URL!, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -154,17 +166,70 @@ export async function POST(req: Request) {
                     planId: paidPlanId,
                     startDate: startDate,
                     endDate: endDate,
-                    maxChars: maxChars,
                 },
             }),
         });
 
-        const subscriptionMutationResult = await subscriptionMutationResponse.json();
+        // Grant Unified Credits in credit_wallets and credit_ledger
+        const now = new Date();
+        const periodStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
 
-        if (subscriptionMutationResult.errors) {
-            console.error('Failed to activate subscription in Hasura:', subscriptionMutationResult.errors);
+        const GRANT_CREDITS_MUTATION = `
+          mutation GrantSubscriptionCredits($userId: uuid!, $period: date!, $plan: String!, $monthlyCredits: Int!, $paymentId: uuid!) {
+            insert_Voice_Studio_credit_wallets_one(
+              object: {
+                user_id: $userId,
+                period: $period,
+                plan: $plan,
+                monthly_credits: $monthlyCredits,
+                used_credits: 0,
+                reserved_credits: 0
+              },
+              on_conflict: {
+                constraint: credit_wallets_user_id_period_key,
+                update_columns: [plan, monthly_credits]
+              }
+            ) {
+              id
+            }
+
+            insert_Voice_Studio_credit_ledger_one(
+              object: {
+                user_id: $userId,
+                credits: $monthlyCredits,
+                entry_type: "grant",
+                operation: "subscription_payment",
+                reference_id: $paymentId,
+                metadata: { plan: $plan, monthlyCredits: $monthlyCredits }
+              }
+            ) {
+              id
+            }
+          }
+        `;
+
+        const grantRes = await fetch(process.env.NEXT_PUBLIC_HASURA_GRAPHQL_URL!, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-hasura-admin-secret': process.env.HASURA_ADMIN_SECRET!,
+          },
+          body: JSON.stringify({
+            query: GRANT_CREDITS_MUTATION,
+            variables: {
+              userId: paidUserId,
+              period: periodStr,
+              plan: resolvedPlan.planName,
+              monthlyCredits: resolvedPlan.credits,
+              paymentId: payment.id,
+            }
+          })
+        });
+        const grantResult = await grantRes.json();
+        if (grantResult.errors) {
+          console.error('[Paymob Callback] Credit grant mutation error:', grantResult.errors);
         } else {
-            console.log(`Subscription activated for user ${paidUserId} on plan ${paidPlanId}. Hasura Response:`, subscriptionMutationResult.data);
+          console.log(`[Paymob Callback] Successfully granted ${resolvedPlan.credits} credits to user ${paidUserId} for plan ${resolvedPlan.planName}`);
         }
     }
 

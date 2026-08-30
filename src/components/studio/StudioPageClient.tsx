@@ -30,6 +30,7 @@ import {
   structureTimelineData,
   flattenTimelineData,
 } from "@/lib/timeline-adapters";
+import { buildSubtitleSegments } from "@/lib/subtitleSegmentation";
 
 import toast from "react-hot-toast";
 import posthog from "posthog-js";
@@ -37,6 +38,9 @@ import ProjectHeader from "@/components/studio/ProjectHeader";
 import StudioSidebar from "@/components/studio/Sidebar";
 import AssistantSidebar from "@/components/studio/AssistantSidebar";
 import StudioToolbar from "./StudioToolbar";
+import { ArtifactRegistry } from "@/lib/artifact-registry";
+import { ArtifactStoreFactory } from "@/lib/artifact-store/ArtifactStoreFactory";
+import { PackRegistry } from "@/motion/registry/PackRegistry";
 import Timeline, {
   TimelineHandle,
   resolveMediaDimensions,
@@ -187,6 +191,15 @@ export default function StudioPageClient() {
   // [Stability] Refs for stale closures in Undo/Redo
   const cardsRef = useRef<StudioBlock[]>([]);
   const videoRef = useRef<TimelineItem[]>([]);
+  useEffect(() => {
+    if (!ArtifactRegistry.hasStore()) {
+      ArtifactRegistry.setStore(ArtifactStoreFactory.create('api'));
+    }
+    if (typeof window !== 'undefined') {
+      (window as any).__PackRegistry = PackRegistry;
+    }
+  }, []);
+
   useEffect(() => {
     cardsRef.current = cards;
   }, [cards]);
@@ -3016,10 +3029,16 @@ export default function StudioPageClient() {
 
   // Handler for TranscriptPanel: inject transcript segments as subtitle text items
   const handleAddSubtitles = useCallback(
-    (segments: { text: string; start: number; end: number }[]) => {
+    (segments: { text: string; start: number; end: number; words?: any[] }[]) => {
       if (!segments.length) return;
 
       const offset = transcriptVideoStartRef.current;
+      const subtitleChunks = buildSubtitleSegments(segments, {
+        minWordsPerSegment: 4,
+        maxWordsPerSegment: 8,
+        maxPauseSec: 0.55,
+        maxCharsPerLine: 32,
+      });
 
       setVideoTrackItems((prev) => {
         // Find the highest layerIndex in use → put subtitles one layer above
@@ -3052,17 +3071,17 @@ export default function StudioPageClient() {
         // Bump manualLayerCount so the Timeline always renders this row
         setManualLayerCount((prev) => Math.max(prev, subtitleLayer + 1));
 
-        const subtitleItems: TimelineItem[] = segments.map((seg) => ({
+        const subtitleItems: TimelineItem[] = subtitleChunks.map((seg) => ({
           id: uuidv4(),
           type: "text" as const,
           start: offset + seg.start,
           duration: Math.max(0.5, seg.end - seg.start),
-          content: seg.text.trim(),
+          content: seg.lines.join('\n'),
           url: "",
-          layerId: `subtitle-layer-${subtitleLayer}`, // link to registered layer
+          layerId: `subtitle-layer-${subtitleLayer}`,
           transform: {
             x: 50,
-            y: 85,
+            y: 82,
             scale: 1,
             rotation: 0,
             width: 900,
@@ -3073,17 +3092,19 @@ export default function StudioPageClient() {
           layerIndex: subtitleLayer,
           textStyle: {
             xPosition: 50,
-            yPosition: 85,
-            fontSize: 28,
+            yPosition: 82,
+            fontSize: 22,
             fontFamily: "Cairo",
             color: "#FFFFFF",
+            direction: seg.direction,
             textAlign: "center",
             fontWeight: "bold",
+            lineHeight: 1.25,
             textShadow: {
               enabled: true,
-              color: "#000000",
+              color: "rgba(0,0,0,0.8)",
               blur: 6,
-              x: 2,
+              x: 0,
               y: 2,
             },
             backgroundColor: "#000000",
@@ -3097,7 +3118,7 @@ export default function StudioPageClient() {
       });
 
       toast.success(
-        `${segments.length} subtitle segments added to timeline! 🎉`,
+        `${subtitleChunks.length} subtitle segments added to timeline! 🎉`,
       );
     },
     [recordHistory],
@@ -4001,7 +4022,7 @@ export default function StudioPageClient() {
               {/* 2b-1. Left Panel (Contextual Tools) */}
               <div
                 ref={dynamicPanelRef}
-                className={`flex-shrink-0 flex flex-col transition-all duration-75 relative z-10 ${!isSidebarOpen ? "hidden" : ""}`}
+                className={`flex-shrink-0 flex flex-col h-full overflow-hidden transition-all duration-75 relative z-10 ${!isSidebarOpen ? "hidden" : ""}`}
                 style={{ width: `${leftPanelWidth}px` }}
               >
                 {/* Resize Handle */}
@@ -4014,8 +4035,8 @@ export default function StudioPageClient() {
                   />
                 </div>
 
-                {/* Panel Header */}
-                <div className="h-screen flex flex-col border border-[#e4ebf04d] m-1 rounded-lg">
+                {/* Panel Header & Container */}
+                <div className="h-full flex-1 min-h-0 flex flex-col border border-[#e4ebf04d] m-1 rounded-lg overflow-hidden">
                   <div className="h-12 border-b border-border flex items-center px-4 justify-between bg-muted/10 shrink-0">
                     <h2 className="text-lg font-semibold text-foreground flex items-center gap-2">
                       {activeLeftTool === "properties" ? (
@@ -4078,8 +4099,11 @@ export default function StudioPageClient() {
                     </button>
                   </div>
 
-                  {/* Panel Body - Scrollable */}
-                  <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar border-t border-[#e4ebf034] mt-2 pb-16">
+                  {/* Panel Body */}
+                  {(() => {
+                    const isFullHeight = activeLeftTool === "ai_assistant" || activeLeftTool === "ai_audit" || activeLeftTool === "transcript" || currentDynamicToolName === "ai_assistant" || currentDynamicToolName === "ai_audit" || currentDynamicToolName === "transcript";
+                    return (
+                      <div className={`flex-1 min-h-0 flex flex-col ${isFullHeight ? 'overflow-hidden p-0' : 'overflow-y-auto custom-scrollbar border-t border-[#e4ebf034] mt-2 pb-16'}`}>
                     {activeLeftTool === "properties" ? (
                       <PropertiesPanel
                         selectedItem={selectedItem as any}
@@ -4220,7 +4244,7 @@ export default function StudioPageClient() {
                           </div>
                         )}
 
-                        <div className="p-0">
+                        <div className={isFullHeight ? "flex-1 min-h-0 h-full flex flex-col overflow-hidden" : "p-0"}>
                           <DynamicPanel
                             voices={voices}
                             activeTool={currentDynamicToolName}
@@ -4240,11 +4264,14 @@ export default function StudioPageClient() {
                             onAddSubtitles={handleAddSubtitles}
                             onAddVoice={handleAddVoice}
                             videoTrackItems={videoTrackItems}
+                            onVideoTrackUpdate={setVideoTrackItems}
                           />
                         </div>
                       </>
                     )}
                   </div>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -4377,13 +4404,28 @@ export default function StudioPageClient() {
                 {/* 3. Right Assistant Sidebar (Overlaying Preview Only) */}
                 <AssistantSidebar 
                   project={project}
+                  videoTrackItems={videoTrackItems}
                   isOpen={isAssistantOpen}
                   onClose={() => setIsAssistantOpen(false)}
                   onActionClick={(actionId) => {
-                    setActiveLeftTool(actionId);
-                    setIsSidebarOpen(true);
-                    if (window.innerWidth < 1024) {
-                      setIsAssistantOpen(false);
+                    if (actionId === 'ai_audit') {
+                      setActiveLeftTool('ai_audit');
+                      setIsSidebarOpen(true);
+                      if (window.innerWidth < 1024) {
+                        setIsAssistantOpen(false);
+                      }
+                    } else if (actionId === 'voice') {
+                      setActiveLeftTool('voice');
+                      setIsSidebarOpen(true);
+                      if (window.innerWidth < 1024) {
+                        setIsAssistantOpen(false);
+                      }
+                    } else {
+                      setActiveLeftTool(actionId);
+                      setIsSidebarOpen(true);
+                      if (window.innerWidth < 1024) {
+                        setIsAssistantOpen(false);
+                      }
                     }
                   }}
                 />

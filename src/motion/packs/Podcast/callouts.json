@@ -1,0 +1,14 @@
+[
+  {
+    "id": "pod_guest_tag",
+    "name": "Guest Speaker Lower Third",
+    "category": "callouts",
+    "keywords": ["guest", "speaker", "name", "callout", "lowerthird"],
+    "style": "minimal_glass",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["podcast"],
+    "relativePath": "callouts/pod_guest_tag.json",
+    "version": "1.0.0"
+  }
+]

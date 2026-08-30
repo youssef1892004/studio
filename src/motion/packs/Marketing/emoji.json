@@ -1,0 +1,14 @@
+[
+  {
+    "id": "mkt_rocket_emoji",
+    "name": "Rocket Launch Emoji",
+    "category": "emoji",
+    "keywords": ["rocket", "launch", "boost", "growth"],
+    "style": "3d_emoji",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["marketing"],
+    "relativePath": "emoji/mkt_rocket_emoji.png",
+    "version": "1.0.0"
+  }
+]

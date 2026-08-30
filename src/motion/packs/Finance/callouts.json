@@ -1,0 +1,14 @@
+[
+  {
+    "id": "fin_revenue_callout",
+    "name": "Revenue Callout Box",
+    "category": "callouts",
+    "keywords": ["revenue", "callout", "box", "currency"],
+    "style": "minimal_glass",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["finance"],
+    "relativePath": "callouts/fin_revenue_callout.json",
+    "version": "1.0.0"
+  }
+]

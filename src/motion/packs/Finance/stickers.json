@@ -1,0 +1,14 @@
+[
+  {
+    "id": "fin_roi_sticker",
+    "name": "ROI Indicator Sticker",
+    "category": "stickers",
+    "keywords": ["roi", "return", "gain", "percent"],
+    "style": "animated_sticker",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["finance"],
+    "relativePath": "stickers/fin_roi_sticker.json",
+    "version": "1.0.0"
+  }
+]

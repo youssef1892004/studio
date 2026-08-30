@@ -6,6 +6,11 @@ import HeroAnimatedWord from "../HeroAnimatedWord";
 
 export default function Hero() {
     const { t, locale } = useLanguage();
+    const pseudoRandom = (seed: number) => {
+        const x = Math.sin(seed) * 10000;
+        return x - Math.floor(x);
+    };
+
     return (
         <>
         {/* Hero Section */}
@@ -17,12 +22,12 @@ export default function Hero() {
                         key={i}
                         className="absolute bg-white rounded-full opacity-10 animate-float-particle hidden md:block"
                         style={{
-                            width: `${Math.random() * 6 + 2}px`,
-                            height: `${Math.random() * 6 + 2}px`,
-                            left: `${Math.random() * 100}%`,
-                            top: `${Math.random() * 100}%`,
-                            animationDuration: `${Math.random() * 10 + 10}s`,
-                            animationDelay: `${Math.random() * 5}s`,
+                            width: `${pseudoRandom(i + 1) * 6 + 2}px`,
+                            height: `${pseudoRandom(i + 2) * 6 + 2}px`,
+                            left: `${pseudoRandom(i + 3) * 100}%`,
+                            top: `${pseudoRandom(i + 4) * 100}%`,
+                            animationDuration: `${pseudoRandom(i + 5) * 10 + 10}s`,
+                            animationDelay: `${pseudoRandom(i + 6) * 5}s`,
                         }}
                     />
                 ))}
@@ -31,12 +36,12 @@ export default function Hero() {
                         key={`mobile-${i}`}
                         className="absolute bg-white rounded-full opacity-10 animate-float-particle md:hidden"
                         style={{
-                            width: `${Math.random() * 6 + 2}px`,
-                            height: `${Math.random() * 6 + 2}px`,
-                            left: `${Math.random() * 100}%`,
-                            top: `${Math.random() * 100}%`,
-                            animationDuration: `${Math.random() * 10 + 10}s`,
-                            animationDelay: `${Math.random() * 5}s`,
+                            width: `${pseudoRandom(i + 10) * 6 + 2}px`,
+                            height: `${pseudoRandom(i + 11) * 6 + 2}px`,
+                            left: `${pseudoRandom(i + 12) * 100}%`,
+                            top: `${pseudoRandom(i + 13) * 100}%`,
+                            animationDuration: `${pseudoRandom(i + 14) * 10 + 10}s`,
+                            animationDelay: `${pseudoRandom(i + 15) * 5}s`,
                         }}
                     />
                 ))}

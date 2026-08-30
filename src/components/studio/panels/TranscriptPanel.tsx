@@ -6,19 +6,27 @@ import posthog from 'posthog-js';
 import {
   UploadCloud, FileVideo, Loader2, CheckCircle2, XCircle,
   Copy, Clock, HardDrive, FileText, RefreshCw, AlertCircle,
-  ListVideo, Plus, ChevronDown
+  ListVideo, Plus, ChevronDown, Zap, Sparkles, Languages, Globe, StopCircle, Cpu
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '@/contexts/AuthContext';
 import { emitProjectEvent } from '@/lib/project-events';
 
-interface Segment {
+export interface TranscriptWord {
+  word: string;
+  start: number;
+  end: number;
+  probability?: number;
+}
+
+export interface Segment {
   start: number;
   end: number;
   text: string;
+  words?: TranscriptWord[];
 }
 
-interface TranscriptResult {
+export interface TranscriptResult {
   uploadId: string;
   url: string;
   size: number;
@@ -32,10 +40,15 @@ interface TranscriptResult {
   transcriptText?: string;
   transcriptSegments?: Segment[];
   transcriptError?: string;
+  mode?: 'basic' | 'pro';
+  language?: string;
 }
 
 type UploadStatus = 'idle' | 'uploading' | 'success' | 'error';
 type InputMode = 'upload' | 'library';
+type TranscriptionMode = 'basic' | 'pro';
+type LanguageOption = 'ar' | 'en' | 'auto';
+type ProStage = 'idle' | 'preparing' | 'starting_engine' | 'transcribing' | 'finalizing';
 
 interface ProjectAsset {
   id: string;
@@ -54,10 +67,6 @@ interface TranscriptPanelProps {
   videoTrackItems?: any[];
 }
 
-const POLL_INTERVAL_MS = 1500; // poll every 1.5s (fallback, usually backend resolves it)
-const INITIAL_DELAY_MS = 1000; // 1s delay (backend already waited 45s)
-const MAX_POLLS = 150; // 5 minutes
-
 const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   project,
   projectId,
@@ -69,6 +78,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   const { token } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const elapsedRef = useRef<Record<string, number>>({});
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const proTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   const [status, setStatus] = useState<UploadStatus>('idle');
   const [progress, setProgress] = useState(0);
@@ -76,14 +87,19 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [results, setResults] = useState<TranscriptResult[]>([]);
   const [resultsLoaded, setResultsLoaded] = useState(false);
+
+  // Pro Mode State Machine & Timer
+  const [proStage, setProStage] = useState<ProStage>('idle');
+  const [proElapsedTime, setProElapsedTime] = useState(0);
+
+  // User Product Selections
   const [inputMode, setInputMode] = useState<InputMode>('upload');
+  const [mode, setMode] = useState<TranscriptionMode>('basic');
+  const [language, setLanguage] = useState<LanguageOption>('ar');
+
   const [selectedAsset, setSelectedAsset] = useState<ProjectAsset | null>(null);
   const [fetchedAssets, setFetchedAssets] = useState<ProjectAsset[]>([]);
   const [loadingAssets, setLoadingAssets] = useState(false);
-  const [forceCloudProcessing, setForceCloudProcessing] = useState(false);
-  
-  // Maps uploadId → estimated progress % (0-95)
-  const [pollingProgress, setPollingProgress] = useState<Record<string, number>>({});
 
   // Sync historical transcripts from timeline state (which persists from DB on refresh)
   useEffect(() => {
@@ -96,32 +112,30 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
         url: item.url,
         size: 0,
         duration: item.sourceDuration ? `${item.sourceDuration.toFixed(1)}s` : 'Unknown',
-        // Try getting original name or fallback
         fileName: item.url?.split('/').pop()?.split('?')[0] || `video_${item.id.substring(0, 5)}.mp4`,
         uploadedAt: new Date().toISOString(),
         transcriptStatus: item.transcriptStatus || (item.transcript ? 'done' : 'processing'),
         transcriptText: item.transcript,
-        transcriptSegments: item.transcriptSegments
+        transcriptSegments: item.transcriptSegments,
+        mode: 'basic',
       }));
 
     if (historicalResults.length > 0) {
       setResults(prev => {
         const next = [...prev];
         let hasChanges = false;
-        
+
         historicalResults.forEach(hr => {
           const existingIdx = next.findIndex(r => r.uploadId === hr.uploadId);
           if (existingIdx === -1) {
-             // Add it as a historical record uniquely
-             next.push(hr);
-             hasChanges = true;
+            next.push(hr);
+            hasChanges = true;
           } else if (hr.transcriptStatus === 'done' && next[existingIdx].transcriptStatus !== 'done') {
-             // Hard-sync status from timeline if timeline finished it
-             next[existingIdx] = hr;
-             hasChanges = true;
+            next[existingIdx] = hr;
+            hasChanges = true;
           }
         });
-        
+
         return hasChanges ? next : prev;
       });
     }
@@ -138,20 +152,18 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           setResults(prev => {
             const next = [...prev];
             parsed.forEach((hr: TranscriptResult) => {
-              // Only load completed or errored items. 
-              // If it's processing from a previous session, it's stuck and should be cancelled/dropped.
               if (hr.transcriptStatus === 'processing') return;
 
               const existingIdx = next.findIndex(r => r.uploadId === hr.uploadId);
               if (existingIdx === -1) {
-                 next.push(hr);
+                next.push(hr);
               }
             });
             return next;
           });
         }
       }
-    } catch(e) {
+    } catch (e) {
       console.warn("Failed to parse local transcript history", e);
     } finally {
       setResultsLoaded(true);
@@ -163,7 +175,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     if (!projectId || !resultsLoaded || results.length === 0) return;
     try {
       localStorage.setItem(`studo_transcripts_${projectId}`, JSON.stringify(results));
-    } catch(e) {}
+    } catch (e) {}
   }, [results, projectId, resultsLoaded]);
 
   // Fetch video assets directly from GraphQL when projectId is available
@@ -183,11 +195,9 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
         const items: ProjectAsset[] = (res.data?.Voice_Studio_Asset || [])
           .map((a: any) => {
-            // video_url is a jsonb array of full S3 URLs
             let rawUrl = a.video_url;
             if (Array.isArray(rawUrl)) rawUrl = rawUrl[0];
             if (!rawUrl || typeof rawUrl !== 'string' || rawUrl.length === 0) return null;
-            // URL is already full HTTP URL from the upload API
             const url = rawUrl.startsWith('http') ? rawUrl : `https://s3.eu-south-1.wasabisys.com/voicestudio/${rawUrl}`;
             return {
               id: a.id,
@@ -210,7 +220,6 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     return () => { cancelled = true; };
   }, [projectId]);
 
-  // Combined: fetched from DB + passed as props (fallback)
   const videoAssets = fetchedAssets.length > 0
     ? fetchedAssets
     : projectAssets.filter(a =>
@@ -230,7 +239,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     return m > 0 ? `${m}:${s.padStart(4, '0')}` : `${s}s`;
   };
 
-  // Adaptive polling with estimated progress tracking
+  // Adaptive polling for async providers (Basic / Kimi)
   const startPolling = useCallback((jobId: string, uploadId: string) => {
     let cancelled = false;
 
@@ -238,20 +247,12 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       if (cancelled) return;
 
       try {
-        // Start polling status
         const res = await fetch(`/api/transcript/status/${encodeURIComponent(jobId)}`);
         const data = await res.json();
 
-        // Check if cancelled requested
-        if (data.status === 'CANCEL_REQUESTED') {
-          setResults(prev => prev.map(r => r.uploadId === uploadId ? { ...r, transcriptStatus: 'cancelling' } : r));
-          if (!cancelled) setTimeout(poll, 2000);
-          return;
-        }
-
         if (data.status === 'CANCELLED') {
           setResults(prev => prev.map(r => r.uploadId === uploadId ? { ...r, transcriptStatus: 'cancelled' } : r));
-          return; // Stop polling
+          return;
         }
 
         if (data.status === 'FAILED') {
@@ -259,9 +260,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           return;
         }
 
-        // Update progress UI
-        setResults(prev => prev.map(r => r.uploadId === uploadId ? { 
-          ...r, 
+        setResults(prev => prev.map(r => r.uploadId === uploadId ? {
+          ...r,
           progress: data.progress || 0,
           currentChunk: data.currentChunk || 0,
           totalChunks: data.totalChunks || 0
@@ -269,44 +269,27 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
         if (data.resultReady || data.status === 'COMPLETED' || data.status === 'completed') {
           if (!cancelled) {
-             // Fetch actual result
-             try {
-                const resultRes = await fetch(`/api/transcript/result/${encodeURIComponent(uploadId)}`);
-                const resultData = await resultRes.json();
-                
-                setResults(prev => prev.map(r =>
-                  r.uploadId === uploadId
-                    ? { ...r, transcriptStatus: 'done', transcriptText: resultData.text, transcriptSegments: resultData.segments }
-                    : r
-                ));
+            try {
+              const resultRes = await fetch(`/api/transcript/result/${encodeURIComponent(uploadId)}`);
+              const resultData = await resultRes.json();
 
-                posthog.capture("transcript_generated", {
-                  upload_id: uploadId,
-                  segments_count: resultData.segments?.length || 0
-                });
-                
-                posthog.capture("ai_analysis_completed", {
-                  upload_id: uploadId,
-                  type: "transcription"
-                });
+              setResults(prev => prev.map(r =>
+                r.uploadId === uploadId
+                  ? { ...r, transcriptStatus: 'done', transcriptText: resultData.text, transcriptSegments: resultData.segments }
+                  : r
+              ));
 
-                if (project && token) {
-                  emitProjectEvent('transcript_generated', { uploadId }, project, token);
-                }
-
-                toast.success('Transcript ready! ⚠️ Please review, AI is not 100% accurate.', { duration: 6000 });
-             } catch (err) {
-                console.error("Failed to fetch result JSON", err);
-                setResults(prev => prev.map(r => r.uploadId === uploadId ? { ...r, transcriptStatus: 'error', transcriptError: 'Failed to read result' } : r));
-             }
+              posthog.capture("transcript_generated", { upload_id: uploadId, mode });
+              toast.success('Transcript ready! ⚠️ Please review for accuracy.', { duration: 6000 });
+            } catch (err) {
+              setResults(prev => prev.map(r => r.uploadId === uploadId ? { ...r, transcriptStatus: 'error', transcriptError: 'Failed to read result' } : r));
+            }
           }
-          return; // Stop polling
+          return;
         }
 
-        // Adaptive polling interval based on status
         let interval = 5000;
         if (data.status === 'SPLITTING' || data.status === 'TRANSCRIBING') interval = 3000;
-
         if (!cancelled) setTimeout(poll, interval);
       } catch {
         if (!cancelled) setTimeout(poll, 5000);
@@ -315,180 +298,216 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
     setTimeout(poll, 3000);
     return () => { cancelled = true; };
+  }, [mode]);
+
+  // Cancel Handler (Aborts request, stops timers, resets UI without timeline corruption)
+  const handleCancelTranscription = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    if (proTimerRef.current) {
+      clearInterval(proTimerRef.current);
+      proTimerRef.current = null;
+    }
+    setStatus('idle');
+    setProStage('idle');
+    setProElapsedTime(0);
+    setProgress(0);
+    setError(null);
+    toast.dismiss();
+    toast.success('تم إلغاء عملية التفريغ.');
   }, []);
 
-  // Upload new file
-  const handleUpload = useCallback(async (file: File) => {
-    if (!['video/mp4', 'video/quicktime'].includes(file.type)) {
-      toast.error('Only MP4 and MOV files are supported');
+  // Main Submit Handler (Hardened against duplicate submissions & with Pro state machine)
+  const handleStartTranscription = useCallback(async (file: File, assetUrl?: string) => {
+    if (status === 'uploading') {
+      toast.error('هناك عملية تفريغ قيد المعالجة بالفعل.');
       return;
     }
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setStatus('uploading');
     setError(null);
+    setProElapsedTime(0);
+    setProStage(mode === 'pro' ? 'preparing' : 'idle');
 
     let prog = 0;
     const progressTimer = setInterval(() => {
-      prog = Math.min(prog + 5, 90); // Simple upload progress up to 90%
-      setProgress(Math.round(prog));
-    }, 400);
+      // Basic mode shows uploading progress percentage; Pro mode uses indeterminate state machine
+      if (mode === 'basic') {
+        prog = Math.min(prog + 10, 90);
+        setProgress(Math.round(prog));
+      }
+    }, 300);
 
-    const toastId = toast.loading(`Uploading ${file.name}...`);
+    if (mode === 'pro') {
+      const startTime = Date.now();
+      proTimerRef.current = setInterval(() => {
+        const secs = Math.floor((Date.now() - startTime) / 1000);
+        setProElapsedTime(secs);
+
+        if (secs >= 1.5 && secs < 15) {
+          setProStage('starting_engine');
+        } else if (secs >= 15) {
+          setProStage('transcribing');
+        }
+      }, 1000);
+    }
+
+    const modeLabel = mode === 'pro' ? 'Pro ⚡' : 'Basic ✦';
+    const toastId = toast.loading(`جاري المعالجة بنمط ${modeLabel}...`);
 
     try {
       const formData = new FormData();
       formData.append('file', file);
-      if (projectId) formData.append('projectId', projectId);
-      const res = await fetch('/api/transcript', { method: 'POST', body: formData });
+      formData.append('mode', mode);
+      if (language !== 'auto') {
+        formData.append('language', language);
+      }
+      if (projectId) {
+        formData.append('projectId', projectId);
+      }
+
+      if (onAddVideo && assetUrl) {
+        const isAlreadyInTimeline = videoTrackItems?.some(item => item.url === assetUrl);
+        if (!isAlreadyInTimeline) {
+          onAddVideo({ url: assetUrl, type: file.type });
+        }
+      }
+
+      const res = await fetch('/api/transcript', {
+        method: 'POST',
+        body: formData,
+        signal: controller.signal,
+      });
 
       clearInterval(progressTimer);
+      if (proTimerRef.current) {
+        clearInterval(proTimerRef.current);
+        proTimerRef.current = null;
+      }
+
+      if (mode === 'pro') setProStage('finalizing');
       setProgress(100);
 
       if (!res.ok) {
-        const err = await res.json().catch(() => ({ error: 'Upload failed' }));
-        throw new Error(err.error || `Error ${res.status}`);
+        const errJson = await res.json().catch(() => ({ error: 'Transcription failed' }));
+        throw new Error(errJson.detail || errJson.error || `Server error ${res.status}`);
       }
 
       const data = await res.json();
 
-      // Add video to timeline instantly after upload if not present
-      if (onAddVideo && data.url) {
-        const isAlreadyInTimeline = videoTrackItems?.some(item => item.url === data.url);
-        if (!isAlreadyInTimeline) {
-          onAddVideo({ url: data.url, type: file.type });
-        }
-      }
-
       const newResult: TranscriptResult = {
-        uploadId: data.uploadId,
-        url: data.url,
-        size: data.size,
-        duration: data.duration,
-        fileName: data.fileName,
+        uploadId: data.uploadId || data.jobId,
+        url: data.url || assetUrl || '',
+        size: data.size || file.size,
+        duration: data.duration || 'Unknown',
+        fileName: data.fileName || file.name,
         uploadedAt: new Date().toISOString(),
         transcriptStatus: data.transcript ? 'done' : 'processing',
         transcriptText: data.transcript || undefined,
         transcriptSegments: data.segments?.length ? data.segments : undefined,
+        mode: mode,
+        language: language,
       };
 
       setResults(prev => [newResult, ...prev]);
 
+      // Direct Sync Return (Pro / Instant)
       if (data.transcript && data.segments?.length) {
-        toast.success('Transcript ready! ⚠️ Please review, AI is not 100% accurate.', { id: toastId, duration: 6000 });
+        toast.success('Transcript ready! ⚠️ Please review for accuracy.', { id: toastId, duration: 6000 });
         if (onAddSubtitles) onAddSubtitles(data.segments);
       } else {
-        // Decide Local vs Cloud
-        const durSecs = typeof data.duration === 'number' ? data.duration : parseFloat(data.duration) || 15;
-        const useCloud = forceCloudProcessing || durSecs > 900 || file.size > 500 * 1024 * 1024;
-        
-        if (!useCloud) {
-          // TODO: Fallback to local whisper. For now, we always start polling since the server actually handles it in this setup.
-          // Wait, if server already started the job via api/transcript, we MUST poll it or cancel it.
-          // Since /api/transcript pushes to server ALWAYS, we will just poll. 
-          // If we want local, we should skip /api/transcript or cancel it. 
-          // Assuming /api/transcript does the Server ingest, we will just poll.
-        }
-        startPolling(data.jobId || data.uploadId, data.uploadId);
-        toast.success('Video queued — fetching transcript...', { id: toastId });
+        // Async Polling (Basic)
+        startPolling(data.jobId || data.uploadId, data.uploadId || data.jobId);
+        toast.success('Queued — generating transcript...', { id: toastId });
       }
+
       setStatus('success');
+      setProStage('idle');
     } catch (err: any) {
       clearInterval(progressTimer);
-      setProgress(0);
-      setError(err.message || 'Upload failed');
-      setStatus('error');
-      toast.error(err.message || 'Upload failed', { id: toastId });
-    }
-  }, [onAddVideo, onAddSubtitles, startPolling]);
-
-  // Transcribe existing library video
-  const handleTranscribeAsset = useCallback(async (asset: ProjectAsset) => {
-    if (!asset.url) return;
-    setStatus('uploading');
-    setError(null);
-
-    // Add video to timeline immediately if not already there
-    if (onAddVideo) {
-      const isAlreadyInTimeline = videoTrackItems?.some(item => item.url === asset.url);
-      if (!isAlreadyInTimeline) {
-        onAddVideo({ url: asset.url, type: asset.type || 'video/mp4' });
+      if (proTimerRef.current) {
+        clearInterval(proTimerRef.current);
+        proTimerRef.current = null;
       }
+      setProgress(0);
+      setProStage('idle');
+
+      if (err.name === 'AbortError') {
+        setError('تم إلغاء عملية التفريغ.');
+        setStatus('idle');
+        return;
+      }
+
+      // Safe Error Normalization (No Cloudflare HTML, URLs, secrets, or raw server traces)
+      let cleanErrorMsg = 'حدث خطأ أثناء تفريغ الصوت. حاول مرة أخرى.';
+      const rawMessage = String(err.message || '').toLowerCase();
+
+      if (rawMessage.includes('502') || rawMessage.includes('503') || rawMessage.includes('504') || rawMessage.includes('unavailable')) {
+        cleanErrorMsg = 'خدمة التفريغ غير متاحة مؤقتًا. حاول مرة أخرى.';
+      } else if (rawMessage.includes('timeout') || rawMessage.includes('timed out')) {
+        cleanErrorMsg = 'انتهت مهلة التفريغ. حاول مرة أخرى.';
+      } else if (rawMessage.includes('rate limit') || rawMessage.includes('429')) {
+        cleanErrorMsg = 'خدمة التفريغ مشغولة حاليًا. حاول مرة أخرى بعد قليل.';
+      } else if (rawMessage.includes('large') || rawMessage.includes('413')) {
+        cleanErrorMsg = 'حجم ملف الوسائط كبير جدًا.';
+      } else if (err.message && !err.message.includes('http') && !err.message.includes('fetch') && !err.message.includes('<html>') && !err.message.includes('runpod')) {
+        cleanErrorMsg = err.message;
+      }
+
+      setError(cleanErrorMsg);
+      setStatus('error');
+      toast.error(cleanErrorMsg, { id: toastId });
+    } finally {
+      if (proTimerRef.current) {
+        clearInterval(proTimerRef.current);
+        proTimerRef.current = null;
+      }
+      abortControllerRef.current = null;
     }
+  }, [status, mode, language, projectId, onAddVideo, onAddSubtitles, videoTrackItems, startPolling]);
 
-    const toastId = toast.loading(`Fetching transcript for ${asset.name || 'video'}...`);
+  const handleUploadFile = (file: File) => {
+    handleStartTranscription(file);
+  };
 
+  const handleTranscribeSelectedAsset = async () => {
+    if (!selectedAsset?.url || status === 'uploading') return;
+
+    const toastId = toast.loading(`Loading asset media...`);
     try {
-      // Use asset-proxy so Wasabi auth is handled server-side
-      const proxyUrl = `/api/asset-proxy?url=${encodeURIComponent(asset.url)}`;
+      const proxyUrl = `/api/asset-proxy?url=${encodeURIComponent(selectedAsset.url)}`;
       const videoRes = await fetch(proxyUrl);
       const blob = await videoRes.blob();
-      const fileName = asset.name || 'video.mp4';
-      const file = new File([blob], fileName, { type: asset.type || 'video/mp4' });
-
-      const formData = new FormData();
-      formData.append('file', file);
-      if (projectId) formData.append('projectId', projectId);
-      const res = await fetch('/api/transcript', { method: 'POST', body: formData });
-
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ error: 'Failed' }));
-        throw new Error(err.error || `Error ${res.status}`);
-      }
-
-      const data = await res.json();
-      const newResult: TranscriptResult = {
-        uploadId: data.uploadId,
-        url: asset.url,
-        size: data.size,
-        duration: data.duration,
-        fileName: fileName,
-        uploadedAt: new Date().toISOString(),
-        transcriptStatus: data.transcript ? 'done' : 'processing',
-        transcriptText: data.transcript || undefined,
-        transcriptSegments: data.segments?.length ? data.segments : undefined,
-      };
-
-      setResults(prev => [newResult, ...prev]);
-
-      if (data.transcript && data.segments?.length) {
-        toast.success('Transcript ready! ⚠️ Please review, AI is not 100% accurate.', { id: toastId, duration: 6000 });
-        if (onAddSubtitles) onAddSubtitles(data.segments);
-      } else {
-        startPolling(data.jobId || data.uploadId, data.uploadId);
-        toast.success('Processing transcript...', { id: toastId });
-      }
-      setStatus('success');
+      const fileName = selectedAsset.name || 'video.mp4';
+      const file = new File([blob], fileName, { type: selectedAsset.type || 'video/mp4' });
+      toast.dismiss(toastId);
+      handleStartTranscription(file, selectedAsset.url);
     } catch (err: any) {
-      setError(err.message);
-      setStatus('error');
-      toast.error(err.message, { id: toastId });
+      toast.error('Failed to load selected asset', { id: toastId });
     }
-  }, [onAddVideo, onAddSubtitles, startPolling]);
+  };
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) handleUpload(file);
+    if (file) handleUploadFile(file);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
+    if (status === 'uploading') return;
     const file = e.dataTransfer.files?.[0];
-    if (file) handleUpload(file);
+    if (file) handleUploadFile(file);
   };
 
-  const copyToClipboard = (text: string, label = 'Copied!') => {
+  const copyToClipboard = (text: string, label = 'تم النسخ!') => {
     navigator.clipboard.writeText(text).then(() => toast.success(label));
-  };
-
-  const handleCancelJob = async (jobId: string) => {
-    try {
-      setResults(prev => prev.map(r => r.uploadId === jobId ? { ...r, transcriptStatus: 'cancelling' } : r));
-      await fetch(`/api/transcript/cancel/${encodeURIComponent(jobId)}`, { method: 'POST' });
-      toast.success('Cancel requested');
-    } catch (e) {
-      toast.error('Failed to cancel');
-    }
   };
 
   const handleAddToTimeline = (r: TranscriptResult) => {
@@ -503,328 +522,392 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   const hasActiveOperation = isUploading || !!processingResult;
 
   return (
-    <div className="h-full flex flex-col overflow-hidden">
+    <div className="h-full flex flex-col overflow-hidden bg-background text-foreground dir-auto select-none">
 
-      {/* Sticky Active Operation Banner — always visible when something is running */}
+      {/* Header */}
+      <div className="shrink-0 p-4 border-b border-border/30 bg-muted/10">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <FileText className="w-5 h-5 text-primary shrink-0" />
+            <div>
+              <h2 className="text-sm font-bold tracking-wide">تفريغ الصوت والنصوص</h2>
+              <p className="text-[11px] text-muted-foreground">AI-powered speech to text</p>
+            </div>
+          </div>
+          {hasActiveOperation && (
+            <button
+              onClick={handleCancelTranscription}
+              className="text-[11px] flex items-center gap-1 text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 px-2.5 py-1 rounded-md border border-red-500/20 transition-all font-medium"
+            >
+              <StopCircle className="w-3.5 h-3.5" /> إلغاء
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Active Processing Banner */}
       {hasActiveOperation && (
-        <div className="shrink-0 mx-4 mt-4 mb-0 bg-primary/10 border border-primary/30 rounded-xl p-4">
-          {isUploading ? (
-            <div className="space-y-3">
-              <div className="flex items-center gap-2 text-sm font-medium text-primary">
-                <Loader2 className="w-5 h-5 animate-spin" />
-                <span>جاري رفع الملف للسيرفر...</span>
+        <div className="shrink-0 mx-4 mt-3 bg-gradient-to-b from-amber-500/10 to-amber-500/5 border border-amber-500/30 rounded-xl p-3.5 space-y-2.5 shadow-xs">
+          {isUploading && mode === 'pro' ? (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 font-bold text-xs text-amber-400">
+                  {proStage === 'preparing' && <Loader2 className="w-4 h-4 animate-spin text-amber-400" />}
+                  {proStage === 'starting_engine' && <Cpu className="w-4 h-4 animate-pulse text-amber-400" />}
+                  {proStage === 'transcribing' && <Zap className="w-4 h-4 animate-bounce text-amber-400" />}
+                  {proStage === 'finalizing' && <Sparkles className="w-4 h-4 animate-spin text-amber-400" />}
+                  <span>
+                    {proStage === 'preparing' && 'جاري تحضير ملف الوسائط...'}
+                    {proStage === 'starting_engine' && 'جاري تجهيز محرك الذكاء الاصطناعي...'}
+                    {proStage === 'transcribing' && 'جاري تفريغ الصوت...'}
+                    {proStage === 'finalizing' && 'جاري استخراج التوقيتات والصياغة...'}
+                  </span>
+                </div>
+                <span className="text-[11px] font-mono font-medium text-amber-300/90 bg-amber-500/15 px-2 py-0.5 rounded-full border border-amber-500/20">
+                  جارٍ المعالجة — {proElapsedTime} ثانية
+                </span>
               </div>
-              <div className="w-full bg-muted/50 rounded-full h-2 overflow-hidden">
+
+              <p className="text-[11px] text-amber-200/75 leading-relaxed">
+                {proStage === 'starting_engine' && 'قد تستغرق العملية وقتًا أطول في أول استخدام'}
+                {proStage === 'transcribing' && 'يتم تحليل الصوت باستخدام GPU'}
+                {proStage === 'preparing' && 'تجهيز الوسائط ونقل البيانات لمحرك الذكاء الاصطناعي'}
+                {proStage === 'finalizing' && 'إنهاء المزامنة وتجهيز النتيجة'}
+              </p>
+
+              {/* Indeterminate Shimmer Progress Bar (NO fake percentages) */}
+              <div className="w-full bg-amber-950/40 rounded-full h-1.5 overflow-hidden relative border border-amber-500/20">
+                <div className="h-full bg-amber-400 rounded-full animate-pulse w-full" />
+              </div>
+            </div>
+          ) : isUploading && mode === 'basic' ? (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs font-medium text-primary">
+                <span className="flex items-center gap-1.5 font-semibold">
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  جاري رفع الملف ومعالجته (Basic ✦)...
+                </span>
+                <span className="font-mono">{progress}%</span>
+              </div>
+              <div className="w-full bg-muted/40 rounded-full h-1.5 overflow-hidden">
                 <div className="h-full bg-primary transition-all duration-300 rounded-full" style={{ width: `${progress}%` }} />
               </div>
             </div>
           ) : processingResult ? (
-            <div className="space-y-3">
-              <div className="flex items-center gap-3 text-sm text-yellow-400">
-                <RefreshCw className="w-5 h-5 animate-spin" />
-                <div className="flex flex-col">
-                  <span className="font-bold">جاري تحليل الصوت بالذكاء الاصطناعي...</span>
-                  <span className="text-xs text-yellow-500/80">
-                    هذه العملية قد تستغرق بضع دقائق حسب طول الفيديو
-                  </span>
-                </div>
-                <span className="ml-auto font-mono text-xs font-bold text-yellow-300 bg-yellow-400/10 px-2 py-1 rounded">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs text-yellow-400">
+                <span className="flex items-center gap-1.5 font-semibold">
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                  جاري تحليل الصوت بالذكاء الاصطناعي (Standard)...
+                </span>
+                <span className="font-mono text-[11px]">
                   {formatTime(elapsedRef.current[processingResult.uploadId] ?? 0)}
                 </span>
               </div>
-              <div className="w-full bg-muted/50 rounded-full h-1.5 overflow-hidden">
-                <div className="h-full w-1/3 bg-yellow-400 rounded-full animate-[pulse_2s_ease-in-out_infinite] translate-x-full" style={{ animation: 'indeterminate 2s infinite ease-in-out' }} />
+              <div className="w-full bg-muted/40 rounded-full h-1.5 overflow-hidden">
+                <div className="h-full bg-yellow-400 rounded-full animate-pulse" style={{ width: `${processingResult.progress || 30}%` }} />
               </div>
             </div>
           ) : null}
         </div>
       )}
 
-      {/* Scrollable Content */}
-      <div className="flex-1 flex flex-col space-y-4 overflow-y-auto custom-scrollbar p-4">
+      {/* Main Content Area */}
+      <div className="flex-1 overflow-y-auto custom-scrollbar p-4 space-y-4">
 
-      {/* Header */}
-      <div>
-        {/* <h2 className="text-xl font-bold text-foreground flex items-center gap-2">
-          <FileText className="w-5 h-5 text-primary" />
-          Transcript
-        </h2> */}
-        <p className="text-sm text-muted-foreground mt-1">Upload or select a video to transcribe</p>
-      </div>
-
-      {/* Mode Toggle */}
-      <div className="flex rounded-lg overflow-hidden border border-border/40 text-xs">
-        <button
-          onClick={() => setInputMode('upload')}
-          className={`flex-1 py-2 flex items-center justify-center gap-1.5 transition-colors ${inputMode === 'upload' ? 'bg-primary text-white' : 'text-muted-foreground hover:bg-muted/30'}`}
-        >
-          <Plus className="w-3 h-3" /> Upload New
-        </button>
-        <button
-          onClick={() => setInputMode('library')}
-          className={`flex-1 py-2 flex items-center justify-center gap-1.5 transition-colors ${inputMode === 'library' ? 'bg-primary text-white' : 'text-muted-foreground hover:bg-muted/30'}`}
-        >
-          <ListVideo className="w-3 h-3" /> From Library
-        </button>
-      </div>
-
-      <div className="flex items-center gap-2 mt-2 px-1">
-        <input 
-          type="checkbox" 
-          id="forceCloud" 
-          className="w-3.5 h-3.5 rounded border-border text-primary focus:ring-primary/50"
-          checked={forceCloudProcessing}
-          onChange={(e) => setForceCloudProcessing(e.target.checked)}
-        />
-        <label htmlFor="forceCloud" className="text-xs text-muted-foreground select-none cursor-pointer">
-          Force Cloud Processing
-        </label>
-      </div>
-
-      {/* Upload Mode */}
-      {inputMode === 'upload' && (
-        <div
-          onDrop={handleDrop}
-          onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
-          onDragLeave={() => setIsDragging(false)}
-          onClick={() => !isUploading && fileInputRef.current?.click()}
-          className={`
-            border-2 border-dashed rounded-xl p-6 flex flex-col items-center justify-center text-center transition-all cursor-pointer
-            ${isDragging ? 'border-primary bg-primary/10' : isUploading ? 'border-muted-foreground/20 cursor-not-allowed' : 'border-muted-foreground/30 hover:border-primary/50 hover:bg-primary/5'}
-          `}
-        >
-          <input ref={fileInputRef} type="file" accept="video/mp4,video/quicktime,.mp4,.mov" className="hidden" onChange={handleFileSelect} disabled={isUploading} />
-          {isUploading ? (
-            <>
-              <Loader2 className="w-8 h-8 text-primary animate-spin mb-2" />
-              <p className="text-sm font-medium text-foreground">Uploading...</p>
-              <div className="w-full max-w-xs mt-3 bg-muted rounded-full h-1.5 overflow-hidden">
-                <div className="h-full bg-primary transition-all duration-300 rounded-full" style={{ width: `${progress}%` }} />
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">{progress}%</p>
-            </>
-          ) : (
-            <>
-              <UploadCloud className="w-8 h-8 text-primary/70 mb-2" />
-              <p className="text-sm font-medium text-foreground">{isDragging ? 'Drop here' : 'Click or drag & drop'}</p>
-              <p className="text-xs text-muted-foreground">MP4 or MOV · up to 5GB</p>
-            </>
-          )}
-        </div>
-      )}
-
-      {/* Library Mode */}
-      {inputMode === 'library' && (
+        {/* MODE SELECTOR CARDS */}
         <div className="space-y-2">
-      {loadingAssets ? (
-            <div className="flex items-center justify-center py-8 text-muted-foreground gap-2 text-sm">
-              <Loader2 className="w-4 h-4 animate-spin" /> Loading videos...
-            </div>
-          ) : videoAssets.length === 0 ? (
-            <div className="text-center py-8 text-sm text-muted-foreground">
-              <FileVideo className="w-8 h-8 mx-auto mb-2 opacity-40" />
-              <p>No video assets in this project</p>
-              <button onClick={() => setInputMode('upload')} className="mt-2 text-primary text-xs hover:underline">
-                Upload a video instead
-              </button>
-            </div>
-          ) : (
-            videoAssets.map(asset => (
-              <div key={asset.id} className={`flex items-center gap-3 p-3 rounded-xl border transition-colors cursor-pointer ${selectedAsset?.id === asset.id ? 'border-primary bg-primary/10' : 'border-border/30 hover:border-primary/40 hover:bg-muted/20'}`}
-                onClick={() => setSelectedAsset(asset)}
-              >
-                <FileVideo className="w-5 h-5 text-blue-400 shrink-0" />
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-foreground truncate">{asset.name || 'Video'}</p>
-                  {asset.size && <p className="text-xs text-muted-foreground">{formatSize(asset.size)}</p>}
-                </div>
-                {selectedAsset?.id === asset.id && (
-                  <div className="w-2 h-2 rounded-full bg-primary shrink-0" />
-                )}
-              </div>
-            ))
-          )}
+          <label className="text-xs font-semibold text-foreground/80 flex items-center justify-between">
+            <span>نمط التفريغ (Mode)</span>
+            <span className="text-[10px] text-muted-foreground">اختر سرعة وجودة المعالجة</span>
+          </label>
 
-          {selectedAsset && (
-            <button
-              onClick={() => handleTranscribeAsset(selectedAsset)}
-              disabled={isUploading}
-              className="w-full py-2.5 bg-primary text-white text-sm font-medium rounded-xl hover:bg-primary/90 disabled:opacity-50 transition-colors mt-2"
+          <div className="grid grid-cols-2 gap-2">
+            {/* Basic Card */}
+            <div
+              onClick={() => !hasActiveOperation && setMode('basic')}
+              tabIndex={0}
+              role="button"
+              aria-pressed={mode === 'basic'}
+              onKeyDown={(e) => !hasActiveOperation && e.key === 'Enter' && setMode('basic')}
+              className={`
+                relative p-3 rounded-xl border transition-all flex flex-col justify-between space-y-2
+                ${hasActiveOperation ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}
+                ${mode === 'basic'
+                  ? 'border-primary bg-primary/10 ring-1 ring-primary/50 shadow-sm'
+                  : 'border-border/40 hover:border-primary/40 hover:bg-muted/20 bg-muted/5'}
+              `}
             >
-              {isUploading ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : '🎬 Transcribe Selected Video'}
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 font-bold text-xs">
+                  <Sparkles className={`w-3.5 h-3.5 ${mode === 'basic' ? 'text-primary' : 'text-muted-foreground'}`} />
+                  <span>✦ Basic</span>
+                </div>
+                <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono">
+                  مجاني
+                </span>
+              </div>
+              <p className="text-[10px] text-muted-foreground leading-snug">
+                معالجة قياسية متوازنة لملفات الصوت والفيديو.
+              </p>
+            </div>
+
+            {/* Pro Card */}
+            <div
+              onClick={() => !hasActiveOperation && setMode('pro')}
+              tabIndex={0}
+              role="button"
+              aria-pressed={mode === 'pro'}
+              onKeyDown={(e) => !hasActiveOperation && e.key === 'Enter' && setMode('pro')}
+              className={`
+                relative p-3 rounded-xl border transition-all flex flex-col justify-between space-y-2
+                ${hasActiveOperation ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}
+                ${mode === 'pro'
+                  ? 'border-amber-500/80 bg-amber-500/10 ring-1 ring-amber-500/50 shadow-sm'
+                  : 'border-border/40 hover:border-amber-500/40 hover:bg-muted/20 bg-muted/5'}
+              `}
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 font-bold text-xs text-amber-400">
+                  <Zap className="w-3.5 h-3.5 text-amber-400 fill-amber-400/20" />
+                  <span>⚡ Pro</span>
+                </div>
+                <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/30 font-mono font-semibold">
+                  GPU
+                </span>
+              </div>
+              <p className="text-[10px] text-muted-foreground leading-snug">
+                فائق السرعة مع توقيت دقيق على مستوى الكلمات.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* LANGUAGE SELECTOR */}
+        <div className="space-y-2">
+          <label className="text-xs font-semibold text-foreground/80 flex items-center gap-1.5">
+            <Languages className="w-3.5 h-3.5 text-primary" />
+            <span>لغة الصوت (Language)</span>
+          </label>
+
+          <div className="flex rounded-lg border border-border/40 bg-muted/20 p-0.5 text-xs">
+            <button
+              disabled={hasActiveOperation}
+              onClick={() => setLanguage('ar')}
+              className={`flex-1 py-1.5 rounded-md font-medium transition-all ${hasActiveOperation ? 'opacity-60 cursor-not-allowed' : ''} ${language === 'ar' ? 'bg-primary text-white shadow-xs' : 'text-muted-foreground hover:text-foreground'}`}
+            >
+              العربية
             </button>
+            <button
+              disabled={hasActiveOperation}
+              onClick={() => setLanguage('en')}
+              className={`flex-1 py-1.5 rounded-md font-medium transition-all ${hasActiveOperation ? 'opacity-60 cursor-not-allowed' : ''} ${language === 'en' ? 'bg-primary text-white shadow-xs' : 'text-muted-foreground hover:text-foreground'}`}
+            >
+              English
+            </button>
+            <button
+              disabled={hasActiveOperation}
+              onClick={() => setLanguage('auto')}
+              className={`flex-1 py-1.5 rounded-md font-medium transition-all flex items-center justify-center gap-1 ${hasActiveOperation ? 'opacity-60 cursor-not-allowed' : ''} ${language === 'auto' ? 'bg-primary text-white shadow-xs' : 'text-muted-foreground hover:text-foreground'}`}
+            >
+              <Globe className="w-3 h-3" /> تلقائي
+            </button>
+          </div>
+        </div>
+
+        {/* INPUT SOURCE TABS */}
+        <div className="space-y-2 pt-1">
+          <div className="flex rounded-lg border border-border/40 text-xs overflow-hidden">
+            <button
+              disabled={hasActiveOperation}
+              onClick={() => setInputMode('upload')}
+              className={`flex-1 py-2 flex items-center justify-center gap-1.5 transition-colors ${hasActiveOperation ? 'opacity-60 cursor-not-allowed' : ''} ${inputMode === 'upload' ? 'bg-muted/40 font-semibold text-foreground border-b-2 border-primary' : 'text-muted-foreground hover:bg-muted/20'}`}
+            >
+              <Plus className="w-3.5 h-3.5" /> رفع جديد
+            </button>
+            <button
+              disabled={hasActiveOperation}
+              onClick={() => setInputMode('library')}
+              className={`flex-1 py-2 flex items-center justify-center gap-1.5 transition-colors ${hasActiveOperation ? 'opacity-60 cursor-not-allowed' : ''} ${inputMode === 'library' ? 'bg-muted/40 font-semibold text-foreground border-b-2 border-primary' : 'text-muted-foreground hover:bg-muted/20'}`}
+            >
+              <ListVideo className="w-3.5 h-3.5" /> من المكتبة
+            </button>
+          </div>
+
+          {/* Upload Dropzone */}
+          {inputMode === 'upload' && (
+            <div
+              onDrop={handleDrop}
+              onDragOver={(e) => { e.preventDefault(); if (!hasActiveOperation) setIsDragging(true); }}
+              onDragLeave={() => setIsDragging(false)}
+              onClick={() => !hasActiveOperation && fileInputRef.current?.click()}
+              className={`
+                border-2 border-dashed rounded-xl p-5 flex flex-col items-center justify-center text-center transition-all
+                ${hasActiveOperation ? 'border-muted-foreground/20 cursor-not-allowed opacity-50 bg-muted/10' : isDragging ? 'border-primary bg-primary/10 cursor-pointer' : 'border-border/40 hover:border-primary/50 hover:bg-primary/5 cursor-pointer'}
+              `}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="video/*,audio/*,.mp4,.mov,.webm,.mkv,.mp3,.wav,.m4a,.flac"
+                className="hidden"
+                onChange={handleFileSelect}
+                disabled={hasActiveOperation}
+              />
+              <UploadCloud className="w-7 h-7 text-primary/70 mb-1.5" />
+              <p className="text-xs font-semibold text-foreground">
+                {isDragging ? 'أسقط الملف هنا' : 'اضغط أو اسحب الملفات هنا'}
+              </p>
+              <p className="text-[10px] text-muted-foreground mt-0.5">
+                فيديو أو صوت (MP4, MOV, WebM, MP3, WAV, M4A)
+              </p>
+            </div>
+          )}
+
+          {/* Library Picker */}
+          {inputMode === 'library' && (
+            <div className="space-y-2">
+              {loadingAssets ? (
+                <div className="flex items-center justify-center py-6 text-muted-foreground gap-2 text-xs">
+                  <Loader2 className="w-4 h-4 animate-spin" /> تحميل عناصر الفيديو...
+                </div>
+              ) : videoAssets.length === 0 ? (
+                <div className="text-center py-6 text-xs text-muted-foreground">
+                  <FileVideo className="w-7 h-7 mx-auto mb-1 opacity-40" />
+                  <p>لا توجد ملفات ميديا في هذا المشروع</p>
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-48 overflow-y-auto custom-scrollbar">
+                  {videoAssets.map(asset => (
+                    <div
+                      key={asset.id}
+                      onClick={() => !hasActiveOperation && setSelectedAsset(asset)}
+                      className={`flex items-center gap-2.5 p-2.5 rounded-lg border transition-colors text-xs ${hasActiveOperation ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'} ${selectedAsset?.id === asset.id ? 'border-primary bg-primary/10' : 'border-border/30 hover:border-primary/40'}`}
+                    >
+                      <FileVideo className="w-4 h-4 text-blue-400 shrink-0" />
+                      <span className="truncate flex-1 font-medium">{asset.name || 'Video Asset'}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {selectedAsset && (
+                <button
+                  onClick={handleTranscribeSelectedAsset}
+                  disabled={hasActiveOperation}
+                  className={`w-full py-2 text-white text-xs font-bold rounded-lg transition-colors shadow-xs ${hasActiveOperation ? 'bg-primary/50 cursor-not-allowed' : 'bg-primary hover:bg-primary/90'}`}
+                >
+                  {mode === 'pro' ? '⚡ تفريغ الفيديو المحدد بـ Pro' : '🎬 تفريغ الفيديو المحدد بـ Basic'}
+                </button>
+              )}
+            </div>
           )}
         </div>
-      )}
 
-      {/* Upload Error */}
-      {status === 'error' && error && (
-        <div className="flex gap-2 p-3 bg-red-500/10 border border-red-500/30 rounded-lg text-sm">
-          <XCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-          <span className="text-red-400">{error}</span>
-        </div>
-      )}
+        {/* Error Message Display */}
+        {status === 'error' && error && (
+          <div className="flex gap-2 p-2.5 bg-red-500/10 border border-red-500/30 rounded-lg text-xs">
+            <XCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+            <span className="text-red-400">{error}</span>
+          </div>
+        )}
 
-      {/* Results */}
-      {results.length > 0 && (
-        <div className="space-y-3 pb-4">
-          <h3 className="text-sm font-semibold text-foreground">Results ({results.length})</h3>
-          {results.map((r) => (
-            <div key={r.uploadId} className="bg-muted/20 border border-border/40 rounded-xl overflow-hidden">
-              {/* File Info */}
-              <div className="flex items-start gap-3 p-3">
-                <FileVideo className="w-5 h-5 text-blue-400 shrink-0 mt-0.5" />
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-foreground truncate">{r.fileName}</p>
-                  <div className="flex items-center gap-3 text-xs text-muted-foreground mt-0.5">
-                    <span className="flex items-center gap-1"><HardDrive className="w-3 h-3" />{formatSize(r.size)}</span>
-                    {r.duration && <span className="flex items-center gap-1"><Clock className="w-3 h-3" />{r.duration}</span>}
+        {/* RESULTS SECTION */}
+        {results.length > 0 && (
+          <div className="space-y-3 pt-2">
+            <h3 className="text-xs font-bold text-foreground flex items-center justify-between">
+              <span>النتائج المستخرجة ({results.length})</span>
+            </h3>
+
+            {results.map((r) => (
+              <div key={r.uploadId} className="bg-muted/15 border border-border/40 rounded-xl overflow-hidden text-xs">
+
+                {/* File Header */}
+                <div className="flex items-center justify-between p-3 border-b border-border/20">
+                  <div className="flex items-center gap-2 truncate">
+                    <FileVideo className="w-4 h-4 text-blue-400 shrink-0" />
+                    <span className="font-semibold truncate">{r.fileName}</span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {r.mode === 'pro' ? (
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20">
+                        ⚡ Pro
+                      </span>
+                    ) : (
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                        ✦ Basic
+                      </span>
+                    )}
+
+                    {r.transcriptStatus === 'done' && (
+                      <span className="flex items-center gap-1 text-[10px] text-emerald-400 bg-emerald-400/10 px-2 py-0.5 rounded-full">
+                        <CheckCircle2 className="w-3 h-3" /> تم
+                      </span>
+                    )}
                   </div>
                 </div>
-                {/* Status Badge */}
-                {r.transcriptStatus === 'processing' && (
-                  <span className="flex items-center gap-1 text-[11px] text-yellow-400 bg-yellow-400/10 px-2 py-0.5 rounded-full shrink-0">
-                    <RefreshCw className="w-2.5 h-2.5 animate-spin" /> processing
-                  </span>
-                )}
-                {r.transcriptStatus === 'cancelling' && (
-                  <span className="flex items-center gap-1 text-[11px] text-orange-400 bg-orange-400/10 px-2 py-0.5 rounded-full shrink-0">
-                    <RefreshCw className="w-2.5 h-2.5 animate-spin" /> cancelling
-                  </span>
-                )}
-                {r.transcriptStatus === 'cancelled' && (
-                  <span className="flex items-center gap-1 text-[11px] text-gray-400 bg-gray-400/10 px-2 py-0.5 rounded-full shrink-0">
-                    <XCircle className="w-2.5 h-2.5" /> cancelled
-                  </span>
-                )}
-                {r.transcriptStatus === 'done' && (
-                  <span className="flex items-center gap-1 text-[11px] text-emerald-400 bg-emerald-400/10 px-2 py-0.5 rounded-full shrink-0">
-                    <CheckCircle2 className="w-2.5 h-2.5" /> done
-                  </span>
-                )}
-                {r.transcriptStatus === 'error' && (
-                  <span className="flex items-center gap-1 text-[11px] text-red-400 bg-red-400/10 px-2 py-0.5 rounded-full shrink-0">
-                    <AlertCircle className="w-2.5 h-2.5" /> error
-                  </span>
-                )}
-              </div>
 
-              {/* Transcript Text */}
-              {r.transcriptStatus === 'done' && r.transcriptText && (
-                <div className="border-t border-border/30 p-3">
-                  <div className="flex items-center justify-between mb-2">
-                    <p className="text-xs font-semibold text-foreground/70 tracking-wide">النص المستخرج (قابل للتعديل)</p>
-                    <button onClick={() => copyToClipboard(r.transcriptText!, 'تم نسخ النص!')}
-                      className="flex items-center gap-1 text-xs text-primary hover:text-primary/80">
-                      <Copy className="w-3 h-3" /> نسخ
-                    </button>
-                  </div>
-                  <textarea 
-                    className="w-full bg-black/20 border border-border/50 text-sm text-foreground/90 leading-relaxed p-2 rounded-lg resize-y min-h-[100px] max-h-60 overflow-y-auto custom-scrollbar focus:ring-1 focus:ring-primary focus:outline-none"
-                    value={r.transcriptText}
-                    onChange={(e) => {
-                      setResults(prev => prev.map(item => 
-                        item.uploadId === r.uploadId ? { ...item, transcriptText: e.target.value } : item
-                      ));
-                    }}
-                  />
+                {/* Transcript Body */}
+                {r.transcriptStatus === 'done' && r.transcriptText && (
+                  <div className="p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-muted-foreground">النص المستخرج</span>
+                      <button
+                        onClick={() => copyToClipboard(r.transcriptText!, 'تم نسخ النص!')}
+                        className="text-[11px] text-primary hover:underline flex items-center gap-1"
+                      >
+                        <Copy className="w-3 h-3" /> نسخ
+                      </button>
+                    </div>
 
-                  {/* Segments with timestamps */}
-                  {r.transcriptSegments && r.transcriptSegments.length > 0 && (
-                    <details className="mt-3">
-                      <summary className="text-xs text-muted-foreground cursor-pointer hover:text-foreground flex items-center gap-1">
-                        <ChevronDown className="w-3 h-3" /> التوقيتات ({r.transcriptSegments.length})
-                      </summary>
-                      <div className="mt-2 space-y-1 max-h-40 overflow-y-auto custom-scrollbar">
-                        {r.transcriptSegments.map((seg, i) => (
-                          <div key={i} className="flex gap-2 text-xs p-1.5 rounded hover:bg-muted/20 transition-colors border-b border-border/20 last:border-0">
-                            <span className="text-primary/70 shrink-0 font-mono bg-primary/10 px-1.5 py-0.5 rounded text-[10px] self-start mt-0.5">
-                              {formatTime(seg.start)}–{formatTime(seg.end)}
-                            </span>
-                            <span className="text-foreground/80 leading-relaxed" dir="auto">{seg.text}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </details>
-                  )}
-
-                  {/* Add to Timeline Button */}
-                  {(r.transcriptSegments?.length ?? 0) > 0 && onAddSubtitles && (
-                    <button
-                      onClick={() => handleAddToTimeline(r)}
-                      className="mt-3 w-full py-2.5 text-xs bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-500 border border-emerald-500/20 rounded-lg transition-colors font-semibold flex justify-center items-center gap-2"
-                    >
-                      <Plus className="w-4 h-4" /> إدراج كنصوص في التايم لاين
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* Processing State */}
-              {r.transcriptStatus === 'processing' && (
-                <div className="border-t border-border/30 px-3 py-3 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-foreground/90 font-medium flex items-center gap-1.5">
-                      <RefreshCw className="w-3.5 h-3.5 animate-spin text-primary" />
-                      Transcribing...
-                    </span>
-                    <span className="font-bold text-primary">
-                      {r.progress ?? 0}%
-                    </span>
-                  </div>
-                  <div className="w-full bg-muted/50 rounded-full h-2 overflow-hidden border border-border/40">
-                    <div
-                      className="h-full bg-primary rounded-full transition-all duration-500"
-                      style={{ width: `${r.progress ?? 0}%` }}
+                    <textarea
+                      className="w-full bg-black/30 border border-border/40 text-xs text-foreground leading-relaxed p-2 rounded-lg resize-y min-h-[90px] max-h-48 overflow-y-auto custom-scrollbar focus:ring-1 focus:ring-primary focus:outline-none"
+                      value={r.transcriptText}
+                      onChange={(e) => {
+                        setResults(prev => prev.map(item =>
+                          item.uploadId === r.uploadId ? { ...item, transcriptText: e.target.value } : item
+                        ));
+                      }}
                     />
+
+                    {/* Timestamp Segments Details */}
+                    {r.transcriptSegments && r.transcriptSegments.length > 0 && (
+                      <details className="mt-2 text-[11px]">
+                        <summary className="text-muted-foreground hover:text-foreground cursor-pointer flex items-center gap-1 font-medium">
+                          <ChevronDown className="w-3 h-3" /> التوقيتات المقسمة ({r.transcriptSegments.length})
+                        </summary>
+                        <div className="mt-1.5 space-y-1 max-h-36 overflow-y-auto custom-scrollbar bg-black/20 p-2 rounded-lg border border-border/20">
+                          {r.transcriptSegments.map((seg, i) => (
+                            <div key={i} className="flex gap-2 text-[11px] py-1 border-b border-border/10 last:border-0">
+                              <span className="text-primary font-mono shrink-0 bg-primary/10 px-1 py-0.5 rounded text-[9px] self-start">
+                                {formatTime(seg.start)}–{formatTime(seg.end)}
+                              </span>
+                              <span className="text-foreground/90">{seg.text}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )}
+
+                    {/* Timeline Insert Button */}
+                    {(r.transcriptSegments?.length ?? 0) > 0 && onAddSubtitles && (
+                      <button
+                        onClick={() => handleAddToTimeline(r)}
+                        className="w-full mt-2 py-2 text-xs bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-lg transition-colors font-bold flex justify-center items-center gap-1.5"
+                      >
+                        <Plus className="w-4 h-4" /> إدراج كنصوص في التايم لاين
+                      </button>
+                    )}
                   </div>
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-muted-foreground">
-                      Chunk {r.currentChunk ?? 0} / {r.totalChunks ?? 0}
-                    </span>
-                    <button 
-                      onClick={() => handleCancelJob(r.uploadId)}
-                      className="text-red-400 hover:text-red-300 font-medium"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              )}
+                )}
 
-              {/* Cancelling State */}
-              {r.transcriptStatus === 'cancelling' && (
-                <div className="border-t border-border/30 px-3 py-2">
-                  <p className="text-xs text-orange-400 flex items-center gap-1"><RefreshCw className="w-3 h-3 animate-spin" /> Cancelling...</p>
-                </div>
-              )}
-
-              {/* Cancelled State */}
-              {r.transcriptStatus === 'cancelled' && (
-                <div className="border-t border-border/30 px-3 py-2">
-                  <p className="text-xs text-gray-400">Job cancelled by user.</p>
-                </div>
-              )}
-
-              {/* Error State */}
-              {r.transcriptStatus === 'error' && (
-                <div className="border-t border-border/30 px-3 py-2">
-                  <p className="text-xs text-red-400">{r.transcriptError || 'Transcription failed'}</p>
-                </div>
-              )}
-
-              {/* Upload ID */}
-              <div className="border-t border-border/20 px-3 py-1.5 flex items-center justify-between">
-                <code className="text-[10px] text-muted-foreground/50 truncate max-w-[180px]">{r.uploadId}</code>
-                <button onClick={() => copyToClipboard(r.uploadId, 'ID copied!')} className="p-0.5 hover:bg-white/5 rounded">
-                  <Copy className="w-2.5 h-2.5 text-muted-foreground/40" />
-                </button>
               </div>
-            </div>
-          ))}
-        </div>
-      )}
-      </div> {/* end scrollable content */}
+            ))}
+          </div>
+        )}
+
+      </div>
     </div>
   );
 };

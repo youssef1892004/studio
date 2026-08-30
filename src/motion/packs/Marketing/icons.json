@@ -1,0 +1,14 @@
+[
+  {
+    "id": "mkt_megaphone",
+    "name": "Megaphone Bullhorn",
+    "category": "icons",
+    "keywords": ["megaphone", "announcement", "promo", "marketing", "launch", "alert"],
+    "style": "flat_vector",
+    "language": "en",
+    "supportedPlatforms": ["web", "mobile"],
+    "tags": ["marketing"],
+    "relativePath": "icons/mkt_megaphone.svg",
+    "version": "1.0.0"
+  }
+]

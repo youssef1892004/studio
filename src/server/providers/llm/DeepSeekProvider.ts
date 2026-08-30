@@ -1,27 +1,22 @@
 import OpenAI from 'openai';
-import { ILLMProvider, LLMMessage } from './ILLMProvider';
+import { ILLMProvider, LLMMessage, LLMCompletionResult } from './ILLMProvider';
 
 export class DeepSeekProvider implements ILLMProvider {
   private openai: OpenAI;
   private model: string;
 
   constructor() {
-    const rawKey = process.env.GHAYMAH_GENAI_API_KEY || '';
-    // Ensure the key starts with 'Bearer ' for the custom endpoint
-    const authHeader = rawKey.startsWith('Bearer ') ? rawKey : `Bearer ${rawKey}`;
+    const rawKey = process.env.DEEPSEEK_API_KEY || '';
     
     this.openai = new OpenAI({
       apiKey: rawKey,
-      baseURL: "https://genai.ghaymah.systems/v1", // Standard OpenAI path
-      defaultHeaders: {
-        Authorization: authHeader
-      }
+      baseURL: "https://api.deepseek.com/v1" // Official OpenAI-compatible DeepSeek endpoint
     });
-    this.model = process.env.GHAYMAH_GENAI_MODEL || 'DeepSeek-V3-0324';
+    this.model = process.env.DEEPSEEK_MODEL || 'deepseek-v4-pro';
   }
 
-  async generateCompletion(messages: LLMMessage[], jsonMode: boolean = false): Promise<string> {
-    const attemptCompletion = async (): Promise<string> => {
+  async generateCompletionWithUsage(messages: LLMMessage[], jsonMode: boolean = false): Promise<LLMCompletionResult> {
+    const attemptCompletion = async (): Promise<LLMCompletionResult> => {
       const response = await this.openai.chat.completions.create({
         model: this.model,
         messages: messages.map(m => ({
@@ -32,28 +27,26 @@ export class DeepSeekProvider implements ILLMProvider {
         temperature: 0.3,
       });
 
-      return response.choices[0]?.message?.content || '';
+      return {
+        content: response.choices[0]?.message?.content || '',
+        usage: response.usage,
+      };
     };
 
     try {
       const result = await attemptCompletion();
-      
-      // If JSON mode, try parsing to ensure it's valid JSON.
-      // If it fails, throw an error to trigger the retry.
       if (jsonMode) {
-        JSON.parse(result);
+        JSON.parse(result.content);
       }
       return result;
-      
     } catch (error) {
       console.error("[DeepSeekProvider] First attempt failed:", error);
       console.log("[DeepSeekProvider] Retrying once...");
       
       try {
-        // One-time retry
         const result = await attemptCompletion();
         if (jsonMode) {
-          JSON.parse(result);
+          JSON.parse(result.content);
         }
         return result;
       } catch (retryError) {
@@ -61,5 +54,23 @@ export class DeepSeekProvider implements ILLMProvider {
         throw new Error("Failed to generate valid LLM completion after retry.");
       }
     }
+  }
+
+  async generateCompletion(messages: LLMMessage[], jsonMode: boolean = false): Promise<string> {
+    const result = await this.generateCompletionWithUsage(messages, jsonMode);
+    return result.content;
+  }
+
+  async generateStream(messages: LLMMessage[]): Promise<AsyncIterable<any>> {
+    const stream = await this.openai.chat.completions.create({
+      model: this.model,
+      messages: messages.map(m => ({
+        role: m.role,
+        content: m.content
+      })),
+      temperature: 0.3,
+      stream: true,
+    });
+    return stream;
   }
 }

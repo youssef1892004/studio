@@ -1,0 +1,10 @@
+{
+  "id": "business",
+  "name": "Business Motion Pack",
+  "version": "1.0.0",
+  "description": "Corporate, finance, presentation and productivity motion graphics assets.",
+  "supportedLanguages": ["en", "ar"],
+  "supportedPlatforms": ["web", "mobile", "desktop"],
+  "categories": ["icons", "emoji", "stickers", "callouts", "shapes"],
+  "minEngineVersion": "1.0.0"
+}

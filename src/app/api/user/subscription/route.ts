@@ -1,30 +1,7 @@
 // src/app/api/user/subscription/route.ts
 import { NextResponse } from 'next/server';
-import * as jwt from 'jsonwebtoken';
+import { getUserId } from '@/lib/server-auth';
 import { executeGraphQL } from '@/lib/graphql';
-
-interface DecodedToken {
-    'https://hasura.io/jwt/claims': {
-        'x-hasura-user-id': string;
-    };
-}
-
-async function getUserIdFromRequest(req: Request): Promise<string | null> {
-    try {
-        const authHeader = req.headers.get('authorization');
-        if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-        
-        const token = authHeader.split(' ')[1];
-        const jwtSecret = JSON.parse(process.env.HASURA_GRAPHQL_JWT_SECRET!);
-        if (!jwtSecret?.key) return null;
-
-        const decoded = jwt.verify(token, jwtSecret.key) as DecodedToken;
-        return decoded?.['https://hasura.io/jwt/claims']?.['x-hasura-user-id'] || null;
-    } catch (error) {
-        console.error("JWT verification error:", error);
-        return null;
-    }
-}
 
 // Query 1: Get the basic subscription object with plan_id
 const GET_SUBSCRIPTION_WITH_PLAN_ID = `
@@ -47,6 +24,7 @@ const GET_SUBSCRIPTION_WITH_PLAN_ID = `
 const GET_PLAN_BY_ID = `
   query GetPlanById($planId: uuid!) {
     Voice_Studio_Plans_by_pk(id: $planId) {
+      id
       name
       max_chars
     }
@@ -54,7 +32,7 @@ const GET_PLAN_BY_ID = `
 `;
 
 export async function GET(req: Request) {
-    const userId = await getUserIdFromRequest(req);
+    const userId = getUserId(req);
 
     if (!userId) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -71,11 +49,25 @@ export async function GET(req: Request) {
             throw new Error(`Hasura sub query failed: ${subResponse.errors[0].message}`);
         }
 
-        const subscriptionBase = subResponse.data?.Voice_Studio_subscriptions[0];
+        const subscriptionBase = subResponse.data?.Voice_Studio_subscriptions?.[0];
 
-        // If no active subscription, return null which is a valid state
+        // If no active paid subscription, return canonical FREE plan state
         if (!subscriptionBase) {
-            return NextResponse.json({ subscription: null });
+            return NextResponse.json({
+                subscription: {
+                    id: 'free',
+                    active: true,
+                    plan_id: 'dead6c08-8596-4be0-a0e0-674e88d0687a',
+                    remaining_chars: 1000,
+                    end_date: null,
+                    plan: {
+                        name: 'free',
+                        displayName: 'المجانية (Free)',
+                        max_chars: 1000,
+                        monthly_credits: 100,
+                    },
+                }
+            });
         }
 
         // Step 2: Fetch the details of the plan using the plan_id from the subscription
@@ -90,14 +82,10 @@ export async function GET(req: Request) {
 
         const planDetails = planResponse.data?.Voice_Studio_Plans_by_pk;
 
-        if (!planDetails) {
-             throw new Error(`Plan with ID ${subscriptionBase.plan_id} not found.`);
-        }
-
         // Step 3: Combine the subscription and plan details into the final object
         const fullSubscription = {
             ...subscriptionBase,
-            plan: planDetails,
+            plan: planDetails || { name: 'starter', max_chars: 10000 },
         };
 
         return NextResponse.json({ subscription: fullSubscription });

@@ -1,0 +1,14 @@
+[
+  {
+    "id": "mkt_discount_tag",
+    "name": "Sale Discount Sticker",
+    "category": "stickers",
+    "keywords": ["sale", "discount", "offer", "percent"],
+    "style": "animated_sticker",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["marketing"],
+    "relativePath": "stickers/mkt_discount_tag.json",
+    "version": "1.0.0"
+  }
+]

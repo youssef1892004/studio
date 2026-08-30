@@ -1,6 +1,7 @@
 export interface Plan {
   id: string;
   nameKey: string;        // مفتاح i18n
+  monthlyCredits: number;  // إجمالي الرصيد الشهري الموحد
   priceEGP: number;        // السعر بالجنيه المصري
   priceUSD: number;        // السعر بالدولار (للخليج والعالم)
   priceMonthly: { egp: number; usd: number };
@@ -20,16 +21,16 @@ export const PLANS: Plan[] = [
   {
     id: "free",
     nameKey: "pricing.free.name",
+    monthlyCredits: 100,
     priceEGP: 0,
     priceUSD: 0,
     priceMonthly: { egp: 0, usd: 0 },
     priceYearly: { egp: 0, usd: 0 },
     features: [
-      "pricing.features.ttsMinutes10",
+      "100 رصيد شهرياً",
       "pricing.features.basicEditor",
       "pricing.features.voiceClone1",
       "pricing.features.export720p",
-      "pricing.features.dialects3",
       "pricing.features.subtitles",
     ],
     ctaKey: "pricing.cta.free",
@@ -41,15 +42,40 @@ export const PLANS: Plan[] = [
     hasCommercialLicense: false,
   },
   {
+    id: "starter",
+    nameKey: "pricing.starter.name",
+    monthlyCredits: 1000,
+    priceEGP: 150,
+    priceUSD: 3,
+    priceMonthly: { egp: 150, usd: 3 },
+    priceYearly: { egp: 1500, usd: 30 },
+    features: [
+      "1,000 رصيد شهرياً",
+      "pricing.features.fullEditor",
+      "pricing.features.voiceClone5",
+      "pricing.features.export1080p",
+      "pricing.features.subtitles",
+      "pricing.features.commercialLicense",
+    ],
+    ctaKey: "pricing.cta.starter",
+    ttsMinutes: 100,
+    voiceClones: 3,
+    exportQuality: "1080p",
+    teamAccounts: 1,
+    hasApi: false,
+    hasCommercialLicense: true,
+  },
+  {
     id: "creator",
     nameKey: "pricing.creator.name",
+    monthlyCredits: 2500,
     priceEGP: 249,
     priceUSD: 5,
     priceMonthly: { egp: 249, usd: 5 },
     priceYearly: { egp: 2490, usd: 50 },
     highlighted: true,
     features: [
-      "pricing.features.ttsMinutes200",
+      "2,500 رصيد شهرياً",
       "pricing.features.fullEditor",
       "pricing.features.voiceClone5",
       "pricing.features.export1080p",
@@ -69,12 +95,13 @@ export const PLANS: Plan[] = [
   {
     id: "pro",
     nameKey: "pricing.pro.name",
-    priceEGP: 599,
-    priceUSD: 12,
-    priceMonthly: { egp: 599, usd: 12 },
-    priceYearly: { egp: 5990, usd: 120 },
+    monthlyCredits: 6000,
+    priceEGP: 499,
+    priceUSD: 10,
+    priceMonthly: { egp: 499, usd: 10 },
+    priceYearly: { egp: 4990, usd: 100 },
     features: [
-      "pricing.features.ttsMinutes600",
+      "6,000 رصيد شهرياً",
       "pricing.features.fullEditor",
       "pricing.features.voiceClone20",
       "pricing.features.export4k",
@@ -97,12 +124,13 @@ export const PLANS: Plan[] = [
   {
     id: "business",
     nameKey: "pricing.business.name",
+    monthlyCredits: 20000,
     priceEGP: 1499,
     priceUSD: 30,
     priceMonthly: { egp: 1499, usd: 30 },
     priceYearly: { egp: 14990, usd: 300 },
     features: [
-      "pricing.features.ttsUnlimited",
+      "رصيد شهري مخصص (Custom)",
       "pricing.features.fullEditor",
       "pricing.features.voiceClone50",
       "pricing.features.export4k",

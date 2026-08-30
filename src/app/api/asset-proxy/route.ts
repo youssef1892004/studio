@@ -47,6 +47,11 @@ export async function GET(request: NextRequest) {
             return NextResponse.json({ error: 'Server configuration error' }, { status: 500 });
         }
 
+        // Guard: Handle relative URLs by redirecting to original path
+        if (fileUrl.startsWith('/')) {
+            return NextResponse.redirect(new URL(fileUrl, request.url));
+        }
+
         // Guard: Reject non-http URLs (UUIDs, Raw Keys)
         if (!fileUrl.startsWith('http://') && !fileUrl.startsWith('https://')) {
             console.error('[asset-proxy] Rejected non-http url:', fileUrl);

@@ -270,9 +270,8 @@ export default function ProjectsClient() {
                 <aside className={`fixed inset-y-0 left-0 z-50 w-64 border-r border-[#1E293B] transform transition-transform duration-300 lg:translate-x-0 lg:sticky lg:top-0 lg:flex flex-col h-screen overflow-y-auto custom-scrollbar ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}>
                     {/* User Workspace Selector */}   {/*change it to muejam icon*/}
                     <div className="p-3 mb-4 border-b border-[#1E293B]">
-                        <Link href="/" className="flex w-full items-center p-2 ml-2 gap-3 rounded-lg hover:bg-[#1E293B] transition-colors">
-                            <Image src="/logo.svg" alt="Logo" width={21} height={21}/>
-                            <span className="font-semibold text-lg text-slate-200">Muejam</span>
+                        <Link href="/" className="flex w-full items-center p-2 gap-3 rounded-lg hover:bg-[#1E293B] transition-colors">
+                            <Image src="/logo-full.png" alt="Logo" width={200} height={200} className="h-14 w-auto object-contain" />
                             <span className="px-2 py-0.5 rounded shadow-sm bg-yellow-500/10 text-yellow-500 text-[10px] font-bold border border-yellow-500/20 uppercase tracking-widest mt-0.5 ml-auto mr-4">Beta</span>
                         </Link>
                     </div>

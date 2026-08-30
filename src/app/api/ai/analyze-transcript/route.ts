@@ -1,20 +1,46 @@
 import { NextRequest, NextResponse } from "next/server";
 import { OpenAI } from "openai";
+import { getUserId } from "@/lib/server-auth";
+import { recordAIUsage } from "@/server/ai/usage";
+import { reserveCredits, settleCredits, releaseCredits } from "@/server/credits/credits.service";
 
-// Initialize OpenAI client pointing to Ghaymah GenAI
+// Initialize OpenAI client pointing to DeepSeek API
 const openai = new OpenAI({
-    apiKey: process.env.GHAYMAH_GENAI_API_KEY || "sk-f7mc51j2k0Gkbu-r_iwHTQ",
-    baseURL: "https://genai.ghaymah.systems",
+    apiKey: process.env.DEEPSEEK_API_KEY || "",
+    baseURL: "https://api.deepseek.com/v1",
 });
 
 export async function POST(req: NextRequest) {
+    const userId = getUserId(req);
+
+    if (!userId) {
+        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const requiredCredits = 10;
+    let reservationId: string | undefined = undefined;
+
     try {
         const body = await req.json();
-        const { surveyDescription, transcriptSegments } = body;
+        const { surveyDescription, transcriptSegments, projectId } = body;
 
         if (!transcriptSegments || !Array.isArray(transcriptSegments)) {
             return NextResponse.json({ error: "Missing or invalid transcriptSegments" }, { status: 400 });
         }
+
+        // Pre-flight Atomic Credit Reservation Guard
+        const reservation = await reserveCredits(userId, 'analyze_transcript', requiredCredits);
+        if (!reservation.allowed) {
+            return NextResponse.json(
+                {
+                    error: 'CREDITS_LIMIT_REACHED',
+                    message: 'You have reached your monthly credit limit.',
+                    usage: reservation.status,
+                },
+                { status: 429 }
+            );
+        }
+        reservationId = reservation.reservationId;
 
         // Format segments cleanly for the AI to read with timestamps
         const textToAnalyze = transcriptSegments
@@ -45,16 +71,39 @@ Expected JSON Structure:
 
         const userPrompt = `Here is the transcript with timestamps:\n\n${textToAnalyze}`;
 
-        const response = await openai.chat.completions.create({
-            model: "DeepSeek-V3-0324",
-            messages: [
-                { role: "system", content: systemPrompt },
-                { role: "user", content: userPrompt }
-            ],
-            response_format: { type: "json_object" },
-            // DeepSeek configuration
-            max_tokens: 1500,
-            temperature: 0.1, // Keep it deterministic for JSON structure
+        let response;
+        try {
+            response = await openai.chat.completions.create({
+                model: process.env.DEEPSEEK_MODEL || "deepseek-v4-pro",
+                messages: [
+                    { role: "system", content: systemPrompt },
+                    { role: "user", content: userPrompt }
+                ],
+                response_format: { type: "json_object" },
+                max_tokens: 1500,
+                temperature: 0.1,
+            });
+        } catch (llmError) {
+            if (reservationId) {
+                await releaseCredits(reservationId, "llm_generation_failed");
+                reservationId = undefined;
+            }
+            throw llmError;
+        }
+
+        // Settle credits in Hasura
+        if (reservationId) {
+            await settleCredits(reservationId, requiredCredits, { operation: 'analyze_transcript' });
+            reservationId = undefined;
+        }
+
+        // Record usage metadata asynchronously (non-blocking)
+        recordAIUsage({
+            userId,
+            projectId: projectId || null,
+            operation: 'analyze_transcript',
+            model: process.env.DEEPSEEK_MODEL || "deepseek-v4-pro",
+            usage: response.usage,
         });
 
         const content = response.choices[0].message.content;
@@ -66,6 +115,9 @@ Expected JSON Structure:
         const parsedContent = JSON.parse(content);
         return NextResponse.json(parsedContent);
     } catch (error: any) {
+        if (reservationId) {
+            await releaseCredits(reservationId, "analyze_transcript_failed");
+        }
         console.error("[AI Analyze Error]:", error);
         return NextResponse.json({ error: error.message || "Failed to analyze transcript" }, { status: 500 });
     }

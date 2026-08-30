@@ -1,0 +1,14 @@
+[
+  {
+    "id": "edu_grad_cap_emoji",
+    "name": "Graduation Cap Emoji",
+    "category": "emoji",
+    "keywords": ["graduation", "cap", "student", "degree"],
+    "style": "3d_emoji",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["education"],
+    "relativePath": "emoji/edu_grad_cap_emoji.png",
+    "version": "1.0.0"
+  }
+]

@@ -5,7 +5,9 @@ const globalBlobCache = new Map<string, string>();
 const pendingDownloads = new Map<string, Promise<string>>();
 
 export async function ensureAssetBuffered(url: string): Promise<string> {
-    if (!url || url.startsWith('blob:')) return url;
+    if (!url || url.startsWith('blob:') || url.startsWith('data:') || (!url.startsWith('http://') && !url.startsWith('https://'))) {
+        return url;
+    }
     
     if (globalBlobCache.has(url)) {
         return globalBlobCache.get(url)!;

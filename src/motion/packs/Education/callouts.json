@@ -1,0 +1,14 @@
+[
+  {
+    "id": "edu_quiz_callout",
+    "name": "Quiz Highlight Callout",
+    "category": "callouts",
+    "keywords": ["quiz", "question", "tip", "note"],
+    "style": "minimal_glass",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["education"],
+    "relativePath": "callouts/edu_quiz_callout.json",
+    "version": "1.0.0"
+  }
+]

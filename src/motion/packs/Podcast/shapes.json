@@ -1,0 +1,14 @@
+[
+  {
+    "id": "pod_sound_wave",
+    "name": "Audio Waveform Graphic",
+    "category": "shapes",
+    "keywords": ["waveform", "audio", "wave", "sound"],
+    "style": "animated",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["podcast"],
+    "relativePath": "shapes/pod_sound_wave.svg",
+    "version": "1.0.0"
+  }
+]

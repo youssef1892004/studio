@@ -40,9 +40,8 @@ const Navbar = () => {
         <nav className="w-full py-4 px-6 md:px-12 lg:px-20" dir="ltr">
             <div className="max-w-7xl mx-auto flex items-center justify-between">
                 {/* Logo */}
-                <Link href={`/${locale}`} className="flex items-center gap-2">
-                <Image src="/logo.svg" alt="Logo" width={20} height={20} />
-                <span className="font-semibold text-lg text-white">Muejam</span>
+                <Link href={`/${locale}`} className="flex items-center">
+                <Image src="/logo-full.png" alt="Muejam Studio Logo" width={200} height={200} className="h-16 w-auto object-contain" />
                 </Link>
 
                 {/* Desktop Navigation */}

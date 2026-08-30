@@ -7,6 +7,8 @@ import {
 } from './ITranscriptProvider';
 
 export class AssemblyAIProvider implements ITranscriptProvider {
+  readonly providerType = 'async' as const;
+
   private get apiKey(): string {
     const key = process.env.TRANSCRIPTION_API_KEY;
     if (!key) {

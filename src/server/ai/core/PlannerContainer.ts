@@ -48,9 +48,38 @@ export class PlannerContainer {
     this.memory = new AIMemory();
     this.eventBus = new EventBus();
     
-    // Stub implementations for demonstration of dependency injection
+    // Smart Mock Implementation for Demo Purposes
     this.llm = {
-      generate: async () => ({})
+      generate: async (prompt: string, context: any) => {
+        // Simulate LLM delay
+        await new Promise(r => setTimeout(r, 800));
+
+        if (prompt.includes('Content Analysis')) {
+          return { topic: "Business Growth", intent: "Educational", emotion: "Motivational" };
+        }
+        if (prompt.includes('Creative Brief')) {
+          return { audience: "Entrepreneurs", goal: "Engagement", cta: "Subscribe" };
+        }
+        if (prompt.includes('Content Strategy')) {
+          return { narrativeArc: "Problem -> Solution", hook: "Strong visual question" };
+        }
+        if (prompt.includes('Creative Strategy')) {
+          return { motionStyle: "Rich Motion", pacing: "Fast-paced" };
+        }
+        if (prompt.includes('Visual Language')) {
+          return { primaryColors: ["#FF0000", "#FFFFFF"], typography: "Bold Sans" };
+        }
+        if (prompt.includes('Motion Plan')) {
+          return {
+            suggestions: [
+              { id: 'ins_1', type: 'visual_moment', startTime: 2, endTime: 4, tokens: { text: "التميز" } },
+              { id: 'ins_2', type: 'visual_moment', startTime: 6, endTime: 8, tokens: { text: "ناجح" } },
+              { id: 'ins_3', type: 'visual_moment', startTime: 12, endTime: 14, tokens: { text: "مشكلة" } }
+            ]
+          };
+        }
+        return {};
+      }
     };
     
     const engine = new RuleEngine();
@@ -65,6 +94,10 @@ export class PlannerContainer {
       PlannerContainer.instance = new PlannerContainer();
     }
     return PlannerContainer.instance;
+  }
+
+  public static resetInstance(): void {
+    PlannerContainer.instance = new PlannerContainer();
   }
 
   public getDependencies(): PlannerDependencies {

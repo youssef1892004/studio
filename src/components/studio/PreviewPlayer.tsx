@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { useAssetBuffer } from './hooks/useAssetBuffer';
+import { MediaClassifier } from '@/lib/media/MediaClassifier';
+import { detectTextDirection, formatSubtitleLines } from '@/lib/subtitleSegmentation';
+import { calculateResponsiveFontSize } from '@/lib/subtitleLayout';
 import { Play, Pause, SkipBack, SkipForward, Maximize, Volume2 } from 'lucide-react';
 import Moveable from 'react-moveable';
 
@@ -112,9 +115,11 @@ const MediaLayer: React.FC<{
         opacity: item.type === 'text' ? 1 : (item.opacity ?? 1),
     };
 
+    const isGraphicImage = MediaClassifier.isImage(item) || MediaClassifier.isImage(finalSrc) || MediaClassifier.isImage(src);
+
     // Video Pool Management and Sync Logic
     useEffect(() => {
-        if (item.type === 'video' || item.type === 'scene') {
+        if ((item.type === 'video' || item.type === 'scene') && !isGraphicImage) {
             if (!videoPoolKey || !containerRef.current) return;
 
             let video = globalVideoPool.get(videoPoolKey);
@@ -210,19 +215,11 @@ const MediaLayer: React.FC<{
             }
             videoRef.current = video;
         }
-    }, [item, currentTime, isPlaying, playbackRate, videoPoolKey, finalSrc, JSON.stringify(mediaStyle)]);
+    }, [item, currentTime, isPlaying, playbackRate, videoPoolKey, finalSrc, isGraphicImage, JSON.stringify(mediaStyle)]);
 
-    if (item.type === 'video' || item.type === 'scene') {
+    if (isGraphicImage || item.type === 'image') {
         return (
-            <div style={wrapperStyle} ref={containerRef}>
-                {/* Video injected dynamically */}
-            </div>
-        );
-    }
-
-    if (item.type === 'image') {
-        return (
-            <div style={wrapperStyle} key={finalSrc || 'empty'}>
+            <div style={wrapperStyle} key={item.id || finalSrc || 'empty'}>
                 {finalSrc ? (
                     <img
                         src={finalSrc}
@@ -235,6 +232,14 @@ const MediaLayer: React.FC<{
                         }}
                     />
                 ) : null}
+            </div>
+        );
+    }
+
+    if (item.type === 'video' || item.type === 'scene') {
+        return (
+            <div style={wrapperStyle} ref={containerRef}>
+                {/* Video injected dynamically */}
             </div>
         );
     }
@@ -278,13 +283,10 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
 
     const prevLayersRef = useRef<any[]>(layers);
     useEffect(() => {
-        const time = new Date().toISOString().substring(11, 23);
-        console.log(`[Timeline Report] ${time} PreviewPlayer render | received layers count=${layers.length} | activeId=${activeId}`);
-        if (layers !== prevLayersRef.current) {
-            console.log(`[Timeline Report] ${time} PreviewPlayer layers array identity changed! IDs: [${layers.map(l => l.id).join(', ')}]`);
+        if (layers !== prevLayersRef.current && process.env.NODE_ENV === 'development') {
             prevLayersRef.current = layers;
         }
-    });
+    }, [layers]);
 
     // [rAF THROTTLE] Single scheduled frame pattern with pending coords
     const rafRef = useRef<number | null>(null);
@@ -306,14 +308,6 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
 
     // [SOLUTION B] STATE for visual drag offset in pixels - triggers React re-renders
     const [liveDragPos, setLiveDragPos] = useState<{ id: string; dx: number; dy: number; rawX?: number; rawY?: number } | null>(null);
-
-    // [DIAGNOSTIC] Log number of video elements in DOM
-    useEffect(() => {
-        const interval = setInterval(() => {
-            console.log(`[DOM DIAGNOSTIC] Total <video> elements currently in DOM:`, document.querySelectorAll('video').length);
-        }, 2000);
-        return () => clearInterval(interval);
-    }, []);
 
     // [Meta]
     const [metaMap, setMetaMap] = useState<Record<string, { w: number; h: number; dur?: number }>>({});
@@ -477,8 +471,8 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                             // Video Pool Key groups identical sources + layers so they share the HTMLVideoElement
                             const videoPoolKey = `${layer.url}-${layer.layerIndex ?? index}`;
                             
-                            // Use videoPoolKey as the stable key for videos so cuts of the same video reuse the component
-                            const stableKey = (layer.type === 'video' || layer.type === 'scene') ? videoPoolKey : layer.id;
+                            // Use layer.id as the React key to ensure unique keys and prevent duplicate React key errors
+                            const stableKey = layer.id || `${videoPoolKey}-${index}`;
 
                             // Apply normalization to Fix Legacy 0,0 -> 50,50
                             const tf = normalizeTransform(
@@ -832,6 +826,10 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                     const animStyle = getAnimationStyle();
 
 
+                    const containerH = containerRef.current?.clientHeight || (aspectRatio < 1 ? 650 : 450);
+                    const calculatedFontSize = calculateResponsiveFontSize(containerH, text.style?.fontSize, aspectRatio);
+                    const displayContent = text.content;
+
                     // [Fix] Option B: Remove declarative drag logic
                     const baseTextTransform = `translate(-50%, -50%) ${animStyle.transform || ''}`;
 
@@ -845,7 +843,7 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
 
                     return (
                         <div
-                            key={idx}
+                            key={text.id || `text-${idx}`}
                             id={`layer-${text.id}`}
                             onDoubleClick={(e) => {
                                 e.stopPropagation();
@@ -1027,31 +1025,33 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                             }}
                             style={{
                                 position: 'absolute',
-                                top: `${text.style?.yPosition ?? 50}%`,
+                                top: `${text.style?.yPosition ?? 82}%`,
                                 left: `${text.style?.xPosition ?? 50}%`,
                                 transform: textVisualTransform,
                                 opacity: (animStyle.opacity !== undefined ? animStyle.opacity : 1) * (text.style?.opacity ?? 1),
-                                color: text.style?.color || 'white',
-                                fontSize: `${(text.style?.fontSize || 24) * 1.5}px`,
+                                color: text.style?.color || '#FFFFFF',
+                                fontSize: `${calculatedFontSize}px`,
                                 fontFamily: text.style?.fontFamily || 'Cairo',
-                                fontWeight: text.style?.fontWeight || 'normal',
+                                fontWeight: text.style?.fontWeight || 700,
                                 fontStyle: text.style?.fontStyle || 'normal',
                                 textDecoration: text.style?.textDecoration || 'none',
                                 textAlign: (text.style?.textAlign as any) || 'center',
-                                lineHeight: text.style?.lineHeight || 1.4,
+                                lineHeight: text.style?.lineHeight || 1.25,
                                 letterSpacing: text.style?.letterSpacing ? `${text.style.letterSpacing}px` : 'normal',
                                 textTransform: (text.style?.textTransform as any) || 'none',
-                                direction: (text.style?.direction as any) || 'rtl',
-                                // Background
-                                backgroundColor: text.style?.backgroundOpacity
+                                direction: (text.style?.direction as any) || detectTextDirection(text.content),
+                                unicodeBidi: 'plaintext',
+                                // Sleek TikTok/Reels translucent container
+                                backgroundColor: text.style?.backgroundOpacity !== undefined
                                     ? `${text.style.backgroundColor || '#000000'}${Math.round((text.style.backgroundOpacity) * 255).toString(16).padStart(2, '0')}`
-                                    : 'transparent',
-                                padding: text.style?.backgroundOpacity ? '4px 10px' : '4px',
-                                borderRadius: text.style?.backgroundOpacity ? '4px' : 0,
+                                    : 'rgba(0, 0, 0, 0.55)',
+                                padding: '8px 16px',
+                                borderRadius: '10px',
+                                boxShadow: '0 2px 8px rgba(0, 0, 0, 0.35)',
                                 // Shadow
                                 textShadow: text.style?.textShadow?.enabled
                                     ? `${text.style.textShadow.x}px ${text.style.textShadow.y}px ${text.style.textShadow.blur}px ${text.style.textShadow.color}`
-                                    : 'none',
+                                    : '0px 2px 6px rgba(0, 0, 0, 0.6)',
                                 // Stroke
                                 WebkitTextStroke: text.style?.textStroke?.enabled
                                     ? `${text.style.textStroke.width}px ${text.style.textStroke.color}`
@@ -1061,12 +1061,15 @@ const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
                                 border: 'none',
                                 userSelect: 'none',
                                 whiteSpace: 'pre-wrap',
-                                maxWidth: '80%',
-                                wordBreak: 'break-word',
+                                maxWidth: '85%',
+                                width: 'fit-content',
+                                display: 'inline-block',
+                                wordBreak: 'normal',
+                                overflowWrap: 'break-word',
                                 pointerEvents: 'auto',
                             }}
                         >
-                            {text.content}
+                            {displayContent}
                         </div>
                     );
                 })}

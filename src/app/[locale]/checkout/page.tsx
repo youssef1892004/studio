@@ -30,7 +30,7 @@ interface PlanDisplay {
   id: string;
   name: string;
   price: string;
-  max_chars: number;
+  monthly_credits: number;
   max_vioce_clones: number;
   support_level: string;
 }
@@ -80,7 +80,7 @@ const CheckoutPageContent = () => {
         id: foundPlan.id,
         name: getTranslation(foundPlan.nameKey),
         price: amountCents.toString(),
-        max_chars: foundPlan.ttsMinutes ? foundPlan.ttsMinutes * 1500 : 999999, // dummy mapping for legacy schema
+        monthly_credits: foundPlan.monthlyCredits,
         max_vioce_clones: foundPlan.voiceClones,
         support_level: 'Premium',
     });
@@ -91,6 +91,7 @@ const CheckoutPageContent = () => {
   const getDbPlanId = (id: string) => {
     const planUuidMap: Record<string, string> = {
       'free': 'dead6c08-8596-4be0-a0e0-674e88d0687a',
+      'starter': 'e1b2c3d4-5678-90ab-cdef-111111111111',
       'creator': 'd9a1565c-adce-4384-8122-bf0e2c7ad6be',
       'pro': 'a9b3ad82-7c63-4648-b8b1-2e19aa0a5140',
       'business': '67a23eef-cd91-4f51-b35e-74d5232c81cc'
@@ -108,7 +109,7 @@ const CheckoutPageContent = () => {
         variables: {
           userId: user.id,
           planId: getDbPlanId(plan.id),
-          maxChars: plan.max_chars,
+          maxChars: 999999,
         },
       });
       if (response.errors) {
@@ -138,20 +139,12 @@ const CheckoutPageContent = () => {
     posthog.capture('checkout_initiated', {
       plan_id: plan.id,
       plan_name: plan.name,
-      amount_cents: plan.price,
       payment_method: paymentMethod,
     });
 
     const orderDetails = {
-      amount_cents: plan.price,
-      currency: locale === 'ar' ? 'EGP' : 'USD',
-      plan_id: getDbPlanId(plan.id),
-      items: [{
-        name: plan.name,
-        amount_cents: plan.price,
-        description: 'Subscription for AI Studio',
-        quantity: '1',
-      }],
+      plan_id: plan.id,
+      cycle: cycle,
       billing_data: {
         first_name: user.displayName.split(' ')[0] || 'N/A',
         last_name: user.displayName.split(' ').slice(1).join(' ') || 'N/A',
@@ -218,6 +211,10 @@ const CheckoutPageContent = () => {
                 </p>
               </div>
               <div className="space-y-3 text-gray-600">
+                <p className="flex justify-between font-medium text-gray-800 bg-indigo-50 p-2.5 rounded-lg border border-indigo-100">
+                  <span>⚡ الرصيد الموحد الشهري:</span>
+                  <span className="font-extrabold text-indigo-600">{plan.monthly_credits.toLocaleString()} رصيد</span>
+                </p>
                 <p><span className="font-semibold">استنساخ الأصوات:</span> {plan.max_vioce_clones.toLocaleString()}</p>
                 <p><span className="font-semibold">مستوى الدعم:</span> {plan.support_level}</p>
               </div>

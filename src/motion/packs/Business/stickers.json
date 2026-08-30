@@ -1,0 +1,14 @@
+[
+  {
+    "id": "biz_verified_badge",
+    "name": "Verified Business Badge",
+    "category": "stickers",
+    "keywords": ["verified", "badge", "trust", "check"],
+    "style": "animated_sticker",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["business", "trust"],
+    "relativePath": "stickers/biz_verified_badge.json",
+    "version": "1.0.0"
+  }
+]

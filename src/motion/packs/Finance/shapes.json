@@ -1,0 +1,14 @@
+[
+  {
+    "id": "fin_green_glow",
+    "name": "Green Profit Glow Shape",
+    "category": "shapes",
+    "keywords": ["glow", "green", "profit", "highlight"],
+    "style": "glowing",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["finance"],
+    "relativePath": "shapes/fin_green_glow.svg",
+    "version": "1.0.0"
+  }
+]

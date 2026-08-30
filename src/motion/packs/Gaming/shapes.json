@@ -1,0 +1,14 @@
+[
+  {
+    "id": "game_glitch_bg",
+    "name": "Glitch Frame Shape",
+    "category": "shapes",
+    "keywords": ["glitch", "frame", "border", "cyber"],
+    "style": "cyberpunk",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["gaming"],
+    "relativePath": "shapes/game_glitch_bg.svg",
+    "version": "1.0.0"
+  }
+]

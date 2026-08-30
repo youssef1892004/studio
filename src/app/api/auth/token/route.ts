@@ -44,6 +44,12 @@ async function getUserByEmail(email: string): Promise<HasuraUser | undefined> {
     },
     body: JSON.stringify({ query: GET_USER_QUERY, variables: { email } }),
   });
+
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(`Hasura returned HTTP status ${response.status}: ${text.slice(0, 100)}`);
+  }
+
   const data = await response.json();
   if (data.errors) {
     throw new Error(data.errors[0].message);

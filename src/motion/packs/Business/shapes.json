@@ -1,0 +1,14 @@
+[
+  {
+    "id": "fallback_default_shape",
+    "name": "Default Neutral Shape",
+    "category": "shapes",
+    "keywords": ["fallback", "default", "neutral", "circle", "highlight", "shape"],
+    "style": "minimal",
+    "language": "en",
+    "supportedPlatforms": ["web", "mobile", "desktop"],
+    "tags": ["system", "fallback"],
+    "relativePath": "shapes/fallback_default_shape.svg",
+    "version": "1.0.0"
+  }
+]

@@ -11,7 +11,8 @@ import {
   resolvePendingTasks, 
   resolveOperationQueue,
   resolveProjectScore,
-  getArtifactIndex
+  getArtifactIndex,
+  resolveTranscript
 } from '@/lib/project-state';
 import { AIArtifact } from '@/lib/ai-artifacts';
 
@@ -20,9 +21,10 @@ interface AssistantSidebarProps {
   isOpen: boolean;
   onClose: () => void;
   onActionClick: (actionId: string) => void;
+  videoTrackItems?: any[];
 }
 
-export default function AssistantSidebar({ project, isOpen, onClose, onActionClick }: AssistantSidebarProps) {
+export default function AssistantSidebar({ project, isOpen, onClose, onActionClick, videoTrackItems = [] }: AssistantSidebarProps) {
   const [activeTab, setActiveTab] = useState<'overview' | 'tasks' | 'artifacts' | 'activity'>('overview');
 
   if (!isOpen) return null;
@@ -66,8 +68,9 @@ export default function AssistantSidebar({ project, isOpen, onClose, onActionCli
 
   const pendingTasks = resolvePendingTasks(project);
 
+  const accurateTranscript = resolveTranscript(project, videoTrackItems);
   const getAssistantMessage = () => {
-    if (workflow.transcript.status !== WorkflowStatus.COMPLETED) {
+    if (accurateTranscript.status !== 'completed' || !accurateTranscript.text) {
       return {
         situation: "Welcome to Muejam Studio. No transcript found.",
         why: "A transcript is required to analyze your video and generate insights.",
@@ -137,7 +140,7 @@ export default function AssistantSidebar({ project, isOpen, onClose, onActionCli
         {activeTab === 'overview' && (
           <div className="space-y-6 relative animate-in fade-in duration-300">
             
-            <ProjectJourneyHeader workflow={workflow} onActionClick={onActionClick} />
+            <ProjectJourneyHeader workflow={workflow} project={project} videoTrackItems={videoTrackItems} onActionClick={onActionClick} />
             <ActiveOperationCard operations={operations} />
             
             <RecommendationCard 
@@ -316,12 +319,14 @@ export default function AssistantSidebar({ project, isOpen, onClose, onActionCli
 
 // Subcomponents
 
-function ProjectJourneyHeader({ workflow, onActionClick }: any) {
+function ProjectJourneyHeader({ workflow, project, videoTrackItems, onActionClick }: any) {
+  const accurateTranscript = resolveTranscript(project, videoTrackItems || []);
   const stages = [
     { id: 'import', label: 'Import', s: 'completed' },
-    { id: 'transcript', label: 'Transcript', s: workflow.transcript.status },
+    { id: 'transcript', label: 'Transcript', s: accurateTranscript.status === 'completed' && accurateTranscript.text ? 'completed' : 'pending' },
     { id: 'ai_audit', label: 'Audit', s: workflow.audit.status },
     { id: 'ai_audit', label: 'Rewrite', s: workflow.rewrite.status },
+    { id: 'ai_review', label: 'Review AI', s: project?.blocks_json?.aiArtifacts?.some((a: any) => a.type === 'directorReview') ? 'completed' : 'pending' },
     { id: 'voice', label: 'Voice', s: workflow.voice.status },
     { id: 'timeline', label: 'Timeline', s: workflow.timeline.status },
     { id: 'export', label: 'Export', s: workflow.export.status }
