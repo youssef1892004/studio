@@ -71,6 +71,8 @@ interface PropertiesPanelProps {
         padding: string;
     };
     onUpdateCanvasSettings?: (settings: any) => void;
+    activePresetId?: string;
+    onUpdatePreset?: (presetId: string) => void;
 }
 
 const AccordionItem = ({ title, isOpen, onToggle, children, icon: Icon }: any) => (
@@ -89,11 +91,7 @@ const AccordionItem = ({ title, isOpen, onToggle, children, icon: Icon }: any) =
                 </svg>
             </div>
         </button>
-        {isOpen && (
-            <div className="pb-4 px-4 animate-in slide-in-from-top-1 duration-200">
-                {children}
-            </div>
-        )}
+        {isOpen && <div className="px-4 pb-4">{children}</div>}
     </div>
 );
 
@@ -108,10 +106,11 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
     onUpdateAnimation, onUpdateAdjustments, onUpdateCrop,
     onUpdateMute, onUpdateFade, onUpdateTrimStart, onApplyStyleToAllText,
     onAnalyzeVideo, onApplyAutoCut, onDetachAudio, onSplitAtPlayhead, onAutoRemoveSilence,
-    canvasSettings, onUpdateCanvasSettings
+    canvasSettings, onUpdateCanvasSettings,
+    activePresetId = 'tiktok', onUpdatePreset
 }) => {
     const [animationTab, setAnimationTab] = React.useState<'in' | 'out'>('in');
-    const [openSections, setOpenSections] = React.useState<string[]>(['transform', 'content', 'typography', 'crop', 'style', 'timing', 'audio', 'animation', 'ai_tools']);
+    const [openSections, setOpenSections] = React.useState<string[]>(['composition', 'background', 'safeZones', 'padding', 'transform', 'content', 'typography', 'crop', 'style', 'timing', 'audio', 'animation', 'ai_tools']);
 
     const toggleSection = (section: string) => {
         setOpenSections(prev =>
@@ -140,10 +139,39 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 <div className="h-14 flex items-center justify-between px-4 border-b border-[#333]/50 bg-[#121212]">
                     <div className="flex flex-col justify-center">
                         <h2 className="text-sm font-semibold text-white tracking-wide">Canvas Properties</h2>
-                        <span className="text-[10px] text-gray-500 uppercase tracking-wider font-medium">Global Settings</span>
+                        <span className="text-[10px] text-gray-500 uppercase tracking-wider font-medium">Composition & Global Settings</span>
                     </div>
                 </div>
                 <div className="flex-1 overflow-y-auto custom-scrollbar pb-8">
+                    {/* Composition & Aspect Ratio */}
+                    <AccordionItem title="Composition & Format" isOpen={openSections.includes('composition')} onToggle={() => toggleSection('composition')}>
+                        <div className="space-y-3 pt-2">
+                            <div>
+                                <label className="text-[11px] text-gray-400 font-medium mb-2 block">Aspect Ratio Preset</label>
+                                <div className="grid grid-cols-2 gap-2">
+                                    {[
+                                        { id: 'tiktok', name: '9:16 Vertical', desc: 'TikTok / Reels (720×1280)' },
+                                        { id: 'youtube', name: '16:9 Widescreen', desc: 'YouTube (1280×720)' },
+                                        { id: 'instagram_square', name: '1:1 Square', desc: 'Instagram (1080×1080)' },
+                                        { id: 'portrait_4_5', name: '4:5 Portrait', desc: 'Feed (1080×1350)' },
+                                    ].map((preset) => (
+                                        <button
+                                            key={preset.id}
+                                            onClick={() => onUpdatePreset?.(preset.id)}
+                                            className={`p-2 rounded-md text-left transition-all border ${
+                                                activePresetId === preset.id
+                                                    ? 'bg-[#00B4D8]/15 border-[#00B4D8] text-white shadow-sm'
+                                                    : 'bg-[#1A1A1A] border-white/10 text-gray-400 hover:text-gray-200 hover:bg-white/5'
+                                            }`}
+                                        >
+                                            <div className="text-xs font-medium">{preset.name}</div>
+                                            <div className="text-[10px] opacity-60 truncate">{preset.desc}</div>
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+                    </AccordionItem>
                     {/* Background */}
                     <AccordionItem title="Background" isOpen={openSections.includes('background') || true} onToggle={() => toggleSection('background')}>
                         <div className="space-y-4 pt-2">

@@ -4109,6 +4109,8 @@ export default function StudioPageClient() {
                         selectedItem={selectedItem as any}
                         canvasSettings={canvasSettings}
                         onUpdateCanvasSettings={setCanvasSettings}
+                        activePresetId={activePresetId}
+                        onUpdatePreset={setActivePresetId}
                         currentGlobalSpeed={
                           selectedItem?.playbackRate ?? playbackRate
                         }
@@ -4280,7 +4282,8 @@ export default function StudioPageClient() {
                 {/* Center Preview Area */}
                 <div className="flex-1 flex flex-col items-center justify-center relative overflow-hidden z-10 p-4">
                   <PreviewPlayer
-                    layers={activeVisualLayers}
+                    timelineItems={videoTrackItems}
+                    layers={videoTrackItems}
                     globalFilter={globalFilter}
                     activeId={activeVideoId}
                     activeMedia={activeMedia}
@@ -4288,11 +4291,13 @@ export default function StudioPageClient() {
                     currentTime={currentTime}
                     playbackRate={playbackRate}
                     onPlayPause={() => timelineRef.current?.togglePlayPause()}
-                    onSeek={(t) => timelineRef.current?.seek(t)}
+                    onSeek={(t: number) => timelineRef.current?.seek(t)}
                     onVolumeChange={handleUpdateVolume}
                     activeTextItems={activeTextItems}
                     onTextUpdate={handleTextUpdate}
                     canvasSettings={canvasSettings}
+                    activePresetId={activePresetId}
+                    onPresetChange={setActivePresetId}
                     aspectRatio={
                       (
                         ASPECT_RATIO_PRESETS.find(
@@ -4309,7 +4314,7 @@ export default function StudioPageClient() {
                               ?.transform || DEFAULT_TRANSFORM
                           : DEFAULT_TRANSFORM
                     }
-                    onEditItem={(id, type) => {
+                    onEditItem={(id: string | null, type?: 'text' | 'media') => {
                       if (id) {
                         setSelectedItemIds([id]);
                         setActiveLeftTool("properties"); // Auto-switch to properties
@@ -4319,7 +4324,7 @@ export default function StudioPageClient() {
                       if (type === "text")
                         window.dispatchEvent(new Event("studio:focus-text"));
                     }}
-                    onTransformUpdate={(newTransform) => {
+                    onTransformUpdate={(newTransform: any) => {
                       const targetId = activeVideoId || activeMedia?.id;
                       if (targetId) {
                         handleVideoTrackUpdate((prev) =>

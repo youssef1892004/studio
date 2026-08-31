@@ -132,6 +132,24 @@ export const ASPECT_RATIO_PRESETS: AspectRatioPreset[] = [
     icon: 'instagram'
   },
   {
+    id: 'instagram_square',
+    name: 'Instagram Post (1:1)',
+    width: 1080,
+    height: 1080,
+    ratio: 1,
+    description: '1:1 Square',
+    icon: 'instagram'
+  },
+  {
+    id: 'portrait_4_5',
+    name: 'Instagram Portrait (4:5)',
+    width: 1080,
+    height: 1350,
+    ratio: 4 / 5,
+    description: '4:5 Portrait',
+    icon: 'smartphone'
+  },
+  {
     id: 'twitter',
     name: 'Twitter / LinkedIn',
     width: 1200,
@@ -198,6 +216,8 @@ export interface TimelineItem {
     height?: number; // @deprecated in V2 (pixels)
   };
   opacity?: number;
+  hidden?: boolean;
+  locked?: boolean;
   volume?: number;
   playbackRate?: number;
   mediaStartOffset?: number; // Trimming offset
