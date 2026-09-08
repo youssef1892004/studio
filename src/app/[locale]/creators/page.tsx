@@ -4,97 +4,155 @@ import React from 'react'
 import Image from "next/image"
 import { useLanguage } from '@/contexts/LanguageContext'
 import Link from "next/link";
-import CreatorsCard from '@/components/Creators-card';
+import { FaArrowRight } from 'react-icons/fa';
+import { ClientsReview } from '@/components/ui/Clients-review';
 
 function CreatorsPage() {
-    const { t } = useLanguage()
-    const cards = [
-        {
-            title: t.creators.cards.transcript.title,
-            desc: t.creators.cards.transcript.desc,
-            img: "/content_creator/card-4.png",
-            href: "/creators/transcript",
-        },
-        {
-            title: t.creators.cards.workflow.title,
-            desc: t.creators.cards.workflow.desc,
-            img: "/content_creator/card-3.png",
-            href: "/creators/workflow",
-        },
-        {
-            title: t.creators.cards.tts.title,
-            desc: t.creators.cards.tts.desc,
-            img: "/content_creator/card-1.png",
-            href: "/creators/tts",
-        },
-        {
-            title: t.creators.cards.clone.title,
-            desc: t.creators.cards.clone.desc,
-            img: "/content_creator/card-2.png",
-            href: "/creators/clone",
-        },
-    ]
+    const { t, locale } = useLanguage();
+    const isAr = locale === 'ar';
 
     return (
-        <>
-            <section className="relative z-20 mx-auto max-w-6xl px-6 pb-24 pt-10">
-            
-            <div className="pointer-events-none absolute bottom-[78%] -right-28 h-[440px] w-[440px] -z-10 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.15)_85%,rgba(255,255,255,0.07)_20%,rgba(255,255,255,0.02)_40%,transparent_72%)] blur-3xl" />
-            <div className="pointer-events-none absolute top-[25%] -left-28 h-[460px] w-[460px] -z-10 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.12)_60%,rgba(255,255,255,0.05)_22%,rgba(255,255,255,0.02)_42%,transparent_72%)] blur-3xl" />
-            <div className="pointer-events-none absolute bottom-[10%] -right-28 h-[460px] w-[460px] -z-10 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.12)_50%,rgba(255,255,255,0.05)_22%,rgba(255,255,255,0.02)_42%,transparent_72%)] blur-3xl" />
-            <div className="pointer-events-none absolute bottom-[-90px] -left-28 h-[420px] w-[420px] -z-10 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.15)_30%,rgba(255,255,255,0.07)_28%,rgba(255,255,255,0.03)_46%,transparent_72%)] blur-3xl" />
+      <>
+        <section className="relative z-20 mx-auto max-w-6xl px-6 pb-24 pt-10">
+          <div className="pointer-events-none absolute bottom-[78%] -right-28 h-[440px] w-[440px] -z-10 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.08)_0%,transparent_70%)]" />
+          <div className="pointer-events-none absolute top-[25%] -left-28 h-[460px] w-[460px] -z-10 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.06)_0%,transparent_70%)]" />
+          <div className="pointer-events-none absolute bottom-[10%] -right-28 h-[460px] w-[460px] -z-10 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.06)_0%,transparent_70%)]" />
+          <div className="pointer-events-none absolute bottom-[-90px] -left-28 h-[420px] w-[420px] -z-10 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.06)_0%,transparent_70%)]" />
 
+          <div className="mb-16 text-center">
+            <h2 className="text-3xl md:text-4xl font-bold text-white mb-4">
+              {isAr ? 'محرك محتوى متكامل. مصمم لكل صانع محتوى' : 'One content engine. Built for every creator'}
+            </h2>
+            <p className="text-lg text-white/60">
+              {isAr ? 'سير عمل احترافي يناسب طريقتك في الإبداع.' : 'One workflow engine. Built to fit how you create.'}
+            </p>
+          </div>
 
-                <h2 className="mb-16 text-center text-4xl">
-                    {t.creators.hero.title}
-                </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {/* Left Column */}
+            <div className="flex flex-col gap-6">
+              <div className="relative h-[300px] md:h-[450px] w-full rounded-[24px] overflow-hidden">
+                <Image
+                  src="/creator2.png"
+                  alt="Creator"
+                  fill
+                  className="object-cover"
+                />
+              </div>
 
-                <div className="grid grid-cols-1 gap-10 md:grid-cols-2">
-
-                    {cards.map((card, index) => (
-                        <CreatorsCard
-                            key={index}
-                            title={card.title}
-                            desc={card.desc}
-                            img={card.img}
-                            href={card.href}
-                        />
-                    ))}
-
-                    {/* Large Card */}
-                    <CreatorsCard
-                        title={t.creators.aiChat.title}
-                        desc={t.creators.aiChat.desc}
-                        img="/content_creator/card-5.png"
-                        href="/creators/ai-chat"
-                        className={`md:col-span-2 flex flex-row-reverse items-center justify-between px-10 py-6`}
-                        imageClassName="object-contain h-[260px] w-[450px] mb-0"
-                    />
-
+              <div className="rounded-[24px] border border-white/20 bg-slate-800/40 p-8 flex flex-col justify-between transition-all hover:bg-slate-800/60">
+                <div>
+                  <h3 className="mb-3 text-2xl font-semibold text-white">
+                    {isAr ? 'الأعمال والشركات' : 'Businesses'}
+                  </h3>
+                  <p className="text-white/60 text-sm md:text-base leading-relaxed mb-10">
+                    {isAr
+                      ? 'أنشئ فيديوهات تدريبية وترويجية لعلامتك التجارية بسرعة واحترافية وبأصوات متقنة.'
+                      : 'Create professional training and promotional videos for your brand with lifelike AI voices.'}
+                  </p>
                 </div>
-            </section>
-
-            {/* CTA */}
-            <section className="relative z-20 py-24 text-center">
-
-                <h2 className="mb-7 text-5xl font-semibold">
-                    {t.creators.cta.title}
-                </h2>
-
-                <p className="mx-auto mb-10 text-xl text-white/70">
-                    {t.creators.cta.desc}
-                </p>
-
                 <Link
-                        href="/register"
-                        className="inline-block bg-yellow-500 text-gray-800 hover:bg-yellow-400 font-bold px-14 py-3 rounded-2xl transition-colors cursor-pointer duration-200 text-xl"
-                        >
-                        {t.creators.cta.button}
-                    </Link>
+                  href="/register"
+                  className="inline-flex items-center gap-2 hover:text-[#F2A71B] border-b hover:border-[#F2A71B] pb-1 text-sm transition-colors hover:opacity-80 w-fit"
+                >
+                  {t.creators.explore} <FaArrowRight size={14} className={isAr ? 'rotate-180' : ''} />
+                </Link>
+              </div>
 
-            </section>
-        </>
-    )
+              <div className="rounded-[24px] border border-white/20 bg-slate-800/40 p-8 flex flex-col justify-between transition-all hover:bg-slate-800/60">
+                <div>
+                  <h3 className="mb-3 text-2xl font-semibold text-white">
+                    {isAr ? 'المستقلون' : 'Freelancers'}
+                  </h3>
+                  <p className="text-white/60 text-sm md:text-base leading-relaxed mb-10">
+                    {isAr
+                      ? 'أنجز مشاريع عملائك بسرعة فائقة وجودة استثنائية وضاعف إنتاجيتك وأرباحك.'
+                      : 'Deliver client projects with exceptional speed, voice quality, and creative control.'}
+                  </p>
+                </div>
+                <Link
+                  href="/register"
+                  className="inline-flex items-center gap-2 hover:text-[#F2A71B] border-b hover:border-[#F2A71B] pb-1 text-sm transition-colors hover:opacity-80 w-fit"
+                >
+                  {t.creators.explore} <FaArrowRight size={14} className={isAr ? 'rotate-180' : ''} />
+                </Link>
+              </div>
+            </div>
+
+            {/* Right Column */}
+            <div className="flex flex-col gap-6">
+              <div className="rounded-[24px] border border-white/20 bg-slate-800/40 p-8 flex flex-col justify-between transition-all hover:bg-slate-800/60">
+                <div>
+                  <h3 className="mb-3 text-2xl font-semibold text-white">
+                    {isAr ? 'صناع المحتوى' : 'Content creators'}
+                  </h3>
+                  <p className="text-white/60 text-sm md:text-base leading-relaxed mb-10">
+                    {isAr
+                      ? 'حوّل أفكارك إلى مقاطع فيديو متكاملة مع سكريبت وترجمة وتحرير فوري.'
+                      : 'Turn your ideas into complete videos with instant scripts, subtitles, and timelines.'}
+                  </p>
+                </div>
+                <Link
+                  href="/register"
+                  className="inline-flex items-center gap-2 hover:text-[#F2A71B] border-b hover:border-[#F2A71B] pb-1 text-sm transition-colors hover:opacity-80 w-fit"
+                >
+                  {t.creators.explore} <FaArrowRight size={14} className={isAr ? 'rotate-180' : ''} />
+                </Link>
+              </div>
+
+              <div className="rounded-[24px] border border-white/20 bg-slate-800/40 p-8 flex flex-col justify-between transition-all hover:bg-slate-800/60">
+                <div>
+                  <h3 className="mb-3 text-2xl font-semibold text-white">
+                    {isAr ? 'شركات التسويق' : 'Marketing Companies'}
+                  </h3>
+                  <p className="text-white/60 text-sm md:text-base leading-relaxed mb-10">
+                    {isAr
+                      ? 'أطلق حملات إعلانية متعددة اللهجات بمرونة تامة وأعلى عائد على الاستثمار.'
+                      : 'Launch multi-dialect video ad campaigns at scale with maximum engagement.'}
+                  </p>
+                </div>
+                <Link
+                  href="/register"
+                  className="inline-flex items-center gap-2 hover:text-[#F2A71B] border-b hover:border-[#F2A71B] pb-1 text-sm transition-colors hover:opacity-80 w-fit"
+                >
+                  {t.creators.explore} <FaArrowRight size={14} className={isAr ? 'rotate-180' : ''} />
+                </Link>
+              </div>
+
+              <div className="relative h-[300px] md:h-[450px] w-full rounded-[24px] overflow-hidden">
+                <Image
+                  src="/creator3.jpg"
+                  alt="Creator"
+                  fill
+                  className="object-cover"
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Clients Review */}
+        <ClientsReview />
+
+        {/* CTA */}
+        <section className="relative z-20 py-24 text-center">
+          <h2 className="mb-7 text-5xl font-semibold">
+            {t.creators.cta.title}
+          </h2>
+
+          <p className="mx-auto mb-10 text-xl text-white/70">
+            {t.creators.cta.desc}
+          </p>
+
+          <Link
+            href="/register"
+            className="inline-block bg-yellow-500 text-gray-800 hover:bg-yellow-400 font-bold px-14 py-3 rounded-2xl transition-colors cursor-pointer duration-200 text-xl"
+          >
+            {t.creators.cta.button}
+          </Link>
+        </section>
+      </>
+    );
 }
 
 export default CreatorsPage

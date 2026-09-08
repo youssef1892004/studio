@@ -8,89 +8,84 @@ function StepsCard() {
   const { t } = useLanguage();
 
   return (
-    <section className="px-6 md:px-12 lg:px-20 mt-45">
-      <div className="max-w-5xl mx-auto ">
-        
-        <h2 className="text-4xl font-semibold text-center mt-20">
-          {t.stepsCard.title}
+    <section className="px-6 md:px-12 lg:px-20 mt-32 mb-20">
+      <div className="max-w-6xl mx-auto">
+        <h2 className="text-4xl font-semibold text-center mb-14">
+          {t.stepsCard?.title || "Steps"}
         </h2>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 mt-14">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
 
           {/* Step 1 */}
-          <div className="bg-slate-800/50 border border-slate-200 rounded-xl p-5">
-            <h3 className="font-semibold mb-2 text-lg">
-              {t.stepsCard.step1Title}
-            </h3>
-            <p className="text-slate-400 text-sm mb-4 leading-relaxed">
-              {t.stepsCard.step1Desc}
-            </p>
-
-            <div className="rounded-lg overflow-hidden">
-              <Image
-                src="/rhythm.webp"
-                width={20}
-                height={20}
-                alt="Wave visualization"
-                loading="lazy"
-                className="w-full h-24 object-contain"
-              />
+          <div className="bg-transparent rounded-[24px] flex flex-col overflow-hidden shadow-xl border border-slate-400">
+            <div className="p-8 pb-4">
+              <h3 className="font-bold text-white mb-3 text-xl">
+                {t.stepsCard?.step1Title || "1 - Describe your idea"}
+              </h3>
+              <p className="text-slate-300 text-sm leading-relaxed max-w-xs">
+                {t.stepsCard?.step1Desc || "Lorem ipsum dolor sit amet, consectetur adipiscing elit."}
+              </p>
+            </div>
+            <div className="px-8 pb-8 pt-4 mt-auto">
+              <div className="relative w-[90%] ml-auto h-[160px] rounded-xl overflow-hidden shadow-2xl border border-white/10">
+                <Image
+                  src="/rhythm.webp"
+                  alt="Wave visualization"
+                  fill
+                  className="object-cover"
+                />
+              </div>
             </div>
           </div>
 
           {/* Step 2 */}
-          <div className="bg-slate-800/50 border border-slate-200 rounded-xl p-5">
-            <h3 className="font-semibold mb-2 text-lg">
-              {t.stepsCard.step2Title}
-            </h3>
-            <p className="text-slate-400 text-sm mb-4 leading-relaxed">
-              {t.stepsCard.step2Desc}
-            </p>
-
-            <div className="rounded-lg overflow-hidden">
-              <Image
-                src="/rhythm.webp"
-                width={20}
-                height={20}
-                alt="Wave visualization"
-                loading="lazy"
-                className="w-full h-24 object-contain"
-              />
+          <div className="bg-transparent rounded-[24px] flex flex-col overflow-hidden shadow-xl border border-slate-400">
+            <div className="p-8 pb-4">
+              <h3 className="font-bold text-white mb-3 text-xl">
+                {t.stepsCard?.step2Title || "2 - AI Generates content"}
+              </h3>
+              <p className="text-slate-300 text-sm leading-relaxed max-w-xs">
+                {t.stepsCard?.step2Desc || "Lorem ipsum dolor sit amet, consectetur adipiscing elit."}
+              </p>
+            </div>
+            <div className="px-8 pb-8 pt-4 mt-auto">
+              <div className="relative w-[90%] ml-auto h-[160px] rounded-xl overflow-hidden shadow-2xl border border-white/10">
+                <Image
+                  src="/rhythm.webp"
+                  alt="Wave visualization"
+                  fill
+                  className="object-cover"
+                />
+              </div>
             </div>
           </div>
 
           {/* Step 3 */}
-          <div className="bg-slate-800/50 border border-slate-200 rounded-xl p-5 md:col-span-2">
-            <div className="flex flex-col md:flex-row md:items-start gap-4">
-
-              <div className="flex-1">
-                <h3 className="font-semibold mb-2 text-lg">
-                  {t.stepsCard.step3Title}
-                </h3>
-
-                <p className="text-slate-400 text-sm mb-4 leading-relaxed">
-                  {t.stepsCard.step3Desc}
-                </p>
-
-                <Link
-                  href="/register"
-                  className="inline-block bg-yellow-500 text-gray-800 hover:bg-yellow-400 cursor-pointer duration-200 font-semibold px-10 py-3 rounded-2xl transition-colors"
-                >
-                  {t.stepsCard.cta}
-                </Link>
-              </div>
-
-              <div className="rounded-lg overflow-hidden md:w-76">
-                <Image
+          <div className="bg-transparent rounded-[24px] overflow-hidden md:col-span-2 flex flex-col md:flex-row items-center shadow-xl border border-slate-400">
+            <div className="p-10 md:p-12 flex-1">
+              <h3 className="font-bold text-white mb-4 text-2xl">
+                {t.stepsCard?.step3Title || "3 - Edit & Publish"}
+              </h3>
+              <p className="text-slate-300 text-sm leading-relaxed mb-8 max-w-md">
+                {t.stepsCard?.step3Desc || "Lorem ipsum dolor sit amet, consectetur adipiscing elit."}
+              </p>
+              <Link
+                href="/register"
+                className="inline-block bg-[#f59e0b] text-black hover:bg-[#fbbf24] font-bold px-8 py-3 rounded-lg transition-colors duration-200"
+              >
+                {t.stepsCard?.cta || "Try it for free"}
+              </Link>
+            </div>
+            
+            <div className="w-full md:w-1/2 p-10 md:pl-0 pt-0 md:pt-10 flex justify-end">
+               <div className="relative w-full md:w-[90%] ml-auto h-[220px] md:h-[260px] rounded-xl overflow-hidden shadow-2xl border border-white/10">
+                 <Image
                   src="/rhythm.webp"
-                  width={22}
-                  height={22}
                   alt="Wave visualization"
-                  loading="lazy"
-                  className="w-full h-30 object-contain"
+                  fill
+                  className="object-cover object-left-top"
                 />
-              </div>
-
+               </div>
             </div>
           </div>
 
