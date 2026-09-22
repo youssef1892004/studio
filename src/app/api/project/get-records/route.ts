@@ -26,9 +26,17 @@ const s3Client = new S3Client({
 
 export async function GET(req: Request) {
     try {
-        const authHeader = req.headers.get('Authorization');
+        let authHeader = req.headers.get('Authorization');
         if (!authHeader) {
-            return NextResponse.json({ error: "Missing Authorization header" }, { status: 401 });
+            const cookieStr = req.headers.get('cookie') || '';
+            const match = cookieStr.match(/(?:^|;\s*)token=([^;]+)/);
+            if (match) {
+                authHeader = `Bearer ${decodeURIComponent(match[1])}`;
+            }
+        }
+
+        if (!authHeader) {
+            return NextResponse.json({ error: "Missing Authorization token" }, { status: 401 });
         }
 
         const url = new URL(req.url);

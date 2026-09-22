@@ -3,20 +3,32 @@ import { SubscriptionClient } from 'subscriptions-transport-ws';
 import { Project, StudioBlock } from "./types";
 import { getEnv } from "./env";
 
+// Helper to safely extract client JWT token
+const getClientAuthToken = (): string | null => {
+  if (typeof window === 'undefined') return null;
+  try {
+    const stored = localStorage.getItem('token');
+    if (stored) return stored;
+  } catch {}
+  const value = `; ${document.cookie}`;
+  const parts = value.split('; token=');
+  if (parts.length === 2) return parts.pop()?.split(';').shift() || null;
+  return null;
+};
+
 // Helper to get config dynamically
 const getConfig = () => {
   // 1. Try Runtime Env (Docker/Window Client Side)
-  if (typeof window !== 'undefined' && (window as any).__ENV) {
+  if (typeof window !== 'undefined') {
+    const winEnv = (window as any).__ENV || {};
     return {
-      HASURA_GRAPHQL_URL: (window as any).__ENV.NEXT_PUBLIC_HASURA_GRAPHQL_URL,
-      HASURA_ADMIN_SECRET: (window as any).__ENV.NEXT_PUBLIC_HASURA_ADMIN_SECRET,
+      HASURA_GRAPHQL_URL: winEnv.NEXT_PUBLIC_HASURA_GRAPHQL_URL || process.env.NEXT_PUBLIC_HASURA_GRAPHQL_URL,
     };
   }
   // 2. Fallback to Server Env / Build Support
-  // On server, prefer private env var if available, else public (accessed safely)
   return {
     HASURA_GRAPHQL_URL: process.env.HASURA_GRAPHQL_URL || process.env.NEXT_PUBLIC_HASURA_GRAPHQL_URL,
-    HASURA_ADMIN_SECRET: process.env.HASURA_ADMIN_SECRET || process.env.NEXT_PUBLIC_HASURA_ADMIN_SECRET
+    HASURA_ADMIN_SECRET: process.env.HASURA_ADMIN_SECRET
   };
 };
 
@@ -51,19 +63,32 @@ function normalizeBlockContent(raw: any) {
   return { blocks: [] };
 }
 
-async function fetchGraphQL<T>(query: string, variables: Record<string, any>): Promise<GraphQLResponse<T>> {
-  const { HASURA_GRAPHQL_URL, HASURA_ADMIN_SECRET } = getConfig();
+async function fetchGraphQL<T>(query: string, variables: Record<string, any>, customHeaders?: Record<string, string>): Promise<GraphQLResponse<T>> {
+  const { HASURA_GRAPHQL_URL } = getConfig();
 
-  if (!HASURA_GRAPHQL_URL || !HASURA_ADMIN_SECRET) {
-    throw new Error("Required Hasura environment variables (NEXT_PUBLIC_HASURA_GRAPHQL_URL, NEXT_PUBLIC_HASURA_ADMIN_SECRET) are not set. Please check your environment variable configuration (.env.local for local development, or your hosting provider settings for production).");
+  if (!HASURA_GRAPHQL_URL) {
+    throw new Error("Required Hasura environment variable (NEXT_PUBLIC_HASURA_GRAPHQL_URL) is not set.");
+  }
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(customHeaders || {}),
+  };
+
+  // Only attach admin secret on the server side
+  const serverAdminSecret = typeof window === 'undefined' ? process.env.HASURA_ADMIN_SECRET : undefined;
+  if (serverAdminSecret) {
+    headers['x-hasura-admin-secret'] = serverAdminSecret;
+  } else if (typeof window !== 'undefined' && !headers['Authorization']) {
+    const token = getClientAuthToken();
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
   }
 
   const response = await fetch(HASURA_GRAPHQL_URL, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-hasura-admin-secret': HASURA_ADMIN_SECRET,
-    },
+    headers,
     body: JSON.stringify({ query, variables }),
   });
 
@@ -81,7 +106,7 @@ interface ExecuteGraphQLOptions {
 }
 
 export async function executeGraphQL<T>({ query, variables, headers = {} }: ExecuteGraphQLOptions): Promise<GraphQLResponse<T>> {
-  const { HASURA_GRAPHQL_URL, HASURA_ADMIN_SECRET } = getConfig();
+  const { HASURA_GRAPHQL_URL } = getConfig();
 
   if (!HASURA_GRAPHQL_URL) {
     throw new Error("Required Hasura environment variable (NEXT_PUBLIC_HASURA_GRAPHQL_URL) is not set.");
@@ -91,11 +116,9 @@ export async function executeGraphQL<T>({ query, variables, headers = {} }: Exec
     'Content-Type': 'application/json',
   };
 
-  // Add admin secret if it's available
-  // We use impersonation with the Admin Secret to bypass restricted allowlists
-  // that reject the standard JWT queries on the Cumin server.
-  if (HASURA_ADMIN_SECRET) {
-    defaultHeaders['x-hasura-admin-secret'] = HASURA_ADMIN_SECRET;
+  const serverAdminSecret = typeof window === 'undefined' ? process.env.HASURA_ADMIN_SECRET : undefined;
+  if (serverAdminSecret) {
+    defaultHeaders['x-hasura-admin-secret'] = serverAdminSecret;
     
     // If a JWT is provided, extract its claims to impersonate the user safely
     if (headers['Authorization'] && headers['Authorization'].startsWith('Bearer ')) {
@@ -121,6 +144,11 @@ export async function executeGraphQL<T>({ query, variables, headers = {} }: Exec
       } catch (e) {
         console.error("Failed to decode JWT for impersonation", e);
       }
+    }
+  } else if (typeof window !== 'undefined' && !headers['Authorization']) {
+    const token = getClientAuthToken();
+    if (token) {
+      defaultHeaders['Authorization'] = `Bearer ${token}`;
     }
   }
 
@@ -655,9 +683,9 @@ export const deleteBlockByIndex = async (projectId: string, blockIndex: string):
 // --- Subscription Function ---
 
 export const subscribeToBlocks = (projectId: string, callback: (blocks: StudioBlock[]) => void, onError?: (error: any) => void) => {
-  const { HASURA_GRAPHQL_URL, HASURA_ADMIN_SECRET } = getConfig();
+  const { HASURA_GRAPHQL_URL } = getConfig();
 
-  if (!HASURA_GRAPHQL_URL || !HASURA_ADMIN_SECRET) {
+  if (!HASURA_GRAPHQL_URL) {
     throw new Error("Hasura environment variables are not configured");
   }
 
@@ -672,10 +700,11 @@ export const subscribeToBlocks = (projectId: string, callback: (blocks: StudioBl
     reconnect: true,
     lazy: true,
     timeout: 30000,
-    connectionParams: {
-      headers: {
-        'x-hasura-admin-secret': HASURA_ADMIN_SECRET,
-      },
+    connectionParams: () => {
+      const token = getClientAuthToken();
+      return {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      };
     },
   });
 

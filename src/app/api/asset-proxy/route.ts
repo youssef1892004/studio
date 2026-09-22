@@ -99,6 +99,10 @@ export async function GET(request: NextRequest) {
         // Decode URI components in case the key has spaces or special chars
         key = decodeURIComponent(key);
 
+        if (key.includes('..')) {
+            return NextResponse.json({ error: 'Invalid file key traversal' }, { status: 400 });
+        }
+
         console.log('[asset-proxy] Extracted key:', key, 'from:', fileUrl);
 
 

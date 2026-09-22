@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { v4 as uuidv4 } from 'uuid';
 import { executeGraphQL, INSERT_ASSET } from '../../../lib/graphql';
+import { getUserId, verifyProjectOwnership } from '../../../lib/project-auth';
 
 export const runtime = "nodejs";
 
@@ -11,8 +12,18 @@ const S3_BUCKET_NAME = process.env.AWS_S3_BUCKET_NAME;
 const AWS_REGION = process.env.AWS_REGION;
 const WASABI_ENDPOINT = "https://s3.eu-south-1.wasabisys.com";
 
+const ALLOWED_MIME_PREFIXES = ['audio/', 'video/', 'image/'];
+const MAX_AUDIO_SIZE = 50 * 1024 * 1024;    // 50 MB
+const MAX_IMAGE_SIZE = 25 * 1024 * 1024;    // 25 MB
+const MAX_VIDEO_SIZE = 250 * 1024 * 1024;   // 250 MB
+
 export async function POST(req: Request) {
     try {
+        const userId = await getUserId(req);
+        if (!userId) {
+            return NextResponse.json({ error: "Unauthorized: Authentication required to upload files" }, { status: 401 });
+        }
+
         const formData = await req.formData();
         const file = formData.get("file");
         const projectIdRaw = formData.get("project_id");
@@ -23,16 +34,31 @@ export async function POST(req: Request) {
 
         const fileObj = file as File;
 
+        // Validate MIME type
+        const isAllowedMime = ALLOWED_MIME_PREFIXES.some(prefix => (fileObj.type || '').startsWith(prefix));
+        if (!isAllowedMime) {
+            return NextResponse.json({ error: "Unsupported file type. Only audio, video, and image files are permitted." }, { status: 400 });
+        }
+
+        // Validate file size limit
+        let maxAllowed = MAX_AUDIO_SIZE;
+        if (fileObj.type.startsWith('video/')) {
+            maxAllowed = MAX_VIDEO_SIZE;
+        } else if (fileObj.type.startsWith('image/')) {
+            maxAllowed = MAX_IMAGE_SIZE;
+        }
+
+        if (fileObj.size > maxAllowed) {
+            return NextResponse.json({ error: `File exceeds maximum allowed size of ${maxAllowed / (1024 * 1024)}MB` }, { status: 413 });
+        }
+
         const projectId = (typeof projectIdRaw === 'string' && projectIdRaw !== 'temp') ? projectIdRaw : null;
-        if (!projectId) {
-            // We can allow uploads without project_id if needed, but the requirements say "Validate: project_id"
-            // However, some flows might be temporary. Let's enforce project_id for persistence.
-            // If 'temp' is passed, we might skip DB insert?
-            // Requirement: "Uploads show ... after refresh". So persistence is key.
-            // If no projectId, we cannot link to a project.
-            if (projectIdRaw !== 'temp') {
-                // If it's truly missing
-                // return NextResponse.json({ error: "Missing project_id" }, { status: 400 });
+        
+        // If uploading to a project, verify project ownership
+        if (projectId && projectId !== 'global_effects') {
+            const ownership = await verifyProjectOwnership(req, projectId);
+            if (!ownership.authorized) {
+                return NextResponse.json({ error: ownership.error }, { status: ownership.status });
             }
         }
 
@@ -41,8 +67,6 @@ export async function POST(req: Request) {
         }
 
         // 1. Upload to Wasabi S3
-        console.log(`[Upload API] S3 Init: Endpoint=${WASABI_ENDPOINT}, Region=${AWS_REGION}, Bucket=${S3_BUCKET_NAME}`);
-
         const s3Client = new S3Client({
             region: AWS_REGION,
             endpoint: WASABI_ENDPOINT,
@@ -54,13 +78,17 @@ export async function POST(req: Request) {
         });
 
         const buffer = Buffer.from(await fileObj.arrayBuffer());
-        const extension = fileObj.name.split('.').pop() || 'bin';
+        
+        // Sanitize extension to alphanumeric only, preventing path traversal
+        const rawExtension = (fileObj.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const extension = rawExtension.slice(0, 10) || 'bin';
 
-        // Generate Key
+        // Generate Key with safe prefix
         const uniqueId = uuidv4();
-        // Use projectId in path if available, else 'temp'
-        const pathPrefix = projectId || 'temp';
-        const objectKey = `studio-uploads/${pathPrefix}/${uniqueId}.${extension}`;
+        const safePathPrefix = projectId 
+            ? projectId.replace(/[^a-zA-Z0-9_-]/g, '')
+            : `temp/${userId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+        const objectKey = `studio-uploads/${safePathPrefix}/${uniqueId}.${extension}`;
 
         const uploadParams = {
             Bucket: S3_BUCKET_NAME,

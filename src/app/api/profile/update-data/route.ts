@@ -3,9 +3,9 @@ import { getUserId } from '@/lib/server-auth';
 
 const UPDATE_USER_MUTATION = `
   mutation UpdateUserProfile($userId: uuid!, $displayName: String!, $phoneNumber: String) {
-    updateUsers(
+    update_auth_users(
       where: {id: {_eq: $userId}},
-      _set: {displayName: $displayName, phoneNumber: $phoneNumber}
+      _set: {display_name: $displayName, phone_number: $phoneNumber}
     ) {
       affected_rows
     }

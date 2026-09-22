@@ -1,6 +1,7 @@
 // src/app/api/project/save-editor-blocks/route.ts
 import { NextRequest, NextResponse } from 'next/server';
 import { executeGraphQL, UPSERT_PROJECT_BLOCKS } from '@/lib/graphql';
+import { verifyProjectOwnership } from '@/lib/project-auth';
 
 export async function POST(request: NextRequest) {
   try {
@@ -11,7 +12,6 @@ export async function POST(request: NextRequest) {
     }
 
     const bodyText = await request.text();
-    // console.log("API Received Body Length:", bodyText.length);
 
     if (!bodyText) {
       return NextResponse.json({ error: 'Empty request body' }, { status: 400 });
@@ -22,12 +22,18 @@ export async function POST(request: NextRequest) {
       bodyData = JSON.parse(bodyText);
     } catch (e) {
       console.error("JSON Parse Error. Body snippet:", bodyText.slice(0, 100));
-      throw e;
+      return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
     }
     const { projectId, blocksJson } = bodyData;
 
     if (!projectId || !blocksJson) {
       return NextResponse.json({ error: 'Missing projectId or blocksJson' }, { status: 400 });
+    }
+
+    // Verify authentication and project ownership
+    const ownership = await verifyProjectOwnership(request, projectId);
+    if (!ownership.authorized) {
+      return NextResponse.json({ error: ownership.error }, { status: ownership.status });
     }
 
     // Filter out empty blocks

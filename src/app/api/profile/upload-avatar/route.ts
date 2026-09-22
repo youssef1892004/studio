@@ -4,9 +4,9 @@ import { getUserId } from '@/lib/server-auth';
 
 const UPDATE_AVATAR = `
   mutation UpdateAvatar($userId: uuid!, $avatarUrl: String!) {
-    updateUsers(
+    update_auth_users(
       where: {id: {_eq: $userId}},
-      _set: {avatarUrl: $avatarUrl}
+      _set: {avatar_url: $avatarUrl}
     ) {
       affected_rows
     }

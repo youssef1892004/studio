@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useMemo } from 'react';
+import React, { useEffect, useRef, useMemo, useState } from 'react';
 import { CanonicalLayer, EvaluatedVisualLayer, DEFAULT_PLAYBACK_SYNC_OPTIONS } from '@/lib/composition';
+import { AlertCircle } from 'lucide-react';
 
 export interface VideoLayerRendererProps {
   readonly layer: CanonicalLayer;
@@ -46,6 +47,7 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
   playbackRate,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [hasDecodeError, setHasDecodeError] = useState(false);
   const rawUrl = layer.source?.url || '';
   const resolvedUrl = useMemo(() => resolvePlayableMediaUrl(rawUrl), [rawUrl]);
 
@@ -53,12 +55,24 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
   const baseVolume = isMuted ? 0 : (layer.audioData?.volume ?? 1.0);
   const volume = Math.max(0, Math.min(1, baseVolume));
 
+  // Deterministic resource disposal on unmount
+  useEffect(() => {
+    return () => {
+      const video = videoRef.current;
+      if (video) {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      }
+    };
+  }, []);
+
   // Synchronize playhead, volume, mute & playback rate with frame-accuracy
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !resolvedUrl) return;
+    if (!video || !resolvedUrl || hasDecodeError) return;
 
-    const targetTime = Math.max(0, evaluated.sourceTimeSeconds);
+    const targetTime = Math.max(0, Number.isFinite(evaluated.sourceTimeSeconds) ? evaluated.sourceTimeSeconds : 0);
     const syncOpts = DEFAULT_PLAYBACK_SYNC_OPTIONS;
 
     // 1. Sync Audio Volume & Mute State
@@ -69,13 +83,13 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
       video.volume = volume;
     }
 
-    // 2. Safety: ensure video duration is respected if metadata is loaded
+    // 2. Duration Safety
     const safeTargetTime =
       video.duration && Number.isFinite(video.duration) && video.duration > 0
         ? Math.min(targetTime, Math.max(0, video.duration - 0.001))
         : targetTime;
 
-    // 3. Sync Playback
+    // 3. Playback State Synchronization
     if (isPlaying) {
       const drift = Math.abs(video.currentTime - safeTargetTime);
 
@@ -93,7 +107,7 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
 
       if (video.paused) {
         video.play().catch(() => {
-          // Autoplay policy or user interaction pending
+          // Autoplay policy or pending user interaction
         });
       }
     } else {
@@ -106,12 +120,15 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
         video.currentTime = safeTargetTime;
       }
     }
-  }, [isPlaying, playbackRate, evaluated.sourceTimeSeconds, resolvedUrl, isMuted, volume]);
+  }, [isPlaying, playbackRate, evaluated.sourceTimeSeconds, resolvedUrl, isMuted, volume, hasDecodeError]);
 
-  if (!resolvedUrl) {
+  if (!resolvedUrl || hasDecodeError) {
     return (
-      <div className="w-full h-full flex flex-col items-center justify-center bg-gray-900/60 border border-gray-700/50 rounded text-gray-400 p-2 text-center pointer-events-none">
-        <span className="text-[10px] font-mono truncate max-w-full">{layer.name || 'Video'}</span>
+      <div className="w-full h-full flex flex-col items-center justify-center bg-gray-900/80 border border-red-500/30 rounded text-gray-400 p-2 text-center pointer-events-none">
+        <AlertCircle className="w-4 h-4 mb-1 text-red-400/80" />
+        <span className="text-[10px] font-mono truncate max-w-full text-red-300">
+          {layer.name || 'Unavailable Media'}
+        </span>
       </div>
     );
   }
@@ -127,9 +144,10 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
         muted={isMuted}
         playsInline
         preload="auto"
+        onError={() => setHasDecodeError(true)}
         onLoadedMetadata={(e) => {
           const video = e.currentTarget;
-          const targetTime = Math.max(0, evaluated.sourceTimeSeconds);
+          const targetTime = Math.max(0, Number.isFinite(evaluated.sourceTimeSeconds) ? evaluated.sourceTimeSeconds : 0);
           video.muted = isMuted;
           video.volume = volume;
           if (video.duration && Number.isFinite(video.duration) && video.duration > 0) {

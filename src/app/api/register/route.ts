@@ -30,25 +30,25 @@ export async function POST(request: NextRequest) {
 
     const password_hash = await bcrypt.hash(password, 10);
 
-    // --- (تصحيح) تم استخدام اسم الميوتيشن الصحيح "insertUser" ---
     const INSERT_USER_MUTATION = `
-      mutation insertUser($object: users_insert_input!) {
-        insertUser(object: $object) {
+      mutation insertUser($object: auth_users_insert_input!) {
+        insert_auth_users_one(object: $object) {
           id
           email
-          displayName
+          display_name
         }
       }
     `;
 
     const variables = {
       object: {
-        displayName: displayName,
+        display_name: displayName,
         email: email,
-        phoneNumber: phoneNumber,
-        passwordHash: password_hash,
+        phone_number: phoneNumber,
+        password_hash: password_hash,
         locale: "ar",
-        roles: {
+        default_role: "user",
+        user_roles: {
           data: [{ role: "user" }]
         }
       }
@@ -73,13 +73,17 @@ export async function POST(request: NextRequest) {
       throw new Error(hasuraData.errors[0].message);
     }
 
-    if (!hasuraData.data || !hasuraData.data.insertUser) {
+    if (!hasuraData.data || !hasuraData.data.insert_auth_users_one) {
       console.error("Unexpected Hasura response:", hasuraData);
       throw new Error("Failed to create user in the database.");
     }
 
-    // --- (تصحيح) قراءة الاستجابة الصحيحة "insertUser" ---
-    return jsonResponse(hasuraData.data.insertUser, 201);
+    const createdUser = hasuraData.data.insert_auth_users_one;
+    return jsonResponse({
+      id: createdUser.id,
+      email: createdUser.email,
+      displayName: createdUser.display_name,
+    }, 201);
 
   } catch (error: any) {
     console.error("Registration Error:", error.message);

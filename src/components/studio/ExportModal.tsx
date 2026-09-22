@@ -28,6 +28,7 @@ export interface ExportSettings {
   presetId: ExportPresetId;
   resolution: '480p' | '720p' | '1080p' | 'native';
   format: 'mp4';
+  exportEngine?: 'auto' | 'accelerated' | 'compatibility';
   width?: number;
   height?: number;
   fps?: number;
@@ -61,6 +62,7 @@ export default function ExportModal({
   projectName = 'مشروع بدون عنوان',
   hasMissingAssets = false,
 }: ExportModalProps) {
+  const [exportEngine, setExportEngine] = useState<'auto' | 'accelerated' | 'compatibility'>('auto');
   const [resolutionTier, setResolutionTier] = useState<ExportResolutionTier>('1080p');
   const [selectedFps, setSelectedFps] = useState<ExportFpsOption>(30);
   const [qualityProfile, setQualityProfile] = useState<ExportQualityProfile>('balanced');
@@ -164,6 +166,7 @@ export default function ExportModal({
       presetId: computedPresetId,
       resolution: resolutionTier === '4k' ? '1080p' : resolutionTier,
       format: 'mp4',
+      exportEngine,
       width: activeDimensions.width,
       height: activeDimensions.height,
       fps: selectedFps,
@@ -226,6 +229,64 @@ export default function ExportModal({
 
           {/* Modal Body */}
           <div className="p-6 space-y-5 overflow-y-auto flex-1 custom-scrollbar">
+            {/* Export Engine Selection */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs text-zinc-400 font-medium">
+                <span>محرك المعالجة والتصدير (Export Engine)</span>
+                <span className="text-emerald-400 font-mono text-[11px] flex items-center gap-1">
+                  <Sparkles className="w-3 h-3" />
+                  {exportEngine === 'accelerated'
+                    ? 'تسريع عتادي (GPU)'
+                    : exportEngine === 'compatibility'
+                    ? 'FFmpeg WASM'
+                    : 'تلقائي ذكي (Auto)'}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  {
+                    id: 'auto',
+                    label: 'تلقائي ذكي (Auto)',
+                    desc: 'المسار الأسرع تلقائياً ⭐',
+                    icon: Sparkles,
+                  },
+                  {
+                    id: 'accelerated',
+                    label: 'تسريع عتادي',
+                    desc: 'WebGPU + WebCodecs ⚡',
+                    icon: Zap,
+                  },
+                  {
+                    id: 'compatibility',
+                    label: 'توافقية شاملة',
+                    desc: 'FFmpeg / WASM 🛡️',
+                    icon: Gauge,
+                  },
+                ].map((engine) => {
+                  const Icon = engine.icon;
+                  const isSelected = exportEngine === engine.id;
+                  return (
+                    <button
+                      key={engine.id}
+                      type="button"
+                      onClick={() => setExportEngine(engine.id as any)}
+                      className={`p-3 rounded-xl border text-right transition-all flex flex-col justify-between ${
+                        isSelected
+                          ? 'border-primary bg-primary/10 text-primary shadow-sm shadow-primary/10'
+                          : 'border-zinc-800 bg-zinc-900/50 hover:bg-zinc-900 text-zinc-300 hover:border-zinc-700'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between w-full mb-1">
+                        <span className="font-semibold text-xs text-zinc-100 block">{engine.label}</span>
+                        <Icon className={`w-3.5 h-3.5 ${isSelected ? 'text-primary' : 'text-zinc-400'}`} />
+                      </div>
+                      <span className="text-[10px] text-zinc-400 block">{engine.desc}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Resolution Selector */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs text-zinc-400 font-medium">

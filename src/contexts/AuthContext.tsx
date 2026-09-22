@@ -44,13 +44,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   const refreshSubscription = useCallback(async () => {
-    const currentToken = getCookie('token');
-    if (!currentToken) return;
+    const currentToken = token || (typeof window !== 'undefined' ? localStorage.getItem('token') : null) || getCookie('token');
 
     try {
-      const res = await fetch('/api/user/subscription', {
-        headers: { Authorization: `Bearer ${currentToken}` },
-      });
+      const headers: Record<string, string> = {};
+      if (currentToken) {
+        headers['Authorization'] = `Bearer ${currentToken}`;
+      }
+      const res = await fetch('/api/user/subscription', { headers });
       if (res.ok) {
         const { subscription: subData } = await res.json();
         console.log("Subscription data:", subData);
@@ -58,6 +59,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       } else if (res.status === 401 || res.status === 403) {
         console.warn("Auth token invalid/expired for subscription API. Logging out.");
         localStorage.removeItem('user');
+        localStorage.removeItem('token');
+        fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
         document.cookie = 'token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
         window.location.href = '/login';
       }
@@ -65,22 +68,25 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       console.error("Failed to refresh subscription:", error);
       setSubscription(null);
     }
-  }, []);
+  }, [token]);
 
   useEffect(() => {
     const loadAuthData = async () => {
       try {
         const storedUser = localStorage.getItem('user');
-        const storedToken = getCookie('token');
-        if (storedUser && storedToken) {
+        const storedToken = localStorage.getItem('token') || getCookie('token');
+        if (storedUser) {
           setUser(JSON.parse(storedUser));
-          setToken(storedToken);
+          if (storedToken) {
+            setToken(storedToken);
+          }
           // Fetch subscription data after loading user
           await refreshSubscription();
         }
       } catch (error) {
         console.error("Failed to parse auth data from localStorage", error);
         localStorage.clear();
+        fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
         document.cookie = 'token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
       } finally {
         setIsLoading(false);
@@ -105,9 +111,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const userToken: string = data.accessToken;
 
     localStorage.setItem('user', JSON.stringify(userData));
-
-    // The backend now correctly sets the main token cookie via Set-Cookie header!
-    // We only need to store user info in localStorage
+    localStorage.setItem('token', userToken);
 
     setUser(userData);
     setToken(userToken);
@@ -118,8 +122,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const router = useRouter();
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
     localStorage.removeItem('user');
+    localStorage.removeItem('token');
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch (e) {
+      console.error("Logout API call error:", e);
+    }
     document.cookie = 'token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
     setUser(null);
     setToken(null);

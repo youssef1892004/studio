@@ -1,8 +1,7 @@
-// src/app/api/project/upload-audio/route.ts
-
 import { NextRequest, NextResponse } from 'next/server';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { v4 as uuidv4 } from 'uuid';
+import { getUserId, verifyProjectOwnership } from '@/lib/project-auth';
 
 // --- تهيئة Wasabi و Hasura من متغيرات البيئة ---
 const HASURA_GRAPHQL_URL = process.env.HASURA_GRAPHQL_URL;
@@ -14,6 +13,7 @@ const AWS_REGION = process.env.AWS_REGION;
 
 // [FIX 1] تعريف نقطة نهاية Wasabi بناءً على البيانات المقدمة
 const WASABI_ENDPOINT = "https://s3.eu-south-1.wasabisys.com";
+const MAX_AUDIO_SIZE = 50 * 1024 * 1024; // 50MB
 
 
 // دالة لحفظ الرابط في Hasura (بدون تغيير)
@@ -56,14 +56,33 @@ async function saveLinkToHasura(projectId: string, s3Url: string): Promise<strin
 
 export async function POST(request: NextRequest) {
     try {
+        const userId = await getUserId(request);
+        if (!userId) {
+            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        }
+
         const { dataUrl, projectId } = await request.json();
 
         if (!dataUrl || !projectId) {
             return NextResponse.json({ error: 'Missing required parameters: dataUrl and projectId.' }, { status: 400 });
         }
+
+        // Verify project ownership
+        const ownership = await verifyProjectOwnership(request, projectId);
+        if (!ownership.authorized) {
+            return NextResponse.json({ error: ownership.error }, { status: ownership.status });
+        }
         
         if (!S3_BUCKET_NAME || !AWS_REGION || !AWS_ACCESS_KEY_ID || !AWS_SECRET_ACCESS_KEY) {
              return NextResponse.json({ error: 'CRITICAL: S3 environment variables are missing.' }, { status: 500 });
+        }
+
+        // 1. تحويل Base64 Data URL إلى Buffer
+        const base64Data = dataUrl.replace(/^data:audio\/[^;]+;base64,/, "");
+        const audioBuffer = Buffer.from(base64Data, 'base64');
+
+        if (audioBuffer.length > MAX_AUDIO_SIZE) {
+            return NextResponse.json({ error: 'Audio file exceeds maximum allowed size of 50MB' }, { status: 413 });
         }
 
         // [FIX 2] تهيئة العميل: إضافة endpoint لـ Wasabi هو الحل الجوهري للمصادقة
@@ -75,13 +94,10 @@ export async function POST(request: NextRequest) {
                 secretAccessKey: AWS_SECRET_ACCESS_KEY,
             }
         });
-        
-        // 1. تحويل Base64 Data URL إلى Buffer
-        const base64Data = dataUrl.replace(/^data:audio\/mpeg;base64,/, "");
-        const audioBuffer = Buffer.from(base64Data, 'base64');
 
         // 2. رفع الملف إلى Wasabi
-        const objectKey = `studio-audio/${projectId}/${uuidv4()}.mp3`;
+        const safeProjectId = projectId.replace(/[^a-zA-Z0-9_-]/g, '');
+        const objectKey = `studio-audio/${safeProjectId}/${uuidv4()}.mp3`;
         const uploadParams = {
             Bucket: S3_BUCKET_NAME,
             Key: objectKey,

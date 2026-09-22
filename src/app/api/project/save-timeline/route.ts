@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { executeGraphQL, UPDATE_PROJECT_BLOCKS } from '@/lib/graphql';
+import { verifyProjectOwnership } from '@/lib/project-auth';
 
 export async function POST(request: NextRequest) {
     try {
@@ -13,6 +14,12 @@ export async function POST(request: NextRequest) {
 
         if (!projectId || !blocksJson) {
             return NextResponse.json({ error: 'Missing projectId or blocksJson' }, { status: 400 });
+        }
+
+        // Verify authentication and project ownership
+        const ownership = await verifyProjectOwnership(request, projectId);
+        if (!ownership.authorized) {
+            return NextResponse.json({ error: ownership.error }, { status: ownership.status });
         }
 
         // blocksJson here actually refers to the Visual Timeline items (videoTrackItems)

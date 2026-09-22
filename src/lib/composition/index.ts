@@ -26,4 +26,13 @@ export * from './export-validator';
 export * from './export-frame-plan';
 export * from './export-renderer';
 export * from './export-parity';
+export * from './acceleration-detector';
+export * from './webcodecs-poc';
+export * from './webgpu-compositor';
+export * from './webcodecs-exporter';
+export * from './export-output-validator';
+export * from './mp4-muxer';
+export * from './h264-sample';
+export * from './trusted-mp4-muxer';
+export * from './audio-pipeline';
 

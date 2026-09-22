@@ -178,7 +178,7 @@ export async function reserveCredits(
     `;
 
     const url = process.env.HASURA_GRAPHQL_URL || process.env.NEXT_PUBLIC_HASURA_GRAPHQL_URL || '';
-    const secret = process.env.HASURA_ADMIN_SECRET || process.env.NEXT_PUBLIC_HASURA_ADMIN_SECRET || '';
+    const secret = process.env.HASURA_ADMIN_SECRET || '';
     const queryUrl = url.replace('/v1/graphql', '/v2/query');
 
     const sqlRes = await fetch(queryUrl, {
@@ -244,7 +244,7 @@ export async function settleCredits(
     `;
 
     const url = process.env.HASURA_GRAPHQL_URL || process.env.NEXT_PUBLIC_HASURA_GRAPHQL_URL || '';
-    const secret = process.env.HASURA_ADMIN_SECRET || process.env.NEXT_PUBLIC_HASURA_ADMIN_SECRET || '';
+    const secret = process.env.HASURA_ADMIN_SECRET || '';
     const queryUrl = url.replace('/v1/graphql', '/v2/query');
 
     await fetch(queryUrl, {
@@ -275,7 +275,7 @@ export async function releaseCredits(
     `;
 
     const url = process.env.HASURA_GRAPHQL_URL || process.env.NEXT_PUBLIC_HASURA_GRAPHQL_URL || '';
-    const secret = process.env.HASURA_ADMIN_SECRET || process.env.NEXT_PUBLIC_HASURA_ADMIN_SECRET || '';
+    const secret = process.env.HASURA_ADMIN_SECRET || '';
     const queryUrl = url.replace('/v1/graphql', '/v2/query');
 
     await fetch(queryUrl, {
@@ -341,7 +341,7 @@ export async function recoverStaleCreditReservations(timeoutMinutes: number = 5)
   try {
     const sql = `SELECT "Voice_Studio".recover_stale_credit_reservations(${timeoutMinutes}) AS recovered_count;`;
     const url = process.env.HASURA_GRAPHQL_URL || process.env.NEXT_PUBLIC_HASURA_GRAPHQL_URL || '';
-    const secret = process.env.HASURA_ADMIN_SECRET || process.env.NEXT_PUBLIC_HASURA_ADMIN_SECRET || '';
+    const secret = process.env.HASURA_ADMIN_SECRET || '';
     const queryUrl = url.replace('/v1/graphql', '/v2/query');
 
     const res = await fetch(queryUrl, {

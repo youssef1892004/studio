@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { verifyProjectOwnership } from '@/lib/project-auth';
 
 const HASURA_GRAPHQL_URL = process.env.HASURA_GRAPHQL_URL;
 const HASURA_ADMIN_SECRET = process.env.HASURA_ADMIN_SECRET;
@@ -8,6 +9,12 @@ export async function POST(request: NextRequest) {
     const { projectId, s3Url } = await request.json();
     if (!projectId || !s3Url) {
       return NextResponse.json({ error: 'Missing required parameters: projectId and s3Url.' }, { status: 400 });
+    }
+
+    // Verify authentication and project ownership
+    const ownership = await verifyProjectOwnership(request, projectId);
+    if (!ownership.authorized) {
+      return NextResponse.json({ error: ownership.error }, { status: ownership.status });
     }
 
     if (!HASURA_GRAPHQL_URL || !HASURA_ADMIN_SECRET) {

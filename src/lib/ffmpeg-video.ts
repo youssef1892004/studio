@@ -199,19 +199,10 @@ function buildAudioFilterComplex(
         const inLabel = `[${baseInputIndex + idx}:a]`;
         const outLabel = `[a${idx}]`;
 
-        const startOffsetSec = Number(item.start ?? 0) || 0;
-
-        // Trim logic
-        const trimStartSec = Number(item.trimStart ?? item.mediaStartOffset ?? 0) || 0;
+        const startOffsetSec = Math.max(0, Number(item.start ?? 0) || 0);
+        const trimStartSec = Math.max(0, Number(item.trimStart ?? item.mediaStartOffset ?? 0) || 0);
         const baseDurationSec = Math.max(0, Number(item.duration ?? 0));
-
-        // [Fix] Clamp rate globally to prevent NaN/crash
         const rate = clamp(Number(item.playbackRate ?? 1) || 1, 0.25, 4);
-
-        // Important: if we're using "duration" of the clip on the timeline, 
-        // we should base filters on that.
-        // However, standard ffmpeg trim works on source time.
-        // atrim=start=X:duration=Y means "Keep Y seconds starting from X".
 
         const fadeInSec = clamp(Number(item.fadeIn ?? 0) || 0, 0, 60);
         const fadeOutSec = clamp(Number(item.fadeOut ?? 0) || 0, 0, 60);
@@ -222,45 +213,38 @@ function buildAudioFilterComplex(
         const filters: string[] = [];
 
         // 1. Trim source
-        // Note: For extracted video audio, we might set trimStart=0 if we already sliced it.
-        // For voice/music files, we use the property.
-        // 1. Trim source (guard for zero/tiny duration)
         if (baseDurationSec > 0.01) {
             const sourceDur = baseDurationSec * rate;
             filters.push(`atrim=start=${trimStartSec.toFixed(3)}:duration=${sourceDur.toFixed(3)}`);
         }
 
-        // 2. Tempo
+        // 2. Reset PTS right after trim so time starts at 0 for fades and tempo
+        filters.push('asetpts=PTS-STARTPTS');
+
+        // 3. Tempo
         const atempo = buildATempoChain(rate);
         if (atempo) filters.push(atempo);
 
-        // 3. Volume
-        if (volume !== 1) filters.push(`volume=${volume}`);
+        // 4. Volume
+        if (volume !== 1) filters.push(`volume=${volume.toFixed(3)}`);
 
-        // 4. Fades
+        // 5. Fades
         if (fadeInSec > 0) {
-            filters.push(`afade=t=in:st=0:d=${fadeInSec}`);
+            filters.push(`afade=t=in:st=0:d=${fadeInSec.toFixed(3)}`);
         }
         if (fadeOutSec > 0) {
-            // Fade out end calculation
-            // The stream duration here is roughly baseDurationSec (timeline time)
             const st = Math.max(0, baseDurationSec - fadeOutSec);
-            filters.push(`afade=t=out:st=${st}:d=${fadeOutSec}`);
+            filters.push(`afade=t=out:st=${st.toFixed(3)}:d=${fadeOutSec.toFixed(3)}`);
         }
 
-        // 5. Delay to position on timeline
-        if (startOffsetSec > 0) {
+        // 6. Resample & stereo layout before delay
+        filters.push('aformat=sample_rates=44100:channel_layouts=stereo');
+
+        // 7. Delay to place on timeline (must be after asetpts so delay is preserved!)
+        if (startOffsetSec > 0.001) {
             const ms = Math.round(startOffsetSec * 1000);
-            filters.push(`adelay=${ms}:all=1`);
+            filters.push(`adelay=${ms}|${ms}`);
         }
-
-        // 6. Reset PTS needed after adelay/trim mix?
-        // Usually prudent
-        filters.push('asetpts=N/SR/TB');
-
-        // [Fix] Enforce Stereo & Sample Rate
-        filters.push('aformat=channel_layouts=stereo');
-        filters.push('aresample=44100');
 
         chains.push(`${inLabel}${filters.length ? ` ${filters.join(',')}` : ''}${outLabel}`);
         mixInputs.push(outLabel);
@@ -270,8 +254,7 @@ function buildAudioFilterComplex(
     const outputLabel = '[amixout]';
 
     if (mixInputs.length === 1) {
-        // [Fix] amix with inputs=1 is cleaner than anull and always works
-        mix = `${mixInputs[0]}amix=inputs=1:duration=longest:normalize=0${outputLabel}`;
+        mix = `${mixInputs[0]}anull${outputLabel}`;
     } else {
         mix = `${mixInputs.join('')}amix=inputs=${mixInputs.length}:duration=longest:dropout_transition=0:normalize=0${outputLabel}`;
     }
@@ -1203,33 +1186,39 @@ export async function renderTimelineToVideo(
 
                     try {
                         const ss = (item.mediaStartOffset || 0).toFixed(3);
-                        // Source seconds needed
-                        // [Fix] Check safe duration and clamp rate
                         const safeDur = Math.max(0, Number(item.duration ?? 0));
                         const rate = clamp(Number(item.playbackRate ?? 1) || 1, 0.25, 4);
                         const t = (safeDur * rate).toFixed(3);
 
-                        if (safeDur <= 0.001) {
+                        if (safeDur <= 0.01) {
                             console.warn('[FFmpeg] Skipping extraction for zero-duration item', item.id);
                             continue;
                         }
 
                         console.log(`[step] Extracting audio from video ${item.id}...`);
+                        // [Fix] Put -i before -ss so FFmpeg parses MP4 container first without seeking crashes
                         await execOrThrow(ff, [
                             '-y',
-                            '-ss', ss, '-t', t, '-i', fname, '-vn',
-                            '-c:a', 'aac', '-b:a', '160k', '-ar', '44100', '-ac', '2',
+                            '-i', fname,
+                            '-vn',
+                            '-ss', ss,
+                            '-t', t,
+                            '-c:a', 'aac',
+                            '-b:a', '160k',
+                            '-ar', '44100',
+                            '-ac', '2',
                             audName
                         ], `Audio extraction for ${item.id}`);
                         console.log(`[step] Audio extraction done for ${item.id}.`);
                         audioProcessList.push({
                             ...item,
                             filename: audName,
-                            // Trimmed at extraction, so start from 0
                             trimStart: 0,
                             mediaStartOffset: 0
                         });
-                    } catch (e) { console.warn("No audio in video", fname); }
+                    } catch (e: any) {
+                        console.warn(`[FFmpeg] Video ${item.id} has no extractable audio or extraction failed:`, e?.message || e);
+                    }
                 }
             }
 
@@ -1261,8 +1250,13 @@ export async function renderTimelineToVideo(
                         }
                     }
                 }
-                // [Fix] Use .bin for audio to prevent probe errors, or specific extensions
-                const audName = `ext_aud_${sessionId}_${extAudCount++}.bin`;
+                // [Fix] Use valid audio extension to ensure FFmpeg probes and decodes correctly
+                let ext = 'mp3';
+                if (url.includes('.m4a') || url.includes('.aac')) ext = 'm4a';
+                else if (url.includes('.wav')) ext = 'wav';
+                else if (url.includes('.ogg')) ext = 'ogg';
+
+                const audName = `ext_aud_${sessionId}_${extAudCount++}.${ext}`;
                 registerFile(audName);
 
                 try {
@@ -1275,7 +1269,6 @@ export async function renderTimelineToVideo(
                     audioProcessList.push({
                         ...item,
                         filename: audName,
-                        // Keep existing props (trimStart, fadeIn, etc)
                     });
                 } catch (e) { console.warn("Failed to load audio", url); }
             }
@@ -1300,8 +1293,8 @@ export async function renderTimelineToVideo(
                 finalArgs.push('-filter_complex', audioGraph.filterComplex);
                 finalArgs.push('-map', '0:v');
                 finalArgs.push('-map', audioGraph.outputLabel);
-                // Audio Encode - use preset bitrate
-                finalArgs.push('-c:a', 'aac', '-b:a', `${selectedPreset.audioKbps}k`);
+                // Audio Encode - use preset bitrate, sample rate 44.1kHz and stereo layout
+                finalArgs.push('-c:a', 'aac', '-b:a', `${selectedPreset.audioKbps}k`, '-ar', '44100', '-ac', '2');
             } else {
                 // [Fix] No audio: explicitly disable audio stream to avoid FFmpeg errors
                 finalArgs.push('-map', '0:v');

@@ -91,7 +91,7 @@ export class RenewalService {
   ): Promise<RenewalResult> {
     try {
       const url = process.env.HASURA_GRAPHQL_URL || process.env.NEXT_PUBLIC_HASURA_GRAPHQL_URL || '';
-      const secret = process.env.HASURA_ADMIN_SECRET || process.env.NEXT_PUBLIC_HASURA_ADMIN_SECRET || '';
+      const secret = process.env.HASURA_ADMIN_SECRET || '';
       const queryUrl = url.replace('/v1/graphql', '/v2/query');
 
       // Check if grant already exists for this payment reference or period

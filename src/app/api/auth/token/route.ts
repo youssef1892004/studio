@@ -4,6 +4,13 @@ import jwt from 'jsonwebtoken';
 import { NextRequest, NextResponse } from 'next/server';
 import { HasuraUser } from '@/lib/types';
 import { getEnv } from '@/lib/env';
+import dns from 'node:dns';
+
+try {
+  dns.setDefaultResultOrder('ipv4first');
+} catch {
+  // Ignore in environments where not supported
+}
 
 function jsonResponse(data: any, status: number) {
   return new NextResponse(JSON.stringify(data), {
@@ -15,26 +22,26 @@ function jsonResponse(data: any, status: number) {
 async function getUserByEmail(email: string): Promise<HasuraUser | undefined> {
   const GET_USER_QUERY = `
     query GetUser($email: citext!) {
-      users(where: {email: {_eq: $email}}) {
+      auth_users(where: {email: {_eq: $email}}) {
         id
-        displayName
+        display_name
         email
-        avatarUrl
-        emailVerified
-        passwordHash
-        onboarding_completed
-        profession
-        roles { role }
+        avatar_url
+        email_verified
+        password_hash
+        default_role
+        metadata
+        user_roles { role }
       }
     }
   `;
 
   const url = getEnv('HASURA_GRAPHQL_URL') || getEnv('NEXT_PUBLIC_HASURA_GRAPHQL_URL');
-  const secret = getEnv('HASURA_ADMIN_SECRET') || getEnv('NEXT_PUBLIC_HASURA_ADMIN_SECRET');
+  const secret = getEnv('HASURA_ADMIN_SECRET');
 
   if (!url) throw new Error("Hasura URL not found");
 
-  console.log(`[Auth] Fetching user from: ${url} `);
+  console.log(`[Auth] Fetching user from: ${url}`);
 
   const response = await fetch(url, {
     method: 'POST',
@@ -54,7 +61,25 @@ async function getUserByEmail(email: string): Promise<HasuraUser | undefined> {
   if (data.errors) {
     throw new Error(data.errors[0].message);
   }
-  return data.data?.users[0];
+
+  const rawUser = data.data?.auth_users?.[0];
+  if (!rawUser) return undefined;
+
+  const roles = (rawUser.user_roles && rawUser.user_roles.length > 0)
+    ? rawUser.user_roles
+    : (rawUser.default_role ? [{ role: rawUser.default_role }] : [{ role: 'user' }]);
+
+  return {
+    id: rawUser.id,
+    displayName: rawUser.display_name || '',
+    email: rawUser.email,
+    avatarUrl: rawUser.avatar_url || '',
+    emailVerified: rawUser.email_verified,
+    passwordHash: rawUser.password_hash,
+    roles,
+    onboarding_completed: rawUser.metadata?.onboarding_completed,
+    profession: rawUser.metadata?.profession,
+  };
 }
 
 export async function POST(request: NextRequest) {
@@ -159,11 +184,11 @@ export async function POST(request: NextRequest) {
     response.cookies.set({
       name: 'token',
       value: token,
-      httpOnly: false, // Client needs to read this for AuthContext
-      secure: isSecure, // Only set secure if we are confident it is HTTPS
+      httpOnly: true, // Secure httpOnly flag to prevent XSS credential theft
+      secure: process.env.NODE_ENV === 'production' || isSecure,
       sameSite: 'lax',
       path: '/',
-      ...(rememberMe ? { maxAge: 60 * 60 * 24 * 7 } : {}), // 7 days if rememberMe, else Session cookie
+      maxAge: rememberMe ? 60 * 60 * 24 * 7 : 60 * 60 * 24, // 7 days with rememberMe, 24 hours otherwise
     });
 
     return response;

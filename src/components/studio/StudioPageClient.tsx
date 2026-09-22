@@ -626,26 +626,94 @@ export default function StudioPageClient() {
 
       // 3. Render
       const startTime = Date.now();
-      const blob = await renderTimelineToVideo(
-        visualItemsForExport,
-        allAudioItems,
-        {
-          width,
-          height,
-          editorWidth: editorW, // [Fix] Pass editor width so ffmpeg can scale overlays correctly
-          presetId: settings.presetId, // New preset system
-          projectId: project?.id, // Required for resolving UUID-based asset URLs
-          canvasSettings, // Apply global canvas states
-          onProgress: (p) => {
-            toast.loading(
-              `Rendering video (${settings.resolution}) ... ${p}%`,
-              { id: toastId },
-            );
+      let blob: Blob;
+
+      if (settings.exportEngine === 'accelerated') {
+        try {
+          const { WebCodecsAcceleratedExporter, TimelineNormalizer } = await import('@/lib/composition');
+          const comp = TimelineNormalizer.normalize({
+            projectId: project?.id || 'studio-export',
+            timelineItems: [...visualItemsForExport, ...allAudioItems],
+            customDimensions: { width, height },
+            fps: settings.fps || 30,
+          });
+
+          const accelResult = await WebCodecsAcceleratedExporter.exportComposition(comp, {
+            settings: {
+              width,
+              height,
+              fps: settings.fps || 30,
+              format: 'mp4',
+            },
+            onProgress: (p) => {
+              toast.loading(
+                `${p.message} (${Math.round(p.progressFraction * 100)}%)`,
+                { id: toastId },
+              );
+            },
+          });
+          blob = accelResult.outputBlob;
+        } catch (accelErr) {
+          console.warn('[Studio] Accelerated export encountered an error, falling back to FFmpeg WASM:', accelErr);
+          blob = await renderTimelineToVideo(
+            visualItemsForExport,
+            allAudioItems,
+            {
+              width,
+              height,
+              editorWidth: editorW,
+              presetId: settings.presetId,
+              projectId: project?.id,
+              canvasSettings,
+              onProgress: (p) => {
+                toast.loading(
+                  `Rendering video (${settings.resolution}) ... ${p}%`,
+                  { id: toastId },
+                );
+              },
+            },
+          );
+        }
+      } else {
+        // Safe Production Policy: AUTO and COMPATIBILITY route through stable FFmpeg WASM exporter
+        blob = await renderTimelineToVideo(
+          visualItemsForExport,
+          allAudioItems,
+          {
+            width,
+            height,
+            editorWidth: editorW,
+            presetId: settings.presetId,
+            projectId: project?.id,
+            canvasSettings,
+            onProgress: (p) => {
+              toast.loading(
+                `Rendering video (${settings.resolution}) ... ${p}%`,
+                { id: toastId },
+              );
+            },
           },
-        },
-      );
+        );
+      }
+
       const endTime = Date.now();
       const durationInSeconds = ((endTime - startTime) / 1000).toFixed(1);
+
+      // Mandatory Output Validation Gate before download
+      const { ExportOutputValidator } = await import('@/lib/composition');
+      const validation = await ExportOutputValidator.validateMP4(blob, {
+        durationSeconds: durationInSeconds ? parseFloat(durationInSeconds) : 10,
+        expectAudio: allAudioItems.length > 0,
+      });
+
+      if (!validation.isValid) {
+        console.error('[Export] Final validation failed for generated MP4:', validation.errorMessage);
+        toast.error(`Export validation failed: ${validation.errorMessage || 'Corrupted MP4 container'}`, {
+          id: toastId,
+        });
+        setIsExporting(false);
+        return;
+      }
 
       // 4. Download
       const url = URL.createObjectURL(blob);

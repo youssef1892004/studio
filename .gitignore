@@ -32,6 +32,9 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+*.env*
+*copy*.local
+1.env*
 
 # vercel
 .vercel
@@ -48,4 +51,13 @@ a\\
 scratch/
 *.mp3
 *.mp4
+!public/demo.mp4
 video_to_text/pkg/whisper.cpp/bindings/java/bin/
+.ghaymah.json
+*.key
+*.pem
+.tmp_forensic/
+debug/
+debug_real_ui/
+debug_real_ui_13/
+docs/performance/

@@ -1,44 +1,39 @@
 import { NextResponse } from 'next/server';
 import { transporter } from '@/lib/mailer';
-
-const rateLimitMap = new Map<string, { count: number; lastTime: number }>();
-
-function checkRateLimit(email: string): boolean {
-  const now = Date.now();
-  const windowMs = 5 * 60 * 1000; // 5 minutes
-  const maxRequests = 3; // Max 3 requests per 5 min
-
-  const record = rateLimitMap.get(email);
-  if (!record) {
-    rateLimitMap.set(email, { count: 1, lastTime: now });
-    return true; 
-  }
-
-  if (now - record.lastTime > windowMs) {
-    rateLimitMap.set(email, { count: 1, lastTime: now });
-    return true;
-  }
-
-  if (record.count >= maxRequests) {
-    return false; 
-  }
-
-  record.count += 1;
-  record.lastTime = now;
-  return true;
-}
+import { generateSecureOtp, checkSendRateLimit, getClientIp } from '@/lib/otp-security';
 
 export async function POST(request: Request) {
   try {
-    const { email } = await request.json(); // بنستلم الإيميل بس
+    const { email } = await request.json();
 
-    if (!checkRateLimit(email)) {
-      return NextResponse.json({ success: false, message: "لقد تجاوزت الحد المسموح من المحاولات. يرجى الانتظار قليلاً." }, { status: 429 });
+    if (!email || typeof email !== 'string') {
+      return NextResponse.json({ success: false, message: "البريد الإلكتروني مطلوب" }, { status: 400 });
     }
 
-    // 1. توليد كود عشوائي من 6 أرقام
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // صالح لـ 15 دقيقة
+    const normalizedEmail = email.trim().toLowerCase();
+    const clientIp = getClientIp(request);
+
+    // Rate limit by email (max 3 requests per 5 minutes)
+    const emailLimit = checkSendRateLimit(`email:${normalizedEmail}`, 3, 5 * 60 * 1000);
+    if (!emailLimit.allowed) {
+      return NextResponse.json({ 
+        success: false, 
+        message: "لقد تجاوزت الحد المسموح من المحاولات لهذا البريد. يرجى الانتظار قليلاً." 
+      }, { status: 429 });
+    }
+
+    // Rate limit by IP (max 10 requests per 10 minutes)
+    const ipLimit = checkSendRateLimit(`ip:${clientIp}`, 10, 10 * 60 * 1000);
+    if (!ipLimit.allowed) {
+      return NextResponse.json({ 
+        success: false, 
+        message: "لقد تجاوزت الحد المسموح من الطلبات. يرجى الانتظار قليلاً." 
+      }, { status: 429 });
+    }
+
+    // 1. Generate cryptographically secure 6-digit OTP
+    const otp = generateSecureOtp();
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes validity
 
     // 2. تحديث جدول الـ users في Hasura بالـ OTP الجديد
     // استخدمت HASURA_GRAPHQL_URL بدلاً من HASURA_PROJECT_ENDPOINT
@@ -51,9 +46,9 @@ export async function POST(request: Request) {
       body: JSON.stringify({
         query: `
           mutation SetUserOTP($email: citext!, $otp: String!, $expires: timestamptz!) {
-            updateUsers(
+            update_auth_users(
               where: {email: {_eq: $email}},
-              _set: {otpHash: $otp, otpHashExpiresAt: $expires}
+              _set: {otp_hash: $otp, otp_hash_expires_at: $expires}
             ) {
               affected_rows
             }
@@ -68,7 +63,7 @@ export async function POST(request: Request) {
       console.error(hasuraData.errors);
       throw new Error("حدث خطأ أثناء تحديث الكود في قاعدة البيانات");
     }
-    if (hasuraData.data?.updateUsers?.affected_rows === 0) {
+    if (hasuraData.data?.update_auth_users?.affected_rows === 0) {
       // Don't send email if user not found. Return error instead.
       return NextResponse.json({ success: false, message: "المستخدم غير موجود" }, { status: 400 });
     }

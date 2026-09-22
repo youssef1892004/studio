@@ -21,6 +21,10 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   const userId = getUserId(req);
 
+  if (!userId) {
+    return NextResponse.json({ error: "Unauthorized: Authentication required" }, { status: 401 });
+  }
+
   let reservationId: string | undefined = undefined;
   let estimatedCredits = 10; // Minimum 1 minute (10 credits) initial reservation
 

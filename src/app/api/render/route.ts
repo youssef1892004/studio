@@ -1,13 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getPostHogClient } from '@/lib/posthog-server';
+import { getUserId, verifyProjectOwnership } from '@/lib/project-auth';
 
 export async function POST(request: NextRequest) {
     try {
+        const userId = getUserId(request);
+        if (!userId) {
+            return NextResponse.json({ error: 'Unauthorized: Authentication required to render' }, { status: 401 });
+        }
+
         const body = await request.json();
+
+        if (body.project_id) {
+            const ownership = await verifyProjectOwnership(request, body.project_id);
+            if (!ownership.authorized) {
+                return NextResponse.json({ error: ownership.error }, { status: ownership.status });
+            }
+        }
 
         const posthog = getPostHogClient();
         posthog.capture({
-            distinctId: body.user_id || 'anonymous',
+            distinctId: userId,
             event: 'video_render_started',
             properties: {
                 project_id: body.project_id,

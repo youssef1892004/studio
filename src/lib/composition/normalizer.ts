@@ -62,8 +62,8 @@ export class TimelineNormalizer {
     height = Math.max(2, Math.round(height / 2) * 2);
 
     const timelineItems = options.timelineItems || [];
-    const visualItems = timelineItems.filter((i) => i.type !== 'music' && i.type !== 'audio');
-    const audioTimelineItems = timelineItems.filter((i) => i.type === 'music' || i.type === 'audio');
+    const visualItems = timelineItems.filter((i) => i.type !== 'music' && i.type !== 'audio' && i.type !== 'voice');
+    const audioTimelineItems = timelineItems.filter((i) => i.type === 'music' || i.type === 'audio' || i.type === 'voice');
 
     // 2. Identify Lowest Visual Layer for Background Fill
     let minLayerIndex = Infinity;
@@ -263,7 +263,7 @@ export class TimelineNormalizer {
     // Text Data
     let textData: CanonicalTextData | undefined = undefined;
     if (type === 'text' || type === 'subtitle') {
-      const style = item.textStyle || {};
+      const style = item.textStyle || (item as any).style || {};
       const baseFontSize = style.fontSize || 48;
       const isArabic = /[\u0600-\u06FF]/.test(item.content || '');
 
@@ -352,10 +352,13 @@ export class TimelineNormalizer {
       playbackRate: item.playbackRate || 1.0,
     };
 
+    const rawType = item.type === 'voice' ? 'voice' : item.type === 'audio' ? 'audio' : 'music';
+    const typeTitle = rawType.charAt(0).toUpperCase() + rawType.slice(1);
+
     return {
       id: item.id,
-      name: itemAny.name || `Music Track ${index + 1}`,
-      type: 'music',
+      name: itemAny.name || `${typeTitle} Track ${index + 1}`,
+      type: rawType as CanonicalLayerType,
       startFrame,
       endFrame,
       durationFrames,

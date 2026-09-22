@@ -5,17 +5,17 @@ import { getUserId } from '@/lib/server-auth';
 
 const GET_USER_PASSWORD = `
   query GetUserPassword($userId: uuid!) {
-    users(where: {id: {_eq: $userId}}) {
-      passwordHash
+    auth_users(where: {id: {_eq: $userId}}) {
+      password_hash
     }
   }
 `;
 
 const UPDATE_PASSWORD = `
   mutation UpdatePassword($userId: uuid!, $passwordHash: String!) {
-    updateUsers(
+    update_auth_users(
       where: {id: {_eq: $userId}},
-      _set: {passwordHash: $passwordHash}
+      _set: {password_hash: $passwordHash}
     ) {
       affected_rows
     }
@@ -54,14 +54,14 @@ export async function POST(req: NextRequest) {
         });
 
         const data = await getResponse.json();
-        const user = data.data?.users?.[0];
+        const user = data.data?.auth_users?.[0];
 
         if (!user) {
             return NextResponse.json({ success: false, message: 'المستخدم غير موجود' }, { status: 400 });
         }
 
         // 2. Verify old password
-        const isMatch = await bcrypt.compare(oldPassword, user.passwordHash);
+        const isMatch = await bcrypt.compare(oldPassword, user.password_hash);
         if (!isMatch) {
             return NextResponse.json({ success: false, message: 'كلمة المرور الحالية غير صحيحة' }, { status: 400 });
         }

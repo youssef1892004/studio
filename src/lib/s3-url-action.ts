@@ -1,5 +1,4 @@
-'use server';
-
+// Client/shared safe utility - Server Action directive removed
 const S3_BUCKET_NAME = process.env.AWS_S3_BUCKET_NAME || 'studo-public';
 const AWS_REGION = process.env.AWS_REGION || 'eu-south-1';
 const WASABI_ENDPOINT = "https://s3.eu-south-1.wasabisys.com";

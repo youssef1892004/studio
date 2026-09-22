@@ -25,8 +25,8 @@ export async function GET(request: NextRequest) {
     const searchParams = request.nextUrl.searchParams;
     const key = searchParams.get('key');
 
-    if (!key) {
-        return NextResponse.json({ error: 'Missing key parameter' }, { status: 400 });
+    if (!key || key.includes('..') || key.startsWith('/')) {
+        return NextResponse.json({ error: 'Missing or invalid key parameter' }, { status: 400 });
     }
 
     try {

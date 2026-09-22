@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { executeGraphQL, UPDATE_PROJECT_BLOCKS } from '@/lib/graphql';
+import { verifyProjectOwnership } from '@/lib/project-auth';
 
 export async function POST(req: Request) {
   try {
@@ -9,11 +10,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Missing projectId or blocks_json' }, { status: 400 });
     }
 
+    // Verify authentication and project ownership
+    const ownership = await verifyProjectOwnership(req, projectId);
+    if (!ownership.authorized) {
+      return NextResponse.json({ error: ownership.error }, { status: ownership.status });
+    }
+
     const result = await executeGraphQL({
       query: UPDATE_PROJECT_BLOCKS,
       variables: { id: projectId, blocks_json },
-      // Important: Since we are on the server, executeGraphQL automatically uses HASURA_ADMIN_SECRET
-      // so we don't need to pass the user's token, bypassing any role permission issues.
     });
 
     if (result.errors) {

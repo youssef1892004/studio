@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { v4 as uuidv4 } from 'uuid';
+import { getUserId, verifyProjectOwnership } from '@/lib/project-auth';
 
 // Environment variables
 const HASURA_GRAPHQL_URL = process.env.HASURA_GRAPHQL_URL;
@@ -10,6 +11,11 @@ const AWS_SECRET_ACCESS_KEY = process.env.AWS_SECRET_ACCESS_KEY;
 const S3_BUCKET_NAME = process.env.AWS_S3_BUCKET_NAME;
 const AWS_REGION = process.env.AWS_REGION;
 const WASABI_ENDPOINT = "https://s3.eu-south-1.wasabisys.com";
+
+const ALLOWED_MIME_PREFIXES = ['audio/', 'video/', 'image/'];
+const MAX_AUDIO_SIZE = 50 * 1024 * 1024;    // 50 MB
+const MAX_IMAGE_SIZE = 25 * 1024 * 1024;    // 25 MB
+const MAX_VIDEO_SIZE = 250 * 1024 * 1024;   // 250 MB
 
 // Helper to execute GraphQL
 async function executeGraphQL(query: string, variables: any) {
@@ -35,14 +41,50 @@ async function executeGraphQL(query: string, variables: any) {
 
 export async function POST(request: NextRequest) {
     try {
+        const userId = await getUserId(request);
+        if (!userId) {
+            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        }
+
         const { dataUrl, projectId, fileName, fileType, fileSize } = await request.json();
 
         if (!dataUrl || !projectId || !fileName || !fileType) {
             return NextResponse.json({ error: 'Missing required parameters.' }, { status: 400 });
         }
 
+        // Verify project ownership
+        const ownership = await verifyProjectOwnership(request, projectId);
+        if (!ownership.authorized) {
+            return NextResponse.json({ error: ownership.error }, { status: ownership.status });
+        }
+
+        // Validate MIME type
+        const isAllowedMime = ALLOWED_MIME_PREFIXES.some(prefix => (fileType || '').startsWith(prefix));
+        if (!isAllowedMime) {
+            return NextResponse.json({ error: 'Unsupported file type. Only audio, video, and image files are permitted.' }, { status: 400 });
+        }
+
         if (!S3_BUCKET_NAME || !AWS_REGION || !AWS_ACCESS_KEY_ID || !AWS_SECRET_ACCESS_KEY) {
             return NextResponse.json({ error: 'Server configuration error: S3 keys missing.' }, { status: 500 });
+        }
+
+        const base64Data = dataUrl.split(',')[1]; // Remove prefix
+        if (!base64Data) {
+            return NextResponse.json({ error: 'Invalid data URL.' }, { status: 400 });
+        }
+
+        const buffer = Buffer.from(base64Data, 'base64');
+
+        // Validate file size limit
+        let maxAllowed = MAX_AUDIO_SIZE;
+        if (fileType.startsWith('video/')) {
+            maxAllowed = MAX_VIDEO_SIZE;
+        } else if (fileType.startsWith('image/')) {
+            maxAllowed = MAX_IMAGE_SIZE;
+        }
+
+        if (buffer.length > maxAllowed) {
+            return NextResponse.json({ error: `File exceeds maximum allowed size of ${maxAllowed / (1024 * 1024)}MB` }, { status: 413 });
         }
 
         // 1. Upload to Wasabi S3
@@ -55,10 +97,10 @@ export async function POST(request: NextRequest) {
             }
         });
 
-        const base64Data = dataUrl.split(',')[1]; // Remove prefix
-        const buffer = Buffer.from(base64Data, 'base64');
-        const extension = fileName.split('.').pop() || 'bin';
-        const objectKey = `studio-uploads/${projectId}/${uuidv4()}.${extension}`;
+        const rawExtension = (fileName.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const extension = rawExtension.slice(0, 10) || 'bin';
+        const safeProjectId = projectId.replace(/[^a-zA-Z0-9_-]/g, '');
+        const objectKey = `studio-uploads/${safeProjectId}/${uuidv4()}.${extension}`;
 
         const uploadParams = {
             Bucket: S3_BUCKET_NAME,

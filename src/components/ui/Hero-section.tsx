@@ -58,24 +58,15 @@ export default function Hero() {
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
-  // Defer the demo video: it previously started downloading/decoding
-  // immediately on page load even though it sits well below the fold,
-  // competing with the hero's critical rendering path.
+  // Preload demo video smoothly after first paint.
+  // Using faststart MP4 and preload="auto" ensures the video starts playing
+  // instantaneously without blocking the hero FCP or causing layout shift.
   const [shouldLoadVideo, setShouldLoadVideo] = useState(false);
   useEffect(() => {
-    const el = videoRef.current;
-    if (!el) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          setShouldLoadVideo(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: "200px" },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
+    const timer = setTimeout(() => {
+      setShouldLoadVideo(true);
+    }, 150);
+    return () => clearTimeout(timer);
   }, []);
 
   const particles = isDesktop ? desktopParticles : mobileParticles;
@@ -131,50 +122,13 @@ export default function Hero() {
             {t.hero.description}
           </p>
 
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-6 animate-fadeUp-delay-2">
+          <div className="flex items-center justify-center animate-fadeUp-delay-2">
             <Link
               href="/register"
-              className="flex items-center gap-2 bg-yellow-500 text-gray-800 px-10 py-3 rounded-2xl font-bold text-lg hover:bg-yellow-400 transition-colors cursor-pointer duration-200"
+              className="flex items-center gap-2 bg-yellow-500 text-gray-800 px-10 py-3.5 rounded-2xl font-bold text-lg hover:bg-yellow-400 transition-all cursor-pointer duration-200 shadow-lg shadow-yellow-500/20 hover:scale-105 active:scale-95"
             >
               {t.hero.cta}
             </Link>
-
-            <div className="flex items-center gap-3">
-              <div className="flex -space-x-3">
-                <Image
-                  src="/avatars/user1.png"
-                  alt="User 1"
-                  width={36}
-                  height={36}
-                  className="w-9 h-9 rounded-full border-2 border-[#151b22] object-cover"
-                />
-                <Image
-                  src="/avatars/user2.png"
-                  alt="User 2"
-                  width={36}
-                  height={36}
-                  className="w-9 h-9 rounded-full border-2 border-[#151b22] object-cover"
-                />
-                <Image
-                  src="/avatars/user3.png"
-                  alt="User 3"
-                  width={36}
-                  height={36}
-                  className="w-9 h-9 rounded-full border-2 border-[#151b22] object-cover"
-                />
-                <Image
-                  src="/avatarM.svg"
-                  alt="User 4"
-                  width={36}
-                  height={36}
-                  className="w-9 h-9 rounded-full border-2 border-[#151b22] object-cover bg-slate-200"
-                />
-              </div>
-              <div className="flex items-center gap-2 text-sm text-gray-300 font-medium ml-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-white"></span>
-                400k people online
-              </div>
-            </div>
           </div>
         </div>
 
@@ -185,7 +139,7 @@ export default function Hero() {
             style={{ scale, opacity, y }}
             className="w-full max-w-[1400px] aspect-video bg-black/30 rounded-[32px] overflow-hidden border border-white/15 shadow-2xl shadow-cyan-950/30 ring-1 ring-white/10 will-change-transform [cursor:url('/cursor-scissors.svg')_4_4,pointer]"
           >
-            {shouldLoadVideo && (
+            {shouldLoadVideo ? (
               <video
                 src="/demo.mp4"
                 poster="/hero-modern.png"
@@ -193,8 +147,17 @@ export default function Hero() {
                 loop
                 muted
                 playsInline
-                preload="metadata"
-                className="w-full h-auto object-cover [cursor:url('/cursor-scissors.svg')_4_4,pointer]"
+                preload="auto"
+                className="w-full h-full object-cover [cursor:url('/cursor-scissors.svg')_4_4,pointer]"
+              />
+            ) : (
+              <Image
+                src="/hero-modern.png"
+                alt="Studio Demo Preview"
+                width={1400}
+                height={788}
+                priority
+                className="w-full h-full object-cover"
               />
             )}
           </motion.div>

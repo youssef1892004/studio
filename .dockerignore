@@ -12,11 +12,16 @@ build
 media-engine/target
 media-engine/pkg
 
-# Environment Variables (sensitive data)
+# Environment Variables and Secrets (sensitive data)
 .env
-.env.local
-.env.*.local
-.env.production
+.env*
+*.env*
+*copy*.local
+1.env*
+*.local
+*.pem
+*.key
+.ghaymah.json
 
 # Source Control and Configuration
 .git

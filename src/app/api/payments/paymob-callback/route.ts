@@ -26,11 +26,20 @@ export async function POST(req: Request) {
       .update(concatenatedString)
       .digest('hex');
 
-    console.log("HMAC from Paymob:", hmacFromPaymob);
-    console.log("Calculated HMAC:", calculatedHmac);
+    // الخطوة 4: مقارنة التوقيعين بطريقة آمنة ضد هجمات التوقيت (Timing Attack Safe)
+    const calcBuf = Buffer.from(calculatedHmac, 'hex');
+    let receivedBuf: Buffer;
+    try {
+      receivedBuf = Buffer.from(hmacFromPaymob, 'hex');
+    } catch {
+      receivedBuf = Buffer.alloc(0);
+    }
 
-    // الخطوة 4: مقارنة التوقيعين
-    if (calculatedHmac !== hmacFromPaymob) {
+    const lengthsMatch = calcBuf.length === receivedBuf.length && calcBuf.length > 0;
+    const compareBuf = lengthsMatch ? receivedBuf : calcBuf;
+    const isHmacValid = crypto.timingSafeEqual(calcBuf, compareBuf) && lengthsMatch;
+
+    if (!isHmacValid) {
       console.error('HMAC verification failed! The request might be tampered with.');
       return NextResponse.json({ message: 'HMAC verification failed' }, { status: 401 });
     }
