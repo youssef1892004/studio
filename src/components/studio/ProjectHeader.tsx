@@ -1,11 +1,11 @@
-// src/components/studio/ProjectHeader.tsx
-'use client';
-
-import { ArrowRight, Download, Play, LoaderCircle, Save, ChevronDown, ArrowLeft, Sparkles, Zap } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { Save, ChevronDown, Sparkles, Zap, ExternalLink } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { Subscription, ASPECT_RATIO_PRESETS } from '@/lib/types';
 import SubscriptionStatus from '@/components/SubscriptionStatus';
 import { useCredits } from '@/hooks/useCredits';
+import Image from 'next/image';
 
 function CreditIndicatorBadge() {
   const { remainingCredits, warning, percentageUsed } = useCredits();
@@ -28,7 +28,6 @@ function CreditIndicatorBadge() {
     </button>
   );
 }
-// import { mockProjects } from './StudioPageClient';
 
 interface ProjectHeaderProps {
   projectTitle: string;
@@ -39,8 +38,6 @@ interface ProjectHeaderProps {
   isGenerateDisabled?: boolean;
   handleDownloadAll: () => void;
   handleSave?: () => void;
-  //   Uncomment this after testing {BATOL}
-
   subscription: Subscription | null;
   activePresetId: string;
   setActivePresetId: (id: string) => void;
@@ -52,70 +49,131 @@ export default function ProjectHeader({
   projectTitle, setProjectTitle, projectDescription, setProjectDescription, isGenerating, isGenerateDisabled, handleDownloadAll, handleSave, subscription, activePresetId, setActivePresetId, onToggleAssistant, isAssistantOpen
 }: ProjectHeaderProps) {
   const router = useRouter();
+  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [dropdownPos, setDropdownPos] = useState({ top: 0, left: 0, width: 0 });
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
+  const activePreset = ASPECT_RATIO_PRESETS.find((p) => p.id === activePresetId) || ASPECT_RATIO_PRESETS[0];
+
+  const openDropdown = () => {
+    if (buttonRef.current) {
+      const rect = buttonRef.current.getBoundingClientRect();
+      setDropdownPos({ top: rect.bottom + 4, left: rect.left, width: rect.width });
+    }
+    setIsDropdownOpen(true);
+  };
+
+  useEffect(() => {
+    if (!isDropdownOpen) return;
+    const close = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        buttonRef.current && !buttonRef.current.contains(target) &&
+        dropdownRef.current && !dropdownRef.current.contains(target)
+      ) {
+        setIsDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [isDropdownOpen]);
 
   return (
-    <div className="flex items-center justify-between px-4 h-full w-full overflow-x-auto">
-      <div className="flex items-center gap-6 whitespace-nowrap">
-        <button onClick={() => router.push('/projects')} className="p-2 hover:bg-gray-800 rounded-lg transition-colors" title="Back to projects">
-          <ArrowLeft className="w-5 h-5 text-studio-text" />
-        </button>
-        <div className="flex flex-col">
+    <div className="flex items-center justify-between px-4 h-full w-full">
+      <div className="flex items-center gap-4 whitespace-nowrap">
+        {/* Logo */}
+        <div 
+          onClick={() => router.push('/projects')}
+          className="flex items-center justify-center cursor-pointer hover:opacity-80 transition-opacity"
+          title="Back to projects"
+        >
+          <Image src="/logo-icon.jpg" alt="Logo" width={40} height={40} className="w-10 h-auto rounded-xl mix-blend-screen" />
+        </div>
+        
+        <div className="flex items-center gap-2">
           <input
             type="text"
-            // TEMPORARY - Delete this after testing {BATOL}
-            // value={mockProjects[0].name}
-            // onChange={(e) => mockProjects[0].name}
-
-            //   Uncomment this after testing {BATOL}
-
             value={projectTitle}
             onChange={(e) => setProjectTitle(e.target.value)}
-
-            className="text-2xl bg-transparent focus:outline-none focus:ring-0 border-0 p-0 text-studio-text"
+            className="text-lg font-medium bg-transparent focus:outline-none focus:ring-0 border-0 p-0 text-white w-[120px]"
             placeholder="Project name"
           />
+          <span className="text-gray-400 font-bold mx-1">{'>'}</span>
+
+          <button
+            ref={buttonRef}
+            onClick={isDropdownOpen ? () => setIsDropdownOpen(false) : openDropdown}
+            className={`flex items-center justify-between gap-3 bg-white text-[#0A1C29] px-4 py-2 rounded-lg font-medium text-sm w-[185px] transition-colors border-2 ${isDropdownOpen ? 'border-blue-500' : 'border-gray-200 hover:border-blue-300'}`}
+          >
+            <span>{activePreset.name}</span>
+            <ChevronDown className={`w-4 h-4 text-gray-500 transition-transform ${isDropdownOpen ? 'rotate-180' : ''}`} strokeWidth={2.5} />
+          </button>
+
+          {isDropdownOpen && typeof window !== 'undefined' && createPortal(
+            <div
+              ref={dropdownRef}
+              style={{ position: 'fixed', top: dropdownPos.top, left: dropdownPos.left, width: dropdownPos.width, zIndex: 9999 }}
+              className="bg-white rounded-lg shadow-xl border border-gray-100 py-1 flex flex-col"
+            >
+              {ASPECT_RATIO_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onMouseDown={(e) => {
+                    // Prevent mousedown from firing document listener prematurely if needed, though ref should handle it
+                    e.stopPropagation();
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setActivePresetId(preset.id);
+                    setIsDropdownOpen(false);
+                  }}
+                  className={`w-full text-left px-4 py-2 text-sm font-medium transition-colors ${
+                    activePresetId === preset.id
+                      ? 'bg-[#C7CAE8] text-[#111827]'
+                      : 'text-[#374151] hover:bg-gray-50'
+                  }`}
+                >
+                  {preset.name}
+                </button>
+              ))}
+            </div>,
+            document.body
+          )}
         </div>
       </div>
 
-{/* //   Uncomment this after testing {BATOL} */}
-
       <div className="flex items-center gap-4 whitespace-nowrap">
-        {subscription && <SubscriptionStatus subscription={subscription} />}
-
+        {/* Hidden temporarily to match clean design, can be toggled if needed */}
+        {/* {subscription && <SubscriptionStatus subscription={subscription} />}
         <CreditIndicatorBadge />
-
         {handleSave && (
           <button onClick={handleSave} className="p-2 bg-studio-panel hover:bg-studio-panel/80 rounded-lg transition-colors border border-studio-border" title="Save Project">
             <Save className="w-5 h-5 text-studio-text" />
           </button>
-        )}
+        )} */}
+
+        <button 
+          onClick={handleDownloadAll} 
+          className="flex items-center gap-2 text-gray-200 hover:text-white transition-colors text-sm font-medium pr-4" 
+          title="Export Video"
+        >
+          <span>Export video</span>
+          <ExternalLink className="w-4 h-4" />
+        </button>
 
         {onToggleAssistant && (
           <button 
             onClick={onToggleAssistant} 
-            className={`p-2 rounded-lg transition-colors border flex items-center gap-2 ${isAssistantOpen ? 'bg-purple-900/30 border-purple-500/50 text-purple-400' : 'bg-studio-panel hover:bg-studio-panel/80 border-studio-border text-studio-text'}`} 
-            title="Toggle AI Assistant"
+            className="bg-[#FACC15] hover:bg-[#EAB308] text-[#111827] px-5 py-2 rounded-full font-bold flex items-center gap-2 transition-colors shadow-sm"
+            title="Analyze With AI"
           >
-            <Sparkles className="w-5 h-5" />
-            <span className="text-sm font-bold">AI Assistant</span>
+            <span>Analyze With AI</span>
+            <Sparkles className="w-4 h-4" fill="currentColor" />
           </button>
         )}
-
-        <button onClick={handleDownloadAll} className="p-2 bg-studio-panel hover:bg-studio-panel/80 rounded-lg transition-colors border border-studio-border" title="Download All">
-          <Download className="w-5 h-5 text-studio-text" />
-        </button>
       </div>
-
-      {/* TEMPORARY - Delete this after testing {BATOL} */}
-      {/* <div className="flex items-center gap-6 whitespace-nowrap">
-
-      <button className="p-2 bg-studio-panel hover:bg-gray-800 rounded-lg transition-colors border border-studio-border" title="Save Project">
-            <Save className="w-6 h-6 text-gray-400" />
-          </button>
-          <button className="p-2 bg-studio-panel hover:bg-gray-800 rounded-lg transition-colors border border-studio-border" title="Download All">
-          <Download className="w-6 h-6 text-gray-400" />
-        </button>
-        </div> */}
     </div>
   );
 }

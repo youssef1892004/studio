@@ -4036,10 +4036,29 @@ export default function StudioPageClient() {
       )}
 
       {project && (
-        <div className="flex h-screen font-sans overflow-hidden flex-row">
-          {/* 1. Sidebar (Full Height, Leftmost) */}
-          <div className="flex-shrink-0  z-40 ">
-            <StudioSidebar
+        <div className="flex h-screen font-sans overflow-hidden flex-col bg-[#0F172A]">
+          <div className="h-[60px] bg-[#0A1C29] z-30 shrink-0 border-b border-[#1e2d42]">
+            <ProjectHeader
+                projectTitle={projectTitle}
+                setProjectTitle={setProjectTitle}
+                projectDescription={projectDescription}
+                setProjectDescription={setProjectDescription}
+                isGenerating={isGenerating}
+                isGenerateDisabled={isExporting}
+                handleDownloadAll={handleExportClick}
+                handleSave={handleManualSave}
+                //   Uncomment this after testing {BATOL}
+
+                subscription={subscription}
+                activePresetId={activePresetId}
+                setActivePresetId={setActivePresetId}
+                onToggleAssistant={() => setIsAssistantOpen(!isAssistantOpen)}
+                isAssistantOpen={isAssistantOpen}
+              />
+          </div>
+          <div className="flex flex-1 overflow-hidden flex-row">
+            <div className="flex-shrink-0 z-40">
+              <StudioSidebar
               activeItem={activeLeftTool}
               onItemClick={(id) => {
                 if (activeLeftTool === id && isSidebarOpen) {
@@ -4057,30 +4076,9 @@ export default function StudioPageClient() {
               onBack={() => router.push("/projects")}
               onSave={handleManualSave}
             />
-          </div>
-
-          {/* 2. Main Area (Everything else to the right) */}
-          <div className="flex flex-col flex-1 h-full overflow-hidden min-w-0">
-            {/* 2a. Top Header */}
-            <div className="h-[60px] bg-[#0A1C29] z-30 shrink-0">
-              <ProjectHeader
-                projectTitle={projectTitle}
-                setProjectTitle={setProjectTitle}
-                projectDescription={projectDescription}
-                setProjectDescription={setProjectDescription}
-                isGenerating={isGenerating}
-                isGenerateDisabled={isExporting}
-                handleDownloadAll={handleExportClick}
-                handleSave={handleManualSave}
-                //   Uncomment this after testing {BATOL}
-
-                subscription={subscription}
-                activePresetId={activePresetId}
-                setActivePresetId={setActivePresetId}
-                onToggleAssistant={() => setIsAssistantOpen(!isAssistantOpen)}
-                isAssistantOpen={isAssistantOpen}
-              />
             </div>
+            
+            <div className="flex flex-col flex-1 h-full overflow-hidden min-w-0">
 
             {/* 2b. Content Area (Below Header) */}
             <div
@@ -4104,20 +4102,10 @@ export default function StudioPageClient() {
                 </div>
 
                 {/* Panel Header & Container */}
-                <div className="h-full flex-1 min-h-0 flex flex-col border border-[#e4ebf04d] m-1 rounded-lg overflow-hidden">
+                <div className="h-full flex-1 min-h-0 flex flex-col overflow-hidden">
                   <div className="h-12 border-b border-border flex items-center px-4 justify-between bg-muted/10 shrink-0">
                     <h2 className="text-lg font-semibold text-foreground flex items-center gap-2">
-                      {activeLeftTool === "properties" ? (
-                        <>
-                          <SlidersHorizontal className="w-4 h-4" />
-                          <span>
-                            Properties —{" "}
-                            {selectedItem
-                              ? `${selectedItem.type.charAt(0).toUpperCase() + selectedItem.type.slice(1)}: ${(selectedItem as any).name || selectedItem.id.slice(0, 8)}`
-                              : "Selection"}
-                          </span>
-                        </>
-                      ) : activeLeftTool === "media" ||
+                      {activeLeftTool === "media" ||
                         activeLeftTool === "library" ? (
                         <>
                           <LayoutGrid className="w-4 h-4" />
@@ -4172,109 +4160,7 @@ export default function StudioPageClient() {
                     const isFullHeight = activeLeftTool === "ai_assistant" || activeLeftTool === "ai_audit" || activeLeftTool === "transcript" || currentDynamicToolName === "ai_assistant" || currentDynamicToolName === "ai_audit" || currentDynamicToolName === "transcript";
                     return (
                       <div className={`flex-1 min-h-0 flex flex-col ${isFullHeight ? 'overflow-hidden p-0' : 'overflow-y-auto custom-scrollbar border-t border-[#e4ebf034] mt-2 pb-16'}`}>
-                    {activeLeftTool === "properties" ? (
-                      <PropertiesPanel
-                        selectedItem={selectedItem as any}
-                        canvasSettings={canvasSettings}
-                        onUpdateCanvasSettings={setCanvasSettings}
-                        activePresetId={activePresetId}
-                        onUpdatePreset={setActivePresetId}
-                        currentGlobalSpeed={
-                          selectedItem?.playbackRate ?? playbackRate
-                        }
-                        onUpdateVolume={handleUpdateVolume}
-                        onUpdateSpeed={handleUpdateItemSpeed}
-                        onDelete={handleDeleteSelection}
-                        onUpdateText={handleUpdateText}
-                        onApplyStyleToAllText={handleApplyStyleToAllText}
-                        onUpdateTransform={(newTransform: any) => {
-                          if (activeVideoId) {
-                            setVideoTrackItems((prev) =>
-                              prev.map((item) =>
-                                item.id === activeVideoId
-                                  ? { ...item, transform: newTransform }
-                                  : item,
-                              ),
-                            );
-                          }
-                        }}
-                        onUpdateVisibility={(visible: boolean) => {
-                          if (activeVideoId) {
-                            setVideoTrackItems((prev) =>
-                              prev.map((item) =>
-                                item.id === activeVideoId
-                                  ? { ...item, visible: visible }
-                                  : item,
-                              ),
-                            );
-                          }
-                        }}
-                        onUpdateAnimation={handleUpdateAnimation}
-                        onUpdateAdjustments={handleUpdateAdjustments}
-                        onUpdateCrop={handleUpdateCrop}
-                        onUpdateMute={(muted) => {
-                          if (activeCardId) {
-                            handleCardsUpdate((prev) =>
-                              prev.map((c) =>
-                                c.id === activeCardId
-                                  ? { ...c, isMuted: muted }
-                                  : c,
-                              ),
-                            );
-                          } else if (activeVideoId) {
-                            handleVideoTrackUpdate((prev) =>
-                              prev.map((i) =>
-                                i.id === activeVideoId
-                                  ? { ...i, isMuted: muted }
-                                  : i,
-                              ),
-                            );
-                          }
-                        }}
-                        onUpdateFade={(fadeIn, fadeOut) => {
-                          if (activeCardId) {
-                            handleCardsUpdate((prev) =>
-                              prev.map((c) =>
-                                c.id === activeCardId
-                                  ? { ...c, fadeIn, fadeOut }
-                                  : c,
-                              ),
-                            );
-                          } else if (activeVideoId) {
-                            handleVideoTrackUpdate((prev) =>
-                              prev.map((i) =>
-                                i.id === activeVideoId
-                                  ? { ...i, fadeIn, fadeOut }
-                                  : i,
-                              ),
-                            );
-                          }
-                        }}
-                        onUpdateTrimStart={(trimStart) => {
-                          if (activeCardId) {
-                            handleCardsUpdate((prev) =>
-                              prev.map((c) =>
-                                c.id === activeCardId ? { ...c, trimStart } : c,
-                              ),
-                            );
-                          } else if (activeVideoId) {
-                            handleVideoTrackUpdate((prev) =>
-                              prev.map((i) =>
-                                i.id === activeVideoId
-                                  ? { ...i, mediaStartOffset: trimStart }
-                                  : i,
-                              ),
-                            );
-                          }
-                        }}
-                        onAnalyzeVideo={handleAnalyzeVideo}
-                        onApplyAutoCut={handleApplyAutoCut}
-                        onDetachAudio={handleDetachAudio}
-                        onSplitAtPlayhead={handleSplitAtPlayhead}
-                        onAutoRemoveSilence={handleAutoRemoveSilence}
-                      />
-                    ) : (
-                      <>
+                    <>
                         {/* Sub-Tabs for Add */}
                         {activeLeftTool === "add" && (
                           <div className="flex p-2 gap-2 border-b border-border bg-muted/20 shrink-0">
@@ -4338,7 +4224,6 @@ export default function StudioPageClient() {
                           />
                         </div>
                       </>
-                    )}
                   </div>
                     );
                   })()}
@@ -4385,7 +4270,7 @@ export default function StudioPageClient() {
                     onEditItem={(id: string | null, type?: 'text' | 'media') => {
                       if (id) {
                         setSelectedItemIds([id]);
-                        setActiveLeftTool("properties"); // Auto-switch to properties
+                         // Auto-switch to properties
                       } else {
                         setSelectedItemIds([]);
                       }
@@ -4566,7 +4451,7 @@ export default function StudioPageClient() {
                       selectedItemIds={selectedItemIds}
                       onVideoClick={(id) => {
                         handleVideoClick(id);
-                        setActiveLeftTool("properties");
+                        
                       }}
                       onPlaybackRateChange={setPlaybackRate}
                       activeTool={activeTool as "select" | "razor"}
@@ -4590,7 +4475,7 @@ export default function StudioPageClient() {
                       onDuplicateLayer={handleDuplicateLayer}
                       onItemAdded={(id) => {
                         setSelectedItemIds([id]);
-                        setActiveLeftTool("properties");
+                        
                       }}
                       masterVolume={masterVolume}
                       onVolumeChange={setMasterVolume}
@@ -4599,9 +4484,137 @@ export default function StudioPageClient() {
                   </div>
                 </div>
                 </div>
-            </div>
+
+            {selectedItem && (
+              <div className="flex-shrink-0 w-[320px] h-full bg-[#0A1C29] border-l border-[#1e2d42] overflow-y-auto z-40 flex flex-col custom-scrollbar">
+                <div className="h-12 border-b border-[#1e2d42] flex items-center px-4 justify-between shrink-0">
+                  <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+                    <SlidersHorizontal className="w-4 h-4" />
+                    <span>
+                      Properties — {(({
+                        text: "Text",
+                        image: "Image",
+                        video: "Video",
+                        audio: "Audio"
+                      } as Record<string, string>)[selectedItem.type]) || "Selection"}
+                    </span>
+                  </h2>
+                  <button
+                    onClick={() => setSelectedItemIds([])}
+                    className="p-1 hover:bg-white/10 rounded-md text-gray-400 hover:text-white transition-colors cursor-pointer"
+                    title="Close Panel"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="flex-1 overflow-y-auto p-4 custom-scrollbar">
+                  <PropertiesPanel
+                        selectedItem={selectedItem as any}
+                        canvasSettings={canvasSettings}
+                        onUpdateCanvasSettings={setCanvasSettings}
+                        activePresetId={activePresetId}
+                        onUpdatePreset={setActivePresetId}
+                        currentGlobalSpeed={
+                          selectedItem?.playbackRate ?? playbackRate
+                        }
+                        onUpdateVolume={handleUpdateVolume}
+                        onUpdateSpeed={handleUpdateItemSpeed}
+                        onDelete={handleDeleteSelection}
+                        onUpdateText={handleUpdateText}
+                        onApplyStyleToAllText={handleApplyStyleToAllText}
+                        onUpdateTransform={(newTransform: any) => {
+                          if (activeVideoId) {
+                            setVideoTrackItems((prev) =>
+                              prev.map((item) =>
+                                item.id === activeVideoId
+                                  ? { ...item, transform: newTransform }
+                                  : item,
+                              ),
+                            );
+                          }
+                        }}
+                        onUpdateVisibility={(visible: boolean) => {
+                          if (activeVideoId) {
+                            setVideoTrackItems((prev) =>
+                              prev.map((item) =>
+                                item.id === activeVideoId
+                                  ? { ...item, visible: visible }
+                                  : item,
+                              ),
+                            );
+                          }
+                        }}
+                        onUpdateAnimation={handleUpdateAnimation}
+                        onUpdateAdjustments={handleUpdateAdjustments}
+                        onUpdateCrop={handleUpdateCrop}
+                        onUpdateMute={(muted) => {
+                          if (activeCardId) {
+                            handleCardsUpdate((prev) =>
+                              prev.map((c) =>
+                                c.id === activeCardId
+                                  ? { ...c, isMuted: muted }
+                                  : c,
+                              ),
+                            );
+                          } else if (activeVideoId) {
+                            handleVideoTrackUpdate((prev) =>
+                              prev.map((i) =>
+                                i.id === activeVideoId
+                                  ? { ...i, isMuted: muted }
+                                  : i,
+                              ),
+                            );
+                          }
+                        }}
+                        onUpdateFade={(fadeIn, fadeOut) => {
+                          if (activeCardId) {
+                            handleCardsUpdate((prev) =>
+                              prev.map((c) =>
+                                c.id === activeCardId
+                                  ? { ...c, fadeIn, fadeOut }
+                                  : c,
+                              ),
+                            );
+                          } else if (activeVideoId) {
+                            handleVideoTrackUpdate((prev) =>
+                              prev.map((i) =>
+                                i.id === activeVideoId
+                                  ? { ...i, fadeIn, fadeOut }
+                                  : i,
+                              ),
+                            );
+                          }
+                        }}
+                        onUpdateTrimStart={(trimStart) => {
+                          if (activeCardId) {
+                            handleCardsUpdate((prev) =>
+                              prev.map((c) =>
+                                c.id === activeCardId ? { ...c, trimStart } : c,
+                              ),
+                            );
+                          } else if (activeVideoId) {
+                            handleVideoTrackUpdate((prev) =>
+                              prev.map((i) =>
+                                i.id === activeVideoId
+                                  ? { ...i, mediaStartOffset: trimStart }
+                                  : i,
+                              ),
+                            );
+                          }
+                        }}
+                        onAnalyzeVideo={handleAnalyzeVideo}
+                        onApplyAutoCut={handleApplyAutoCut}
+                        onDetachAudio={handleDetachAudio}
+                        onSplitAtPlayhead={handleSplitAtPlayhead}
+                        onAutoRemoveSilence={handleAutoRemoveSilence}
+                      />
+                </div>
+              </div>
+            )}
           </div>
         </div>
+      </div>
+      </div>
       )}
     </PerformanceProvider>
   );
