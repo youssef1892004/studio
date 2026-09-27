@@ -1,0 +1,142 @@
+import type { ProjectDataV2, StudioBlock, TimelineLayer } from "@/lib/types";
+import { flattenTimelineData } from "@/lib/timeline-adapters";
+import { normalizeTransform } from "./normalizeTransform";
+
+export interface LoadedTimeline {
+  items: any[];
+  layers: TimelineLayer[];
+  layerCount: number;
+  activePresetId?: string;
+}
+
+/**
+ * Reads the timeline stored in a project's `blocks_json`.
+ *
+ * - V2 (`kind: "projectData"`): layer-based data, flattened via `flattenTimelineData`.
+ * - V1 (flat array): legacy items; the "settings" pseudo-item is extracted (and removed from the array in place),
+ *   items are sanitised and the layer count is derived from their layer indexes.
+ */
+export function parseTimelineFromBlocksJson(blocksJson: any): LoadedTimeline {
+  let loadedItems: any[] = [];
+  let loadedLayers: TimelineLayer[] = [];
+  let layerCount = 2;
+  let activePresetId: string | undefined;
+
+  // V2: Layer-Based Architecture
+  if (!Array.isArray(blocksJson) && blocksJson.kind === "projectData") {
+    console.log("[Persistence] Loading V2 Project Data");
+    const projectDataV2 = blocksJson as ProjectDataV2;
+    const flattened = flattenTimelineData(projectDataV2);
+
+    // Normalize transforms during V2 load
+    loadedItems = flattened.items.map((item) => ({
+      ...item,
+      transform: normalizeTransform(item.transform),
+    }));
+    layerCount = flattened.layerCount;
+    loadedLayers = flattened.layers;
+    if (flattened.settings?.activePresetId) {
+      activePresetId = flattened.settings.activePresetId;
+    }
+  }
+  // V1: Legacy Flat Array
+  else if (Array.isArray(blocksJson)) {
+    console.log("[Persistence] Loading V1 Legacy Data");
+    loadedItems = blocksJson;
+
+    // Extract Settings (Legacy Piggyback)
+    const settingsItemIndex = loadedItems.findIndex(
+      (i: any) => i.type === "settings",
+    );
+    if (settingsItemIndex !== -1) {
+      try {
+        const s = JSON.parse(loadedItems[settingsItemIndex].content);
+        if (s.activePresetId) activePresetId = s.activePresetId;
+      } catch (e) {
+        console.error("[Persistence] Failed to parse settings", e);
+      }
+      loadedItems.splice(settingsItemIndex, 1);
+    }
+
+    // Sanitize Items logic (same as before)
+    loadedItems = loadedItems.map((item: any) => ({
+      ...item,
+      transform: normalizeTransform(item.transform),
+      start: Number(item.start) || 0,
+      duration: Number(item.duration) || 5,
+      layerIndex:
+        item.layerIndex !== undefined && item.layerIndex !== null
+          ? Number(item.layerIndex)
+          : 0,
+    }));
+
+    // Calculate Max Layer
+    loadedItems.forEach((item: any) => {
+      if (item.layerIndex !== undefined) {
+        layerCount = Math.max(layerCount, item.layerIndex + 1);
+      }
+    });
+  }
+
+  return {
+    items: loadedItems,
+    layers: loadedLayers,
+    layerCount,
+    activePresetId,
+  };
+}
+
+/**
+ * Turns the raw block records of a project into studio cards:
+ * drops merge/record artefacts and pre-merged audio files, parses stringified content and normalises durations
+ * (values above 100 are treated as milliseconds).
+ */
+export function buildCardsFromRecords(records: any): StudioBlock[] {
+  return records
+    .filter((b: any) => {
+      if (
+        b.id === "merge" ||
+        b.block_index === "merge" ||
+        b.block_index === "record" ||
+        b.block_index === "merged_blocks"
+      )
+        return false;
+      if (
+        b.s3_url &&
+        typeof b.s3_url === "string" &&
+        (b.s3_url.includes("_block") || b.s3_url.includes("_final"))
+      )
+        return false;
+      return true;
+    })
+    .map((card: StudioBlock) => {
+      let parsedContent = card.content;
+      if (typeof parsedContent === "string") {
+        try {
+          parsedContent = JSON.parse(parsedContent);
+        } catch (e) {
+          console.error("Failed to parse card content:", e);
+          parsedContent = { blocks: [] };
+        }
+      }
+      if (!parsedContent || !parsedContent.blocks) {
+        parsedContent = {
+          blocks: [],
+          time: Date.now(),
+          version: "2.28.2",
+        };
+      }
+
+      return {
+        ...card,
+        content: parsedContent,
+        audioUrl: card.s3_url || card.audioUrl,
+        duration: card.duration
+          ? card.duration > 100
+            ? card.duration / 1000
+            : card.duration
+          : card.duration,
+        isGenerating: false,
+      };
+    });
+}

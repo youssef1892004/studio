@@ -492,7 +492,7 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                     {/* Upload Area */}
                     <div
                         onClick={() => !isUploading && fileInputRef.current?.click()}
-                        className={`border border-dashed border-[#1e2d42] bg-[#0A1C29] rounded-xl p-6 flex flex-col items-center justify-center text-center transition-all cursor-pointer ${isUploading ? 'opacity-50 cursor-not-allowed' : 'hover:bg-[#0f2438] hover:border-[#2a3d57]'}`}
+                        className={`border border-dashed border-[studio-border] bg-[#03131F] rounded-xl p-5 flex flex-col items-center justify-center text-center transition-all cursor-pointer ${isUploading ? 'opacity-50 cursor-not-allowed' : 'hover:bg-[#03131F]/60 hover:border-[studio-border]'}`}
                     >
                         <input
                             type="file"
@@ -500,30 +500,30 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({ project, onAssetsUpdated, o
                             onChange={handleFileSelect}
                             className="hidden"
                             accept="image/*,audio/*,video/*"
-                            multiple
+                            multiple // Supported!
                         />
-                        <div className="mb-3">
-                            {isUploading ? <Loader2 className="w-8 h-8 text-white animate-spin" /> : <div className="w-10 h-10 rounded-full bg-[#1e2d42] flex items-center justify-center"><Plus className="w-5 h-5 text-white" /></div>}
+                        <div className="p-3 bg-[studio-border]/50 rounded-full mb-1">
+                            {isUploading ? <Loader2 className="w-6 h-6 text-studio-text animate-spin" /> : <UploadCloud className="w-6 h-6 text-studio-text" />}
                         </div>
                         <div className="space-y-1">
-                            <p className="text-sm font-medium text-white">
-                                {isUploading ? 'Uploading...' : 'Click to uplaod'}
+                            <p className="text-sm font-medium text-studio-text">
+                                {isUploading ? 'جاري الرفع...' : 'اضغط للرفع'}
                             </p>
-                            <p className="text-[11px] text-[#5a6a7a] max-w-[200px] leading-snug">
-                                Images, audio and video (you can upload multiple files)
+                            <p className="text-[10px] text-studio-text-muted">
+                                صور، صوت، فيديو
                             </p>
                         </div>
                     </div>
 
                     {/* File List */}
-                    <div className="space-y-3 mt-4">
-                        <h3 className="text-sm font-medium text-white">
-                            Uploads files ({assets.length})
+                    <div className="space-y-3">
+                        <h3 className="text-sm font-semibold text-studio-text-light dark:text-studio-text">
+                            الملفات المرفوعة ({assets.length})
                         </h3>
                         <div className="space-y-2 pb-20">
                             {assets.length === 0 ? (
-                                <p className="text-sm text-[#5a6a7a] text-center py-4">
-                                    No files uploaded
+                                <p className="text-sm text-studio-text-light/50 dark:text-studio-text/50 text-center py-4">
+                                    لا توجد ملفات مرفوعة
                                 </p>
                             ) : (
                                 assets.map((file) => {

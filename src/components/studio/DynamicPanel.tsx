@@ -111,7 +111,7 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
     };
 
     return (
-        <div className="flex-1 bg-[#0d1520] border-t border-white/10 overflow-hidden h-full flex flex-col min-h-0 relative">
+        <div className="flex-1 bg-card border-t border-border overflow-hidden h-full flex flex-col min-h-0 relative">
             {/* TranscriptPanel is ALWAYS mounted to preserve upload/polling state across tab switches */}
             <div style={{ display: activeTool === 'transcript' ? 'flex' : 'none' }} className="h-full flex-1 min-h-0 flex flex-col overflow-hidden">
                 <TranscriptPanel

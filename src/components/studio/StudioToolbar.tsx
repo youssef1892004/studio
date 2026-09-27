@@ -2,51 +2,62 @@
 import React from 'react';
 import {
     Play, Pause, ZoomIn, ZoomOut,
-    Scissors, Trash2, Maximize, Monitor,
-    Link, LayoutGrid
+    Scissors, MousePointer2, Trash2,
+    Undo2, Redo2, Layers, Plus,
+    SkipBack, Settings, LayoutTemplate, Maximize, Volume2
 } from 'lucide-react';
+import Button from '@/components/ui/Button';
 
 interface StudioToolbarProps {
     isPlaying: boolean;
     onPlayPause: () => void;
     onSeekStart: () => void;
 
+    // Zoom
     zoomLevel: number;
     onZoomIn: () => void;
     onZoomOut: () => void;
     onZoomChange: (level: number) => void;
 
+    // Tools
     activeTool: 'select' | 'razor';
     onToolChange: (tool: 'select' | 'razor') => void;
 
+    // Edit Actions
     onUndo: () => void;
     onRedo: () => void;
     canUndo: boolean;
     canRedo: boolean;
     onDelete: () => void;
-    onSplit: () => void;
+    onSplit: () => void; // Trigger split action (if cursor is set)
 
+    // Layers
     onAddLayer: () => void;
 
+    // Time Display
     currentTime: number;
 
+    // [CREATOR MODE]
     isCreatorMode?: boolean;
     onToggleCreatorMode?: () => void;
     creatorPlatform?: 'tiktok' | 'reels' | 'shorts';
     onPlatformChange?: (platform: 'tiktok' | 'reels' | 'shorts') => void;
 
+    // Media Controls
     onToggleFullscreen?: () => void;
     activeVolume?: number;
     onVolumeChange?: (vol: number) => void;
 }
 
-const formatTime = (time: number) => {
-    if (isNaN(time) || time < 0) return '00:00:00';
-    const totalSeconds = Math.floor(time);
-    const hours = Math.floor(totalSeconds / 3600).toString().padStart(2, '0');
-    const minutes = Math.floor((totalSeconds % 3600) / 60).toString().padStart(2, '0');
+const formatTimeFull = (time: number) => {
+    if (isNaN(time) || time < 0) return '00:00:00:00';
+    const totalMilliseconds = Math.floor(time * 1000);
+    const frames = Math.floor((totalMilliseconds % 1000) / 33);
+    const totalSeconds = Math.floor(totalMilliseconds / 1000);
+    const minutes = Math.floor(totalSeconds / 60);
     const seconds = (totalSeconds % 60).toString().padStart(2, '0');
-    return `${hours}:${minutes}:${seconds}`;
+    const hours = Math.floor(minutes / 60).toString().padStart(2, '0');
+    return `${hours}:${(minutes % 60).toString().padStart(2, '0')}:${seconds}:${frames.toString().padStart(2, '0')}`;
 };
 
 const StudioToolbar: React.FC<StudioToolbarProps> = ({
@@ -64,80 +75,91 @@ const StudioToolbar: React.FC<StudioToolbarProps> = ({
     canUndo,
     canRedo,
     onDelete,
-    onSplit,
+    onSplit, // Added onSplit here
     onAddLayer,
     currentTime,
+
+    // Creator Mode
     isCreatorMode,
     onToggleCreatorMode,
     creatorPlatform,
     onPlatformChange,
+    
+    // Media
     onToggleFullscreen,
     activeVolume = 1,
     onVolumeChange
 }) => {
     return (
-        <div className="h-12 bg-[#0d1520] border-t border-white/10 flex items-center justify-between px-5 z-30 select-none relative" dir="ltr">
+        <div className="h-14 border-t border-b border-[#e4ebf04d] flex items-center justify-between px-6 z-30 select-none relative shadow-sm" dir="ltr">
 
-            {/* LEFT: Trim marker + Delete */}
-            <div className="flex items-center gap-4">
+            {/* LEFT: History & Creation Tools */}
+            <div className="flex items-center gap-3">
+                <div className="flex items-center bg-studio-bg rounded-xl p-1 border border-studio-border shadow-sm">
+                    <button onClick={onUndo} disabled={!canUndo} className="p-2 text-studio-text hover:text-studio-accent hover:bg-studio-accent/10 rounded-lg disabled:opacity-30 disabled:hover:bg-transparent transition-all" title="Undo">
+                        <Undo2 size={18} />
+                    </button>
+                    <button onClick={onRedo} disabled={!canRedo} className="p-2 text-studio-text hover:text-studio-accent hover:bg-studio-accent/10 rounded-lg disabled:opacity-30 disabled:hover:bg-transparent transition-all" title="Redo">
+                        <Redo2 size={18} />
+                    </button>
+                </div>
+
+                <div className="w-px h-6 bg-studio-border mx-1" />
+
+                <div className="flex items-center bg-studio-bg rounded-xl p-1 border border-studio-border shadow-sm">
+                    <button
+                        onClick={onSplit}
+                        className="p-2 text-studio-text hover:text-studio-accent hover:bg-studio-accent/10 rounded-lg transition-all"
+                        title="Split (S)"
+                    >
+                        <Scissors size={18} />
+                    </button>
+                    <button
+                        onClick={onDelete}
+                        className="p-2 text-studio-text hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-all"
+                        title="Delete (Del)"
+                    >
+                        <Trash2 size={18} />
+                    </button>
+                </div>
+
+                <div className="w-px h-6 bg-studio-border mx-1" />
+
+                {/* Add Layer Button */}
                 <button
-                    onClick={onSplit}
-                    className="text-[#6b7a8f] hover:text-white transition-colors"
-                    title="Split / Trim"
+                    onClick={onAddLayer}
+                    className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary/90 text-white rounded-xl text-sm font-bold transition-all hover:scale-105 active:scale-95 shadow-md shadow-primary/20"
+                    title="Add Track"
                 >
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M8 3v18M16 3v18" />
-                        <path d="M3 8h5M16 8h5M3 16h5M16 16h5" />
-                    </svg>
-                </button>
-                <button
-                    onClick={onDelete}
-                    className="text-[#6b7a8f] hover:text-white transition-colors"
-                    title="Delete"
-                >
-                    <Trash2 size={17} />
+                    <Plus size={18} />
+                    <span className="hidden sm:inline">Add Track</span>
                 </button>
             </div>
 
-            {/* CENTER: Play + Timecode */}
-            <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-3">
+            {/* CENTER: Floating Play Controls & Timecode */}
+            <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center gap-4">
+
+                {/* Play Button */}
                 <button
                     onClick={onPlayPause}
-                    className="w-8 h-8 rounded-full bg-[#3a4a5c] flex items-center justify-center text-white hover:bg-[#4a5a6c] transition-all"
+                    className="w-12 h-12 rounded-full bg-studio-accent flex items-center justify-center text-white shadow-xl shadow-studio-accent/30 hover:bg-studio-accent/90 transition-all hover:scale-110 active:scale-95 border border-studio-border"
                 >
-                    {isPlaying
-                        ? <Pause size={15} fill="currentColor" />
-                        : <Play size={15} fill="currentColor" className="ml-0.5" />
-                    }
+                    {isPlaying ? <Pause size={24} fill="currentColor" /> : <Play size={24} fill="currentColor" className="ml-1" />}
                 </button>
 
-                <div className="font-mono text-xs tracking-wider text-[#6b7a8f] tabular-nums flex items-center gap-1.5">
-                    <span className="text-white font-semibold">{formatTime(currentTime)}</span>
-                    <span className="opacity-40">|</span>
-                    <span>00:00:00</span>
+                {/* Timecode */}
+                <div className="flex items-center gap-3 bg-studio-bg border border-studio-border px-6 py-2.5 rounded-full shadow-lg">
+                    <div className="font-mono text-xl font-bold tracking-wider text-studio-text tabular-nums min-w-[110px] text-center">
+                        {formatTimeFull(currentTime)}
+                    </div>
                 </div>
             </div>
 
-            {/* RIGHT: Tools + Zoom */}
+            {/* RIGHT: Zoom Slider & Settings */}
             <div className="flex items-center gap-4">
-                {onToggleCreatorMode && (
-                    <button
-                        onClick={onToggleCreatorMode}
-                        className={`transition-colors ${isCreatorMode ? 'text-white' : 'text-[#6b7a8f] hover:text-white'}`}
-                        title="Creator Mode"
-                    >
-                        <LayoutGrid size={17} />
-                    </button>
-                )}
-
-                <button className="text-[#6b7a8f] hover:text-white transition-colors" title="Link">
-                    <Link size={17} />
-                </button>
-
-                <div className="flex items-center gap-2">
-                    <button onClick={onZoomOut} className="text-[#6b7a8f] hover:text-white transition-colors">
-                        <ZoomOut size={16} />
-                    </button>
+                {/* Zoom Slider */}
+                <div className="flex items-center gap-2 bg-studio-bg px-4 py-2 rounded-full border border-studio-border w-48 shadow-sm">
+                    <ZoomOut size={16} className="text-studio-text-muted" />
                     <input
                         type="range"
                         min="10"
@@ -145,28 +167,64 @@ const StudioToolbar: React.FC<StudioToolbarProps> = ({
                         step="10"
                         value={zoomLevel}
                         onChange={(e) => onZoomChange(Number(e.target.value))}
-                        className="w-24 h-0.5 bg-[#2a3a4c] rounded-full appearance-none cursor-pointer accent-white"
+                        className="w-full h-1.5 bg-studio-panel rounded-lg appearance-none cursor-pointer accent-studio-accent hover:accent-studio-accent/80 transition-all"
                     />
-                    <button onClick={onZoomIn} className="text-[#6b7a8f] hover:text-white transition-colors">
-                        <ZoomIn size={16} />
-                    </button>
+                    <ZoomIn size={16} className="text-studio-text-muted" />
                 </div>
 
-                <div className="w-px h-4 bg-white/10" />
+                {/* Volume Slider */}
+                {onVolumeChange && (
+                    <div className="flex items-center gap-2 bg-studio-bg px-4 py-2 rounded-full border border-studio-border w-32 shadow-sm group">
+                        <Volume2 size={16} className="text-studio-text-muted group-hover:text-studio-text transition-colors" />
+                        <input
+                            type="range"
+                            min="0"
+                            max="1"
+                            step="0.1"
+                            value={activeVolume}
+                            onChange={(e) => onVolumeChange(parseFloat(e.target.value))}
+                            className="w-full h-1.5 bg-studio-panel rounded-lg appearance-none cursor-pointer accent-studio-accent hover:accent-studio-accent/80 transition-all"
+                        />
+                    </div>
+                )}
 
+                {/* Fullscreen Toggle */}
                 {onToggleFullscreen && (
                     <button
                         onClick={onToggleFullscreen}
-                        className="text-[#6b7a8f] hover:text-white transition-colors"
-                        title="Fullscreen"
+                        className="p-2 bg-studio-bg border border-studio-border text-studio-text-muted hover:text-studio-text hover:bg-studio-panel rounded-xl shadow-sm transition-all"
+                        title="Fullscreen Preview"
                     >
-                        <Maximize size={17} />
+                        <Maximize size={18} />
                     </button>
                 )}
 
-                <button className="text-[#6b7a8f] hover:text-white transition-colors" title="Export">
-                    <Monitor size={17} />
-                </button>
+                <div className="w-px h-6 bg-studio-border" />
+
+                {/* [CREATOR MODE] Toggle */}
+                {onToggleCreatorMode && (
+                    <div className="flex items-center gap-2 bg-studio-bg p-1 rounded-xl border border-studio-border">
+                        <button
+                            onClick={onToggleCreatorMode}
+                            className={`p-2 rounded-lg transition-all flex items-center justify-center ${isCreatorMode ? 'bg-orange-500 text-white shadow-sm' : 'text-studio-text-muted hover:text-studio-text hover:bg-studio-panel'}`}
+                            title="Creator Mode"
+                        >
+                            <LayoutTemplate size={18} />
+                        </button>
+
+                        {isCreatorMode && (
+                            <select
+                                className="bg-transparent text-xs font-bold text-white border-none px-2 py-1 outline-none cursor-pointer hover:text-primary transition-colors"
+                                value={creatorPlatform}
+                                onChange={(e) => onPlatformChange?.(e.target.value as any)}
+                            >
+                                <option value="tiktok" className="text-black">TikTok</option>
+                                <option value="reels" className="text-black">Reels</option>
+                                <option value="shorts" className="text-black">Shorts</option>
+                            </select>
+                        )}
+                    </div>
+                )}
             </div>
         </div>
     );
