@@ -449,6 +449,7 @@ const TimeRuler = ({
     const ticks = React.useMemo(() => {
         const generatedTicks = [];
         const step = zoomLevel < 30 ? 5 : zoomLevel < 80 ? 1 : 0.5;
+        const majorStep = zoomLevel < 30 ? 30 : zoomLevel < 80 ? 10 : 5;
         const buffer = 200;
         const startTime = Math.max(0, (scrollLeft - buffer) / zoomLevel);
         const endTime = Math.min(duration, (scrollLeft + viewportWidth + buffer) / zoomLevel);
@@ -460,19 +461,25 @@ const TimeRuler = ({
         for (let k = startIndex; k <= endIndex; k++) {
             const t = k * step;
             const position = t * zoomLevel;
-            const isMajor = Math.abs(t % 5) < 1e-6 || Math.abs(t % 5 - 5) < 1e-6;
+            const isMajor = Math.abs(t % majorStep) < 1e-6 || Math.abs(t % majorStep - majorStep) < 1e-6;
 
             generatedTicks.push(
-                <div key={k} className="absolute top-0 bottom-0 border-l border-white/20 opacity-50" style={{ left: `${position}px`, height: isMajor ? '100%' : '30%' }}>
+                <div key={k} className="absolute top-0 flex flex-col items-center pointer-events-none" style={{ left: `${position}px`, transform: 'translateX(-50%)' }}>
+                    <div className={`w-px bg-[#a0aab5] ${isMajor ? 'h-3' : 'h-1.5'}`} />
                     {isMajor && (
-                        <span className="absolute top-1 left-1 text-[10px] text-muted-foreground font-mono font-bold select-none">
+                        <span className="text-[10px] text-[#a0aab5] font-mono mt-1 select-none">
                             {formatTimeShort(t)}
                         </span>
                     )}
                 </div>
             );
         }
-        return generatedTicks;
+        return (
+            <div className="relative w-full h-full">
+                <div className="absolute top-0 left-0 right-0 h-px bg-[#a0aab5]" />
+                {generatedTicks}
+            </div>
+        );
     }, [zoomLevel, scrollLeft, viewportWidth, duration]);
 
     const totalWidth = duration * zoomLevel;
@@ -605,7 +612,7 @@ const TrackHeader: React.FC<TrackHeaderProps> = ({ track, isActive, onToggleMute
 const formatTimeShort = (time: number) => {
     const minutes = Math.floor(time / 60);
     const seconds = Math.floor(time % 60);
-    return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+    return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
 };
 
 const formatTimeFull = (time: number) => {
@@ -1934,14 +1941,6 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
     return (
         <div className="flex flex-col h-full bg-[var(--timeline-bg)] text-[var(--foreground)] select-none" dir="ltr">
-            {(process.env.NODE_ENV === 'development' || showDebugTools) && (
-                <PerformanceHUD
-                    totalClips={videoTrackItems?.length || 0}
-                    visibleClips={visibleClipsCount}
-                    lastCommitTime={commitTimeRef.current}
-                    onGenerateStressTest={handleStressTest}
-                />
-            )}
             {/* Hidden Audio Players */}
             <audio ref={audioRef} className="hidden" />
 
