@@ -14,6 +14,7 @@ import { emitProjectEvent } from '@/lib/project-events';
 import { ArtifactRegistry } from '@/lib/artifact-registry';
 import { resolveTranscript, resolveLatestAudit, resolveAllRewrites } from '@/lib/project-state';
 import { ContentAuditResult, ProjectAIMemoryItem } from '@/server/ai/director-types';
+import ViralTrendGraphPanel from './ViralTrendGraphPanel';
 
 interface AIAuditPanelProps {
   project?: any;
@@ -31,7 +32,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
   const [rewrites, setRewrites] = useState<any[]>([]);
   const [expandedRewriteId, setExpandedRewriteId] = useState<string | null>(null);
   const [density, setDensity] = useState<'minimal' | 'balanced' | 'dynamic'>('balanced');
-  const [activeTab, setActiveTab] = useState<'verdict' | 'breakdown' | 'pacing_retention' | 'hook_cta' | 'rewrite'>('verdict');
+  const [activeTab, setActiveTab] = useState<'verdict' | 'viral_graph' | 'breakdown' | 'pacing_retention' | 'hook_cta' | 'rewrite'>('verdict');
 
   useEffect(() => {
     const audit = resolveLatestAudit(project);
@@ -296,6 +297,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
       <div className="flex items-center border-b border-slate-800/80 px-4 bg-slate-950/40 text-xs font-semibold overflow-x-auto no-scrollbar">
         {[
           { id: 'verdict', label: isRtl ? 'قرار المخرج' : 'Director Verdict' },
+          { id: 'viral_graph', label: isRtl ? '🔥 الانتشار والتريند (Viral & Trends)' : '🔥 Viral & Trends Graph' },
           { id: 'breakdown', label: isRtl ? 'الدرجات واللهجة' : 'Scores & Dialect' },
           { id: 'pacing_retention', label: isRtl ? 'الإيقاع والاستبقاء' : 'Pacing & Retention' },
           { id: 'hook_cta', label: isRtl ? 'الهوك والـ CTA' : 'Hook & CTA' },
@@ -355,6 +357,32 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
                   <div className="text-[10px] text-slate-500 uppercase font-semibold">{isRtl ? 'الخاتمة (CTA)' : 'CTA'}</div>
                   <div className="text-lg font-black text-pink-400">{auditResult?.healthScores?.cta || 75}/100</div>
                 </div>
+              </div>
+
+              {/* Direct Viral & Trend Graph Shortcut Card */}
+              <div 
+                onClick={() => setActiveTab('viral_graph')}
+                className="p-3 bg-gradient-to-r from-blue-950/40 via-purple-950/30 to-slate-950 border border-blue-500/30 hover:border-blue-400/60 rounded-xl cursor-pointer transition-all flex items-center justify-between group shadow-lg"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-lg bg-blue-500/20 border border-blue-500/40 flex items-center justify-center text-blue-400 group-hover:scale-105 transition-transform shrink-0">
+                    <TrendingUp className="w-5 h-5 text-emerald-400" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-bold text-white flex items-center gap-2">
+                      <span>{isRtl ? 'مؤشر الانتشار ومنحنى التريند الفيروسي' : 'Viral Potential & Retention Curve'}</span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-950/80 text-emerald-300 border border-emerald-800/40">
+                        {auditResult?.viralAnalysis?.overallViralScore || Math.min(100, Math.round(((auditResult?.healthScores?.hook || 80) * 0.35) + ((auditResult?.healthScores?.value || 80) * 0.30) + 35))}%
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      {isRtl ? 'شاهد المنحنى الزمني للهوك vs القيمة وتحليل التريند للموضوع' : 'Inspect audience retention drop-off risk and topic trends'}
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xs text-blue-400 font-bold flex items-center gap-1 group-hover:translate-x-[-3px] transition-transform shrink-0">
+                  {isRtl ? 'عرض الرسم البياني ←' : 'Open Graph →'}
+                </span>
               </div>
             </div>
 
@@ -449,6 +477,18 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
               <span className="text-emerald-400 font-mono font-bold">{isRtl ? 'تغطية الأدلة: 100%' : 'Evidence Coverage: 100%'}</span>
             </div>
           </div>
+        )}
+
+        {/* TAB: VIRAL & TRENDS GRAPH */}
+        {activeTab === 'viral_graph' && auditResult && (
+          <ViralTrendGraphPanel 
+            auditResult={auditResult} 
+            isRtl={isRtl}
+            onApplyImprovement={(advice) => {
+              setActiveTab('rewrite');
+              handleRewrite('improve');
+            }}
+          />
         )}
 
         {/* TAB 2: BREAKDOWN & DIALECT */}

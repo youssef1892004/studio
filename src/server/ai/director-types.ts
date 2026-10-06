@@ -503,6 +503,64 @@ export interface ContentAuditResult {
   cognitiveLoad?: CognitiveLoadScore;
   pacingProfile?: PacingProfile;
   convergenceGuard?: EditorialConvergenceGuard;
+  viralAnalysis?: ViralPredictionAudit;
+  trendAnalysis?: TopicTrendAnalysis;
+}
+
+export interface ViralTimelinePoint {
+  stage: 'hook' | 'problem' | 'value' | 'climax' | 'cta';
+  stageNameAr: string;
+  stageNameEn: string;
+  timeRange: string;
+  score: number; // 0 - 100
+  retentionPercent: number; // 0 - 100%
+  status: 'safe' | 'warning' | 'critical';
+  insight: string;
+  advice: string;
+}
+
+export interface ViralDropOffRisk {
+  time: string;
+  severity: 'high' | 'medium' | 'low';
+  title: string;
+  reason: string;
+  recommendation: string;
+}
+
+export interface TopicTrendAnalysis {
+  topicTitle: string;
+  trendVolume: 'EXPLODING' | 'STEADY' | 'GROWING' | 'SATURATED';
+  trendScore: number; // 0 - 100
+  trendingKeywords: string[];
+  trendingHashtags: string[];
+  viralAngles: {
+    title: string;
+    description: string;
+    engagementBoost: string;
+  }[];
+  competitiveGaps: string[];
+  bestPlatformMatch: 'TikTok' | 'Instagram Reels' | 'YouTube Shorts' | 'YouTube Long';
+}
+
+export interface ViralPredictionAudit {
+  overallViralScore: number; // 0 - 100%
+  tier: 'VIRAL_HIT' | 'STRONG_PERFORMER' | 'MODERATE' | 'HIGH_DROP_OFF';
+  tierLabelAr: string;
+  hookStrength: number;
+  valueRetention: number;
+  trendAlignment: number;
+  pacingScore: number;
+  ctaEfficiency: number;
+  curveTrajectory: 'SURGING' | 'PLUMMETING' | 'STEADY_HIGH' | 'LOW_START' | 'ROLLERCOASTER';
+  curveSummaryAr: string;
+  timelineCurve: ViralTimelinePoint[];
+  dropOffRisks: ViralDropOffRisk[];
+  trendIntelligence: TopicTrendAnalysis;
+  viralBoostActions: {
+    action: string;
+    potentialScoreGain: number;
+    impact: 'HIGH' | 'CRITICAL' | 'MEDIUM';
+  }[];
 }
 
 export interface EditorialPrecisionMetrics {
