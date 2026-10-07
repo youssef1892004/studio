@@ -20,10 +20,11 @@ interface EffectAsset {
 
 interface EffectsPanelProps {
     onAddToTimeline?: (assetData: {
-        assetId: string;
-        generationId: string;
+        assetId?: string;
+        generationId?: string;
         url: string;
-        text: string;
+        name?: string;
+        text?: string;
         duration: number;
         voiceName?: string;
     }) => void;
@@ -177,11 +178,11 @@ export default function EffectsPanel({ onAddToTimeline }: EffectsPanelProps) {
                 assetId: effect.id,
                 generationId: effect.id,
                 url,
+                name: effect.name,
                 text: effect.name,
                 duration: durationSec,
                 voiceName: effect.name,
             });
-            toast.success(`تمت إضافة "${effect.name}" إلى التيم لاين`);
         } else {
             toast("اسحب المؤثر لإفلاته في التيم لاين");
         }

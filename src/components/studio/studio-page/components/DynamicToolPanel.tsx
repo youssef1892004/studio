@@ -30,6 +30,7 @@ export function DynamicToolPanel({
     handleAssetsUpdated,
     handleAddText,
     handleAddVoice,
+    handleAddAudio,
     handleAddAsset,
     handleAddTranscriptVideo,
     handleAddSubtitles,
@@ -61,6 +62,7 @@ export function DynamicToolPanel({
         onAddVideo={handleAddTranscriptVideo}
         onAddSubtitles={handleAddSubtitles}
         onAddVoice={handleAddVoice}
+        onAddAudio={handleAddAudio}
         videoTrackItems={videoTrackItems}
         onVideoTrackUpdate={setVideoTrackItems}
       />

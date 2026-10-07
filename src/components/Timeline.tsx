@@ -571,7 +571,9 @@ const TrackHeader: React.FC<TrackHeaderProps> = ({ track, isActive, onToggleMute
                     </span>
                 )}
                 <div className="flex items-center justify-between w-full mt-0.5">
-                    <span className="text-xs text-muted-foreground capitalize">{track.type}</span>
+                    <span className="text-[11px] text-muted-foreground capitalize">
+                        {track.type === 'music' ? 'Audio / SFX' : (track.name.toLowerCase().includes('audio') || track.name.toLowerCase().includes('sfx') ? 'Audio' : track.type)}
+                    </span>
                     <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity" onClick={e => e.stopPropagation()} onMouseDown={e => e.stopPropagation()}>
                         <Volume2 size={10} className="text-gray-500" />
                         <input
@@ -741,6 +743,28 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         }
 
         return urlToResolve;
+    };
+
+    // Helper to resolve clean display name for audio clips
+    const getAudioDisplayName = (item: TimelineItem): string => {
+        if ((item as any).name && typeof (item as any).name === 'string') return (item as any).name;
+        if ((item as any).voiceName && typeof (item as any).voiceName === 'string') return (item as any).voiceName;
+        if (item.content && typeof item.content === 'string') {
+            if (!item.content.startsWith('http') && !item.content.startsWith('blob:') && !item.content.startsWith('/') && !item.content.startsWith('uploads/')) {
+                return item.content;
+            }
+        }
+        const url = getMediaUrl(item);
+        if (url) {
+            try {
+                const filename = url.split('/').pop()?.split('?')[0] || '';
+                const clean = decodeURIComponent(filename).replace(/\.[^/.]+$/, "");
+                if (clean && clean.length > 0) return clean;
+            } catch {
+                // ignore
+            }
+        }
+        return 'Audio Effect';
     };
 
     // [LOG-009] getItemUrl was a dead alias — removed. Use getMediaUrl directly.
@@ -1000,7 +1024,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     // Tracks configuration
     const tracks: Track[] = useMemo(() => {
         // [PERF-001] Pre-filter items to avoid repeating the filter inside loops
-        const visualItems = videoTrackItems.filter(i => i.type === 'image' || i.type === 'scene' || i.type === 'video' || i.type === 'text' || i.type === 'voice' || i.type === 'audio');
+        const visualItems = videoTrackItems.filter(i => i.type === 'image' || i.type === 'scene' || i.type === 'video' || i.type === 'text' || i.type === 'voice');
 
         let maxLayer = 0;
         visualItems.forEach(i => maxLayer = Math.max(maxLayer, i.layerIndex || 0));
@@ -1017,7 +1041,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             visualByLayer.get(l)!.push(item);
         }
 
-        const musicItems = videoTrackItems.filter(i => i.type === 'music');
+        const musicItems = videoTrackItems.filter(i => i.type === 'music' || i.type === 'audio');
         const musicByLayer = new Map<number, TimelineItem[]>();
         for (const item of musicItems) {
             const l = item.layerIndex ?? 0;
@@ -1032,9 +1056,10 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         const videoTracks: Track[] = [];
         for (let i = 0; i < layerCount; i++) {
             const layer = layers?.find(l => l.order === i);
+            const isLayerAudio = layer?.type === 'audio' || layer?.name?.toLowerCase().includes('audio');
             videoTracks.push({
                 id: `t-video-${i}`,
-                type: 'video',
+                type: (isLayerAudio ? 'music' : 'video') as TrackType,
                 name: layer?.name || `Video ${i + 1}`,
                 isLocked: layer?.isLocked,
                 isHidden: layer ? !layer.isVisible : false,
@@ -1374,17 +1399,20 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
             // Audio add -> music track (Auto-route if dropped on video/main)
             if (isAudio && onVideoTrackUpdate) {
+                const soundName = data.name || (data.url ? decodeURIComponent(data.url.split('/').pop()?.split('?')[0] || '') : 'Audio') || 'Audio';
+                const audioDur = (data.duration && data.duration > 0) ? data.duration : (estimatedDuration || 5);
                 const newItem: TimelineItem = {
                     id: uuidv4(),
                     start: dropAt,
-                    duration: 5,
+                    duration: audioDur,
                     type: 'music',
                     audioUrl: data.url,
-                    content: data.url || data.name || 'Audio',
+                    url: data.url,
+                    content: soundName,
                     volume: 1,
                     layerIndex: targetLayer,
-                    isDurationResolved: false,
-                    sourceDuration: 0
+                    isDurationResolved: !!data.duration,
+                    sourceDuration: audioDur
                 };
                 const before = { videoTrackItems };
                 onVideoTrackUpdate(prev => [...prev, newItem], { action: 'ADD_ITEMS', before });
@@ -2380,41 +2408,68 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                     )}
                                                     {track.type === 'music' ? (
                                                         getMediaUrl(item) ? (
-                                                            // Music Waveform [FIX: Separate handling for Music]
-                                                            <div className={`w-full h-full rounded-sm ${isSelected ? 'ring-2 ring-primary ring-inset shadow-md' : ''}`}>
-                                                                <WaveformSegment
-                                                                    audioUrl={getMediaUrl(item)!}
-                                                                    duration={item.duration}
-                                                                    isPlaying={isPlaying && currentTime >= item.start && currentTime < item.start + item.duration}
-                                                                    color={isPlaying && currentTime >= item.start && currentTime < item.start + item.duration ? '#00A6FB' : '#475569'}
-                                                                    progressColor="#00A6FB"
-                                                                    zoomLevel={zoomLevel}
-                                                                    playbackTime={Math.max(0, currentTime - item.start)}
-                                                                    onSeek={(t) => handleSeek(item.start + t)}
-                                                                    onTrim={(id, s, e) => {
-                                                                        // Update videoTrackItems for music
-                                                                        const newDur = e - s;
-                                                                        const before = { videoTrackItems };
-                                                                        onVideoTrackUpdate?.(prev =>
-                                                                            prev.map(x => x.id === id ? { ...x, duration: newDur, mediaStartOffset: s } : x)
-                                                                            , { action: 'TRIM_ITEMS', before });
-                                                                    }}
-                                                                    onDelete={(id) => {
-                                                                        const before = { videoTrackItems };
-                                                                        onVideoTrackUpdate?.(prev => prev.filter(x => x.id !== id), { action: 'DELETE_ITEMS', before });
-                                                                    }}
-                                                                    segmentId={item.id} // Use item.id for music
-                                                                    onClick={(e) => onVideoClick?.(item.id, e)}
-                                                                    onDurationLoaded={(dur) => {
-                                                                        onVideoTrackUpdate?.(prev => prev.map(x =>
-                                                                            x.id === item.id ? { ...x, duration: dur, sourceDuration: dur, isDurationResolved: true } : x
-                                                                        ));
-                                                                    }}
-                                                                    quality={settings.waveformQuality}
-                                                                />
+                                                            // Polished modern DAW / NLE Audio Card
+                                                            <div className={`w-full h-full rounded-md border flex flex-col justify-between overflow-hidden relative shadow-sm select-none transition-all ${
+                                                                isSelected
+                                                                    ? 'bg-gradient-to-b from-[#00A6FB]/25 to-[#00A6FB]/10 border-[#00A6FB] ring-2 ring-[#00A6FB] shadow-md shadow-[#00A6FB]/20'
+                                                                    : 'bg-gradient-to-b from-[#0e1726]/95 to-[#070d18]/95 border-[#1e293b] hover:border-[#00A6FB]/50'
+                                                            }`}>
+                                                                {/* Top Bar: Icon + Clip Name + Duration */}
+                                                                <div className="flex items-center justify-between px-2 pt-1.5 pb-0.5 z-10 w-full shrink-0">
+                                                                    <div className="flex items-center gap-1.5 min-w-0 pr-1">
+                                                                        <span className="flex-shrink-0 w-4 h-4 rounded bg-[#00A6FB]/20 border border-[#00A6FB]/40 flex items-center justify-center text-[#00A6FB]">
+                                                                            <Volume2 size={11} />
+                                                                        </span>
+                                                                        <span 
+                                                                            className="text-[11px] font-semibold text-white/95 truncate max-w-[150px] drop-shadow-sm" 
+                                                                            title={getAudioDisplayName(item)}
+                                                                        >
+                                                                            {getAudioDisplayName(item)}
+                                                                        </span>
+                                                                    </div>
+                                                                    <div className="flex items-center gap-1 shrink-0">
+                                                                        <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-black/60 text-sky-200/90 border border-white/5">
+                                                                            {safeDuration.toFixed(1)}s
+                                                                        </span>
+                                                                    </div>
+                                                                </div>
+
+                                                                {/* Embedded Waveform Visualizer */}
+                                                                <div className="w-full flex-1 min-h-0 relative px-1 pb-1 flex items-center">
+                                                                    <WaveformSegment
+                                                                        audioUrl={getMediaUrl(item)!}
+                                                                        duration={item.duration}
+                                                                        isPlaying={isPlaying && currentTime >= item.start && currentTime < item.start + item.duration}
+                                                                        color={isPlaying && currentTime >= item.start && currentTime < item.start + item.duration ? '#00A6FB' : '#38BDF8'}
+                                                                        progressColor="#00E5FF"
+                                                                        zoomLevel={zoomLevel}
+                                                                        playbackTime={Math.max(0, currentTime - item.start)}
+                                                                        onSeek={(t) => handleSeek(item.start + t)}
+                                                                        onTrim={(id, s, e) => {
+                                                                            // Update videoTrackItems for music
+                                                                            const newDur = e - s;
+                                                                            const before = { videoTrackItems };
+                                                                            onVideoTrackUpdate?.(prev =>
+                                                                                prev.map(x => x.id === id ? { ...x, duration: newDur, mediaStartOffset: s } : x)
+                                                                                , { action: 'TRIM_ITEMS', before });
+                                                                        }}
+                                                                        onDelete={(id) => {
+                                                                            const before = { videoTrackItems };
+                                                                            onVideoTrackUpdate?.(prev => prev.filter(x => x.id !== id), { action: 'DELETE_ITEMS', before });
+                                                                        }}
+                                                                        segmentId={item.id} // Use item.id for music
+                                                                        onClick={(e) => onVideoClick?.(item.id, e)}
+                                                                        onDurationLoaded={(dur) => {
+                                                                            onVideoTrackUpdate?.(prev => prev.map(x =>
+                                                                                x.id === item.id ? { ...x, duration: dur, sourceDuration: dur, isDurationResolved: true } : x
+                                                                            ));
+                                                                        }}
+                                                                        quality={settings.waveformQuality}
+                                                                    />
+                                                                </div>
                                                             </div>
                                                         ) : (
-                                                            <div className="animate-pulse bg-white/5 w-full h-full" />
+                                                            <div className="animate-pulse bg-white/5 w-full h-full rounded-md border border-white/10" />
                                                         )
                                                     ) : (track.type === 'image' || track.type === 'video') ? (
                                                         <div className={`w-full h-full flex items-center justify-center overflow-hidden relative rounded-sm ${isSelected ? 'ring-2 ring-primary ring-inset shadow-md' : ''} ${item.type === 'text' ? 'bg-primary/20 border-primary/50 text-primary-foreground' : 'bg-muted border-white/10'}`}>

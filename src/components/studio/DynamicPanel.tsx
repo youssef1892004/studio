@@ -42,10 +42,34 @@ interface DynamicPanelProps {
         duration: number;
         voiceName?: string;
     }) => void;
+    onAddAudio?: (assetData: {
+        assetId?: string;
+        generationId?: string;
+        url: string;
+        name?: string;
+        text?: string;
+        duration: number;
+        voiceName?: string;
+    }) => void;
     onVideoTrackUpdate?: (newItems: any[]) => void;
 }
 
-const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice, activeBlock, onUpdateBlock, onDeleteBlock, onClearSelection, onAddGhostBlock, project, onAssetsUpdated, blockIndex, voices = [], onAddText, onAddImage, activeGlobalFilter, onUpdateGlobalFilter, onAddVideo, onAddSubtitles, videoTrackItems = [], onAddVoice, onVideoTrackUpdate }) => {
+const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice, activeBlock, onUpdateBlock, onDeleteBlock, onClearSelection, onAddGhostBlock, project, onAssetsUpdated, blockIndex, voices = [], onAddText, onAddImage, activeGlobalFilter, onUpdateGlobalFilter, onAddVideo, onAddSubtitles, videoTrackItems = [], onAddVoice, onAddAudio, onVideoTrackUpdate }) => {
+    const handleAddEffectToTimeline = onAddAudio
+        ? onAddAudio
+        : onAddVoice
+            ? (data: { assetId?: string; generationId?: string; url: string; name?: string; text?: string; duration: number; voiceName?: string }) => {
+                onAddVoice({
+                    assetId: data.assetId || '',
+                    generationId: data.generationId || '',
+                    url: data.url,
+                    text: data.text || data.name || '',
+                    duration: data.duration,
+                    voiceName: data.voiceName,
+                });
+            }
+            : undefined;
+
     const renderPanel = () => {
         switch (activeTool) {
             case 'image':
@@ -61,8 +85,8 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
             case 'assets':
                 return <GenericGridPanel title="Assets" description="Manage your project assets" itemName="asset" projectId={project?.id} />;
             case 'templates':
-                // [FIX] Use dedicated EffectsPanel for sound effects
-                return <EffectsPanel onAddToTimeline={onAddVoice} />;
+                // [FIX] Use dedicated EffectsPanel for sound effects routed to Audio/SFX track
+                return <EffectsPanel onAddToTimeline={handleAddEffectToTimeline} />;
             case 'filter':
                 return <FiltersPanel activeFilter={activeGlobalFilter || 'none'} onUpdateFilter={onUpdateGlobalFilter || (() => { })} />;
             case 'media':
@@ -79,8 +103,8 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
                 return <VoiceStudioPanel project={project} projectId={project?.id} onAddToTimeline={onAddVoice || (() => {})} videoTrackItems={videoTrackItems} />;
 
             case 'audio':
-                // [FIX] Use EffectsPanel for global sound effects library
-                return <EffectsPanel onAddToTimeline={onAddVoice} />;
+                // [FIX] Use EffectsPanel for global sound effects library routed to Audio/SFX track
+                return <EffectsPanel onAddToTimeline={handleAddEffectToTimeline} />;
             case 'harakat':
                 return (
                     <div className="h-full flex flex-col items-center justify-center text-studio-text-light/50 dark:text-studio-text/50 gap-4 p-8 text-center">

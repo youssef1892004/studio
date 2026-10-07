@@ -182,6 +182,81 @@ export function useAddTimelineItems(
     [currentTime, layersState, recordHistory, resolveTargetLayer],
   );
 
+  const handleAddAudio = useCallback(
+    (assetData: {
+      assetId?: string;
+      generationId?: string;
+      url: string;
+      name?: string;
+      text?: string;
+      duration: number;
+      voiceName?: string;
+    }) => {
+      const dur = assetData.duration > 0 ? assetData.duration : 5;
+      if (currentTime + dur > MAX_TIMELINE_DURATION) {
+        toast.error(
+          `Cannot add audio here. It would exceed ${MAX_TIMELINE_DURATION}s.`,
+        );
+        return;
+      }
+
+      const clipName =
+        assetData.name ||
+        assetData.text ||
+        assetData.voiceName ||
+        "Audio Effect";
+
+      setVideoTrackItems((prev) => {
+        // Find existing audio/music items
+        const musicItems = prev.filter(
+          (i) => i.type === "music" || i.type === "audio",
+        );
+
+        // Smart non-collision track allocation:
+        // Find first available audio layerIndex (0, 1, 2...) where [currentTime, currentTime + dur] doesn't collide
+        let targetLayerIndex = 0;
+        while (true) {
+          const hasCollision = musicItems.some((item) => {
+            const itemLayer = item.layerIndex ?? 0;
+            if (itemLayer !== targetLayerIndex) return false;
+            const itemStart = item.start;
+            const itemEnd = item.start + (item.duration || 1);
+            const newStart = currentTime;
+            const newEnd = currentTime + dur;
+            // Check overlap
+            return newStart < itemEnd && newEnd > itemStart;
+          });
+
+          if (!hasCollision) {
+            break;
+          }
+          targetLayerIndex++;
+        }
+
+        const newItem: TimelineItem = {
+          id: uuidv4(),
+          type: "music",
+          start: currentTime,
+          duration: dur,
+          content: clipName,
+          audioUrl: assetData.url,
+          url: assetData.url,
+          volume: 1,
+          layerIndex: targetLayerIndex,
+          isDurationResolved: true,
+          sourceDuration: dur,
+        };
+
+        const next = [...prev, newItem];
+        recordHistory(undefined, next);
+        return next;
+      });
+
+      toast.success(`تمت إضافة "${clipName}" إلى التيم لاين`);
+    },
+    [currentTime, recordHistory, setVideoTrackItems],
+  );
+
   const handleAddAsset = useCallback(
     (file: { url: string; width?: number; height?: number; type: string }) => {
       const ASSET_W = file.width || 1000;
@@ -436,6 +511,7 @@ export function useAddTimelineItems(
     resolveTargetLayer,
     handleAddText,
     handleAddVoice,
+    handleAddAudio,
     handleAddAsset,
     handleAddTranscriptVideo,
     handleAddSubtitles,
