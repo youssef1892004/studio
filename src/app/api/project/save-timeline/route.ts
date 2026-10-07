@@ -22,15 +22,34 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ error: ownership.error }, { status: ownership.status });
         }
 
-        // blocksJson here actually refers to the Visual Timeline items (videoTrackItems)
-        // We update the project's blocks_json column directly.
+        // Fetch existing project to safely merge blocks_json (preserve aiAuditResult, aiArtifacts, transcript, etc.)
+        const GET_EXISTING_QUERY = `
+            query GetExistingBlocks($id: uuid!) {
+                Voice_Studio_projects_by_pk(id: $id) {
+                    blocks_json
+                }
+            }
+        `;
+        const existingRes = await executeGraphQL<any>({
+            query: GET_EXISTING_QUERY,
+            variables: { id: projectId },
+            headers: { 'x-hasura-admin-secret': adminSecret },
+        });
 
-        // Ensure we sanitize or compress if needed, but for now direct save
+        let existingBlocks = existingRes.data?.Voice_Studio_projects_by_pk?.blocks_json || {};
+        if (typeof existingBlocks === 'string') {
+            try { existingBlocks = JSON.parse(existingBlocks); } catch {}
+        }
+
+        const mergedBlocks = (typeof existingBlocks === 'object' && !Array.isArray(existingBlocks))
+            ? { ...existingBlocks, ...blocksJson }
+            : blocksJson;
+
         const response = await executeGraphQL({
             query: UPDATE_PROJECT_BLOCKS,
             variables: {
                 id: projectId,
-                blocks_json: blocksJson,
+                blocks_json: mergedBlocks,
             },
             headers: {
                 'x-hasura-admin-secret': adminSecret,

@@ -16,37 +16,47 @@ export function usePersistence(state: StudioState) {
     activePresetId,
     manualLayerCount,
     setLayersState,
-    isInitialLoad,
     projectId,
     timelineLoaded,
     layersStateRef,
     lastSavedCardsState,
     lastSavedTimelineState,
+    token,
   } = state;
+
+  const getAuthToken = useCallback(() => {
+    return token || (typeof window !== "undefined" ? localStorage.getItem("token") : null);
+  }, [token]);
 
   // 1. Voice Blocks Persistence (cards -> blocks table)
   const saveVoiceBlocks = useCallback(
     async (blocksToSave: StudioBlock[]) => {
-      // console.log("Saving voice blocks...", blocksToSave.length);
       try {
         const payload = JSON.stringify({
           projectId: projectId,
           blocksJson: blocksToSave,
         });
-        console.log(
-          `[Persistence] Saving blocks. Payload size: ${payload.length} chars`,
-        );
+        const currentToken = getAuthToken();
 
-        await fetch(`/api/project/save-editor-blocks`, {
+        const res = await fetch(`/api/project/save-editor-blocks`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...(currentToken ? { Authorization: `Bearer ${currentToken}` } : {}),
+          },
           body: payload,
         });
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          console.error("[Persistence] Voice blocks save failed:", res.status, errData);
+          throw new Error(errData.error || `HTTP ${res.status}`);
+        }
       } catch (err) {
         console.error("Voice blocks save failed:", err);
       }
     },
-    [projectId],
+    [projectId, getAuthToken],
   );
 
   // 2. Timeline Persistence (videoTrackItems -> projects.blocks_json)
@@ -91,7 +101,6 @@ export function usePersistence(state: StudioState) {
       );
 
       // Sync back generated IDs/Layers to state so we permit them next time
-      // Only update if IDs changed or new layers added to avoid loops
       const hasChanges =
         structuredData.layers.length !== layersStateRef.current.length ||
         structuredData.layers.some(
@@ -99,83 +108,89 @@ export function usePersistence(state: StudioState) {
         );
 
       if (hasChanges) {
-        console.log("[Persistence] Updating Layer State with new IDs");
-        // We need to defer this to avoid "cannot update while rendering" if triggered synchronously
         setTimeout(() => setLayersState(structuredData.layers), 0);
       }
 
+      const currentToken = getAuthToken();
       try {
-        await fetch(`/api/project/save-timeline`, {
+        const res = await fetch(`/api/project/save-timeline`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...(currentToken ? { Authorization: `Bearer ${currentToken}` } : {}),
+          },
           body: JSON.stringify({
             projectId: projectId,
             blocksJson: structuredData,
           }),
         });
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          console.error("[Persistence] Timeline save failed:", res.status, errData);
+          throw new Error(errData.error || `HTTP ${res.status}`);
+        } else {
+          console.log("[Persistence] Timeline saved successfully!");
+        }
       } catch (err: any) {
         console.error("Timeline save failed:", err);
+        throw err;
       }
     },
-    [projectId, activePresetId, manualLayerCount],
+    [projectId, activePresetId, manualLayerCount, getAuthToken],
   );
 
   // Effect: Autosave Voice Blocks
   useEffect(() => {
-    if (isInitialLoad.current) return;
+    if (!timelineLoaded) return;
 
     const handler = setTimeout(() => {
-      // [Guard] Only save if not initial load (allow empty voice saves)
-      if (!isInitialLoad.current) {
-        const currentCardsString = JSON.stringify(
-          cards.map((c) => ({
-            ...c,
-            isGenerating: false,
-            voiceSelected: c.voiceSelected,
-          })),
-        );
+      const currentCardsString = JSON.stringify(
+        cards.map((c) => ({
+          ...c,
+          isGenerating: false,
+          voiceSelected: c.voiceSelected,
+        })),
+      );
 
-        if (currentCardsString !== lastSavedCardsState.current) {
-          saveVoiceBlocks(cards);
-          lastSavedCardsState.current = currentCardsString;
-        }
+      if (currentCardsString !== lastSavedCardsState.current) {
+        saveVoiceBlocks(cards);
+        lastSavedCardsState.current = currentCardsString;
       }
     }, 1500);
     return () => clearTimeout(handler);
-  }, [cards, saveVoiceBlocks]);
+  }, [cards, saveVoiceBlocks, timelineLoaded]);
 
   // Effect: Autosave Timeline
   useEffect(() => {
-    if (isInitialLoad.current) {
-      isInitialLoad.current = false;
-      return;
-    }
     if (!timelineLoaded) return; // Guard: Do not save if timeline not loaded (prevents wiping)
 
     const handler = setTimeout(() => {
-      // [Perf] Minimal signature for autosave detection
       const currentItemsString = JSON.stringify(videoTrackItems);
 
       if (currentItemsString !== lastSavedTimelineState.current) {
-        saveTimeline(videoTrackItems);
+        saveTimeline(videoTrackItems).catch((err) => {
+          console.error("[Autosave] Failed to autosave timeline:", err);
+        });
         lastSavedTimelineState.current = currentItemsString;
       }
-    }, 3000); // Wait 3 seconds of settling
+    }, 1500); // 1.5s debounce
 
     return () => clearTimeout(handler);
   }, [videoTrackItems, saveTimeline, timelineLoaded]);
 
   const handleManualSave = useCallback(async () => {
-    const toastId = toast.loading("Saving project...");
+    const toastId = toast.loading("جاري حفظ المشروع...");
     try {
       await Promise.all([
         saveVoiceBlocks(cards),
-        saveTimeline(videoTrackItems),
+        saveTimeline(videoTrackItems, { force: true }),
       ]);
-      toast.success("Project saved successfully!", { id: toastId });
-    } catch (error) {
+      lastSavedTimelineState.current = JSON.stringify(videoTrackItems);
+      toast.success("تم حفظ المشروع والتايم لاين بنجاح! 🎉", { id: toastId });
+    } catch (error: any) {
       console.error(error);
-      toast.error("Failed to save project", { id: toastId });
+      toast.error(error.message || "فشل حفظ المشروع", { id: toastId });
     }
   }, [cards, videoTrackItems, saveVoiceBlocks, saveTimeline]);
 

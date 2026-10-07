@@ -22,10 +22,24 @@ export function parseTimelineFromBlocksJson(blocksJson: any): LoadedTimeline {
   let layerCount = 2;
   let activePresetId: string | undefined;
 
+  let parsed = blocksJson;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch (e) {
+      console.error("[Persistence] Failed to parse blocks_json string", e);
+    }
+  }
+
   // V2: Layer-Based Architecture
-  if (!Array.isArray(blocksJson) && blocksJson.kind === "projectData") {
+  if (
+    parsed &&
+    typeof parsed === "object" &&
+    !Array.isArray(parsed) &&
+    (parsed.kind === "projectData" || Array.isArray(parsed.layers))
+  ) {
     console.log("[Persistence] Loading V2 Project Data");
-    const projectDataV2 = blocksJson as ProjectDataV2;
+    const projectDataV2 = parsed as ProjectDataV2;
     const flattened = flattenTimelineData(projectDataV2);
 
     // Normalize transforms during V2 load
@@ -40,7 +54,7 @@ export function parseTimelineFromBlocksJson(blocksJson: any): LoadedTimeline {
     }
   }
   // V1: Legacy Flat Array
-  else if (Array.isArray(blocksJson)) {
+  else if (Array.isArray(parsed)) {
     console.log("[Persistence] Loading V1 Legacy Data");
     loadedItems = blocksJson;
 

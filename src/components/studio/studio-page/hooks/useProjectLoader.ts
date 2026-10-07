@@ -32,11 +32,15 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
     token,
     projectId,
     setTimelineLoaded,
+    lastSavedCardsState,
+    lastSavedTimelineState,
   } = state;
   const { resetHistory } = history;
 
   useEffect(() => {
-    if (!token) return;
+    const effectiveToken =
+      token || (typeof window !== "undefined" ? localStorage.getItem("token") : null);
+    if (!effectiveToken) return;
 
     const fetchData = async () => {
       setIsCriticalLoading(true);
@@ -45,7 +49,6 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
 
       try {
         // 1. Fetch Project
-
         const projectData = await getProjectById(projectId);
         setLoadingProgress(40);
 
@@ -66,7 +69,7 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
           `/api/project/get-records?projectId=${projectId}`,
           {
             cache: "no-store",
-            headers: { Authorization: `Bearer ${token}` },
+            headers: { Authorization: `Bearer ${effectiveToken}` },
           },
         ).then((res) => (res.ok ? res.json() : []));
         setLoadingProgress(90);
@@ -76,8 +79,6 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
           return;
         }
 
-        // NOTE: voice loading is currently disabled (`voicesData` stays empty), so `allVoices` is not consumed yet.
-        // Kept for when the voice catalogue is re-enabled (`setVoices(allVoices)`).
         const allVoices = voicesData.map((v: Voice) => ({
           ...v,
           isPro: v.provider === "ghaymah" && PRO_VOICES_IDS.includes(v.name),
@@ -101,6 +102,16 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
           setVideoTrackItems(loadedItems);
           setManualLayerCount(layerCount);
           setLayersState(loadedLayers); // Sync V2 layers
+          if (lastSavedTimelineState) {
+            lastSavedTimelineState.current = JSON.stringify(loadedItems);
+          }
+        } else {
+          setVideoTrackItems([]);
+          setManualLayerCount(2);
+          setLayersState([]);
+          if (lastSavedTimelineState) {
+            lastSavedTimelineState.current = JSON.stringify([]);
+          }
         }
 
         setTimelineLoaded(true);
@@ -109,8 +120,16 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
         setProjectDescription(projectData.description || "");
 
         const processedCards = buildCardsFromRecords(blocksData);
-
         setCards(processedCards);
+        if (lastSavedCardsState) {
+          lastSavedCardsState.current = JSON.stringify(
+            processedCards.map((c: any) => ({
+              ...c,
+              isGenerating: false,
+              voiceSelected: c.voiceSelected,
+            })),
+          );
+        }
 
         if (blocksData.length > 0) {
           setActiveCardId(blocksData[0].id);
@@ -132,5 +151,5 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
     };
 
     fetchData();
-  }, [projectId]);
+  }, [projectId, token]);
 }
