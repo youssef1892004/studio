@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Stethoscope, Loader2, Target, Eye, TrendingUp, CheckCircle, AlertTriangle, 
-  MessageSquare, Play, X, RotateCcw, Wand2, FileText, ChevronRight, CheckCircle2, 
-  LayoutTemplate, Shield, Clock, Sparkles, Brain, Film, Volume2, BarChart3, 
+import {
+  Stethoscope, Loader2, Target, Eye, TrendingUp, CheckCircle, AlertTriangle,
+  MessageSquare, Play, X, RotateCcw, Wand2, FileText, ChevronRight, CheckCircle2,
+  LayoutTemplate, Shield, Clock, Sparkles, Brain, Film, Volume2, BarChart3,
   HelpCircle, ThumbsUp, ThumbsDown, Check, Zap, Layers, CheckCircle as CheckIcon,
   ShieldCheck, ArrowRight, UserCheck, Ban, Activity, Award, ListOrdered, ThumbsUp as ThumbsUpIcon,
   Gauge, AlertCircle, Quote, Database, Sparkle, Compass
@@ -26,7 +26,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
   const { token } = useAuth();
   const { locale } = useLanguage();
   const isRtl = locale === 'ar';
-  
+
   const [isAuditing, setIsAuditing] = useState(false);
   const [auditResult, setAuditResult] = useState<ContentAuditResult | null>(null);
   const [isRewriting, setIsRewriting] = useState(false);
@@ -42,17 +42,17 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
     } else if (typeof window !== 'undefined') {
       try {
         const pId = project?.id || 'default';
-        const stored = localStorage.getItem(`studo_audit_${pId}`) || 
-                       localStorage.getItem('studo_latest_audit') || 
-                       sessionStorage.getItem(`studo_audit_${pId}`) || 
-                       sessionStorage.getItem('studo_latest_audit');
+        const stored = localStorage.getItem(`studo_audit_${pId}`) ||
+          localStorage.getItem('studo_latest_audit') ||
+          sessionStorage.getItem(`studo_audit_${pId}`) ||
+          sessionStorage.getItem('studo_latest_audit');
         if (stored) {
           const parsed = JSON.parse(stored);
           setAuditResult(parsed);
         }
-      } catch (e) {}
+      } catch (e) { }
     }
-    
+
     const projectRewrites = resolveAllRewrites(project);
     if (projectRewrites) setRewrites(projectRewrites);
   }, [project]);
@@ -92,14 +92,14 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
       const response = await fetch('/api/ai/content-audit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
+        body: JSON.stringify({
           auditContext: context,
           project,
           density,
-          projectId: project?.id 
+          projectId: project?.id
         })
       });
-      
+
       if (!response.ok) throw new Error('Audit failed to generate');
       const result: ContentAuditResult = await response.json();
       setAuditResult(result);
@@ -111,7 +111,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
           localStorage.setItem('studo_latest_audit', JSON.stringify(result));
           sessionStorage.setItem(`studo_audit_${pId}`, JSON.stringify(result));
           sessionStorage.setItem('studo_latest_audit', JSON.stringify(result));
-        } catch (e) {}
+        } catch (e) { }
       }
 
       if (project) {
@@ -145,7 +145,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
     if (!auditResult) return;
     setIsRewriting(true);
     const toastId = toast.loading(isRtl ? 'جاري إعادة الكتابة مع الحفاظ التام على هوية ولهجة المتحدث...' : 'Rewriting script with authentic dialect preservation...');
-    
+
     try {
       const rewriteContext = {
         transcriptText: resolveTranscript(project, videoTrackItems).text,
@@ -161,8 +161,8 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
       const response = await fetch('/api/ai/rewrite-script', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          rewriteContext, 
+        body: JSON.stringify({
+          rewriteContext,
           mode,
           languageProfile: auditResult.languageProfile,
           projectId: project?.id
@@ -171,7 +171,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
 
       if (!response.ok) throw new Error('Rewrite failed');
       const result = await response.json();
-      
+
       const newRewrite = {
         id: crypto.randomUUID(),
         sourceAuditId: auditResult.id,
@@ -186,7 +186,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
         dialectPreserved: result.dialectPreserved || auditResult.languageProfile?.dialect
       };
 
-      setRewrites((prev: any[]) => [newRewrite, ...prev]);
+      setRewrites(prev => [newRewrite, ...prev]);
 
       if (project?.id && token) {
         await ArtifactRegistry.register({
@@ -224,7 +224,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
         </div>
         <h2 className="text-lg font-bold text-studio-text mb-2">Muejam AI Content Director V1</h2>
         <p className="text-xs max-w-xs mb-6 text-studio-text-muted leading-relaxed">
-          {isRtl 
+          {isRtl
             ? 'محرك تحليل وفهم المحتوى الإخراجي المتكامل، يحلل الخطاب، الإيقاع، نقاط الاستبقاء، ويحدد أولويات المونتاج ذات الأثر العالي.'
             : 'Production-ready AI Video Understanding & Content Analysis Engine analyzing narrative, retention, comprehension, and high-leverage priorities.'}
         </p>
@@ -234,19 +234,18 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
             <button
               key={d}
               onClick={() => setDensity(d)}
-              className={`px-3 py-1 text-xs font-semibold rounded-lg transition-all ${
-                density === d 
-                  ? 'bg-[#00A6FB] text-white shadow-sm' 
-                  : 'text-studio-text-muted hover:text-studio-text hover:bg-studio-highlight/30'
-              }`}
+              className={`px-3 py-1 text-xs font-semibold rounded-lg transition-all ${density === d
+                ? 'bg-[#00A6FB] text-white shadow-sm'
+                : 'text-studio-text-muted hover:text-studio-text hover:bg-studio-highlight/30'
+                }`}
             >
               {d.charAt(0).toUpperCase() + d.slice(1)} Mode
             </button>
           ))}
         </div>
 
-        <button 
-          onClick={handleRunAudit} 
+        <button
+          onClick={handleRunAudit}
           className="px-6 py-2.5 bg-[#00A6FB] hover:bg-[#0095e0] text-white font-bold rounded-xl transition-all shadow-lg shadow-[#00A6FB]/25 flex items-center gap-2 text-sm"
         >
           <Play className="w-4 h-4 fill-current" /> {isRtl ? 'تشغيل الفحص الإخراجي V1' : 'Run Director V1 Audit'}
@@ -288,8 +287,8 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
         </div>
 
         <div className="flex items-center gap-2">
-          <button 
-            onClick={handleRunAudit} 
+          <button
+            onClick={handleRunAudit}
             className="px-2.5 py-1.5 bg-studio-bg hover:bg-studio-highlight/30 text-studio-text text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 border border-studio-border shadow-sm"
           >
             <RotateCcw className="w-3.5 h-3.5 text-[#00A6FB]" />
@@ -312,11 +311,10 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id as any)}
-            className={`px-3 py-2 border-b-2 whitespace-nowrap text-xs transition-all ${
-              activeTab === tab.id 
-                ? 'border-[#00A6FB] text-[#00A6FB] font-bold bg-[#00A6FB]/10' 
-                : 'border-transparent text-studio-text-muted hover:text-studio-text hover:bg-studio-panel/40'
-            }`}
+            className={`px-3 py-2 border-b-2 whitespace-nowrap text-xs transition-all ${activeTab === tab.id
+              ? 'border-[#00A6FB] text-[#00A6FB] font-bold bg-[#00A6FB]/10'
+              : 'border-transparent text-studio-text-muted hover:text-studio-text hover:bg-studio-panel/40'
+              }`}
           >
             {tab.label}
           </button>
@@ -329,7 +327,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
         {activeTab === 'director_plan' && (
           <AIDirectorPlanPanel project={project} videoTrackItems={videoTrackItems} />
         )}
-        
+
         {/* TAB 1: VERDICT */}
         {activeTab === 'verdict' && (
           <div className="space-y-4">
@@ -430,7 +428,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
               </div>
 
               {/* Direct Viral & Trend Graph Shortcut Card */}
-              <div 
+              <div
                 onClick={() => setActiveTab('viral_graph')}
                 className="p-3 bg-gradient-to-r from-studio-bg via-[#082236] to-studio-bg border border-studio-border hover:border-[#00A6FB]/60 rounded-xl cursor-pointer transition-all flex items-center justify-between group shadow-sm"
               >
@@ -473,7 +471,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
                     <div className="text-[11px] font-bold text-[#00A6FB] uppercase tracking-wider flex items-center gap-1.5">
                       <ListOrdered className="w-3.5 h-3.5" /> {isRtl ? 'أهم 3 تحسينات ذات أثر عالي:' : 'Top 3 High-Leverage Fixes:'}
                     </div>
-                    {auditResult.directorsVerdict.top3Actions.map((action: any, i: number) => (
+                    {auditResult.directorsVerdict.top3Actions.map((action, i) => (
                       <div key={i} className="bg-studio-bg/90 p-3 rounded-lg border border-studio-border">
                         <div className="flex items-center justify-between mb-1">
                           <div className="flex items-center gap-2">
@@ -507,7 +505,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
                   <ShieldCheck className="w-4 h-4 text-emerald-400" /> {isRtl ? 'أجزاء قوية يُنصح بالإبقاء عليها' : 'What To Keep As-Is'}
                 </h3>
                 <div className="space-y-2">
-                  {auditResult.whatToKeepAsIs.map((keepItem: any, i: number) => (
+                  {auditResult.whatToKeepAsIs.map((keepItem, i) => (
                     <div key={i} className="text-xs text-studio-text/90 bg-studio-bg/80 p-2.5 rounded-lg border border-studio-border flex items-start gap-2">
                       <CheckIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
                       <div>
@@ -527,7 +525,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
                   <Shield className="w-4 h-4 text-[#00A6FB]" /> {isRtl ? 'عناصر محمية لهوية الصانع واللهجة' : 'Protected Identity'}
                 </h3>
                 <div className="space-y-2">
-                  {auditResult.whatWouldNotChange.map((item: any, i: number) => (
+                  {auditResult.whatWouldNotChange.map((item, i) => (
                     <div key={i} className="text-xs text-studio-text/90 bg-studio-bg/80 p-2.5 rounded-lg border border-studio-border flex items-start gap-2">
                       <span className="text-[#00A6FB] font-bold shrink-0">•</span>
                       <div>
@@ -552,8 +550,8 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
 
         {/* TAB: VIRAL & TRENDS GRAPH */}
         {activeTab === 'viral_graph' && auditResult && (
-          <ViralTrendGraphPanel 
-            auditResult={auditResult} 
+          <ViralTrendGraphPanel
+            auditResult={auditResult}
             isRtl={isRtl}
             onApplyImprovement={(advice) => {
               setActiveTab('rewrite');
@@ -609,7 +607,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
                     <div className="p-3 bg-studio-bg/90 rounded-lg border border-studio-border">
                       <div className="text-studio-text-muted font-semibold mb-1.5">{isRtl ? 'عبارات دالة على اللهجة:' : 'Evidence Phrases:'}</div>
                       <div className="flex flex-wrap gap-1.5">
-                        {auditResult.languageProfile.evidence.map((ev: any, i: number) => (
+                        {auditResult.languageProfile.evidence.map((ev, i) => (
                           <span key={i} className="px-2 py-0.5 bg-[#00A6FB]/10 border border-[#00A6FB]/30 text-[#00A6FB] rounded text-[11px]">
                             "{ev}"
                           </span>
@@ -621,7 +619,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
                     <div className="p-3 bg-studio-bg/90 rounded-lg border border-studio-border">
                       <div className="text-studio-text-muted font-semibold mb-1.5">{isRtl ? 'المصطلحات التقنية المحفوظة:' : 'Preserved Technical Terms:'}</div>
                       <div className="flex flex-wrap gap-1.5">
-                        {auditResult.languageProfile.preservedTechnicalTerms.map((term: any, i: number) => (
+                        {auditResult.languageProfile.preservedTechnicalTerms.map((term, i) => (
                           <span key={i} className="px-2 py-0.5 bg-studio-panel border border-studio-border text-studio-text rounded font-mono text-[11px]">
                             {term}
                           </span>
@@ -667,7 +665,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
                   <TrendingUp className="w-4 h-4 text-rose-400" /> {isRtl ? 'لحظات خطر انخفاض المشاهدات' : 'Retention Risk Moments'}
                 </h3>
                 <div className="space-y-2">
-                  {auditResult.retentionRisks.map((risk: any, i: number) => (
+                  {auditResult.retentionRisks.map((risk, i) => (
                     <div key={i} className="p-2.5 bg-studio-bg/90 rounded-lg border border-studio-border">
                       <div className="flex items-center justify-between mb-1">
                         <span className="px-2 py-0.5 bg-[#00A6FB]/15 text-[#00A6FB] font-mono text-[10px] font-bold rounded">
@@ -699,7 +697,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
                   </h3>
                   <span className="text-base font-black text-[#00A6FB] font-mono">{auditResult.hook.score}/100</span>
                 </div>
-                
+
                 <div className="p-2.5 bg-studio-bg/90 rounded-lg border border-studio-border mb-3 text-xs">
                   <div className="text-studio-text-muted font-semibold mb-1">{isRtl ? 'الهوك الحالي:' : 'Current Hook:'}</div>
                   <div className="text-studio-text font-semibold italic">"{auditResult.hook.actualHook}"</div>
@@ -717,7 +715,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
                 {auditResult.hook.alternatives && auditResult.hook.alternatives.length > 0 && (
                   <div className="space-y-2">
                     <div className="text-[11px] font-bold text-studio-text-muted uppercase">{isRtl ? '3 بدائل للهوك:' : '3 Hook Alternatives:'}</div>
-                    {auditResult.hook.alternatives.map((alt: any, i: number) => (
+                    {auditResult.hook.alternatives.map((alt, i) => (
                       <div key={i} className="p-2.5 bg-studio-bg/90 rounded-lg border border-studio-border text-xs">
                         <span className="font-bold text-[#00A6FB] uppercase text-[10px] me-2">[{alt.type}]</span>
                         <span className="text-studio-text">"{alt.hook}"</span>
@@ -765,33 +763,33 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
               </h3>
 
               <div className="grid grid-cols-2 gap-2 mb-4">
-                <button 
-                  onClick={() => handleRewrite('improve')} 
-                  disabled={isRewriting} 
+                <button
+                  onClick={() => handleRewrite('improve')}
+                  disabled={isRewriting}
                   className="p-3 rounded-lg border border-studio-border bg-studio-bg/90 hover:bg-studio-highlight/30 transition-all text-start"
                 >
                   <div className="text-xs font-bold text-studio-text mb-0.5">{isRtl ? 'تحسين السرد' : 'Improve'}</div>
                   <div className="text-[10px] text-studio-text-muted">{isRtl ? 'ضبط الإيقاع والوضوح' : 'Fix pacing & clarity'}</div>
                 </button>
-                <button 
-                  onClick={() => handleRewrite('aggressive')} 
-                  disabled={isRewriting} 
+                <button
+                  onClick={() => handleRewrite('aggressive')}
+                  disabled={isRewriting}
                   className="p-3 rounded-lg border border-[#00A6FB]/40 bg-[#00A6FB]/10 hover:bg-[#00A6FB]/20 transition-all text-start"
                 >
                   <div className="text-xs font-bold text-[#00A6FB] mb-0.5">{isRtl ? 'إعادة بناء فيروسية' : 'Aggressive'}</div>
                   <div className="text-[10px] text-[#00A6FB]/70">{isRtl ? 'إعادة هيكلة للانتشار' : 'Viral restructuring'}</div>
                 </button>
-                <button 
-                  onClick={() => handleRewrite('hook_only')} 
-                  disabled={isRewriting} 
+                <button
+                  onClick={() => handleRewrite('hook_only')}
+                  disabled={isRewriting}
                   className="p-3 rounded-lg border border-studio-border bg-studio-bg/90 hover:bg-studio-highlight/30 transition-all text-start"
                 >
                   <div className="text-xs font-bold text-studio-text mb-0.5">{isRtl ? 'الهوك فقط' : 'Hook Only'}</div>
                   <div className="text-[10px] text-studio-text-muted">{isRtl ? '3 بدائل خاطفة' : '3 hook alternatives'}</div>
                 </button>
-                <button 
-                  onClick={() => handleRewrite('cta_only')} 
-                  disabled={isRewriting} 
+                <button
+                  onClick={() => handleRewrite('cta_only')}
+                  disabled={isRewriting}
                   className="p-3 rounded-lg border border-studio-border bg-studio-bg/90 hover:bg-studio-highlight/30 transition-all text-start"
                 >
                   <div className="text-xs font-bold text-studio-text mb-0.5">{isRtl ? 'الخاتمة CTA فقط' : 'CTA Only'}</div>
@@ -801,7 +799,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
 
               {rewrites.length > 0 && (
                 <div className="space-y-3">
-                  {rewrites.map((rw: any, index: number) => (
+                  {rewrites.map((rw, index) => (
                     <div key={rw.id} className="bg-studio-bg/90 border border-studio-border rounded-lg overflow-hidden">
                       <div className="p-3 bg-studio-panel border-b border-studio-border flex justify-between items-center">
                         <div>
@@ -810,8 +808,8 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
                           </h4>
                           <p className="text-[10px] text-studio-text-muted mt-0.5">Dialect: {rw.dialectPreserved || 'Preserved'}</p>
                         </div>
-                        <button 
-                          onClick={() => setExpandedRewriteId(expandedRewriteId === rw.id ? null : rw.id)} 
+                        <button
+                          onClick={() => setExpandedRewriteId(expandedRewriteId === rw.id ? null : rw.id)}
                           className="px-2.5 py-1 text-xs font-bold bg-studio-highlight/40 hover:bg-studio-highlight text-studio-text rounded-md transition-colors"
                         >
                           {expandedRewriteId === rw.id ? (isRtl ? 'طي' : 'Collapse') : (isRtl ? 'عرض النص' : 'View Script')}
