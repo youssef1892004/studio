@@ -15,6 +15,7 @@ import { ArtifactRegistry } from '@/lib/artifact-registry';
 import { resolveTranscript, resolveLatestAudit, resolveAllRewrites } from '@/lib/project-state';
 import { ContentAuditResult, ProjectAIMemoryItem } from '@/server/ai/director-types';
 import ViralTrendGraphPanel from './ViralTrendGraphPanel';
+import AIDirectorPlanPanel from './AIDirectorPlanPanel';
 
 interface AIAuditPanelProps {
   project?: any;
@@ -32,7 +33,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
   const [rewrites, setRewrites] = useState<any[]>([]);
   const [expandedRewriteId, setExpandedRewriteId] = useState<string | null>(null);
   const [density, setDensity] = useState<'minimal' | 'balanced' | 'dynamic'>('balanced');
-  const [activeTab, setActiveTab] = useState<'verdict' | 'viral_graph' | 'breakdown' | 'pacing_retention' | 'hook_cta' | 'rewrite'>('verdict');
+  const [activeTab, setActiveTab] = useState<'verdict' | 'director_plan' | 'viral_graph' | 'breakdown' | 'pacing_retention' | 'hook_cta' | 'rewrite'>('verdict');
 
   useEffect(() => {
     const audit = resolveLatestAudit(project);
@@ -301,6 +302,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
       <div className="flex items-center border-b border-studio-border px-2 bg-studio-panel/60 text-xs font-medium overflow-x-auto no-scrollbar shrink-0">
         {[
           { id: 'verdict', label: isRtl ? 'قرار المخرج' : 'Verdict' },
+          { id: 'director_plan', label: isRtl ? 'خطة المونتاج 🎬' : 'Edit Plan 🎬' },
           { id: 'viral_graph', label: isRtl ? 'الانتشار والتريند 🔥' : 'Viral & Trends 🔥' },
           { id: 'breakdown', label: isRtl ? 'الدرجات واللهجة' : 'Scores & Dialect' },
           { id: 'pacing_retention', label: isRtl ? 'الإيقاع والاستبقاء' : 'Pacing' },
@@ -323,6 +325,10 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
 
       {/* Main Content Area */}
       <div className="p-4 space-y-4">
+        {/* TAB 0: AI DIRECTOR EDIT PLAN (PHASE 1) */}
+        {activeTab === 'director_plan' && (
+          <AIDirectorPlanPanel project={project} videoTrackItems={videoTrackItems} />
+        )}
         
         {/* TAB 1: VERDICT */}
         {activeTab === 'verdict' && (
