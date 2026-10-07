@@ -13,7 +13,7 @@ import { isCollidableVisual, resolveResizeCollision } from './timeline/utils/col
 import { useTimelineDrag } from './timeline/hooks/useTimelineDrag';
 import { useTimelineResize } from './timeline/hooks/useTimelineResize';
 import dynamic from 'next/dynamic';
-import { Play, Pause, ZoomIn, ZoomOut, Volume2, VolumeX, Eye, EyeOff, Lock, Unlock, Scissors, ChevronRight, ChevronLeft, Settings, SkipBack, SkipForward, Plus, Wand2, Trash2, Undo2, Redo2, MousePointer2, Layers } from 'lucide-react';
+import { Play, Pause, ZoomIn, ZoomOut, Volume2, VolumeX, Eye, EyeOff, Lock, Unlock, Scissors, ChevronRight, ChevronLeft, Settings, SkipBack, SkipForward, Plus, Wand2, Trash2, Undo2, Redo2, MousePointer2, Layers, Activity } from 'lucide-react';
 import { useKeyboardShortcuts } from './timeline/hooks/useKeyboardShortcuts';
 import { useViewportEngine } from './timeline/hooks/useViewportEngine';
 import { getVisibleItems } from './timeline/utils/viewportEngine';
@@ -947,6 +947,17 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     };
 
     const { settings } = usePerformance();
+    const [waveformStyle, setWaveformStyle] = useState<'bars' | 'smooth' | 'cyber'>('bars');
+
+    useEffect(() => {
+        if (typeof window !== 'undefined') {
+            const saved = localStorage.getItem('muejam_waveform_style') as any;
+            if (saved && (saved === 'bars' || saved === 'smooth' || saved === 'cyber')) {
+                setWaveformStyle(saved);
+            }
+        }
+    }, []);
+
     // Zoom/Layer state lifted to parent
     // const [zoomLevel, setZoomLevel] = useState(50); 
     // currentTime moved to usePlaybackClock
@@ -2427,7 +2438,21 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                                             {getAudioDisplayName(item)}
                                                                         </span>
                                                                     </div>
-                                                                    <div className="flex items-center gap-1 shrink-0">
+                                                                    <div className="flex items-center gap-1.5 shrink-0">
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={(e) => {
+                                                                                e.stopPropagation();
+                                                                                const next = waveformStyle === 'bars' ? 'smooth' : waveformStyle === 'smooth' ? 'cyber' : 'bars';
+                                                                                setWaveformStyle(next);
+                                                                                if (typeof window !== 'undefined') localStorage.setItem('muejam_waveform_style', next);
+                                                                            }}
+                                                                            className="px-1.5 py-0.5 rounded bg-black/40 hover:bg-[#00A6FB]/25 text-[9px] font-mono text-sky-300 hover:text-white border border-white/5 transition-all flex items-center gap-1 select-none"
+                                                                            title={`نمط الموجة: ${waveformStyle} (انقر للتبديل بين Bars / Smooth / Cyber)`}
+                                                                        >
+                                                                            <Activity size={9} className="text-[#00A6FB]" />
+                                                                            <span className="capitalize">{waveformStyle}</span>
+                                                                        </button>
                                                                         <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-black/60 text-sky-200/90 border border-white/5">
                                                                             {safeDuration.toFixed(1)}s
                                                                         </span>
@@ -2444,6 +2469,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                                         progressColor="#00E5FF"
                                                                         zoomLevel={zoomLevel}
                                                                         playbackTime={Math.max(0, currentTime - item.start)}
+                                                                        waveformStyle={waveformStyle}
                                                                         onSeek={(t) => handleSeek(item.start + t)}
                                                                         onTrim={(id, s, e) => {
                                                                             // Update videoTrackItems for music
