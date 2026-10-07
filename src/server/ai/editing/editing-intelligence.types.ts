@@ -119,6 +119,8 @@ export interface AnalyzePlanRequest {
   density?: 'minimal' | 'balanced' | 'dynamic';
   project?: any;
   videoTrackItems?: any[];
+  transcriptText?: string;
+  transcriptSegments?: any[];
 }
 
 export interface AnalyzePlanResponse {

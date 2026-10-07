@@ -46,6 +46,8 @@ export async function POST(req: NextRequest) {
       density,
       project: project || { id: projectId },
       videoTrackItems,
+      transcriptText: body.transcriptText,
+      transcriptSegments: body.transcriptSegments,
     });
 
     const response: AnalyzePlanResponse = {

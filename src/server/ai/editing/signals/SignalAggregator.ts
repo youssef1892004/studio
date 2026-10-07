@@ -35,17 +35,50 @@ export class SignalAggregator {
     }
 
     // 2. Resolve Transcript Segments & Text
-    const rawSegments: Segment[] = 
+    let rawSegments: Segment[] = 
       params.transcriptSegments ||
       blocksJson.transcript?.segments ||
       project?.metadata?.transcriptSegments ||
       [];
 
-    const transcriptText = 
+    let transcriptText = 
       params.transcriptText ||
       blocksJson.transcript?.text ||
       project?.metadata?.transcriptText ||
       rawSegments.map(s => s.text).join(' ');
+
+    // Fallback: Extract text from videoTrackItems or Voice Studio blocks
+    if (!transcriptText && videoTrackItems.length > 0) {
+      const extractedTexts: string[] = [];
+      videoTrackItems.forEach((item: any) => {
+        if (item.transcriptText) extractedTexts.push(item.transcriptText);
+        else if (item.transcript) extractedTexts.push(item.transcript);
+        else if (item.text) extractedTexts.push(item.text);
+        else if (item.content && typeof item.content === 'string' && !item.content.startsWith('http')) {
+          extractedTexts.push(item.content);
+        } else if (item.name && item.name !== 'Untitled' && typeof item.name === 'string') {
+          extractedTexts.push(item.name.replace(/[._-]/g, ' '));
+        }
+      });
+      if (extractedTexts.length > 0) {
+        transcriptText = extractedTexts.join('. ');
+      }
+    }
+
+    if (!transcriptText && Array.isArray(blocksJson.blocks)) {
+      const blockTexts: string[] = [];
+      blocksJson.blocks.forEach((b: any) => {
+        if (b.text) blockTexts.push(b.text);
+        else if (b.content?.blocks) {
+          b.content.blocks.forEach((cb: any) => {
+            if (cb.data?.text) blockTexts.push(cb.data.text);
+          });
+        }
+      });
+      if (blockTexts.length > 0) {
+        transcriptText = blockTexts.join('. ');
+      }
+    }
 
     // 3. Extract or Synthesize Word Timestamps
     const words: TranscriptWord[] = [];

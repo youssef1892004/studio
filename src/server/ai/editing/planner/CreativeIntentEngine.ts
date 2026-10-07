@@ -80,8 +80,10 @@ export class CreativeIntentEngine {
 
       if (hasVisualOpportunity && isVisuallySparse && isSpacingAdequate) {
         // High-value narrative stages get higher priority & confidence
-        const isHighValueStage = scene.stage === 'hook' || scene.stage === 'climax' || scene.stage === 'core_explanation';
-        const confidence = scene.stage === 'hook' ? 0.92 : scene.stage === 'climax' ? 0.88 : 0.76;
+        const confidence = 
+          scene.stage === 'hook' ? 0.92 : 
+          scene.stage === 'climax' ? 0.88 : 
+          (scene.currentVisualDensity === 0 ? 0.86 : 0.78);
 
         if (confidence >= config.minConfidence) {
           const brollDuration = Number(Math.min(4.5, Math.max(2.5, sceneDuration * 0.6)).toFixed(1));
@@ -134,8 +136,28 @@ export class CreativeIntentEngine {
       }
     });
 
-    // 3. Evaluate Dramatic Pauses for Subtle SFX
+    // 3. Evaluate Dramatic Pauses or Intro SFX for Subtle Audio Accent
     if (sfxCount < maxSFX) {
+      // Intro impact sound for the hook if video starts from 0
+      if (scenes.length > 0 && scenes[0].stage === 'hook' && density !== 'minimal') {
+        suggestions.push({
+          id: `sfx_intro_0`,
+          type: 'sound_effect',
+          start: 0.1,
+          duration: 1.0,
+          intent: 'Intro acoustic riser/whoosh to capture immediate audio attention.',
+          reason: 'Beginning of the video benefits from subtle sound design to accentuate the opening visual.',
+          search: {
+            queries: ['subtle whoosh', 'cinematic riser', 'modern impact'],
+            mediaType: 'audio',
+            targetDuration: 1.0,
+          },
+          confidence: 0.88,
+          priority: 'medium',
+          status: 'suggested',
+        });
+        sfxCount++;
+      }
       signals.silences.forEach((silence, idx) => {
         if (sfxCount >= maxSFX) return;
 

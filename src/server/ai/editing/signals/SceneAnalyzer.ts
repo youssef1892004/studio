@@ -13,30 +13,34 @@ import {
  */
 export class SceneAnalyzer {
   public static async analyze(signals: ProjectSignals): Promise<SemanticScene[]> {
-    const { transcriptText, transcriptSegments, duration, existingClips } = signals;
+    const { transcriptText, duration, existingClips } = signals;
 
-    if (!transcriptText || transcriptText.trim().length === 0 || duration <= 0) {
+    if (duration <= 0) {
       return [];
     }
 
-    // 1. Attempt LLM Semantic Analysis
-    try {
-      const llmScenes = await this.extractWithLLM(signals);
-      if (llmScenes && llmScenes.length > 0) {
-        // Enforce deterministic visual density calculation for each scene
-        return llmScenes.map((scene, idx) => ({
-          ...scene,
-          id: scene.id || `scene_${String(idx + 1).padStart(2, '0')}`,
-          start: Math.max(0, Number(scene.start.toFixed(2))),
-          end: Math.min(duration, Number(scene.end.toFixed(2))),
-          currentVisualDensity: this.calculateVisualDensity(scene.start, scene.end, existingClips),
-        }));
+    const hasRichTranscript = Boolean(transcriptText && transcriptText.trim().length > 15);
+
+    // 1. Attempt LLM Semantic Analysis if rich transcript is present
+    if (hasRichTranscript) {
+      try {
+        const llmScenes = await this.extractWithLLM(signals);
+        if (llmScenes && llmScenes.length > 0) {
+          // Enforce deterministic visual density calculation for each scene
+          return llmScenes.map((scene, idx) => ({
+            ...scene,
+            id: scene.id || `scene_${String(idx + 1).padStart(2, '0')}`,
+            start: Math.max(0, Number(scene.start.toFixed(2))),
+            end: Math.min(duration, Number(scene.end.toFixed(2))),
+            currentVisualDensity: this.calculateVisualDensity(scene.start, scene.end, existingClips),
+          }));
+        }
+      } catch (err) {
+        console.warn('[SceneAnalyzer] LLM extraction failed or timed out, utilizing deterministic fallback:', err);
       }
-    } catch (err) {
-      console.warn('[SceneAnalyzer] LLM extraction failed or timed out, utilizing deterministic fallback:', err);
     }
 
-    // 2. Deterministic Fallback Partitioning if LLM is unavailable or malformed
+    // 2. Deterministic Fallback Partitioning if LLM is unavailable or transcript is sparse
     return this.createDeterministicFallbackScenes(signals);
   }
 
@@ -142,16 +146,59 @@ Rules:
 
     if (transcriptSegments.length === 0) {
       if (duration > 0) {
-        return [{
-          id: 'scene_01',
-          start: 0,
-          end: duration,
-          topic: 'Video Content',
-          stage: 'core_explanation',
-          entities: [],
-          visualOpportunities: ['general background visuals'],
-          currentVisualDensity: this.calculateVisualDensity(0, duration, existingClips),
-        }];
+        const fallbackTopic = signals.transcriptText?.slice(0, 50) || signals.creativeContext?.projectDescription?.slice(0, 50) || 'Audio & Media Segment';
+        const keywords = fallbackTopic.match(/([A-Z][a-z0-9_-]+|[\u0621-\u064A]{4,})/g) || ['cinematic visual', 'thematic footage'];
+        const uniqueKeywords = Array.from(new Set(keywords)).slice(0, 3);
+
+        if (duration <= 15) {
+          return [{
+            id: 'scene_01',
+            start: 0,
+            end: duration,
+            topic: fallbackTopic,
+            stage: 'hook',
+            entities: uniqueKeywords,
+            visualOpportunities: uniqueKeywords.length > 0 ? uniqueKeywords : ['cinematic B-roll', 'engaging visual'],
+            currentVisualDensity: this.calculateVisualDensity(0, duration, existingClips),
+          }];
+        }
+
+        // Multi-scene breakdown for longer clips
+        const hookEnd = Math.min(6, Number((duration * 0.2).toFixed(1)));
+        const ctaStart = Math.max(hookEnd + 4, Number((duration - 6).toFixed(1)));
+
+        return [
+          {
+            id: 'scene_01',
+            start: 0,
+            end: hookEnd,
+            topic: `Intro Hook: ${fallbackTopic}`,
+            stage: 'hook',
+            entities: uniqueKeywords,
+            visualOpportunities: ['opening visual hook', 'dynamic title background'],
+            currentVisualDensity: this.calculateVisualDensity(0, hookEnd, existingClips),
+          },
+          {
+            id: 'scene_02',
+            start: hookEnd,
+            end: ctaStart,
+            topic: `Core Narration: ${fallbackTopic}`,
+            stage: 'core_explanation',
+            entities: uniqueKeywords,
+            visualOpportunities: uniqueKeywords.length > 0 ? uniqueKeywords : ['thematic B-roll footage', 'scene illustration'],
+            currentVisualDensity: this.calculateVisualDensity(hookEnd, ctaStart, existingClips),
+          },
+          {
+            id: 'scene_03',
+            start: ctaStart,
+            end: duration,
+            topic: `Outro Conclusion`,
+            stage: 'cta',
+            entities: uniqueKeywords,
+            visualOpportunities: ['concluding visual', 'outro graphic'],
+            currentVisualDensity: this.calculateVisualDensity(ctaStart, duration, existingClips),
+          }
+        ];
       }
       return [];
     }

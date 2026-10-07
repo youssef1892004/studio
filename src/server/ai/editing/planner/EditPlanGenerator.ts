@@ -22,6 +22,8 @@ export class EditPlanGenerator {
     const signals = SignalAggregator.aggregate({
       project,
       videoTrackItems,
+      transcriptSegments: request.transcriptSegments,
+      transcriptText: request.transcriptText,
     });
 
     // 2. Semantic Scene Analysis (LLM narrative extraction + deterministic fallback)

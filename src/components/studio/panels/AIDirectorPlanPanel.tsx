@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { resolveTranscript } from '@/lib/project-state';
 import { EditPlan, EditSuggestion } from '@/server/ai/editing/editing-intelligence.types';
 
 interface AIDirectorPlanPanelProps {
@@ -44,6 +45,8 @@ export default function AIDirectorPlanPanel({
     );
 
     try {
+      const transcriptInfo = resolveTranscript(project, videoTrackItems);
+
       const response = await fetch('/api/ai/editing/analyze-plan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -51,6 +54,8 @@ export default function AIDirectorPlanPanel({
           projectId: project?.id,
           project,
           videoTrackItems,
+          transcriptText: transcriptInfo.text || '',
+          transcriptSegments: transcriptInfo.segments || [],
           density,
           mode: 'suggest',
         }),
