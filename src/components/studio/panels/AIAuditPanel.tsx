@@ -186,7 +186,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
         dialectPreserved: result.dialectPreserved || auditResult.languageProfile?.dialect
       };
 
-      setRewrites(prev => [newRewrite, ...prev]);
+      setRewrites((prev: any[]) => [newRewrite, ...prev]);
 
       if (project?.id && token) {
         await ArtifactRegistry.register({
@@ -473,7 +473,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
                     <div className="text-[11px] font-bold text-[#00A6FB] uppercase tracking-wider flex items-center gap-1.5">
                       <ListOrdered className="w-3.5 h-3.5" /> {isRtl ? 'أهم 3 تحسينات ذات أثر عالي:' : 'Top 3 High-Leverage Fixes:'}
                     </div>
-                    {auditResult.directorsVerdict.top3Actions.map((action, i) => (
+                    {auditResult.directorsVerdict.top3Actions.map((action: any, i: number) => (
                       <div key={i} className="bg-studio-bg/90 p-3 rounded-lg border border-studio-border">
                         <div className="flex items-center justify-between mb-1">
                           <div className="flex items-center gap-2">
@@ -507,7 +507,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
                   <ShieldCheck className="w-4 h-4 text-emerald-400" /> {isRtl ? 'أجزاء قوية يُنصح بالإبقاء عليها' : 'What To Keep As-Is'}
                 </h3>
                 <div className="space-y-2">
-                  {auditResult.whatToKeepAsIs.map((keepItem, i) => (
+                  {auditResult.whatToKeepAsIs.map((keepItem: any, i: number) => (
                     <div key={i} className="text-xs text-studio-text/90 bg-studio-bg/80 p-2.5 rounded-lg border border-studio-border flex items-start gap-2">
                       <CheckIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
                       <div>
@@ -527,7 +527,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
                   <Shield className="w-4 h-4 text-[#00A6FB]" /> {isRtl ? 'عناصر محمية لهوية الصانع واللهجة' : 'Protected Identity'}
                 </h3>
                 <div className="space-y-2">
-                  {auditResult.whatWouldNotChange.map((item, i) => (
+                  {auditResult.whatWouldNotChange.map((item: any, i: number) => (
                     <div key={i} className="text-xs text-studio-text/90 bg-studio-bg/80 p-2.5 rounded-lg border border-studio-border flex items-start gap-2">
                       <span className="text-[#00A6FB] font-bold shrink-0">•</span>
                       <div>
@@ -609,7 +609,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
                     <div className="p-3 bg-studio-bg/90 rounded-lg border border-studio-border">
                       <div className="text-studio-text-muted font-semibold mb-1.5">{isRtl ? 'عبارات دالة على اللهجة:' : 'Evidence Phrases:'}</div>
                       <div className="flex flex-wrap gap-1.5">
-                        {auditResult.languageProfile.evidence.map((ev, i) => (
+                        {auditResult.languageProfile.evidence.map((ev: any, i: number) => (
                           <span key={i} className="px-2 py-0.5 bg-[#00A6FB]/10 border border-[#00A6FB]/30 text-[#00A6FB] rounded text-[11px]">
                             "{ev}"
                           </span>
@@ -621,7 +621,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
                     <div className="p-3 bg-studio-bg/90 rounded-lg border border-studio-border">
                       <div className="text-studio-text-muted font-semibold mb-1.5">{isRtl ? 'المصطلحات التقنية المحفوظة:' : 'Preserved Technical Terms:'}</div>
                       <div className="flex flex-wrap gap-1.5">
-                        {auditResult.languageProfile.preservedTechnicalTerms.map((term, i) => (
+                        {auditResult.languageProfile.preservedTechnicalTerms.map((term: any, i: number) => (
                           <span key={i} className="px-2 py-0.5 bg-studio-panel border border-studio-border text-studio-text rounded font-mono text-[11px]">
                             {term}
                           </span>
@@ -667,7 +667,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
                   <TrendingUp className="w-4 h-4 text-rose-400" /> {isRtl ? 'لحظات خطر انخفاض المشاهدات' : 'Retention Risk Moments'}
                 </h3>
                 <div className="space-y-2">
-                  {auditResult.retentionRisks.map((risk, i) => (
+                  {auditResult.retentionRisks.map((risk: any, i: number) => (
                     <div key={i} className="p-2.5 bg-studio-bg/90 rounded-lg border border-studio-border">
                       <div className="flex items-center justify-between mb-1">
                         <span className="px-2 py-0.5 bg-[#00A6FB]/15 text-[#00A6FB] font-mono text-[10px] font-bold rounded">
@@ -717,7 +717,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
                 {auditResult.hook.alternatives && auditResult.hook.alternatives.length > 0 && (
                   <div className="space-y-2">
                     <div className="text-[11px] font-bold text-studio-text-muted uppercase">{isRtl ? '3 بدائل للهوك:' : '3 Hook Alternatives:'}</div>
-                    {auditResult.hook.alternatives.map((alt, i) => (
+                    {auditResult.hook.alternatives.map((alt: any, i: number) => (
                       <div key={i} className="p-2.5 bg-studio-bg/90 rounded-lg border border-studio-border text-xs">
                         <span className="font-bold text-[#00A6FB] uppercase text-[10px] me-2">[{alt.type}]</span>
                         <span className="text-studio-text">"{alt.hook}"</span>
@@ -801,7 +801,7 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
 
               {rewrites.length > 0 && (
                 <div className="space-y-3">
-                  {rewrites.map((rw, index) => (
+                  {rewrites.map((rw: any, index: number) => (
                     <div key={rw.id} className="bg-studio-bg/90 border border-studio-border rounded-lg overflow-hidden">
                       <div className="p-3 bg-studio-panel border-b border-studio-border flex justify-between items-center">
                         <div>
