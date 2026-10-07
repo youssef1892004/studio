@@ -62,7 +62,7 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
                 return <GenericGridPanel title="Assets" description="Manage your project assets" itemName="asset" projectId={project?.id} />;
             case 'templates':
                 // [FIX] Use dedicated EffectsPanel for sound effects
-                return <EffectsPanel />;
+                return <EffectsPanel onAddToTimeline={onAddVoice} />;
             case 'filter':
                 return <FiltersPanel activeFilter={activeGlobalFilter || 'none'} onUpdateFilter={onUpdateGlobalFilter || (() => { })} />;
             case 'media':
@@ -80,7 +80,7 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
 
             case 'audio':
                 // [FIX] Use EffectsPanel for global sound effects library
-                return <EffectsPanel />;
+                return <EffectsPanel onAddToTimeline={onAddVoice} />;
             case 'harakat':
                 return (
                     <div className="h-full flex flex-col items-center justify-center text-studio-text-light/50 dark:text-studio-text/50 gap-4 p-8 text-center">
