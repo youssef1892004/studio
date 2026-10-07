@@ -327,24 +327,21 @@ export default function ViralTrendGraphPanel({
   const activePoint = computedPoints[hoveredPointIndex ?? selectedPointIndex] || computedPoints[0];
 
   return (
-    <div className="space-y-6 animate-in fade-in">
+    <div className="space-y-4 animate-in fade-in select-none">
       
       {/* 1. HERO VIRAL SCORECARD & TRAJECTORY BANNER */}
-      <div className="bg-gradient-to-br from-slate-900/90 via-blue-950/30 to-indigo-950/40 border border-blue-900/40 rounded-2xl p-6 shadow-2xl relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-80 h-80 bg-blue-500/5 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 left-0 w-60 h-60 bg-purple-500/5 rounded-full blur-2xl pointer-events-none" />
-
-        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 relative z-10">
+      <div className="bg-studio-panel border border-studio-border rounded-xl p-4 shadow-lg relative overflow-hidden">
+        <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 relative z-10">
           
           {/* Main Viral Probability Gauge */}
-          <div className="flex items-center gap-5">
-            <div className="relative w-24 h-24 flex items-center justify-center shrink-0">
+          <div className="flex items-center gap-4">
+            <div className="relative w-20 h-20 flex items-center justify-center shrink-0">
               <svg className="w-full h-full transform -rotate-90" viewBox="0 0 100 100">
                 <circle
                   cx="50"
                   cy="50"
                   r="40"
-                  className="stroke-slate-800"
+                  className="stroke-studio-border"
                   strokeWidth="8"
                   fill="transparent"
                 />
@@ -354,8 +351,8 @@ export default function ViralTrendGraphPanel({
                   r="40"
                   className={`transition-all duration-700 ease-out ${
                     computedViralScore >= 80 
-                      ? 'stroke-emerald-400 drop-shadow-[0_0_12px_rgba(52,211,153,0.6)]' 
-                      : (computedViralScore >= 65 ? 'stroke-blue-400 drop-shadow-[0_0_10px_rgba(56,189,248,0.5)]' : 'stroke-rose-400 drop-shadow-[0_0_10px_rgba(251,113,133,0.5)]')
+                      ? 'stroke-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.5)]' 
+                      : (computedViralScore >= 65 ? 'stroke-[#00A6FB] drop-shadow-[0_0_8px_rgba(0,166,251,0.5)]' : 'stroke-rose-400 drop-shadow-[0_0_8px_rgba(251,113,133,0.5)]')
                   }`}
                   strokeWidth="8"
                   strokeDasharray={251.2}
@@ -365,24 +362,24 @@ export default function ViralTrendGraphPanel({
                 />
               </svg>
               <div className="absolute flex flex-col items-center justify-center text-center">
-                <span className="text-2xl font-black text-white tracking-tight">{computedViralScore}%</span>
-                <span className="text-[9px] uppercase font-bold text-slate-400">Viral</span>
+                <span className="text-xl font-black text-studio-text tracking-tight font-mono">{computedViralScore}%</span>
+                <span className="text-[8px] uppercase font-bold text-studio-text-muted">Viral</span>
               </div>
             </div>
 
             <div>
-              <div className="flex items-center gap-2 mb-1">
-                <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${dynamicTrajectory.color}`}>
+              <div className="flex items-center gap-2 mb-1 flex-wrap">
+                <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${dynamicTrajectory.color}`}>
                   {dynamicTrajectory.label}
                 </span>
-                <span className="px-2 py-0.5 rounded bg-slate-800 text-[10px] font-mono text-slate-300 border border-slate-700 flex items-center gap-1">
+                <span className="px-2 py-0.5 rounded bg-studio-bg text-[10px] font-mono text-studio-text-muted border border-studio-border flex items-center gap-1">
                   <Flame className="w-3 h-3 text-amber-400" /> {rawTrend.bestPlatformMatch}
                 </span>
               </div>
-              <h3 className="text-lg font-bold text-white flex items-center gap-2">
+              <h3 className="text-sm font-bold text-studio-text flex items-center gap-2">
                 {isRtl ? 'احتمالية تصدّر التريند وانتشار الفيديو' : 'Viral Potential & Retention Index'}
               </h3>
-              <p className="text-xs text-slate-300 max-w-xl leading-relaxed mt-1">
+              <p className="text-xs text-studio-text/80 max-w-xl leading-relaxed mt-1">
                 {dynamicTrajectory.summary}
               </p>
             </div>
@@ -390,70 +387,69 @@ export default function ViralTrendGraphPanel({
 
           {/* Quick Metrics Cards */}
           <div className="grid grid-cols-3 gap-2 w-full lg:w-auto shrink-0">
-            <div className="bg-slate-950/60 p-3 rounded-xl border border-slate-800 text-center">
-              <div className="text-[10px] text-slate-400 font-semibold">{isRtl ? 'قوة الهوك' : 'Hook'}</div>
-              <div className="text-base font-black text-blue-400 mt-0.5">{effectiveHook}/100</div>
+            <div className="bg-studio-bg/90 p-2.5 rounded-lg border border-studio-border text-center">
+              <div className="text-[10px] text-studio-text-muted font-semibold">{isRtl ? 'الهوك' : 'Hook'}</div>
+              <div className="text-sm font-black text-[#00A6FB] mt-0.5">{effectiveHook}/100</div>
             </div>
-            <div className="bg-slate-950/60 p-3 rounded-xl border border-slate-800 text-center">
-              <div className="text-[10px] text-slate-400 font-semibold">{isRtl ? 'تسليم القيمة' : 'Value'}</div>
-              <div className={`text-base font-black mt-0.5 ${effectiveValue >= 70 ? 'text-emerald-400' : 'text-rose-400'}`}>
+            <div className="bg-studio-bg/90 p-2.5 rounded-lg border border-studio-border text-center">
+              <div className="text-[10px] text-studio-text-muted font-semibold">{isRtl ? 'تسليم القيمة' : 'Value'}</div>
+              <div className={`text-sm font-black mt-0.5 ${effectiveValue >= 70 ? 'text-emerald-400' : 'text-rose-400'}`}>
                 {effectiveValue}/100
               </div>
             </div>
-            <div className="bg-slate-950/60 p-3 rounded-xl border border-slate-800 text-center">
-              <div className="text-[10px] text-slate-400 font-semibold">{isRtl ? 'زخم التريند' : 'Trend'}</div>
-              <div className="text-base font-black text-amber-400 mt-0.5">{rawTrend.trendScore}%</div>
+            <div className="bg-studio-bg/90 p-2.5 rounded-lg border border-studio-border text-center">
+              <div className="text-[10px] text-studio-text-muted font-semibold">{isRtl ? 'زخم التريند' : 'Trend'}</div>
+              <div className="text-sm font-black text-amber-400 mt-0.5">{rawTrend.trendScore}%</div>
             </div>
           </div>
 
         </div>
-
       </div>
 
       {/* 2. THE INTERACTIVE VIRAL & RETENTION GRAPH */}
-      <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 shadow-xl">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
+      <div className="bg-studio-panel border border-studio-border rounded-xl p-4 shadow-lg">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 mb-3">
           <div>
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <BarChart2 className="w-4 h-4 text-blue-400" />
-              {isRtl ? 'منحنى الاستبقاء والتفاعل الزمني (Retention & Virality Curve)' : 'Audience Retention & Momentum Curve'}
+            <h3 className="text-xs font-bold text-studio-text flex items-center gap-2">
+              <BarChart2 className="w-4 h-4 text-[#00A6FB]" />
+              {isRtl ? 'منحنى الاستبقاء والتفاعل الزمني (Retention & Virality)' : 'Audience Retention & Momentum Curve'}
             </h3>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-[11px] text-studio-text-muted mt-0.5">
               {isRtl 
-                ? 'يوضح الرسم مسار بقاء المشاهدين عبر مراحل الفيديو، ويحدد بدقة لحظات الهبوط أو التصاعد.' 
+                ? 'يوضح الرسم مسار بقاء المشاهدين، ويحدد بدقة لحظات الهبوط أو التصاعد.' 
                 : 'Timeline curve showing audience retention drop-off risk and viral momentum.'}
             </p>
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
-            <span className="flex items-center gap-1.5 text-emerald-400">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              {isRtl ? 'منطقة الانتشار (≥80%)' : 'Viral Zone (≥80%)'}
+          <div className="flex items-center gap-2 text-[11px]">
+            <span className="flex items-center gap-1 text-emerald-400 font-semibold">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              {isRtl ? 'فيروسي (≥80%)' : 'Viral (≥80%)'}
             </span>
-            <span className="text-slate-600">•</span>
-            <span className="flex items-center gap-1.5 text-rose-400">
-              <span className="w-2 h-2 rounded-full bg-rose-400" />
-              {isRtl ? 'خطر الانسحاب (≤50%)' : 'Drop-off Risk (≤50%)'}
+            <span className="text-studio-border">•</span>
+            <span className="flex items-center gap-1 text-rose-400 font-semibold">
+              <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
+              {isRtl ? 'خطر انسحاب (≤50%)' : 'Drop-off (≤50%)'}
             </span>
           </div>
         </div>
 
         {/* SVG Curve Container */}
-        <div className="relative w-full bg-slate-950/90 rounded-xl border border-slate-800/80 p-3 overflow-hidden">
+        <div className="relative w-full bg-studio-bg rounded-lg border border-studio-border p-2 overflow-hidden">
           <svg 
             viewBox={`0 0 ${svgWidth} ${svgHeight}`} 
-            className="w-full h-auto max-h-[260px] overflow-visible select-none"
+            className="w-full h-auto max-h-[220px] overflow-visible select-none"
           >
             <defs>
               <linearGradient id="curveGradient" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={computedViralScore >= 75 ? '#38bdf8' : '#fb7185'} stopOpacity="0.45" />
-                <stop offset="100%" stopColor="#0284c7" stopOpacity="0.0" />
+                <stop offset="0%" stopColor="#00A6FB" stopOpacity="0.35" />
+                <stop offset="100%" stopColor="#0A2D47" stopOpacity="0.0" />
               </linearGradient>
 
               <linearGradient id="lineStrokeGradient" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0%" stopColor={effectiveHook >= 75 ? '#38bdf8' : '#f43f5e'} />
+                <stop offset="0%" stopColor={effectiveHook >= 75 ? '#00A6FB' : '#f43f5e'} />
                 <stop offset="50%" stopColor={effectiveValue >= 70 ? '#34d399' : '#f43f5e'} />
-                <stop offset="100%" stopColor={computedViralScore >= 70 ? '#a855f7' : '#e11d48'} />
+                <stop offset="100%" stopColor={computedViralScore >= 70 ? '#00A6FB' : '#e11d48'} />
               </linearGradient>
             </defs>
 
@@ -475,7 +471,7 @@ export default function ViralTrendGraphPanel({
               fontSize="10"
               fontWeight="bold"
             >
-              80% {isRtl ? 'حد الانتشار الفيروسي' : 'Viral Zone'}
+              80% {isRtl ? 'حد الانتشار' : 'Viral Zone'}
             </text>
 
             {/* Bottom threshold: 50% (Danger Zone) */}
@@ -495,7 +491,7 @@ export default function ViralTrendGraphPanel({
               fontSize="10"
               fontWeight="bold"
             >
-              50% {isRtl ? 'منطقة الخطر والانسحاب' : 'Drop-off Danger'}
+              50% {isRtl ? 'خطر الانسحاب' : 'Drop-off'}
             </text>
 
             {/* Filled Area Under Curve */}
@@ -506,7 +502,7 @@ export default function ViralTrendGraphPanel({
               d={svgPath}
               fill="none"
               stroke="url(#lineStrokeGradient)"
-              strokeWidth="4"
+              strokeWidth="3.5"
               strokeLinecap="round"
               className="transition-all duration-300"
             />
@@ -525,55 +521,50 @@ export default function ViralTrendGraphPanel({
                   onMouseLeave={() => setHoveredPointIndex(null)}
                   onClick={() => setSelectedPointIndex(i)}
                 >
-                  {/* Outer pulse ring if hovered or selected */}
                   {(isHovered || isSelected) && (
                     <circle
                       cx={x}
                       cy={y}
-                      r="14"
+                      r="12"
                       fill={pointColor}
                       fillOpacity="0.25"
                       className="animate-ping"
                     />
                   )}
 
-                  {/* Outer border circle */}
                   <circle
                     cx={x}
                     cy={y}
-                    r={isHovered || isSelected ? '8' : '6'}
-                    fill="#0f172a"
+                    r={isHovered || isSelected ? '7' : '5'}
+                    fill="#03131F"
                     stroke={pointColor}
-                    strokeWidth="3"
+                    strokeWidth="2.5"
                   />
 
-                  {/* Inner dot */}
                   <circle
                     cx={x}
                     cy={y}
-                    r="3"
+                    r="2.5"
                     fill={pointColor}
                   />
 
-                  {/* Label below axis */}
                   <text
                     x={x}
-                    y={paddingY + graphHeight + 18}
+                    y={paddingY + graphHeight + 16}
                     textAnchor="middle"
-                    fill={isHovered || isSelected ? '#ffffff' : '#94a3b8'}
-                    fontSize="11"
+                    fill={isHovered || isSelected ? '#ffffff' : '#6F777B'}
+                    fontSize="10"
                     fontWeight={isHovered || isSelected ? 'bold' : 'normal'}
                   >
                     {isRtl ? pt.stageNameAr.split(' ')[0] : pt.stageNameEn.split(' ')[0]}
                   </text>
 
-                  {/* Retention percentage label above node */}
                   <text
                     x={x}
-                    y={y - 12}
+                    y={y - 10}
                     textAnchor="middle"
                     fill={pointColor}
-                    fontSize="11"
+                    fontSize="10"
                     fontWeight="bold"
                   >
                     {pt.retentionPercent}%
@@ -586,25 +577,25 @@ export default function ViralTrendGraphPanel({
 
         {/* Selected Stage Detail Card */}
         {activePoint && (
-          <div className="mt-4 bg-slate-950/80 p-4 rounded-xl border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="mt-3 bg-studio-bg/90 p-3 rounded-lg border border-studio-border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <span className={`w-2.5 h-2.5 rounded-full ${activePoint.status === 'safe' ? 'bg-emerald-400' : (activePoint.status === 'warning' ? 'bg-amber-400' : 'bg-rose-400')}`} />
-                <h4 className="text-sm font-bold text-white">
+                <span className={`w-2 h-2 rounded-full ${activePoint.status === 'safe' ? 'bg-emerald-400' : (activePoint.status === 'warning' ? 'bg-amber-400' : 'bg-rose-400')}`} />
+                <h4 className="text-xs font-bold text-studio-text">
                   {isRtl ? activePoint.stageNameAr : activePoint.stageNameEn}
                 </h4>
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">
+                <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-studio-panel text-studio-text-muted border border-studio-border">
                   {activePoint.timeRange}
                 </span>
-                <span className="text-xs font-bold text-blue-400">
-                  {isRtl ? `نسبة الاستبقاء: ${activePoint.retentionPercent}%` : `Retention: ${activePoint.retentionPercent}%`}
+                <span className="text-xs font-bold text-[#00A6FB]">
+                  {isRtl ? `استبقاء: ${activePoint.retentionPercent}%` : `Retention: ${activePoint.retentionPercent}%`}
                 </span>
               </div>
-              <p className="text-xs text-slate-300 leading-relaxed">
+              <p className="text-xs text-studio-text/80 leading-relaxed">
                 {activePoint.insight}
               </p>
-              <div className="text-xs text-blue-300 flex items-center gap-1.5 pt-1">
-                <Sparkles className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+              <div className="text-xs text-[#00A6FB] flex items-center gap-1 pt-0.5">
+                <Sparkles className="w-3.5 h-3.5 text-[#00A6FB] shrink-0" />
                 <span><strong>{isRtl ? 'نصيحة المخرج:' : 'Director Tip:'}</strong> {activePoint.advice}</span>
               </div>
             </div>
@@ -613,7 +604,7 @@ export default function ViralTrendGraphPanel({
               {onApplyImprovement && (
                 <button
                   onClick={() => onApplyImprovement(activePoint.advice)}
-                  className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-lg transition-all shadow-md flex items-center gap-1"
+                  className="px-3 py-1.5 bg-[#00A6FB] hover:bg-[#0095e0] text-white font-bold text-xs rounded-lg transition-all shadow-md flex items-center gap-1"
                 >
                   <Zap className="w-3.5 h-3.5" /> {isRtl ? 'تطبيق التحسين' : 'Apply Fix'}
                 </button>
@@ -623,10 +614,10 @@ export default function ViralTrendGraphPanel({
         )}
 
         {/* Interactive "What-if" Simulation Sliders */}
-        <div className="mt-4 p-4 bg-slate-950/50 rounded-xl border border-slate-800/80">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-              <Sliders className="w-3.5 h-3.5 text-indigo-400" />
+        <div className="mt-3 p-3 bg-studio-bg/90 rounded-lg border border-studio-border">
+          <div className="flex items-center justify-between mb-2.5">
+            <span className="text-xs font-bold text-studio-text flex items-center gap-1.5">
+              <Sliders className="w-3.5 h-3.5 text-[#00A6FB]" />
               {isRtl ? 'محاكاة تفاعلية: ماذا لو غيّرت الهوك أو رفعت القيمة؟' : 'Interactive "What-If" Simulation'}
             </span>
             {(simulatedHook !== null || simulatedValue !== null) && (
@@ -635,18 +626,18 @@ export default function ViralTrendGraphPanel({
                   setSimulatedHook(null);
                   setSimulatedValue(null);
                 }}
-                className="text-[11px] text-slate-400 hover:text-white flex items-center gap-1 transition-colors"
+                className="text-[11px] text-studio-text-muted hover:text-studio-text flex items-center gap-1 transition-colors"
               >
                 <RefreshCw className="w-3 h-3" /> {isRtl ? 'إعادة ضبط' : 'Reset'}
               </button>
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <div className="flex justify-between text-xs mb-1">
-                <span className="text-slate-400">{isRtl ? 'قوة الهوك (Hook Power)' : 'Hook Power'}</span>
-                <span className="font-bold text-blue-400 font-mono">{effectiveHook}/100</span>
+                <span className="text-studio-text-muted">{isRtl ? 'قوة الهوك (Hook)' : 'Hook Power'}</span>
+                <span className="font-bold text-[#00A6FB] font-mono">{effectiveHook}/100</span>
               </div>
               <input
                 type="range"
@@ -654,17 +645,17 @@ export default function ViralTrendGraphPanel({
                 max="100"
                 value={effectiveHook}
                 onChange={(e) => setSimulatedHook(Number(e.target.value))}
-                className="w-full accent-blue-500 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
+                className="w-full accent-[#00A6FB] cursor-pointer h-1.5 bg-studio-panel rounded-lg"
               />
-              <div className="flex justify-between text-[10px] text-slate-500 mt-0.5">
+              <div className="flex justify-between text-[10px] text-studio-text-muted mt-0.5">
                 <span>{isRtl ? 'هوك بطيء (20)' : 'Weak (20)'}</span>
-                <span>{isRtl ? 'هوك صادم ومثير (100)' : 'Viral Magnet (100)'}</span>
+                <span>{isRtl ? 'هوك خاطف (100)' : 'Viral Magnet (100)'}</span>
               </div>
             </div>
 
             <div>
               <div className="flex justify-between text-xs mb-1">
-                <span className="text-slate-400">{isRtl ? 'كثافة القيمة (Value Delivery)' : 'Value Delivery'}</span>
+                <span className="text-studio-text-muted">{isRtl ? 'كثافة القيمة (Value)' : 'Value Delivery'}</span>
                 <span className="font-bold text-emerald-400 font-mono">{effectiveValue}/100</span>
               </div>
               <input
@@ -673,11 +664,11 @@ export default function ViralTrendGraphPanel({
                 max="100"
                 value={effectiveValue}
                 onChange={(e) => setSimulatedValue(Number(e.target.value))}
-                className="w-full accent-emerald-500 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
+                className="w-full accent-emerald-500 cursor-pointer h-1.5 bg-studio-panel rounded-lg"
               />
-              <div className="flex justify-between text-[10px] text-slate-500 mt-0.5">
+              <div className="flex justify-between text-[10px] text-studio-text-muted mt-0.5">
                 <span>{isRtl ? 'حشو دون نتيجة (20)' : 'Fluff (20)'}</span>
-                <span>{isRtl ? 'قيمة مكثفة ومباشرة (100)' : 'Pure Gold (100)'}</span>
+                <span>{isRtl ? 'قيمة مكثفة (100)' : 'Pure Gold (100)'}</span>
               </div>
             </div>
           </div>
@@ -686,22 +677,22 @@ export default function ViralTrendGraphPanel({
       </div>
 
       {/* 3. AI TREND INTELLIGENCE & COMPETITOR RESEARCH */}
-      <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-5">
-        <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
+      <div className="bg-studio-panel border border-studio-border rounded-xl p-4 shadow-lg space-y-4">
+        <div className="flex items-center justify-between border-b border-studio-border pb-2.5">
           <div className="flex items-center gap-2">
-            <Compass className="w-5 h-5 text-purple-400" />
+            <Compass className="w-4 h-4 text-[#00A6FB]" />
             <div>
-              <h3 className="text-sm font-bold text-white">
+              <h3 className="text-xs font-bold text-studio-text">
                 {isRtl ? 'ذكاء التريند والبحث المتقدم في المنصات' : 'AI Trend Intelligence & Competitor Search'}
               </h3>
-              <p className="text-xs text-slate-400">
+              <p className="text-[11px] text-studio-text-muted">
                 {isRtl 
-                  ? 'تحليل الموضوع الحالي مقارنة بأقوى 10 فيديوهات رائدة على تيك توك وريلز لنفس الفكرة.' 
+                  ? 'تحليل الموضوع الحالي مقارنة بأقوى 10 فيديوهات رائدة على تيك توك وريلز.' 
                   : 'Niche topic momentum and viral hooks tailored to this concept.'}
               </p>
             </div>
           </div>
-          <span className="px-3 py-1 bg-purple-950/40 border border-purple-800/40 text-purple-300 text-xs font-bold rounded-full font-mono flex items-center gap-1.5">
+          <span className="px-2.5 py-0.5 bg-[#00A6FB]/15 border border-[#00A6FB]/30 text-[#00A6FB] text-xs font-bold rounded-full font-mono flex items-center gap-1">
             <Flame className="w-3.5 h-3.5 text-amber-400" />
             {rawTrend.trendVolume}
           </span>
@@ -710,21 +701,21 @@ export default function ViralTrendGraphPanel({
         {/* Trending Keywords & Hashtags */}
         <div className="space-y-3">
           <div>
-            <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">
+            <div className="text-[11px] font-bold text-studio-text-muted uppercase tracking-wider mb-2">
               {isRtl ? 'الكلمات المفتاحية الأكثر بحثاً حالياً لنفس الموضوع:' : 'High-Search Trend Keywords:'}
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-1.5">
               {rawTrend.trendingKeywords.map((kw, i) => (
                 <button
                   key={i}
                   onClick={() => handleCopy(kw)}
-                  className="px-3 py-1.5 bg-slate-950/60 hover:bg-slate-800 text-slate-200 text-xs rounded-xl border border-slate-800 hover:border-slate-700 transition-all flex items-center gap-1.5 group"
+                  className="px-2.5 py-1 bg-studio-bg hover:bg-studio-highlight/30 text-studio-text text-xs rounded-lg border border-studio-border hover:border-[#00A6FB]/50 transition-all flex items-center gap-1.5 group"
                 >
                   <span>{kw}</span>
                   {copiedTag === kw ? (
                     <Check className="w-3 h-3 text-emerald-400" />
                   ) : (
-                    <Copy className="w-3 h-3 text-slate-500 group-hover:text-slate-300" />
+                    <Copy className="w-3 h-3 text-studio-text-muted group-hover:text-studio-text" />
                   )}
                 </button>
               ))}
@@ -732,15 +723,15 @@ export default function ViralTrendGraphPanel({
           </div>
 
           <div>
-            <div className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">
+            <div className="text-[11px] font-bold text-studio-text-muted uppercase tracking-wider mb-2">
               {isRtl ? 'الهاشتاجات المقترحة لرفع سرعة الانتشار:' : 'Recommended Viral Hashtags:'}
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-1.5">
               {rawTrend.trendingHashtags.map((tag, i) => (
                 <button
                   key={i}
                   onClick={() => handleCopy(tag)}
-                  className="px-3 py-1 bg-blue-950/30 hover:bg-blue-900/40 text-blue-300 text-xs rounded-lg border border-blue-900/40 transition-colors font-mono"
+                  className="px-2.5 py-0.5 bg-studio-bg hover:bg-studio-highlight/30 text-[#00A6FB] text-xs rounded-lg border border-studio-border transition-colors font-mono"
                 >
                   {tag}
                 </button>
@@ -751,21 +742,21 @@ export default function ViralTrendGraphPanel({
 
         {/* Proven Viral Angles for Topic */}
         {rawTrend.viralAngles && rawTrend.viralAngles.length > 0 && (
-          <div className="space-y-2.5">
-            <div className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+          <div className="space-y-2">
+            <div className="text-[11px] font-bold text-studio-text-muted uppercase tracking-wider flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-amber-400" />
               {isRtl ? 'أقوى زوايا الطرح الفيروسي المناسبة لهذا الموضوع:' : 'Top Viral Angles for this Topic:'}
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               {rawTrend.viralAngles.map((angle, i) => (
-                <div key={i} className="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 hover:border-blue-900/40 transition-colors">
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-xs font-bold text-white">{angle.title}</span>
-                    <span className="text-[10px] font-bold text-emerald-400 bg-emerald-950/40 px-2 py-0.5 rounded">
+                <div key={i} className="bg-studio-bg/90 p-3 rounded-lg border border-studio-border hover:border-[#00A6FB]/40 transition-colors">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs font-bold text-studio-text">{angle.title}</span>
+                    <span className="text-[10px] font-bold text-emerald-400 bg-emerald-950/40 px-1.5 py-0.2 rounded">
                       {angle.engagementBoost}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-400 leading-relaxed">
+                  <p className="text-xs text-studio-text/80 leading-relaxed">
                     {angle.description}
                   </p>
                 </div>
@@ -776,15 +767,15 @@ export default function ViralTrendGraphPanel({
 
         {/* Competitive Gaps */}
         {rawTrend.competitiveGaps && rawTrend.competitiveGaps.length > 0 && (
-          <div className="p-4 bg-slate-950/60 rounded-xl border border-slate-800/80">
-            <div className="text-xs font-bold text-slate-300 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+          <div className="p-3 bg-studio-bg/90 rounded-lg border border-studio-border">
+            <div className="text-[11px] font-bold text-studio-text-muted uppercase tracking-wider mb-2 flex items-center gap-1.5">
               <ShieldAlert className="w-3.5 h-3.5 text-rose-400" />
-              {isRtl ? 'فجوة المنافسة (نقاط ضعف المنافسين التي تجعل هذا الفيديو متفوقاً):' : 'Competitive Gaps to Exploit:'}
+              {isRtl ? 'فجوة المنافسة (نقاط تفوق هذا الفيديو):' : 'Competitive Gaps to Exploit:'}
             </div>
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               {rawTrend.competitiveGaps.map((gap, i) => (
-                <div key={i} className="text-xs text-slate-300 flex items-start gap-2">
-                  <span className="text-blue-400 font-bold shrink-0">•</span>
+                <div key={i} className="text-xs text-studio-text/80 flex items-start gap-1.5">
+                  <span className="text-[#00A6FB] font-bold shrink-0">•</span>
                   <span>{gap}</span>
                 </div>
               ))}
@@ -795,16 +786,16 @@ export default function ViralTrendGraphPanel({
 
       {/* 4. INSTANT VIRAL BOOST RECOMMENDATIONS */}
       {rawViral.viralBoostActions && rawViral.viralBoostActions.length > 0 && (
-        <div className="bg-gradient-to-r from-blue-950/30 via-slate-900/60 to-purple-950/30 border border-blue-900/30 rounded-2xl p-5 shadow-xl">
-          <div className="text-xs font-bold text-slate-300 uppercase tracking-wider mb-3 flex items-center gap-1.5">
-            <Zap className="w-4 h-4 text-amber-400" />
-            {isRtl ? 'إجراءات فورية مقترحة لرفع احتمالية الفيرل إلى 90%+ :' : 'Instant Viral Boost Actions (Target ≥90%):'}
+        <div className="bg-studio-panel border border-studio-border rounded-xl p-4 shadow-lg">
+          <div className="text-[11px] font-bold text-studio-text-muted uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
+            <Zap className="w-3.5 h-3.5 text-amber-400" />
+            {isRtl ? 'إجراءات فورية مقترحة لرفع الفيرل إلى 90%+ :' : 'Instant Viral Boost Actions (Target ≥90%):'}
           </div>
-          <div className="space-y-2.5">
+          <div className="space-y-2">
             {rawViral.viralBoostActions.map((actionItem, i) => (
-              <div key={i} className="bg-slate-950/80 p-3 rounded-xl border border-slate-800 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-xs text-slate-200">
-                  <span className="w-5 h-5 rounded-full bg-blue-600/30 text-blue-300 font-bold text-[11px] flex items-center justify-center shrink-0">
+              <div key={i} className="bg-studio-bg/90 p-2.5 rounded-lg border border-studio-border flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs text-studio-text">
+                  <span className="w-5 h-5 rounded-full bg-[#00A6FB]/20 text-[#00A6FB] font-bold text-[10px] flex items-center justify-center shrink-0">
                     {i + 1}
                   </span>
                   <span>{actionItem.action}</span>
@@ -813,8 +804,8 @@ export default function ViralTrendGraphPanel({
                   <span className="text-xs font-bold text-emerald-400 font-mono">
                     +{actionItem.potentialScoreGain}%
                   </span>
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                    actionItem.impact === 'CRITICAL' ? 'bg-rose-950/50 text-rose-300' : 'bg-blue-950/50 text-blue-300'
+                  <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded ${
+                    actionItem.impact === 'CRITICAL' ? 'bg-rose-950/50 text-rose-300' : 'bg-studio-highlight text-studio-text'
                   }`}>
                     {actionItem.impact}
                   </span>

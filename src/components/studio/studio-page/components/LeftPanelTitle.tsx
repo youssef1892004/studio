@@ -67,6 +67,11 @@ export function LeftPanelTitle({ studio }: LeftPanelTitleProps) {
           <FileText className="w-4 h-4" />
           <span>Transcript</span>
         </>
+      ) : activeLeftTool === "ai_audit" ? (
+        <>
+          <Sparkles className="w-4 h-4 text-[#00A6FB]" />
+          <span>AI Audit</span>
+        </>
       ) : (
         <span>Studio</span>
       )}

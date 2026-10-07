@@ -217,26 +217,26 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
 
   if (!auditResult && !isAuditing) {
     return (
-      <div className="h-full flex flex-col items-center justify-center text-slate-400 p-8 text-center bg-[#020617]">
-        <div className="w-20 h-20 rounded-2xl bg-blue-900/20 border border-blue-500/20 flex items-center justify-center mb-6 shadow-[0_0_50px_rgba(56,189,248,0.15)]">
-          <Brain className="w-10 h-10 text-[#38BDF8]" />
+      <div className="h-full flex flex-col items-center justify-center text-studio-text-muted p-6 text-center bg-studio-bg">
+        <div className="w-16 h-16 rounded-2xl bg-studio-panel border border-[#00A6FB]/30 flex items-center justify-center mb-5 shadow-lg shadow-[#00A6FB]/10">
+          <Brain className="w-8 h-8 text-[#00A6FB]" />
         </div>
-        <h2 className="text-xl font-bold text-white mb-2">Muejam AI Content Director V1</h2>
-        <p className="text-sm max-w-sm mb-6 text-slate-400 leading-relaxed">
+        <h2 className="text-lg font-bold text-studio-text mb-2">Muejam AI Content Director V1</h2>
+        <p className="text-xs max-w-xs mb-6 text-studio-text-muted leading-relaxed">
           {isRtl 
             ? 'محرك تحليل وفهم المحتوى الإخراجي المتكامل، يحلل الخطاب، الإيقاع، نقاط الاستبقاء، ويحدد أولويات المونتاج ذات الأثر العالي.'
             : 'Production-ready AI Video Understanding & Content Analysis Engine analyzing narrative, retention, comprehension, and high-leverage priorities.'}
         </p>
 
-        <div className="flex flex-wrap items-center justify-center gap-2 mb-6 bg-slate-900/60 p-2 rounded-xl border border-slate-800">
+        <div className="flex flex-wrap items-center justify-center gap-1.5 mb-6 bg-studio-panel/80 p-1.5 rounded-xl border border-studio-border">
           {(['minimal', 'balanced', 'dynamic'] as const).map(d => (
             <button
               key={d}
               onClick={() => setDensity(d)}
               className={`px-3 py-1 text-xs font-semibold rounded-lg transition-all ${
                 density === d 
-                  ? 'bg-blue-600 text-white shadow-md' 
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                  ? 'bg-[#00A6FB] text-white shadow-sm' 
+                  : 'text-studio-text-muted hover:text-studio-text hover:bg-studio-highlight/30'
               }`}
             >
               {d.charAt(0).toUpperCase() + d.slice(1)} Mode
@@ -246,9 +246,9 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
 
         <button 
           onClick={handleRunAudit} 
-          className="px-8 py-3 bg-[#00A6FB] text-white font-bold rounded-xl hover:bg-[#0095e0] transition-all shadow-lg shadow-[#00A6FB]/25 flex items-center gap-2"
+          className="px-6 py-2.5 bg-[#00A6FB] hover:bg-[#0095e0] text-white font-bold rounded-xl transition-all shadow-lg shadow-[#00A6FB]/25 flex items-center gap-2 text-sm"
         >
-          <Play className="w-5 h-5 fill-current" /> {isRtl ? 'تشغيل الفحص الإخراجي V1' : 'Run Director V1 Audit'}
+          <Play className="w-4 h-4 fill-current" /> {isRtl ? 'تشغيل الفحص الإخراجي V1' : 'Run Director V1 Audit'}
         </button>
       </div>
     );
@@ -256,12 +256,14 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
 
   if (isAuditing) {
     return (
-      <div className="h-full flex flex-col items-center justify-center bg-[#020617]">
-        <Loader2 className="w-12 h-12 text-[#38BDF8] animate-spin mb-4" />
-        <p className="text-slate-200 font-bold animate-pulse text-lg">
+      <div className="h-full flex flex-col items-center justify-center bg-studio-bg p-6 text-center">
+        <div className="w-16 h-16 rounded-2xl bg-studio-panel border border-[#00A6FB]/30 flex items-center justify-center mb-4 shadow-lg shadow-[#00A6FB]/10">
+          <Loader2 className="w-8 h-8 text-[#00A6FB] animate-spin" />
+        </div>
+        <p className="text-studio-text font-bold text-base animate-pulse">
           {isRtl ? 'المخرج الذكي V1 يحلل المحتوى والسرد ونقاط الاستبقاء...' : 'Senior AI Director V1 Analyzing Content & Retention...'}
         </p>
-        <p className="text-slate-500 text-sm mt-2">
+        <p className="text-studio-text-muted text-xs mt-2 max-w-xs leading-relaxed">
           {isRtl ? 'فحص اللهجة، سرعة الإلقاء، فجوات الفهم، وتحديد أهم 3 تحسينات عالية التأثير' : 'Evaluating dialect, pacing, comprehension gaps, and top 3 high-leverage fixes'}
         </p>
       </div>
@@ -269,16 +271,17 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
   }
 
   return (
-    <div className="h-full flex flex-col bg-[#020617] overflow-y-auto custom-scrollbar animate-in fade-in">
-      {/* Header bar */}
-      <div className="sticky top-0 z-20 bg-[#020617]/95 backdrop-blur-md border-b border-[#1E293B] p-4 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-blue-500/10 border border-blue-500/30 flex items-center justify-center">
-            <Brain className="w-4 h-4 text-[#38BDF8]" />
+    <div className="h-full flex flex-col bg-studio-bg overflow-y-auto custom-scrollbar animate-in fade-in text-studio-text select-none">
+      {/* Sub-header Bar matching Studio */}
+      <div className="sticky top-0 z-20 bg-studio-panel/95 backdrop-blur-md border-b border-studio-border px-4 py-2.5 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-2.5">
+          <div className="w-7 h-7 rounded-lg bg-[#00A6FB]/15 border border-[#00A6FB]/30 flex items-center justify-center">
+            <Brain className="w-4 h-4 text-[#00A6FB]" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              Content Director <span className="text-[10px] text-blue-400 bg-blue-900/40 px-2 py-0.5 rounded font-mono">V1</span>
+            <h2 className="text-xs font-bold text-studio-text flex items-center gap-1.5">
+              Content Director
+              <span className="text-[10px] text-[#00A6FB] bg-[#00A6FB]/15 border border-[#00A6FB]/30 px-1.5 py-0.2 rounded font-mono font-medium">V1</span>
             </h2>
           </div>
         </div>
@@ -286,30 +289,31 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
         <div className="flex items-center gap-2">
           <button 
             onClick={handleRunAudit} 
-            className="px-3 py-1.5 bg-slate-800/80 text-slate-200 text-xs font-bold rounded-lg hover:bg-slate-700 transition-colors flex items-center gap-1.5 border border-slate-700"
+            className="px-2.5 py-1.5 bg-studio-bg hover:bg-studio-highlight/30 text-studio-text text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 border border-studio-border shadow-sm"
           >
-            <RotateCcw className="w-3.5 h-3.5" /> {isRtl ? 'إعادة الفحص' : 'Re-audit'}
+            <RotateCcw className="w-3.5 h-3.5 text-[#00A6FB]" />
+            <span>{isRtl ? 'إعادة الفحص' : 'Re-audit'}</span>
           </button>
         </div>
       </div>
 
       {/* Navigation Sub-Tabs */}
-      <div className="flex items-center border-b border-slate-800/80 px-4 bg-slate-950/40 text-xs font-semibold overflow-x-auto no-scrollbar">
+      <div className="flex items-center border-b border-studio-border px-2 bg-studio-panel/60 text-xs font-medium overflow-x-auto no-scrollbar shrink-0">
         {[
-          { id: 'verdict', label: isRtl ? 'قرار المخرج' : 'Director Verdict' },
-          { id: 'viral_graph', label: isRtl ? '🔥 الانتشار والتريند (Viral & Trends)' : '🔥 Viral & Trends Graph' },
+          { id: 'verdict', label: isRtl ? 'قرار المخرج' : 'Verdict' },
+          { id: 'viral_graph', label: isRtl ? 'الانتشار والتريند 🔥' : 'Viral & Trends 🔥' },
           { id: 'breakdown', label: isRtl ? 'الدرجات واللهجة' : 'Scores & Dialect' },
-          { id: 'pacing_retention', label: isRtl ? 'الإيقاع والاستبقاء' : 'Pacing & Retention' },
+          { id: 'pacing_retention', label: isRtl ? 'الإيقاع والاستبقاء' : 'Pacing' },
           { id: 'hook_cta', label: isRtl ? 'الهوك والـ CTA' : 'Hook & CTA' },
-          { id: 'rewrite', label: isRtl ? 'إعادة الصياغة' : 'Script Rewrite' }
+          { id: 'rewrite', label: isRtl ? 'إعادة الصياغة' : 'Rewrite' }
         ].map(tab => (
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id as any)}
-            className={`px-3.5 py-2.5 border-b-2 whitespace-nowrap transition-all ${
+            className={`px-3 py-2 border-b-2 whitespace-nowrap text-xs transition-all ${
               activeTab === tab.id 
-                ? 'border-blue-500 text-blue-400 font-bold bg-blue-950/20' 
-                : 'border-transparent text-slate-400 hover:text-slate-200'
+                ? 'border-[#00A6FB] text-[#00A6FB] font-bold bg-[#00A6FB]/10' 
+                : 'border-transparent text-studio-text-muted hover:text-studio-text hover:bg-studio-panel/40'
             }`}
           >
             {tab.label}
@@ -318,107 +322,168 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
       </div>
 
       {/* Main Content Area */}
-      <div className="p-5 space-y-6">
+      <div className="p-4 space-y-4">
         
         {/* TAB 1: VERDICT */}
         {activeTab === 'verdict' && (
-          <div className="space-y-6">
+          <div className="space-y-4">
             {/* Health Scorecard */}
-            <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-5 shadow-xl">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-emerald-400" /> {isRtl ? 'صحة وأداء الفيديو' : 'Video Health & Performance'}
+            <div className="bg-studio-panel border border-studio-border rounded-xl p-4 shadow-lg">
+              <div className="flex items-center justify-between mb-3.5">
+                <h3 className="text-xs font-bold text-studio-text uppercase tracking-wider flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-[#00A6FB]" />
+                  <span>{isRtl ? 'صحة وأداء الفيديو' : 'Video Health & Performance'}</span>
                 </h3>
                 {auditResult?.languageProfile?.dialect && (
-                  <span className="px-3 py-1 bg-purple-900/30 border border-purple-500/40 text-purple-300 text-xs font-bold rounded-full flex items-center gap-1.5 font-mono">
+                  <span className="px-2.5 py-0.5 bg-[#00A6FB]/10 border border-[#00A6FB]/30 text-[#00A6FB] text-[11px] font-semibold rounded-full flex items-center gap-1 font-mono">
                     <span>🗣️</span> {auditResult.languageProfile.dialect.toUpperCase()} • {((auditResult.languageProfile.confidence || 0.94) * 100).toFixed(0)}%
                   </span>
                 )}
               </div>
 
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5 mb-4">
-                <div className="bg-slate-950/60 p-3 rounded-xl border border-slate-800/60 text-center">
-                  <div className="text-[10px] text-slate-500 uppercase font-semibold">{isRtl ? 'الهوك' : 'Hook'}</div>
-                  <div className="text-lg font-black text-blue-400">{auditResult?.healthScores?.hook || 80}/100</div>
+              {/* 5 Metrics Grid - Robust 2-Column Responsive Layout for Sidebars (Never overlaps!) */}
+              <div className="grid grid-cols-2 gap-2 mb-3">
+                {/* 1. Hook */}
+                <div className="bg-studio-bg/90 p-2.5 rounded-lg border border-studio-border/70 flex flex-col justify-between">
+                  <div className="flex items-center justify-between text-[11px] text-studio-text-muted font-medium">
+                    <span>{isRtl ? 'الهوك' : 'Hook'}</span>
+                    <span className="text-[10px] text-[#00A6FB] font-mono font-bold">
+                      {auditResult?.healthScores?.hook || 80}%
+                    </span>
+                  </div>
+                  <div className="text-lg font-black text-studio-text mt-1">
+                    {auditResult?.healthScores?.hook || 80}<span className="text-[10px] font-normal text-studio-text-muted">/100</span>
+                  </div>
+                  <div className="w-full h-1 bg-studio-panel rounded-full mt-1.5 overflow-hidden">
+                    <div className="h-full rounded-full bg-[#00A6FB]" style={{ width: `${auditResult?.healthScores?.hook || 80}%` }} />
+                  </div>
                 </div>
-                <div className="bg-slate-950/60 p-3 rounded-xl border border-slate-800/60 text-center">
-                  <div className="text-[10px] text-slate-500 uppercase font-semibold">{isRtl ? 'الوضوح' : 'Clarity'}</div>
-                  <div className="text-lg font-black text-emerald-400">{auditResult?.healthScores?.clarity || 90}/100</div>
+
+                {/* 2. Clarity */}
+                <div className="bg-studio-bg/90 p-2.5 rounded-lg border border-studio-border/70 flex flex-col justify-between">
+                  <div className="flex items-center justify-between text-[11px] text-studio-text-muted font-medium">
+                    <span>{isRtl ? 'الوضوح' : 'Clarity'}</span>
+                    <span className="text-[10px] text-emerald-400 font-mono font-bold">
+                      {auditResult?.healthScores?.clarity || 90}%
+                    </span>
+                  </div>
+                  <div className="text-lg font-black text-studio-text mt-1">
+                    {auditResult?.healthScores?.clarity || 90}<span className="text-[10px] font-normal text-studio-text-muted">/100</span>
+                  </div>
+                  <div className="w-full h-1 bg-studio-panel rounded-full mt-1.5 overflow-hidden">
+                    <div className="h-full rounded-full bg-emerald-400" style={{ width: `${auditResult?.healthScores?.clarity || 90}%` }} />
+                  </div>
                 </div>
-                <div className="bg-slate-950/60 p-3 rounded-xl border border-slate-800/60 text-center">
-                  <div className="text-[10px] text-slate-500 uppercase font-semibold">{isRtl ? 'الإيقاع' : 'Pacing'}</div>
-                  <div className="text-lg font-black text-indigo-400">{auditResult?.healthScores?.pacing || 85}/100</div>
+
+                {/* 3. Pacing */}
+                <div className="bg-studio-bg/90 p-2.5 rounded-lg border border-studio-border/70 flex flex-col justify-between">
+                  <div className="flex items-center justify-between text-[11px] text-studio-text-muted font-medium">
+                    <span>{isRtl ? 'الإيقاع' : 'Pacing'}</span>
+                    <span className="text-[10px] text-sky-400 font-mono font-bold">
+                      {auditResult?.healthScores?.pacing || 85}%
+                    </span>
+                  </div>
+                  <div className="text-lg font-black text-studio-text mt-1">
+                    {auditResult?.healthScores?.pacing || 85}<span className="text-[10px] font-normal text-studio-text-muted">/100</span>
+                  </div>
+                  <div className="w-full h-1 bg-studio-panel rounded-full mt-1.5 overflow-hidden">
+                    <div className="h-full rounded-full bg-sky-400" style={{ width: `${auditResult?.healthScores?.pacing || 85}%` }} />
+                  </div>
                 </div>
-                <div className="bg-slate-950/60 p-3 rounded-xl border border-slate-800/60 text-center">
-                  <div className="text-[10px] text-slate-500 uppercase font-semibold">{isRtl ? 'القيمة' : 'Value'}</div>
-                  <div className="text-lg font-black text-amber-400">{auditResult?.healthScores?.value || 88}/100</div>
+
+                {/* 4. Value */}
+                <div className="bg-studio-bg/90 p-2.5 rounded-lg border border-studio-border/70 flex flex-col justify-between">
+                  <div className="flex items-center justify-between text-[11px] text-studio-text-muted font-medium">
+                    <span>{isRtl ? 'القيمة' : 'Value'}</span>
+                    <span className="text-[10px] text-amber-400 font-mono font-bold">
+                      {auditResult?.healthScores?.value || 88}%
+                    </span>
+                  </div>
+                  <div className="text-lg font-black text-studio-text mt-1">
+                    {auditResult?.healthScores?.value || 88}<span className="text-[10px] font-normal text-studio-text-muted">/100</span>
+                  </div>
+                  <div className="w-full h-1 bg-studio-panel rounded-full mt-1.5 overflow-hidden">
+                    <div className="h-full rounded-full bg-amber-400" style={{ width: `${auditResult?.healthScores?.value || 88}%` }} />
+                  </div>
                 </div>
-                <div className="bg-slate-950/60 p-3 rounded-xl border border-slate-800/60 text-center">
-                  <div className="text-[10px] text-slate-500 uppercase font-semibold">{isRtl ? 'الخاتمة (CTA)' : 'CTA'}</div>
-                  <div className="text-lg font-black text-pink-400">{auditResult?.healthScores?.cta || 75}/100</div>
+
+                {/* 5. CTA - Spans full 2 columns with neat horizontal layout */}
+                <div className="col-span-2 bg-studio-bg/90 p-2.5 rounded-lg border border-studio-border/70 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <div className="text-[11px] text-studio-text-muted font-medium">{isRtl ? 'الخاتمة والدعوة للإجراء (CTA)' : 'Call To Action (CTA)'}</div>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <div className="w-20 h-1.5 bg-studio-panel rounded-full overflow-hidden">
+                      <div className="h-full rounded-full bg-[#00A6FB]" style={{ width: `${auditResult?.healthScores?.cta || 75}%` }} />
+                    </div>
+                    <div className="text-sm font-black text-studio-text font-mono">
+                      {auditResult?.healthScores?.cta || 75}<span className="text-[10px] font-normal text-studio-text-muted">/100</span>
+                    </div>
+                  </div>
                 </div>
               </div>
 
               {/* Direct Viral & Trend Graph Shortcut Card */}
               <div 
                 onClick={() => setActiveTab('viral_graph')}
-                className="p-3 bg-gradient-to-r from-blue-950/40 via-purple-950/30 to-slate-950 border border-blue-500/30 hover:border-blue-400/60 rounded-xl cursor-pointer transition-all flex items-center justify-between group shadow-lg"
+                className="p-3 bg-gradient-to-r from-studio-bg via-[#082236] to-studio-bg border border-studio-border hover:border-[#00A6FB]/60 rounded-xl cursor-pointer transition-all flex items-center justify-between group shadow-sm"
               >
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-lg bg-blue-500/20 border border-blue-500/40 flex items-center justify-center text-blue-400 group-hover:scale-105 transition-transform shrink-0">
-                    <TrendingUp className="w-5 h-5 text-emerald-400" />
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-lg bg-[#00A6FB]/15 border border-[#00A6FB]/30 flex items-center justify-center text-[#00A6FB] group-hover:scale-105 transition-transform shrink-0">
+                    <TrendingUp className="w-5 h-5 text-[#00A6FB]" />
                   </div>
-                  <div>
-                    <div className="text-xs font-bold text-white flex items-center gap-2">
-                      <span>{isRtl ? 'مؤشر الانتشار ومنحنى التريند الفيروسي' : 'Viral Potential & Retention Curve'}</span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-950/80 text-emerald-300 border border-emerald-800/40">
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-studio-text flex items-center gap-1.5 flex-wrap">
+                      <span>{isRtl ? 'مؤشر الانتشار ومنحنى التريند' : 'Viral Potential & Trends'}</span>
+                      <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-[#00A6FB]/15 text-[#00A6FB] border border-[#00A6FB]/30 font-mono">
                         {auditResult?.viralAnalysis?.overallViralScore || Math.min(100, Math.round(((auditResult?.healthScores?.hook || 80) * 0.35) + ((auditResult?.healthScores?.value || 80) * 0.30) + 35))}%
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      {isRtl ? 'شاهد المنحنى الزمني للهوك vs القيمة وتحليل التريند للموضوع' : 'Inspect audience retention drop-off risk and topic trends'}
+                    <p className="text-[11px] text-studio-text-muted mt-0.5 truncate">
+                      {isRtl ? 'شاهد المنحنى الزمني للهوك vs القيمة وتحليل التريند' : 'Inspect retention drop-off risk & trends'}
                     </p>
                   </div>
                 </div>
-                <span className="text-xs text-blue-400 font-bold flex items-center gap-1 group-hover:translate-x-[-3px] transition-transform shrink-0">
-                  {isRtl ? 'عرض الرسم البياني ←' : 'Open Graph →'}
-                </span>
+                <div className="flex items-center gap-1 text-xs text-[#00A6FB] font-bold shrink-0 ps-2 group-hover:translate-x-[-2px] transition-transform">
+                  <span>{isRtl ? 'عرض الرسم' : 'View'}</span>
+                  {isRtl ? <ChevronRight className="w-3.5 h-3.5 rotate-180" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                </div>
               </div>
             </div>
 
             {/* Director's Verdict & Top 3 High-Leverage Fixes */}
             {auditResult?.directorsVerdict && (
-              <div className="bg-gradient-to-br from-blue-950/30 to-indigo-950/20 border border-blue-900/40 rounded-2xl p-5 shadow-xl">
-                <div className="flex items-center gap-2 mb-3">
-                  <Award className="w-5 h-5 text-yellow-400" />
-                  <h3 className="text-sm font-bold text-white uppercase tracking-wider">{isRtl ? 'قرار المخرج العام' : "Director's Verdict"}</h3>
+              <div className="bg-studio-panel border border-studio-border rounded-xl p-4 shadow-lg">
+                <div className="flex items-center gap-2 mb-2.5">
+                  <Award className="w-5 h-5 text-amber-400" />
+                  <h3 className="text-xs font-bold text-studio-text uppercase tracking-wider">{isRtl ? 'قرار المخرج العام' : "Director's Verdict"}</h3>
                 </div>
-                <p className="text-xs text-slate-300 mb-4 leading-relaxed whitespace-pre-wrap">
+                <p className="text-xs text-studio-text/90 mb-4 leading-relaxed whitespace-pre-wrap">
                   {auditResult.directorsVerdict.summary}
                 </p>
 
                 {auditResult.directorsVerdict.top3Actions && auditResult.directorsVerdict.top3Actions.length > 0 && (
-                  <div className="space-y-3 mb-4">
-                    <div className="text-[11px] font-bold text-blue-300 uppercase tracking-wider flex items-center gap-1.5">
+                  <div className="space-y-2.5 mb-2">
+                    <div className="text-[11px] font-bold text-[#00A6FB] uppercase tracking-wider flex items-center gap-1.5">
                       <ListOrdered className="w-3.5 h-3.5" /> {isRtl ? 'أهم 3 تحسينات ذات أثر عالي:' : 'Top 3 High-Leverage Fixes:'}
                     </div>
                     {auditResult.directorsVerdict.top3Actions.map((action, i) => (
-                      <div key={i} className="bg-slate-950/80 p-3.5 rounded-xl border border-blue-800/30">
-                        <div className="flex items-center justify-between mb-1.5">
+                      <div key={i} className="bg-studio-bg/90 p-3 rounded-lg border border-studio-border">
+                        <div className="flex items-center justify-between mb-1">
                           <div className="flex items-center gap-2">
-                            <span className="w-5 h-5 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
+                            <span className="w-5 h-5 rounded-full bg-[#00A6FB] text-white font-bold text-xs flex items-center justify-center shrink-0">
                               {action.order || i + 1}
                             </span>
-                            <span className="text-xs font-bold text-white">{action.actionTitle}</span>
+                            <span className="text-xs font-bold text-studio-text">{action.actionTitle}</span>
                           </div>
-                          <span className="px-2 py-0.5 bg-blue-900/40 text-blue-300 text-[10px] font-bold rounded font-mono">
+                          <span className="px-2 py-0.5 bg-[#00A6FB]/15 text-[#00A6FB] text-[10px] font-bold rounded font-mono border border-[#00A6FB]/30">
                             {action.priority}
                           </span>
                         </div>
-                        <p className="text-xs text-slate-300 mb-1.5 leading-relaxed">{action.reason}</p>
+                        <p className="text-xs text-studio-text/80 mb-1.5 leading-relaxed">{action.reason}</p>
                         {action.transcriptEvidence && (
-                          <div className="text-[11px] text-slate-400 bg-slate-900/60 p-2 rounded border border-slate-800/60 flex items-start gap-1.5">
-                            <Quote className="w-3 h-3 text-slate-500 shrink-0 mt-0.5" />
+                          <div className="text-[11px] text-studio-text-muted bg-studio-panel p-2 rounded border border-studio-border flex items-start gap-1.5">
+                            <Quote className="w-3 h-3 text-studio-text-muted shrink-0 mt-0.5" />
                             <span>"{action.transcriptEvidence}"</span>
                           </div>
                         )}
@@ -431,17 +496,17 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
 
             {/* What To Keep As-Is (Clean Moments) */}
             {auditResult?.whatToKeepAsIs && auditResult.whatToKeepAsIs.length > 0 && (
-              <div className="bg-slate-900/30 border border-slate-800 rounded-2xl p-5">
-                <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-emerald-400" /> {isRtl ? 'أجزاء قوية يُنصح بالإبقاء عليها' : 'What To Keep As-Is (Strong Moments)'}
+              <div className="bg-studio-panel border border-studio-border rounded-xl p-4 shadow-sm">
+                <h3 className="text-xs font-bold text-studio-text uppercase tracking-wider mb-2.5 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-400" /> {isRtl ? 'أجزاء قوية يُنصح بالإبقاء عليها' : 'What To Keep As-Is'}
                 </h3>
                 <div className="space-y-2">
                   {auditResult.whatToKeepAsIs.map((keepItem, i) => (
-                    <div key={i} className="text-xs text-slate-300 bg-slate-950/50 p-2.5 rounded-xl border border-slate-800/40 flex items-start gap-2">
+                    <div key={i} className="text-xs text-studio-text/90 bg-studio-bg/80 p-2.5 rounded-lg border border-studio-border flex items-start gap-2">
                       <CheckIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
                       <div>
-                        <div className="font-semibold text-white">{keepItem.title}</div>
-                        <div className="text-[11px] text-slate-400 mt-0.5">{keepItem.reason}</div>
+                        <div className="font-semibold text-studio-text">{keepItem.title}</div>
+                        <div className="text-[11px] text-studio-text-muted mt-0.5">{keepItem.reason}</div>
                       </div>
                     </div>
                   ))}
@@ -451,16 +516,16 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
 
             {/* What NOT To Change (Protected Creator Voice) */}
             {auditResult?.whatWouldNotChange && auditResult.whatWouldNotChange.length > 0 && (
-              <div className="bg-slate-900/30 border border-slate-800 rounded-2xl p-5">
-                <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 flex items-center gap-2">
-                  <Shield className="w-4 h-4 text-purple-400" /> {isRtl ? 'عناصر محمية لهوية الصانع واللهجة' : 'What NOT To Change (Protected Identity)'}
+              <div className="bg-studio-panel border border-studio-border rounded-xl p-4 shadow-sm">
+                <h3 className="text-xs font-bold text-studio-text uppercase tracking-wider mb-2.5 flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-[#00A6FB]" /> {isRtl ? 'عناصر محمية لهوية الصانع واللهجة' : 'Protected Identity'}
                 </h3>
                 <div className="space-y-2">
                   {auditResult.whatWouldNotChange.map((item, i) => (
-                    <div key={i} className="text-xs text-slate-300 bg-slate-950/50 p-2.5 rounded-xl border border-slate-800/40 flex items-start gap-2">
-                      <span className="text-purple-400 font-bold shrink-0">•</span>
+                    <div key={i} className="text-xs text-studio-text/90 bg-studio-bg/80 p-2.5 rounded-lg border border-studio-border flex items-start gap-2">
+                      <span className="text-[#00A6FB] font-bold shrink-0">•</span>
                       <div>
-                        <span className="font-semibold text-purple-300">{item.element}</span>: <span className="text-slate-400">{item.reason}</span>
+                        <span className="font-semibold text-[#00A6FB]">{item.element}</span>: <span className="text-studio-text-muted">{item.reason}</span>
                       </div>
                     </div>
                   ))}
@@ -469,12 +534,12 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
             )}
 
             {/* Source Fidelity Guarantee */}
-            <div className="bg-slate-950/60 border border-slate-800/80 rounded-xl p-4 flex items-center justify-between text-xs">
-              <div className="flex items-center gap-2 text-slate-300">
-                <ShieldCheck className="w-4 h-4 text-blue-400" />
-                <span>{isRtl ? 'موثوقية المصدر:' : 'Source Fidelity:'} <strong>{isRtl ? 'مدعوم بالأدلة 100%' : '100% Grounded'}</strong> ({isRtl ? 'بدون اختلاق' : '0% Hallucination'})</span>
+            <div className="bg-studio-panel border border-studio-border rounded-xl p-3 flex items-center justify-between text-xs">
+              <div className="flex items-center gap-2 text-studio-text-muted">
+                <ShieldCheck className="w-4 h-4 text-[#00A6FB]" />
+                <span>{isRtl ? 'موثوقية المصدر:' : 'Source Fidelity:'} <strong className="text-studio-text">{isRtl ? 'مدعوم بالأدلة 100%' : '100% Grounded'}</strong></span>
               </div>
-              <span className="text-emerald-400 font-mono font-bold">{isRtl ? 'تغطية الأدلة: 100%' : 'Evidence Coverage: 100%'}</span>
+              <span className="text-emerald-400 font-mono font-bold">{isRtl ? 'تغطية: 100%' : 'Evidence: 100%'}</span>
             </div>
           </div>
         )}
@@ -493,27 +558,30 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
 
         {/* TAB 2: BREAKDOWN & DIALECT */}
         {activeTab === 'breakdown' && (
-          <div className="space-y-6">
+          <div className="space-y-4">
             {/* Director Score 8-Dimension Breakdown */}
             {auditResult?.directorScore && (
-              <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-5 shadow-xl">
-                <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-4 flex items-center gap-2">
-                  <Gauge className="w-4 h-4 text-blue-400" /> Explainable Director Score (8 Dimensions)
+              <div className="bg-studio-panel border border-studio-border rounded-xl p-4 shadow-lg">
+                <h3 className="text-xs font-bold text-studio-text uppercase tracking-wider mb-3.5 flex items-center gap-2">
+                  <Gauge className="w-4 h-4 text-[#00A6FB]" /> {isRtl ? 'تفصيل معايير الإخراج (8 أبعاد)' : 'Explainable Director Score (8 Dimensions)'}
                 </h3>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div className="grid grid-cols-2 gap-2">
                   {[
-                    { label: 'Hook', val: auditResult.directorScore.hook },
-                    { label: 'Clarity', val: auditResult.directorScore.clarity },
-                    { label: 'Pacing', val: auditResult.directorScore.pacing },
-                    { label: 'Value Delivery', val: auditResult.directorScore.value },
-                    { label: 'Retention', val: auditResult.directorScore.retention },
-                    { label: 'Narrative Continuity', val: auditResult.directorScore.narrativeContinuity },
-                    { label: 'CTA', val: auditResult.directorScore.cta },
-                    { label: 'Production Readiness', val: auditResult.directorScore.productionReadiness }
+                    { label: isRtl ? 'الهوك' : 'Hook', val: auditResult.directorScore.hook },
+                    { label: isRtl ? 'الوضوح' : 'Clarity', val: auditResult.directorScore.clarity },
+                    { label: isRtl ? 'الإيقاع' : 'Pacing', val: auditResult.directorScore.pacing },
+                    { label: isRtl ? 'تسليم القيمة' : 'Value Delivery', val: auditResult.directorScore.value },
+                    { label: isRtl ? 'الاستبقاء' : 'Retention', val: auditResult.directorScore.retention },
+                    { label: isRtl ? 'استمرارية السرد' : 'Continuity', val: auditResult.directorScore.narrativeContinuity },
+                    { label: isRtl ? 'الخاتمة CTA' : 'CTA', val: auditResult.directorScore.cta },
+                    { label: isRtl ? 'الجاهزية للنشر' : 'Readiness', val: auditResult.directorScore.productionReadiness }
                   ].map((dim, i) => (
-                    <div key={i} className="bg-slate-950/60 p-3 rounded-xl border border-slate-800/60">
-                      <div className="text-[10px] text-slate-500 uppercase font-semibold">{dim.label}</div>
-                      <div className="text-base font-black text-white mt-0.5">{dim.val}/100</div>
+                    <div key={i} className="bg-studio-bg/90 p-2.5 rounded-lg border border-studio-border">
+                      <div className="text-[11px] text-studio-text-muted font-medium">{dim.label}</div>
+                      <div className="text-base font-black text-studio-text mt-0.5">{dim.val}<span className="text-[10px] text-studio-text-muted font-normal">/100</span></div>
+                      <div className="w-full h-1 bg-studio-panel rounded-full mt-1.5 overflow-hidden">
+                        <div className="h-full rounded-full bg-[#00A6FB]" style={{ width: `${dim.val}%` }} />
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -522,21 +590,21 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
 
             {/* Dialect & Code-Switching Profile */}
             {auditResult?.languageProfile && (
-              <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-5 shadow-xl">
-                <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 flex items-center gap-2">
-                  <Compass className="w-4 h-4 text-purple-400" /> Language & Dialect Profile
+              <div className="bg-studio-panel border border-studio-border rounded-xl p-4 shadow-lg">
+                <h3 className="text-xs font-bold text-studio-text uppercase tracking-wider mb-3 flex items-center gap-2">
+                  <Compass className="w-4 h-4 text-[#00A6FB]" /> {isRtl ? 'ملف اللهجة والهوية الصوتية' : 'Language & Dialect Profile'}
                 </h3>
-                <div className="space-y-3 text-xs">
-                  <div className="flex items-center justify-between p-3 bg-slate-950/60 rounded-xl border border-slate-800/60">
-                    <span className="text-slate-400">Detected Dialect:</span>
-                    <span className="font-bold text-purple-300 uppercase font-mono">{auditResult.languageProfile.dialect} (Confidence: {((auditResult.languageProfile.confidence || 0.95) * 100).toFixed(0)}%)</span>
+                <div className="space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between p-3 bg-studio-bg/90 rounded-lg border border-studio-border">
+                    <span className="text-studio-text-muted">{isRtl ? 'اللهجة المكتشفة:' : 'Detected Dialect:'}</span>
+                    <span className="font-bold text-[#00A6FB] uppercase font-mono">{auditResult.languageProfile.dialect} (Confidence: {((auditResult.languageProfile.confidence || 0.95) * 100).toFixed(0)}%)</span>
                   </div>
                   {auditResult.languageProfile.evidence && auditResult.languageProfile.evidence.length > 0 && (
-                    <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800/60">
-                      <div className="text-slate-400 font-semibold mb-1.5">Evidence Phrases:</div>
+                    <div className="p-3 bg-studio-bg/90 rounded-lg border border-studio-border">
+                      <div className="text-studio-text-muted font-semibold mb-1.5">{isRtl ? 'عبارات دالة على اللهجة:' : 'Evidence Phrases:'}</div>
                       <div className="flex flex-wrap gap-1.5">
                         {auditResult.languageProfile.evidence.map((ev, i) => (
-                          <span key={i} className="px-2 py-1 bg-purple-950/40 border border-purple-800/40 text-purple-200 rounded text-[11px]">
+                          <span key={i} className="px-2 py-0.5 bg-[#00A6FB]/10 border border-[#00A6FB]/30 text-[#00A6FB] rounded text-[11px]">
                             "{ev}"
                           </span>
                         ))}
@@ -544,11 +612,11 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
                     </div>
                   )}
                   {auditResult.languageProfile.preservedTechnicalTerms && auditResult.languageProfile.preservedTechnicalTerms.length > 0 && (
-                    <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800/60">
-                      <div className="text-slate-400 font-semibold mb-1.5">Preserved Technical Terms (Code-Switching):</div>
+                    <div className="p-3 bg-studio-bg/90 rounded-lg border border-studio-border">
+                      <div className="text-studio-text-muted font-semibold mb-1.5">{isRtl ? 'المصطلحات التقنية المحفوظة:' : 'Preserved Technical Terms:'}</div>
                       <div className="flex flex-wrap gap-1.5">
                         {auditResult.languageProfile.preservedTechnicalTerms.map((term, i) => (
-                          <span key={i} className="px-2 py-0.5 bg-blue-950/40 border border-blue-800/40 text-blue-300 rounded font-mono text-[11px]">
+                          <span key={i} className="px-2 py-0.5 bg-studio-panel border border-studio-border text-studio-text rounded font-mono text-[11px]">
                             {term}
                           </span>
                         ))}
@@ -563,24 +631,24 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
 
         {/* TAB 3: PACING & RETENTION */}
         {activeTab === 'pacing_retention' && (
-          <div className="space-y-6">
+          <div className="space-y-4">
             {/* Pacing Analysis */}
             {auditResult?.pacingAnalysis && (
-              <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-5 shadow-xl">
-                <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-indigo-400" /> Pacing & Speech Density
+              <div className="bg-studio-panel border border-studio-border rounded-xl p-4 shadow-lg">
+                <h3 className="text-xs font-bold text-studio-text uppercase tracking-wider mb-3 flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-[#00A6FB]" /> {isRtl ? 'تحليل الإيقاع وسرعة الكلام' : 'Pacing & Speech Density'}
                 </h3>
-                <div className="grid grid-cols-2 gap-3 mb-3 text-center">
-                  <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800/60">
-                    <div className="text-[10px] text-slate-500 uppercase font-semibold">Pacing State</div>
-                    <div className="text-sm font-bold text-indigo-300 mt-1">{auditResult.pacingAnalysis.state}</div>
+                <div className="grid grid-cols-2 gap-2 mb-3 text-center">
+                  <div className="p-2.5 bg-studio-bg/90 rounded-lg border border-studio-border">
+                    <div className="text-[10px] text-studio-text-muted font-semibold">{isRtl ? 'حالة الإيقاع' : 'Pacing State'}</div>
+                    <div className="text-xs font-bold text-[#00A6FB] mt-1">{auditResult.pacingAnalysis.state}</div>
                   </div>
-                  <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800/60">
-                    <div className="text-[10px] text-slate-500 uppercase font-semibold">Speech Speed</div>
-                    <div className="text-sm font-bold text-white mt-1">{auditResult.pacingAnalysis.wordsPerMinute || 140} WPM</div>
+                  <div className="p-2.5 bg-studio-bg/90 rounded-lg border border-studio-border">
+                    <div className="text-[10px] text-studio-text-muted font-semibold">{isRtl ? 'سرعة الإلقاء' : 'Speech Speed'}</div>
+                    <div className="text-xs font-bold text-studio-text mt-1">{auditResult.pacingAnalysis.wordsPerMinute || 140} WPM</div>
                   </div>
                 </div>
-                <p className="text-xs text-slate-300 leading-relaxed bg-slate-950/40 p-3 rounded-xl border border-slate-800/40">
+                <p className="text-xs text-studio-text/80 leading-relaxed bg-studio-bg/70 p-3 rounded-lg border border-studio-border">
                   {auditResult.pacingAnalysis.explanation}
                 </p>
               </div>
@@ -588,22 +656,22 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
 
             {/* Retention Risk Map */}
             {auditResult?.retentionRisks && auditResult.retentionRisks.length > 0 && (
-              <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-5 shadow-xl">
-                <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 flex items-center gap-2">
-                  <TrendingUp className="w-4 h-4 text-rose-400" /> Retention Risk Moments
+              <div className="bg-studio-panel border border-studio-border rounded-xl p-4 shadow-lg">
+                <h3 className="text-xs font-bold text-studio-text uppercase tracking-wider mb-3 flex items-center gap-2">
+                  <TrendingUp className="w-4 h-4 text-rose-400" /> {isRtl ? 'لحظات خطر انخفاض المشاهدات' : 'Retention Risk Moments'}
                 </h3>
-                <div className="space-y-2.5">
+                <div className="space-y-2">
                   {auditResult.retentionRisks.map((risk, i) => (
-                    <div key={i} className="p-3 bg-slate-950/60 rounded-xl border border-slate-800/60">
+                    <div key={i} className="p-2.5 bg-studio-bg/90 rounded-lg border border-studio-border">
                       <div className="flex items-center justify-between mb-1">
-                        <span className="px-2 py-0.5 bg-blue-900/40 text-blue-300 font-mono text-[10px] font-bold rounded">
+                        <span className="px-2 py-0.5 bg-[#00A6FB]/15 text-[#00A6FB] font-mono text-[10px] font-bold rounded">
                           {formatTime(risk.startTime)} - {formatTime(risk.endTime)}
                         </span>
                         <span className="text-[10px] font-bold text-rose-400">{risk.retentionRisk}</span>
                       </div>
-                      <p className="text-xs text-slate-300 mt-1">{risk.reason}</p>
+                      <p className="text-xs text-studio-text/80 mt-1">{risk.reason}</p>
                       {risk.evidence && (
-                        <div className="text-[11px] text-slate-400 mt-1 italic">"{risk.evidence}"</div>
+                        <div className="text-[11px] text-studio-text-muted mt-1 italic">"{risk.evidence}"</div>
                       )}
                     </div>
                   ))}
@@ -615,38 +683,38 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
 
         {/* TAB 4: HOOK & CTA */}
         {activeTab === 'hook_cta' && (
-          <div className="space-y-6">
+          <div className="space-y-4">
             {/* Hook Analysis */}
             {auditResult?.hook && (
-              <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-5 shadow-xl">
+              <div className="bg-studio-panel border border-studio-border rounded-xl p-4 shadow-lg">
                 <div className="flex items-center justify-between mb-3">
-                  <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-blue-400" /> Hook Analysis & Rubric
+                  <h3 className="text-xs font-bold text-studio-text uppercase tracking-wider flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-[#00A6FB]" /> {isRtl ? 'تحليل الهوك والانتباه' : 'Hook Analysis & Rubric'}
                   </h3>
-                  <span className="text-base font-black text-blue-400 font-mono">{auditResult.hook.score}/100</span>
+                  <span className="text-base font-black text-[#00A6FB] font-mono">{auditResult.hook.score}/100</span>
                 </div>
                 
-                <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800/60 mb-4 text-xs">
-                  <div className="text-slate-500 font-semibold mb-1">Current Hook:</div>
-                  <div className="text-white font-semibold italic">"{auditResult.hook.actualHook}"</div>
+                <div className="p-2.5 bg-studio-bg/90 rounded-lg border border-studio-border mb-3 text-xs">
+                  <div className="text-studio-text-muted font-semibold mb-1">{isRtl ? 'الهوك الحالي:' : 'Current Hook:'}</div>
+                  <div className="text-studio-text font-semibold italic">"{auditResult.hook.actualHook}"</div>
                 </div>
 
                 {auditResult.hook.improvedHook && (
-                  <div className="p-3.5 bg-blue-950/30 border border-blue-800/40 rounded-xl mb-4 text-xs">
-                    <div className="text-blue-300 font-bold mb-1 flex items-center gap-1.5">
-                      <Sparkle className="w-3.5 h-3.5" /> Recommended Hook (In Dialect):
+                  <div className="p-3 bg-studio-bg/90 border border-[#00A6FB]/40 rounded-lg mb-3 text-xs">
+                    <div className="text-[#00A6FB] font-bold mb-1 flex items-center gap-1.5">
+                      <Sparkle className="w-3.5 h-3.5" /> {isRtl ? 'الهوك الموصى به (بنفس اللهجة):' : 'Recommended Hook:'}
                     </div>
-                    <div className="text-white font-semibold text-sm">"{auditResult.hook.improvedHook}"</div>
+                    <div className="text-studio-text font-semibold text-sm">"{auditResult.hook.improvedHook}"</div>
                   </div>
                 )}
 
                 {auditResult.hook.alternatives && auditResult.hook.alternatives.length > 0 && (
                   <div className="space-y-2">
-                    <div className="text-[11px] font-bold text-slate-400 uppercase">3 Hook Alternatives:</div>
+                    <div className="text-[11px] font-bold text-studio-text-muted uppercase">{isRtl ? '3 بدائل للهوك:' : '3 Hook Alternatives:'}</div>
                     {auditResult.hook.alternatives.map((alt, i) => (
-                      <div key={i} className="p-2.5 bg-slate-950/60 rounded-lg border border-slate-800/60 text-xs">
-                        <span className="font-bold text-blue-400 uppercase text-[10px] mr-2">[{alt.type}]</span>
-                        <span className="text-slate-200">"{alt.hook}"</span>
+                      <div key={i} className="p-2.5 bg-studio-bg/90 rounded-lg border border-studio-border text-xs">
+                        <span className="font-bold text-[#00A6FB] uppercase text-[10px] me-2">[{alt.type}]</span>
+                        <span className="text-studio-text">"{alt.hook}"</span>
                       </div>
                     ))}
                   </div>
@@ -656,25 +724,25 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
 
             {/* CTA Analysis */}
             {auditResult?.cta && (
-              <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-5 shadow-xl">
+              <div className="bg-studio-panel border border-studio-border rounded-xl p-4 shadow-lg">
                 <div className="flex items-center justify-between mb-3">
-                  <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center gap-2">
-                    <Target className="w-4 h-4 text-pink-400" /> Call-To-Action (CTA)
+                  <h3 className="text-xs font-bold text-studio-text uppercase tracking-wider flex items-center gap-2">
+                    <Target className="w-4 h-4 text-emerald-400" /> {isRtl ? 'الدعوة للإجراء (CTA)' : 'Call-To-Action (CTA)'}
                   </h3>
-                  <span className="text-base font-black text-pink-400 font-mono">{auditResult.cta.effectiveness || 75}/100</span>
+                  <span className="text-base font-black text-emerald-400 font-mono">{auditResult.cta.effectiveness || 75}/100</span>
                 </div>
 
-                <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800/60 mb-4 text-xs">
-                  <div className="text-slate-500 font-semibold mb-1">Current CTA:</div>
-                  <div className="text-white font-semibold italic">"{auditResult.cta.currentCTA || 'No explicit CTA'}"</div>
+                <div className="p-2.5 bg-studio-bg/90 rounded-lg border border-studio-border mb-3 text-xs">
+                  <div className="text-studio-text-muted font-semibold mb-1">{isRtl ? 'الـ CTA الحالي:' : 'Current CTA:'}</div>
+                  <div className="text-studio-text font-semibold italic">"{auditResult.cta.currentCTA || 'No explicit CTA'}"</div>
                 </div>
 
                 {auditResult.cta.recommendedCTA && (
-                  <div className="p-3.5 bg-pink-950/30 border border-pink-800/40 rounded-xl text-xs">
-                    <div className="text-pink-300 font-bold mb-1 flex items-center gap-1.5">
-                      <Target className="w-3.5 h-3.5" /> Recommended CTA:
+                  <div className="p-3 bg-studio-bg/90 border border-emerald-500/40 rounded-lg text-xs">
+                    <div className="text-emerald-400 font-bold mb-1 flex items-center gap-1.5">
+                      <Target className="w-3.5 h-3.5" /> {isRtl ? 'الـ CTA المقترح:' : 'Recommended CTA:'}
                     </div>
-                    <div className="text-white font-semibold text-sm">"{auditResult.cta.recommendedCTA}"</div>
+                    <div className="text-studio-text font-semibold text-sm">"{auditResult.cta.recommendedCTA}"</div>
                   </div>
                 )}
               </div>
@@ -684,68 +752,68 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
 
         {/* TAB 5: REWRITE */}
         {activeTab === 'rewrite' && (
-          <div className="space-y-6">
-            <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-5 shadow-xl">
-              <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-4 flex items-center gap-2">
-                <Wand2 className="w-4 h-4 text-purple-400" /> Dialect-Preserving Script Rewrite Modes
+          <div className="space-y-4">
+            <div className="bg-studio-panel border border-studio-border rounded-xl p-4 shadow-lg">
+              <h3 className="text-xs font-bold text-studio-text uppercase tracking-wider mb-3.5 flex items-center gap-2">
+                <Wand2 className="w-4 h-4 text-[#00A6FB]" /> {isRtl ? 'إعادة الصياغة مع الحفاظ على الهوية واللهجة' : 'Dialect-Preserving Script Rewrite Modes'}
               </h3>
 
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 mb-6">
+              <div className="grid grid-cols-2 gap-2 mb-4">
                 <button 
                   onClick={() => handleRewrite('improve')} 
                   disabled={isRewriting} 
-                  className="p-3.5 rounded-xl border border-slate-800 bg-slate-900/50 hover:bg-slate-800/80 transition-all text-left"
+                  className="p-3 rounded-lg border border-studio-border bg-studio-bg/90 hover:bg-studio-highlight/30 transition-all text-start"
                 >
-                  <div className="text-xs font-bold text-white mb-0.5">Improve</div>
-                  <div className="text-[10px] text-slate-500">Fix pacing & clarity</div>
+                  <div className="text-xs font-bold text-studio-text mb-0.5">{isRtl ? 'تحسين السرد' : 'Improve'}</div>
+                  <div className="text-[10px] text-studio-text-muted">{isRtl ? 'ضبط الإيقاع والوضوح' : 'Fix pacing & clarity'}</div>
                 </button>
                 <button 
                   onClick={() => handleRewrite('aggressive')} 
                   disabled={isRewriting} 
-                  className="p-3.5 rounded-xl border border-purple-900/40 bg-purple-950/20 hover:bg-purple-900/30 transition-all text-left"
+                  className="p-3 rounded-lg border border-[#00A6FB]/40 bg-[#00A6FB]/10 hover:bg-[#00A6FB]/20 transition-all text-start"
                 >
-                  <div className="text-xs font-bold text-purple-300 mb-0.5">Aggressive</div>
-                  <div className="text-[10px] text-purple-400/60">Viral restructuring</div>
+                  <div className="text-xs font-bold text-[#00A6FB] mb-0.5">{isRtl ? 'إعادة بناء فيروسية' : 'Aggressive'}</div>
+                  <div className="text-[10px] text-[#00A6FB]/70">{isRtl ? 'إعادة هيكلة للانتشار' : 'Viral restructuring'}</div>
                 </button>
                 <button 
                   onClick={() => handleRewrite('hook_only')} 
                   disabled={isRewriting} 
-                  className="p-3.5 rounded-xl border border-blue-900/40 bg-blue-950/20 hover:bg-blue-900/30 transition-all text-left"
+                  className="p-3 rounded-lg border border-studio-border bg-studio-bg/90 hover:bg-studio-highlight/30 transition-all text-start"
                 >
-                  <div className="text-xs font-bold text-blue-300 mb-0.5">Hook Only</div>
-                  <div className="text-[10px] text-blue-400/60">3 hook alternatives</div>
+                  <div className="text-xs font-bold text-studio-text mb-0.5">{isRtl ? 'الهوك فقط' : 'Hook Only'}</div>
+                  <div className="text-[10px] text-studio-text-muted">{isRtl ? '3 بدائل خاطفة' : '3 hook alternatives'}</div>
                 </button>
                 <button 
                   onClick={() => handleRewrite('cta_only')} 
                   disabled={isRewriting} 
-                  className="p-3.5 rounded-xl border border-emerald-900/40 bg-emerald-950/20 hover:bg-emerald-900/30 transition-all text-left"
+                  className="p-3 rounded-lg border border-studio-border bg-studio-bg/90 hover:bg-studio-highlight/30 transition-all text-start"
                 >
-                  <div className="text-xs font-bold text-emerald-300 mb-0.5">CTA Only</div>
-                  <div className="text-[10px] text-emerald-400/60">3 CTA alternatives</div>
+                  <div className="text-xs font-bold text-studio-text mb-0.5">{isRtl ? 'الخاتمة CTA فقط' : 'CTA Only'}</div>
+                  <div className="text-[10px] text-studio-text-muted">{isRtl ? '3 دعوات للتفاعل' : '3 CTA alternatives'}</div>
                 </button>
               </div>
 
               {rewrites.length > 0 && (
-                <div className="space-y-4">
+                <div className="space-y-3">
                   {rewrites.map((rw, index) => (
-                    <div key={rw.id} className="bg-slate-900/60 border border-slate-800 rounded-xl overflow-hidden">
-                      <div className="p-4 bg-slate-950/40 border-b border-slate-800/80 flex justify-between items-center">
+                    <div key={rw.id} className="bg-studio-bg/90 border border-studio-border rounded-lg overflow-hidden">
+                      <div className="p-3 bg-studio-panel border-b border-studio-border flex justify-between items-center">
                         <div>
-                          <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                            Rewrite v{rewrites.length - index} <span className="text-[10px] font-mono text-purple-300 bg-purple-950 px-2 py-0.5 rounded">{rw.mode}</span>
+                          <h4 className="text-xs font-bold text-studio-text flex items-center gap-2">
+                            Rewrite v{rewrites.length - index} <span className="text-[10px] font-mono text-[#00A6FB] bg-[#00A6FB]/15 px-1.5 py-0.2 rounded">{rw.mode}</span>
                           </h4>
-                          <p className="text-[10px] text-slate-500 mt-0.5">Dialect: {rw.dialectPreserved || 'Preserved'}</p>
+                          <p className="text-[10px] text-studio-text-muted mt-0.5">Dialect: {rw.dialectPreserved || 'Preserved'}</p>
                         </div>
                         <button 
                           onClick={() => setExpandedRewriteId(expandedRewriteId === rw.id ? null : rw.id)} 
-                          className="px-3 py-1 text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg"
+                          className="px-2.5 py-1 text-xs font-bold bg-studio-highlight/40 hover:bg-studio-highlight text-studio-text rounded-md transition-colors"
                         >
-                          {expandedRewriteId === rw.id ? 'Collapse' : 'View Script'}
+                          {expandedRewriteId === rw.id ? (isRtl ? 'طي' : 'Collapse') : (isRtl ? 'عرض النص' : 'View Script')}
                         </button>
                       </div>
 
                       {expandedRewriteId === rw.id && (
-                        <div className="p-4 bg-black/40 text-xs text-slate-300 leading-relaxed font-mono whitespace-pre-wrap max-h-60 overflow-y-auto">
+                        <div className="p-3 bg-studio-bg text-xs text-studio-text/90 leading-relaxed font-mono whitespace-pre-wrap max-h-60 overflow-y-auto">
                           {rw.script}
                         </div>
                       )}
