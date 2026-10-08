@@ -2,12 +2,14 @@ import React, { useState, useEffect } from 'react';
 import { 
   Film, Sparkles, Volume2, ArrowRightLeft, Scissors, Type, 
   Check, X, Loader2, Play, Sliders, ShieldCheck, Clock, 
-  Layers, AlertCircle, Info, RefreshCw
+  Layers, AlertCircle, Info, RefreshCw, Search, ChevronDown, 
+  ChevronUp, ExternalLink, CheckCircle2, Shield
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { resolveTranscript } from '@/lib/project-state';
 import { EditPlan, EditSuggestion } from '@/server/ai/editing/editing-intelligence.types';
+import { RankedStockCandidate } from '@/server/ai/editing/search/stock-candidate.types';
 
 interface AIDirectorPlanPanelProps {
   project?: any;
@@ -25,6 +27,13 @@ export default function AIDirectorPlanPanel({
   const [density, setDensity] = useState<'minimal' | 'balanced' | 'dynamic'>('balanced');
   const [plan, setPlan] = useState<EditPlan | null>(null);
   const [localStatuses, setLocalStatuses] = useState<Record<string, 'suggested' | 'accepted' | 'rejected'>>({});
+
+  // Phase 2B: Stock Media Candidate Presentation State
+  const [candidatesMap, setCandidatesMap] = useState<Record<string, RankedStockCandidate[]>>({});
+  const [loadingCandidates, setLoadingCandidates] = useState<Record<string, boolean>>({});
+  const [expandedCandidates, setExpandedCandidates] = useState<Record<string, boolean>>({});
+  const [selectedCandidateMap, setSelectedCandidateMap] = useState<Record<string, string>>({});
+  const [brandNotices, setBrandNotices] = useState<Record<string, string>>({});
 
   // Restore stored plan from localStorage if available
   useEffect(() => {
@@ -97,6 +106,61 @@ export default function AIDirectorPlanPanel({
     toast(
       isRtl ? 'تم رفض الاقتراح وتحديث تفضيلات التحرير' : 'Suggestion dismissed',
       { icon: '✕' }
+    );
+  };
+
+  const handleToggleCandidates = async (sug: EditSuggestion) => {
+    const isCurrentlyExpanded = expandedCandidates[sug.id];
+    if (isCurrentlyExpanded) {
+      setExpandedCandidates(prev => ({ ...prev, [sug.id]: false }));
+      return;
+    }
+
+    setExpandedCandidates(prev => ({ ...prev, [sug.id]: true }));
+
+    // If already fetched, don't re-fetch
+    if (candidatesMap[sug.id] || brandNotices[sug.id]) {
+      return;
+    }
+
+    setLoadingCandidates(prev => ({ ...prev, [sug.id]: true }));
+    try {
+      const res = await fetch('/api/ai/editing/search-candidates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          suggestion: sug,
+          targetAspectRatio: project?.metadata?.aspectRatio || '16:9',
+          maxCandidates: 4,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to search stock media candidates');
+      }
+
+      if (data.isBrandAsset) {
+        setBrandNotices(prev => ({ ...prev, [sug.id]: data.brandAssetNotice }));
+      } else {
+        setCandidatesMap(prev => ({ ...prev, [sug.id]: data.candidates || [] }));
+        if (data.candidates && data.candidates.length > 0) {
+          setSelectedCandidateMap(prev => ({ ...prev, [sug.id]: data.candidates[0].item.id }));
+        }
+      }
+    } catch (err: any) {
+      console.error('[AIDirectorPlanPanel] Error finding stock candidates:', err);
+      toast.error(err.message || 'Error finding stock candidates');
+    } finally {
+      setLoadingCandidates(prev => ({ ...prev, [sug.id]: false }));
+    }
+  };
+
+  const handleSelectCandidate = (suggestionId: string, candidateId: string) => {
+    setSelectedCandidateMap(prev => ({ ...prev, [suggestionId]: candidateId }));
+    toast.success(
+      isRtl ? 'تم تحديد لقطة الستوك المفضلة' : 'Preferred stock candidate selected',
+      { icon: '🎬', duration: 2000 }
     );
   };
 
@@ -304,6 +368,124 @@ export default function AIDirectorPlanPanel({
                           #{q}
                         </span>
                       ))}
+                    </div>
+                  )}
+
+                  {/* Phase 2B: Candidate Presentation / Sponsor Asset Notice */}
+                  {sug.type === 'visual_broll' && (
+                    <div className="mt-1 flex flex-col gap-1.5">
+                      {sug.assetSource === 'brand_asset' || sug.assetSource === 'existing_project_asset' ? (
+                        <div className="bg-amber-500/10 border border-amber-500/25 rounded-lg p-2 flex items-center gap-2 text-[11px] text-amber-300">
+                          <Shield className="w-4 h-4 text-amber-400 shrink-0" />
+                          <div>
+                            <span className="font-semibold block">{isRtl ? 'هوية الراعي / العلامة التجارية' : 'Sponsor / Brand Identity Asset'}</span>
+                            <span className="text-[10px] text-amber-300/80 block">
+                              {isRtl 
+                                ? 'يتم تطبيق الشعار الرسمي للشركة من أصول المشروع (تم تخطي البحث في ستوك فيديو تلقائياً)' 
+                                : 'Uses official company logo from project assets (stock media search skipped).'}
+                            </span>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleCandidates(sug)}
+                            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-studio-bg hover:bg-studio-panel-header border border-studio-border text-[11px] text-studio-text-muted hover:text-studio-text transition-colors"
+                          >
+                            <span className="flex items-center gap-1.5 font-medium">
+                              <Search className="w-3 h-3 text-[#00A6FB]" />
+                              {isRtl ? 'عرض لقطات ستوك المقترحة (Phase 2B)' : 'Stock Media Candidates (Phase 2B)'}
+                              {candidatesMap[sug.id]?.length > 0 && (
+                                <span className="px-1.5 py-0.2 rounded-full bg-[#00A6FB]/20 text-[#00A6FB] text-[9px] font-bold">
+                                  {candidatesMap[sug.id].length}
+                                </span>
+                              )}
+                            </span>
+                            {expandedCandidates[sug.id] ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                          </button>
+
+                          {expandedCandidates[sug.id] && (
+                            <div className="flex flex-col gap-2 p-2 bg-studio-bg/60 rounded-xl border border-studio-border">
+                              {loadingCandidates[sug.id] ? (
+                                <div className="flex items-center justify-center py-4 gap-2 text-xs text-studio-text-muted">
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00A6FB]" />
+                                  <span>{isRtl ? 'جاري جلب وترتيب أفضل اللقطات...' : 'Searching and ranking stock candidates...'}</span>
+                                </div>
+                              ) : brandNotices[sug.id] ? (
+                                <div className="text-[11px] text-amber-300 p-2 bg-amber-500/10 rounded-lg border border-amber-500/20">
+                                  {brandNotices[sug.id]}
+                                </div>
+                              ) : (candidatesMap[sug.id] || []).length === 0 ? (
+                                <div className="text-center py-3 text-[11px] text-studio-text-muted">
+                                  {isRtl ? 'لم يتم العثور على لقطات مطابقة.' : 'No stock candidates found.'}
+                                </div>
+                              ) : (
+                                <div className="grid grid-cols-2 gap-2">
+                                  {candidatesMap[sug.id].map((candidate) => {
+                                    const isSelected = selectedCandidateMap[sug.id] === candidate.item.id;
+                                    return (
+                                      <div
+                                        key={candidate.item.id}
+                                        onClick={() => handleSelectCandidate(sug.id, candidate.item.id)}
+                                        className={`group relative rounded-lg border p-1.5 flex flex-col gap-1 cursor-pointer transition-all ${
+                                          isSelected
+                                            ? 'bg-[#00A6FB]/10 border-[#00A6FB] ring-1 ring-[#00A6FB]'
+                                            : 'bg-studio-panel border-studio-border hover:border-studio-border-hover'
+                                        }`}
+                                      >
+                                        {/* Thumbnail with duration / score overlay */}
+                                        <div className="relative aspect-video rounded-md overflow-hidden bg-black/40">
+                                          <img
+                                            src={candidate.item.thumbnailUrl}
+                                            alt={candidate.item.title}
+                                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                                          />
+                                          <div className="absolute top-1 left-1 bg-black/70 backdrop-blur-sm px-1 py-0.2 rounded text-[8px] font-mono text-white flex items-center gap-0.5">
+                                            {candidate.item.duration ? `${candidate.item.duration}s` : 'IMG'}
+                                          </div>
+                                          <div className="absolute top-1 right-1 bg-emerald-500/80 backdrop-blur-sm px-1 py-0.2 rounded text-[8px] font-bold text-white">
+                                            {Math.round(candidate.score * 100)}% Match
+                                          </div>
+                                          {isSelected && (
+                                            <div className="absolute inset-0 bg-[#00A6FB]/20 flex items-center justify-center">
+                                              <CheckCircle2 className="w-5 h-5 text-white drop-shadow-md" />
+                                            </div>
+                                          )}
+                                        </div>
+
+                                        {/* Title & External Link */}
+                                        <div className="flex items-start justify-between gap-1 mt-0.5">
+                                          <span className="text-[10px] font-medium text-studio-text line-clamp-1">
+                                            {candidate.item.title}
+                                          </span>
+                                          <a
+                                            href={candidate.item.sourcePageUrl}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            onClick={(e) => e.stopPropagation()}
+                                            className="text-studio-text-muted hover:text-[#00A6FB]"
+                                            title={isRtl ? 'عرض المصدر على Pixabay' : 'View on Pixabay'}
+                                          >
+                                            <ExternalLink className="w-2.5 h-2.5" />
+                                          </a>
+                                        </div>
+
+                                        {/* Primary Match Reason */}
+                                        {candidate.matchReasons.length > 0 && (
+                                          <span className="text-[9px] text-studio-text-muted/80 line-clamp-1 italic">
+                                            • {candidate.matchReasons[0]}
+                                          </span>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      )}
                     </div>
                   )}
 

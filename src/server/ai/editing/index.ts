@@ -1,5 +1,5 @@
 /**
- * Muejam Studio — AI Editing Intelligence Engine (Phase 1)
+ * Muejam Studio — AI Editing Intelligence Engine (Phase 1 & Phase 2A/2B)
  * Public Module Exports
  */
 
@@ -10,3 +10,10 @@ export * from './signals/SceneAnalyzer';
 export * from './signals/SemanticVisualClassifier';
 export * from './planner/CreativeIntentEngine';
 export * from './planner/EditPlanGenerator';
+
+// Phase 2A & 2B Stock Media Intelligence Exports
+export * from '../../providers/stock/IStockMediaProvider';
+export * from '../../providers/stock/PixabayProvider';
+export * from './search/stock-candidate.types';
+export * from './search/AssetRankingEngine';
+export * from './search/AssetSearchEngine';

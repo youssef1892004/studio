@@ -1,0 +1,41 @@
+/**
+ * Muejam Studio — Stock Media Provider Contract (Phase 2A)
+ * 
+ * Provider-agnostic abstraction for stock media search (Pixabay, etc.).
+ * Strictly isolated: Know nothing about Timeline, Creative Intent, UI, or Project Memory.
+ */
+
+export interface StockSearchParams {
+  query: string;
+  orientation?: 'horizontal' | 'vertical' | 'all';
+  perPage?: number;
+  page?: number;
+  category?: string;
+  minWidth?: number;
+  minHeight?: number;
+  minDuration?: number;
+  maxDuration?: number;
+}
+
+export interface RawStockItem {
+  id: string;
+  provider: 'pixabay';
+  providerAssetId: string;
+  mediaType: 'video' | 'image' | 'audio';
+  title: string;
+  tags: string[];
+  previewUrl: string;
+  thumbnailUrl: string;
+  downloadUrl: string;
+  duration?: number;
+  width?: number;
+  height?: number;
+  aspectRatio: number;
+  sourcePageUrl: string;
+}
+
+export interface IStockMediaProvider {
+  readonly name: 'pixabay';
+  searchImages(params: StockSearchParams): Promise<RawStockItem[]>;
+  searchVideos(params: StockSearchParams): Promise<RawStockItem[]>;
+}
