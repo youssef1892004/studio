@@ -49,12 +49,13 @@ export class SilenceClassifier {
   }
 
   /**
-   * Evaluates a single silence gap deterministically with context.
+   * Evaluates a single silence gap deterministically with context and timeline media awareness.
    */
   public static classifySingleGap(
     gap: number,
     precedingText: string = '',
-    followingText: string = ''
+    followingText: string = '',
+    hasActiveTimelineMedia: boolean = false
   ): SilenceInterval {
     let category: SilenceCategory = 'micro_pause';
     let reason = 'Normal speech cadence pause.';
@@ -64,9 +65,19 @@ export class SilenceClassifier {
     const hasExclamationOrQuestion = prevLower.endsWith('!') || prevLower.endsWith('؟') || prevLower.endsWith('?');
     const hasDramaticTrigger = this.containsDramaticTrigger(prevLower);
 
-    if (gap > 2.5) {
+    // Rule: If active visual or audio media exists on the timeline during speech pause,
+    // it is an intended visual demonstration, B-roll showcase, or musical sequence — NOT dead air!
+    if (hasActiveTimelineMedia && gap >= 1.0) {
+      category = 'topic_transition';
+      reason = `Visual demonstration / media sequence on timeline (${gap.toFixed(2)}s). Active video/music present; preserved as intentional pacing hold.`;
+    } else if (gap > 8.0) {
+      // Very long pauses (> 8.0s) without continuous speech represent chapter transitions or section breaks
+      category = 'topic_transition';
+      reason = `Major chapter / section intermission (${gap.toFixed(2)}s). Preserved as structural transition.`;
+    } else if (gap > 2.5) {
+      // True awkward dead air without active media or continuous speech
       category = 'dead_air';
-      reason = `Excessive speech silence (${gap.toFixed(2)}s). Recommended for trimming or pacing cut.`;
+      reason = `Excessive speech silence (${gap.toFixed(2)}s) with no active visual media. Recommended for trimming or pacing cut.`;
     } else if (gap >= 0.8 && gap <= 2.5 && (hasTerminalPeriod || gap >= 1.3) && !hasExclamationOrQuestion) {
       category = 'topic_transition';
       reason = `Topic/clause transition pause (${gap.toFixed(2)}s) at thought boundary. Ideal for scene transition.`;

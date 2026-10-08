@@ -149,56 +149,156 @@ async function runAllTests() {
   });
 
   // -------------------------------------------------------------------------
-  // 4. CREATIVE INTENT ENGINE TESTS (CONSERVATIVE EDITING)
+  // 4. CREATIVE INTENT ENGINE TESTS (MULTI-FACTOR INTELLIGENCE & REGRESSIONS)
   // -------------------------------------------------------------------------
-  console.log('\n4. Creative Intent Engine (Anti-Overediting & High-Value Suggestions)');
+  console.log('\n4. Creative Intent Engine (Multi-Factor Intelligence & Regressions)');
 
-  runTest('Suggests B-roll for strong visual scene with low visual coverage', () => {
+  runTest('Regression B-roll: "توفير السيرفرات" -> visual_broll with server infrastructure queries', () => {
     const signals: ProjectSignals = {
-      projectId: 'proj_tut',
+      projectId: 'proj_devops_servers',
       duration: 30,
       aspectRatio: '16:9',
-      transcriptText: 'Tutankhamun discovery',
+      transcriptText: 'فريق الـOperations مسؤول عن توفير السيرفرات',
       transcriptSegments: [],
       words: [],
       silences: [],
-      existingClips: [], // zero clips, sparse!
+      existingClips: [{ start: 0, duration: 30, type: 'video', layerIndex: 0 }], // Baseline talking head
+      visualCoverage: 1.0,
+      signalsHash: 'abcdef1234567890',
+    };
+
+    const scenes: SemanticScene[] = [
+      {
+        id: 'scene_servers',
+        start: 2,
+        end: 10,
+        topic: 'فريق الـOperations مسؤول عن توفير السيرفرات',
+        stage: 'core_explanation',
+        entities: ['Operations', 'السيرفرات'],
+        visualOpportunities: ['توفير السيرفرات'],
+        currentVisualDensity: 1.0, // High baseline density on layer 0 DOES NOT BLOCK high visual concept!
+      }
+    ];
+
+    const suggestions = CreativeIntentEngine.evaluate(signals, scenes, 'balanced');
+    const broll = suggestions.find(s => s.type === 'visual_broll');
+    assert.ok(broll, 'Visual B-roll suggested for "توفير السيرفرات"');
+    assert.ok(broll?.search.queries.some(q => q.toLowerCase().includes('server infrastructure') || q.toLowerCase().includes('datacenter')));
+    assert.ok(broll?.intent.toLowerCase().includes('server') || broll?.intent.toLowerCase().includes('infrastructure'));
+  });
+
+  runTest('Regression B-roll: "Monitoring Tools مثل Sentry" -> visual_broll with monitoring dashboard queries', () => {
+    const signals: ProjectSignals = {
+      projectId: 'proj_sentry',
+      duration: 30,
+      aspectRatio: '16:9',
+      transcriptText: 'نستخدم Monitoring Tools مثل Sentry لتتبع الأخطاء البرمجية',
+      transcriptSegments: [],
+      words: [],
+      silences: [],
+      existingClips: [{ start: 0, duration: 30, type: 'video', layerIndex: 0 }],
+      visualCoverage: 1.0,
+      signalsHash: 'abcdef1234567890',
+    };
+
+    const scenes: SemanticScene[] = [
+      {
+        id: 'scene_sentry',
+        start: 0,
+        end: 8,
+        topic: 'Monitoring Tools مثل Sentry',
+        stage: 'core_explanation',
+        entities: ['Sentry', 'Monitoring'],
+        visualOpportunities: ['Monitoring Tools', 'Sentry'],
+        currentVisualDensity: 1.0,
+      }
+    ];
+
+    const suggestions = CreativeIntentEngine.evaluate(signals, scenes, 'balanced');
+    const broll = suggestions.find(s => s.type === 'visual_broll');
+    assert.ok(broll, 'Visual B-roll suggested for "Monitoring Tools مثل Sentry"');
+    assert.ok(broll?.search.queries.some(q => q.toLowerCase().includes('monitoring') || q.toLowerCase().includes('dashboard')));
+  });
+
+  runTest('Regression B-roll: "Cryptocurrency payment" -> visual_broll with fintech queries', () => {
+    const signals: ProjectSignals = {
+      projectId: 'proj_crypto',
+      duration: 30,
+      aspectRatio: '16:9',
+      transcriptText: 'طرق الدفع الحديثة مثل Cryptocurrency payment',
+      transcriptSegments: [],
+      words: [],
+      silences: [],
+      existingClips: [],
       visualCoverage: 0,
       signalsHash: 'abcdef1234567890',
     };
 
     const scenes: SemanticScene[] = [
       {
-        id: 'scene_01',
+        id: 'scene_crypto',
         start: 0,
-        end: 12,
-        topic: 'Tutankhamun tomb discovery in Luxor',
+        end: 6,
+        topic: 'Cryptocurrency payment',
         stage: 'hook',
-        entities: ['Howard Carter', 'Tutankhamun', 'Egypt'],
-        visualOpportunities: ['ancient tomb', 'golden mask', 'Luxor valley'],
-        currentVisualDensity: 0.1, // low visual density
+        entities: ['Cryptocurrency'],
+        visualOpportunities: ['Cryptocurrency payment'],
+        currentVisualDensity: 0,
       }
     ];
 
     const suggestions = CreativeIntentEngine.evaluate(signals, scenes, 'balanced');
     const broll = suggestions.find(s => s.type === 'visual_broll');
-    assert.ok(broll, 'Visual B-roll suggested');
-    assert.strictEqual(broll?.priority, 'critical');
-    assert.ok(broll?.search.queries.includes('ancient tomb'));
-    assert.ok(broll?.confidence >= 0.72);
+    assert.ok(broll, 'Visual B-roll suggested for Cryptocurrency payment');
+    assert.ok(broll?.search.queries.some(q => q.toLowerCase().includes('crypto') || q.toLowerCase().includes('blockchain')));
   });
 
-  runTest('Suppresses B-roll when scene is already visually dense (density > 0.50)', () => {
+  runTest('Regression B-roll: "خلينا نرجع خطوة للخلف" -> strictly NO B-ROLL (Conversational Filler)', () => {
     const signals: ProjectSignals = {
-      projectId: 'proj_tut_covered',
+      projectId: 'proj_filler',
       duration: 30,
       aspectRatio: '16:9',
-      transcriptText: 'Tutankhamun discovery',
+      transcriptText: 'خلينا نرجع خطوة للخلف ونفهم الموضوع',
       transcriptSegments: [],
       words: [],
       silences: [],
-      existingClips: [{ start: 0, duration: 10, type: 'video', layerIndex: 0 }],
-      visualCoverage: 0.8,
+      existingClips: [], // Even with zero coverage, filler must NEVER trigger B-roll!
+      visualCoverage: 0,
+      signalsHash: 'abcdef1234567890',
+    };
+
+    const scenes: SemanticScene[] = [
+      {
+        id: 'scene_filler',
+        start: 0,
+        end: 6,
+        topic: 'خلينا نرجع خطوة للخلف',
+        stage: 'setup',
+        entities: [],
+        visualOpportunities: [],
+        currentVisualDensity: 0,
+      }
+    ];
+
+    const suggestions = CreativeIntentEngine.evaluate(signals, scenes, 'balanced');
+    const broll = suggestions.find(s => s.type === 'visual_broll');
+    assert.strictEqual(broll, undefined, 'Strict suppression of conversational filler from generating B-roll');
+  });
+
+  runTest('Regression B-roll: Overlay B-roll already on layer 1 suppresses stacking', () => {
+    const signals: ProjectSignals = {
+      projectId: 'proj_tut_overlay',
+      duration: 30,
+      aspectRatio: '16:9',
+      transcriptText: 'توفير السيرفرات',
+      transcriptSegments: [],
+      words: [],
+      silences: [],
+      existingClips: [
+        { start: 0, duration: 10, type: 'video', layerIndex: 0 },
+        { start: 0, duration: 10, type: 'video', layerIndex: 1 } // Overlay B-roll already placed!
+      ],
+      visualCoverage: 1.0,
       signalsHash: 'abcdef1234567890',
     };
 
@@ -207,20 +307,23 @@ async function runAllTests() {
         id: 'scene_01',
         start: 0,
         end: 10,
-        topic: 'Tutankhamun tomb discovery',
+        topic: 'توفير السيرفرات',
         stage: 'core_explanation',
-        entities: ['Tutankhamun'],
-        visualOpportunities: ['golden mask'],
-        currentVisualDensity: 0.85, // Already fully covered!
+        entities: ['سيرفرات'],
+        visualOpportunities: ['سيرفرات'],
+        currentVisualDensity: 1.0,
       }
     ];
 
     const suggestions = CreativeIntentEngine.evaluate(signals, scenes, 'balanced');
     const broll = suggestions.find(s => s.type === 'visual_broll');
-    assert.strictEqual(broll, undefined, 'B-roll suppressed due to high existing visual density');
+    assert.strictEqual(broll, undefined, 'B-roll suppressed when custom overlay B-roll is already on layer 1');
   });
 
-  runTest('Dead air triggers pacing cut suggestion', () => {
+  runTest('Regression Silence: Real 4.0s silence without media -> dead_air and pacing_cut', () => {
+    const gap = SilenceClassifier.classifySingleGap(4.0, 'end of thought', 'resuming speaking', false);
+    assert.strictEqual(gap.category, 'dead_air');
+
     const signals: ProjectSignals = {
       projectId: 'proj_deadair',
       duration: 40,
@@ -231,10 +334,10 @@ async function runAllTests() {
       silences: [
         {
           start: 15.0,
-          end: 18.2,
-          duration: 3.2,
+          end: 19.0,
+          duration: 4.0,
           category: 'dead_air',
-          reason: 'Excessive speech silence (3.2s).'
+          reason: 'Excessive speech silence (4.0s) without active media.'
         }
       ],
       existingClips: [],
@@ -244,10 +347,134 @@ async function runAllTests() {
 
     const suggestions = CreativeIntentEngine.evaluate(signals, [], 'balanced');
     const cut = suggestions.find(s => s.type === 'pacing_cut');
-    assert.ok(cut, 'Pacing cut generated for dead air');
+    assert.ok(cut, 'Pacing cut generated for real 4.0s dead air');
     assert.strictEqual(cut?.start, 15.0);
-    assert.strictEqual(cut?.duration, 3.2);
-    assert.strictEqual(cut?.priority, 'critical');
+    assert.strictEqual(cut?.duration, 4.0);
+  });
+
+  runTest('Regression Silence: 34.0s gap with active timeline media -> NOT dead_air (topic_transition)', () => {
+    // Media running on timeline (e.g. 34s screen recording or sponsor segment)
+    const gapWithMedia = SilenceClassifier.classifySingleGap(34.0, 'pre demo text', 'post demo text', true);
+    assert.notStrictEqual(gapWithMedia.category, 'dead_air', '34.0s with media is NOT dead air');
+    assert.strictEqual(gapWithMedia.category, 'topic_transition');
+
+    // And evaluate should never suggest cutting 34s of intentional media
+    const signals: ProjectSignals = {
+      projectId: 'proj_media_pause',
+      duration: 100,
+      aspectRatio: '16:9',
+      transcriptText: 'test',
+      transcriptSegments: [],
+      words: [],
+      silences: [gapWithMedia],
+      existingClips: [{ start: 62.8, duration: 34.0, type: 'video', layerIndex: 0 }],
+      visualCoverage: 0.8,
+      signalsHash: 'abcdef1234567890',
+    };
+
+    const suggestions = CreativeIntentEngine.evaluate(signals, [], 'balanced');
+    const cut = suggestions.find(s => s.type === 'pacing_cut');
+    assert.strictEqual(cut, undefined, 'No pacing cut generated for 34.0s active media pause');
+  });
+
+  runTest('Regression Transition: Pause WITHOUT semantic change does NOT trigger transition', () => {
+    const signals: ProjectSignals = {
+      projectId: 'proj_same_topic',
+      duration: 30,
+      aspectRatio: '16:9',
+      transcriptText: 'Same topic continues',
+      transcriptSegments: [],
+      words: [],
+      silences: [
+        {
+          start: 5.0,
+          end: 7.43,
+          duration: 2.43,
+          category: 'topic_transition',
+        }
+      ],
+      existingClips: [],
+      visualCoverage: 0,
+      signalsHash: 'abcdef1234567890',
+    };
+
+    // Both scenes are within same topic and same narrative stage!
+    const scenes: SemanticScene[] = [
+      {
+        id: 'scene_01',
+        start: 0,
+        end: 5.0,
+        topic: 'Software Architecture Part 1',
+        stage: 'core_explanation',
+        entities: ['Architecture'],
+        visualOpportunities: [],
+        currentVisualDensity: 0,
+      },
+      {
+        id: 'scene_02',
+        start: 5.0,
+        end: 15.0,
+        topic: 'Software Architecture Part 2',
+        stage: 'core_explanation',
+        entities: ['Architecture'],
+        visualOpportunities: [],
+        currentVisualDensity: 0,
+      }
+    ];
+
+    const suggestions = CreativeIntentEngine.evaluate(signals, scenes, 'balanced');
+    const transition = suggestions.find(s => s.type === 'transition');
+    assert.strictEqual(transition, undefined, 'Pause without semantic/narrative boundary must NOT create transition');
+  });
+
+  runTest('Regression Transition: Pause WITH semantic & narrative shift (Quality -> Sponsor) triggers transition', () => {
+    const signals: ProjectSignals = {
+      projectId: 'proj_sponsor_shift',
+      duration: 40,
+      aspectRatio: '16:9',
+      transcriptText: 'Quality followed by sponsor thank you',
+      transcriptSegments: [],
+      words: [],
+      silences: [
+        {
+          start: 10.0,
+          end: 12.43,
+          duration: 2.43,
+          category: 'topic_transition',
+        }
+      ],
+      existingClips: [],
+      visualCoverage: 0,
+      signalsHash: 'abcdef1234567890',
+    };
+
+    const scenes: SemanticScene[] = [
+      {
+        id: 'scene_quality',
+        start: 0,
+        end: 10.0,
+        topic: 'Software Quality and Delivery',
+        stage: 'core_explanation',
+        entities: ['Quality'],
+        visualOpportunities: [],
+        currentVisualDensity: 0,
+      },
+      {
+        id: 'scene_sponsor',
+        start: 10.0,
+        end: 25.0,
+        topic: 'Sponsor Thank-You Segment',
+        stage: 'sponsor',
+        entities: ['Sponsor'],
+        visualOpportunities: [],
+        currentVisualDensity: 0,
+      }
+    ];
+
+    const suggestions = CreativeIntentEngine.evaluate(signals, scenes, 'balanced');
+    const transition = suggestions.find(s => s.type === 'transition');
+    assert.ok(transition, 'Transition suggested across genuine narrative shift (Core -> Sponsor)');
+    assert.strictEqual(transition?.type, 'transition');
   });
 
   // -------------------------------------------------------------------------

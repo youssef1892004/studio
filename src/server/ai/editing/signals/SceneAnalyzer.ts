@@ -5,6 +5,7 @@ import {
   SemanticScene, 
   NarrativeStage 
 } from '../editing-intelligence.types';
+import { SemanticVisualClassifier } from './SemanticVisualClassifier';
 
 /**
  * Scene & Topic Analyzer
@@ -221,19 +222,33 @@ Rules:
           sceneIndex === 2 ? 'setup' : 'core_explanation';
 
         const combinedText = currentTexts.join(' ');
+        const visualAnalysis = SemanticVisualClassifier.analyze(combinedText);
+
         // Extract basic entities (capitalized words or key arabic nouns)
         const entityMatches = combinedText.match(/([A-Z][a-z0-9_-]+|[\u0621-\u064A]{4,})/g) || [];
         const entities = Array.from(new Set(entityMatches)).slice(0, 4);
+
+        // If visual analysis detected concrete visual concepts, use its descriptors
+        const visualOpportunities = visualAnalysis.isConversationalFiller
+          ? []
+          : (visualAnalysis.searchQueries.length > 0 
+              ? visualAnalysis.searchQueries 
+              : entities.slice(0, 2));
+
+        const sceneTopic = visualAnalysis.primaryConcept 
+          ? `${visualAnalysis.primaryConcept} (${combinedText.slice(0, 30)}...)`
+          : (combinedText.slice(0, 45) + '...');
 
         scenes.push({
           id: `scene_${String(sceneIndex).padStart(2, '0')}`,
           start: Number(currentStart.toFixed(2)),
           end: Number(seg.end.toFixed(2)),
-          topic: combinedText.slice(0, 40) + '...',
+          topic: sceneTopic,
           stage,
-          entities,
-          visualOpportunities: entities.slice(0, 2),
+          entities: visualAnalysis.primaryConcept ? [visualAnalysis.primaryConcept, ...entities] : entities,
+          visualOpportunities,
           currentVisualDensity: this.calculateVisualDensity(currentStart, seg.end, existingClips),
+          summary: visualAnalysis.reason,
         });
 
         currentStart = seg.end;

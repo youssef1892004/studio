@@ -16,6 +16,11 @@ export class DeepSeekProvider implements ILLMProvider {
   }
 
   async generateCompletionWithUsage(messages: LLMMessage[], jsonMode: boolean = false): Promise<LLMCompletionResult> {
+    const rawKey = this.openai.apiKey || '';
+    if (!rawKey || !rawKey.startsWith('sk-') || rawKey === 'dummy') {
+      throw new Error('DEEPSEEK_API_KEY not configured or invalid.');
+    }
+
     const attemptCompletion = async (): Promise<LLMCompletionResult> => {
       const response = await this.openai.chat.completions.create({
         model: this.model,

@@ -28,6 +28,7 @@ export type NarrativeStage =
   | 'core_explanation'
   | 'climax'
   | 'payoff'
+  | 'sponsor'
   | 'cta';
 
 export interface SemanticScene {

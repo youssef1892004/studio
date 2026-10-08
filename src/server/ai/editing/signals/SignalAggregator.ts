@@ -82,6 +82,7 @@ export class SignalAggregator {
 
     // 3. Extract or Synthesize Word Timestamps
     const words: TranscriptWord[] = [];
+    rawSegments.sort((a, b) => a.start - b.start);
     rawSegments.forEach(seg => {
       if (seg.words && seg.words.length > 0) {
         seg.words.forEach(w => words.push(w));
@@ -101,6 +102,9 @@ export class SignalAggregator {
         }
       }
     });
+
+    // Ensure words are monotonically sorted by start time
+    words.sort((a, b) => a.start - b.start);
 
     // 4. Extract Existing Timeline Clips
     const existingClips: ExistingClipSignal[] = [];
@@ -152,20 +156,33 @@ export class SignalAggregator {
     });
     const duration = maxTimestamp > 0 ? Number(maxTimestamp.toFixed(2)) : 0;
 
-    // 6. Calculate Silence Intervals with absolute start/end
+    // 6. Calculate Silence Intervals with timeline awareness
     const silences: SilenceInterval[] = [];
     if (words.length >= 2) {
       for (let i = 0; i < words.length - 1; i++) {
         const prev = words[i];
         const next = words[i + 1];
-        if (prev.end !== undefined && next.start !== undefined) {
+        if (prev.end !== undefined && next.start !== undefined && next.start > prev.end) {
           const gap = Number((next.start - prev.end).toFixed(3));
           if (gap >= 0.20) {
+            const silenceStart = prev.end;
+            const silenceEnd = next.start;
+
+            // Check if active visual media or audio/music exists on the timeline during this interval
+            const hasActiveTimelineMedia = existingClips.some(c => 
+              (c.start < silenceEnd && (c.start + c.duration) > silenceStart)
+            );
+
             const precedingSlice = words.slice(Math.max(0, i - 4), i + 1).map(w => w.word).join(' ');
             const followingSlice = words.slice(i + 1, Math.min(words.length, i + 6)).map(w => w.word).join(' ');
-            const classified = SilenceClassifier.classifySingleGap(gap, precedingSlice, followingSlice);
-            classified.start = prev.end;
-            classified.end = next.start;
+            const classified = SilenceClassifier.classifySingleGap(
+              gap, 
+              precedingSlice, 
+              followingSlice, 
+              hasActiveTimelineMedia
+            );
+            classified.start = silenceStart;
+            classified.end = silenceEnd;
             silences.push(classified);
           }
         }
