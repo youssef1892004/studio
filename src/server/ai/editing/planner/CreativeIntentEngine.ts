@@ -2,7 +2,10 @@ import {
   ProjectSignals, 
   SemanticScene, 
   EditSuggestion, 
-  SilenceInterval 
+  SilenceInterval,
+  VisualConceptCoverage,
+  VisualTreatmentType,
+  VisualAssetSource
 } from '../editing-intelligence.types';
 import { SemanticVisualClassifier } from '../signals/SemanticVisualClassifier';
 
@@ -50,6 +53,11 @@ export class CreativeIntentEngine {
     let sfxCount = 0;
     const maxSFX = density === 'minimal' ? 2 : density === 'balanced' ? 4 : 8;
     const recentVisualConcepts: { concept: string; time: number }[] = [];
+    
+    // Concept Coverage Tracking & Diversity State
+    const conceptCoverageMap = new Map<string, VisualConceptCoverage>();
+    const recentTreatments: { type: VisualTreatmentType; time: number }[] = [];
+    let lastTransitionTime = -999;
 
     // -------------------------------------------------------------------------
     // 1. Evaluate Dead Air Silences for Pacing Cuts
@@ -76,105 +84,188 @@ export class CreativeIntentEngine {
     });
 
     // -------------------------------------------------------------------------
-    // 2. Multi-Factor Visual B-Roll & Text Emphasis Evaluation
+    // 2. Multi-Factor Visual B-Roll & Text Emphasis Evaluation with Diversity Gate
     // -------------------------------------------------------------------------
     scenes.forEach((scene, sceneIdx) => {
       const sceneDuration = scene.end - scene.start;
       if (sceneDuration < 2.0) return; // Too brief for editing event
 
-      const sceneText = `${scene.topic} ${scene.entities.join(' ')} ${scene.visualOpportunities.join(' ')}`;
+      // Prioritize words actually spoken in this scene window to avoid premature global topic bias
+      const spokenWords = signals.words
+        .filter(w => w.start >= scene.start - 0.2 && w.end <= scene.end + 0.2)
+        .map(w => w.word)
+        .join(' ');
+
+      const sceneText = (spokenWords && spokenWords.length > 5)
+        ? `${spokenWords} ${scene.visualOpportunities.join(' ')}`
+        : `${scene.topic} ${scene.entities.join(' ')} ${scene.visualOpportunities.join(' ')}`;
+
       const visualAnalysis = SemanticVisualClassifier.analyze(sceneText, scene.visualOpportunities);
 
       // RULE 1: Conversational filler phrases NEVER generate B-roll
       // e.g. "خلينا نرجع خطوة للخلف", "ممكن تسأل نفسك", "وبس", "زي ما شفت"
-      if (!visualAnalysis.isConversationalFiller) {
-        // Factor 1: Semantic Visualizability (0.0 to 1.0)
-        const sVis = visualAnalysis.visualizabilityScore;
+      if (visualAnalysis.isConversationalFiller) return;
 
-        // Factor 2: Narrative Importance (0.0 to 1.0)
-        const sNarr = 
-          scene.stage === 'hook' ? 0.95 :
-          scene.stage === 'climax' ? 0.90 :
-          scene.stage === 'core_explanation' ? 0.82 :
-          scene.stage === 'setup' ? 0.72 : 0.55;
+      const conceptId = visualAnalysis.conceptId || 'generic_visual';
+      let coverage = conceptCoverageMap.get(conceptId);
+      if (!coverage) {
+        coverage = {
+          concept: conceptId,
+          firstMention: scene.start,
+          lastMention: scene.end,
+          visualizedAt: [],
+          visualTreatmentTypes: [],
+        };
+        conceptCoverageMap.set(conceptId, coverage);
+      } else {
+        coverage.lastMention = Math.max(coverage.lastMention, scene.end);
+      }
 
-        // Factor 3: Current Visual Coverage & Format Need (0.0 to 1.0)
-        // Note: Talking head video (coverage 100% on layer 0) DOES NOT block B-roll!
-        // Talking-head monologues actively benefit from cutaway B-roll.
-        const hasOverlayBrollAlready = signals.existingClips.some(c => 
-          c.layerIndex > 0 &&
-          (c.type === 'video' || c.type === 'image' || c.type === 'scene') &&
-          c.start < scene.end && (c.start + c.duration) > scene.start
-        );
+      // -----------------------------------------------------------------------
+      // Concept Deduplication & Visual Treatment Diversity Selection Layer
+      // -----------------------------------------------------------------------
+      const hasBeenVisualized = coverage.visualizedAt.length > 0;
+      let selectedTreatment: VisualTreatmentType = visualAnalysis.treatmentType || 'abstract_visual';
+      let isMateriallyDifferent = false;
 
-        let sCov = 0.60;
-        if (scene.currentVisualDensity <= 0.15) {
-          sCov = 0.95; // Urgent visual need (audio-only / bare timeline)
-        } else if (scene.currentVisualDensity <= 0.50) {
-          sCov = 0.80; // Moderate coverage, high cutaway opportunity
-        } else if (hasOverlayBrollAlready) {
-          sCov = 0.15; // Already has custom B-roll on top; avoid stacking
+      if (hasBeenVisualized) {
+        const lastVisualizedTime = coverage.visualizedAt[coverage.visualizedAt.length - 1];
+        const timeSinceLast = scene.start - lastVisualizedTime;
+        const available = visualAnalysis.availableTreatments || [selectedTreatment];
+        const unusedTreatments = available.filter(t => !coverage!.visualTreatmentTypes.includes(t));
+
+        if (timeSinceLast < 60.0) {
+          // Strict Concept Deduplication: Do NOT generate duplicate B-roll for the same concept within 60s
+          return;
         } else {
-          sCov = 0.50; // Dense talking-head baseline (layer 0)
+          // Re-appeared after 60.0s (in a later narrative section): pick an alternate treatment
+          if (unusedTreatments.length > 0) {
+            selectedTreatment = unusedTreatments[0];
+          }
+        }
+      } else {
+        // First time visualization: choose treatment that contrasts with recent treatments
+        const available = visualAnalysis.availableTreatments || [selectedTreatment];
+        if (available.length > 1 && recentTreatments.length > 0) {
+          const lastTreatment = recentTreatments[recentTreatments.length - 1];
+          const contrasting = available.find(t => t !== lastTreatment.type);
+          if (contrasting) {
+            selectedTreatment = contrasting;
+          }
+        }
+      }
+
+      // Factor 1: Semantic Visualizability (0.0 to 1.0)
+      const sVis = visualAnalysis.visualizabilityScore;
+
+      // Factor 2: Narrative Importance (0.0 to 1.0)
+      const sNarr = 
+        scene.stage === 'hook' ? 0.95 :
+        scene.stage === 'climax' ? 0.90 :
+        scene.stage === 'core_explanation' ? 0.82 :
+        scene.stage === 'setup' ? 0.72 : 0.55;
+
+      // Factor 3: Current Visual Coverage & Format Need (0.0 to 1.0)
+      const hasOverlayBrollAlready = signals.existingClips.some(c => 
+        c.layerIndex > 0 &&
+        (c.type === 'video' || c.type === 'image' || c.type === 'scene') &&
+        c.start < scene.end && (c.start + c.duration) > scene.start
+      );
+
+      let sCov = 0.60;
+      if (scene.currentVisualDensity <= 0.15) {
+        sCov = 0.95; // Urgent visual need (audio-only / bare timeline)
+      } else if (scene.currentVisualDensity <= 0.50) {
+        sCov = 0.80; // Moderate coverage, high cutaway opportunity
+      } else if (hasOverlayBrollAlready) {
+        sCov = 0.15; // Already has custom B-roll on top; avoid stacking
+      } else {
+        sCov = 0.50; // Dense talking-head baseline (layer 0)
+      }
+
+      // Factor 4: Topic Novelty (0.0 to 1.0)
+      const conceptKey = visualAnalysis.primaryConcept || scene.topic.slice(0, 20);
+      let sNov = 1.0;
+      if (hasBeenVisualized) {
+        sNov = isMateriallyDifferent ? 0.75 : 0.20;
+      }
+
+      // Factor 5: Existing Visual Relevance (0.0 to 1.0)
+      const sRel = hasOverlayBrollAlready ? 0.85 : 0.15;
+
+      // Composite Multi-Factor B-Roll Opportunity Score
+      const brollScore = Number((
+        0.40 * sVis +
+        0.25 * sNarr +
+        0.15 * sCov +
+        0.10 * sNov +
+        0.10 * (1.0 - sRel)
+      ).toFixed(2));
+
+      const isSpacingAdequate = (scene.start - lastEditTime) >= config.minSpacing;
+
+      // Decision Gate: Score exceeds density threshold AND spacing is respected
+      if (brollScore >= config.minBrollScore && isSpacingAdequate && !hasOverlayBrollAlready) {
+        const brollDuration = Number(Math.min(4.5, Math.max(2.5, sceneDuration * 0.55)).toFixed(1));
+        
+        // ---------------------------------------------------------------------
+        // Sponsor / Brand Mentions vs Stock Visual Resolution
+        // ---------------------------------------------------------------------
+        let assetSource: VisualAssetSource = visualAnalysis.assetSource || 'stock_visual';
+        let searchQueries = visualAnalysis.searchQueries.length > 0
+          ? [...visualAnalysis.searchQueries]
+          : scene.visualOpportunities.slice(0, 3);
+        let intentTitle = visualAnalysis.primaryConcept || `Illustrate "${scene.topic.slice(0, 35)}"`;
+        let reasonText = visualAnalysis.reason;
+
+        if (conceptId === 'sponsor_brand') {
+          // Check if matching logo exists in project existing clips or media layers
+          const matchingAsset = signals.existingClips.find(c => 
+            c.type === 'image' && 
+            c.name && 
+            /logo|hilali|هلالي|sponsor/i.test(c.name)
+          );
+
+          if (matchingAsset) {
+            assetSource = 'existing_project_asset';
+            intentTitle = 'Display sponsor logo (شركة هلالي) from project media assets';
+            searchQueries = [];
+            reasonText = 'Matching sponsor logo asset found in project. Using existing project media.';
+          } else {
+            assetSource = 'brand_asset';
+            intentTitle = 'Add sponsor logo/visual: Hilali company brand asset (avoid generic stock media)';
+            searchQueries = [];
+            reasonText = 'Sponsor/brand mention detected. Requires official company brand asset rather than stock video.';
+          }
         }
 
-        // Factor 4: Topic Novelty (0.0 to 1.0)
-        // Avoid repeating the exact same visual concept within 35 seconds
-        const conceptKey = visualAnalysis.primaryConcept || scene.topic.slice(0, 20);
-        const recentlyUsed = recentVisualConcepts.some(c => 
-          c.concept === conceptKey && Math.abs(scene.start - c.time) < 35
-        );
-        const sNov = recentlyUsed ? 0.25 : 1.0;
+        suggestions.push({
+          id: `broll_${scene.id}_${Math.round(scene.start)}`,
+          type: 'visual_broll',
+          start: Number(scene.start.toFixed(2)),
+          duration: brollDuration,
+          intent: intentTitle,
+          reason: reasonText,
+          search: {
+            queries: searchQueries,
+            mediaType: 'video',
+            orientation: signals.aspectRatio === '9:16' ? 'vertical' : 'horizontal',
+            targetDuration: brollDuration,
+          },
+          assetSource,
+          treatmentType: selectedTreatment,
+          conceptId,
+          confidence: brollScore,
+          priority: (scene.stage === 'hook' || brollScore >= 0.85) ? 'critical' : 'high',
+          status: 'suggested',
+        });
 
-        // Factor 5: Existing Visual Relevance (0.0 to 1.0)
-        // If the scene only has the baseline talking head, relevance to the technical topic is low
-        const sRel = hasOverlayBrollAlready ? 0.85 : 0.15;
-
-        // Composite Multi-Factor B-Roll Opportunity Score
-        const brollScore = Number((
-          0.40 * sVis +
-          0.25 * sNarr +
-          0.15 * sCov +
-          0.10 * sNov +
-          0.10 * (1.0 - sRel)
-        ).toFixed(2));
-
-        const isSpacingAdequate = (scene.start - lastEditTime) >= config.minSpacing;
-
-        // Decision Gate: Score exceeds density threshold AND spacing is respected
-        if (brollScore >= config.minBrollScore && isSpacingAdequate && !hasOverlayBrollAlready) {
-          const brollDuration = Number(Math.min(4.5, Math.max(2.5, sceneDuration * 0.55)).toFixed(1));
-          
-          // Use professional English queries for search intent preparation
-          const searchQueries = visualAnalysis.searchQueries.length > 0
-            ? visualAnalysis.searchQueries
-            : scene.visualOpportunities.slice(0, 3);
-
-          const intentTitle = visualAnalysis.primaryConcept 
-            ? visualAnalysis.primaryConcept 
-            : `Illustrate "${scene.topic.slice(0, 35)}"`;
-
-          suggestions.push({
-            id: `broll_${scene.id}_${Math.round(scene.start)}`,
-            type: 'visual_broll',
-            start: Number(scene.start.toFixed(2)),
-            duration: brollDuration,
-            intent: intentTitle,
-            reason: visualAnalysis.reason,
-            search: {
-              queries: searchQueries,
-              mediaType: 'video',
-              orientation: signals.aspectRatio === '9:16' ? 'vertical' : 'horizontal',
-              targetDuration: brollDuration,
-            },
-            confidence: brollScore,
-            priority: (scene.stage === 'hook' || brollScore >= 0.85) ? 'critical' : 'high',
-            status: 'suggested',
-          });
-
-          recentVisualConcepts.push({ concept: conceptKey, time: scene.start });
-          lastEditTime = scene.start + brollDuration;
-        }
+        // Update Coverage & Treatment History
+        coverage.visualizedAt.push(scene.start);
+        coverage.visualTreatmentTypes.push(selectedTreatment);
+        recentTreatments.push({ type: selectedTreatment, time: scene.start });
+        recentVisualConcepts.push({ concept: conceptKey, time: scene.start });
+        lastEditTime = scene.start + brollDuration;
       }
 
       // Rule: Hook Text Emphasis
@@ -280,7 +371,7 @@ export class CreativeIntentEngine {
           Math.abs(s.start - boundaryTime) < 1.5 && s.category === 'topic_transition' && s.duration >= 0.8
         );
 
-        if (isNarrativeShift && matchingSilence && (boundaryTime - lastEditTime) >= config.minSpacing) {
+        if (isNarrativeShift && matchingSilence && (boundaryTime - lastTransitionTime) >= config.minSpacing) {
           const confidence = 0.80;
           if (confidence >= config.minConfidence) {
             suggestions.push({
@@ -300,7 +391,7 @@ export class CreativeIntentEngine {
               status: 'suggested',
             });
 
-            lastEditTime = boundaryTime;
+            lastTransitionTime = boundaryTime;
           }
         }
       }

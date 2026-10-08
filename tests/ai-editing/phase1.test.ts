@@ -478,6 +478,364 @@ async function runAllTests() {
   });
 
   // -------------------------------------------------------------------------
+  // DIVERSITY, CONCEPT DEDUPLICATION & SPONSOR ASSET REGRESSION TESTS
+  // -------------------------------------------------------------------------
+
+  runTest('Regression Diversity: Same concept repeated does NOT produce identical B-roll repeatedly', () => {
+    const signals: ProjectSignals = {
+      projectId: 'proj_repeat_concept',
+      duration: 120,
+      aspectRatio: '16:9',
+      transcriptText: 'DevOps mentioned multiple times',
+      transcriptSegments: [],
+      words: [
+        { word: 'DevOps', start: 0, end: 1 },
+        { word: 'team', start: 1, end: 2 },
+        { word: 'DevOps', start: 25, end: 26 },
+        { word: 'team', start: 26, end: 27 },
+      ],
+      silences: [],
+      existingClips: [{ start: 0, duration: 120, type: 'video', layerIndex: 0 }],
+      visualCoverage: 1.0,
+      signalsHash: 'abcdef1234567890',
+    };
+
+    const scenes: SemanticScene[] = [
+      {
+        id: 'scene_devops_1',
+        start: 0,
+        end: 15,
+        topic: 'DevOps team collaboration',
+        stage: 'hook',
+        entities: ['DevOps'],
+        visualOpportunities: [],
+        currentVisualDensity: 1.0,
+      },
+      {
+        id: 'scene_devops_2',
+        start: 25,
+        end: 40,
+        topic: 'DevOps team collaboration',
+        stage: 'core_explanation',
+        entities: ['DevOps'],
+        visualOpportunities: [],
+        currentVisualDensity: 1.0,
+      }
+    ];
+
+    const suggestions = CreativeIntentEngine.evaluate(signals, scenes, 'balanced');
+    const brolls = suggestions.filter(s => s.type === 'visual_broll');
+    // Only 1 B-roll should be created; the duplicate repetition at 25s must be suppressed!
+    assert.strictEqual(brolls.length, 1, 'Duplicate repeated B-roll concept within 50s is suppressed');
+    assert.strictEqual(brolls[0].start, 0);
+  });
+
+  runTest('Regression Diversity: Same concept with materially different context produces new visual treatment', () => {
+    const signals: ProjectSignals = {
+      projectId: 'proj_diverse_concept',
+      duration: 120,
+      aspectRatio: '16:9',
+      transcriptText: 'DevOps with different aspects',
+      transcriptSegments: [],
+      words: [
+        { word: 'فريق', start: 0, end: 1 },
+        { word: 'الـdevelopers', start: 1, end: 2 },
+        { word: 'يكتبون', start: 2, end: 3 },
+        { word: 'الكود', start: 3, end: 4 },
+        { word: 'خط', start: 35, end: 36 },
+        { word: 'أنابيب', start: 36, end: 37 },
+        { word: 'CI/CD', start: 37, end: 38 },
+        { word: 'للأتمتة', start: 38, end: 39 },
+      ],
+      silences: [],
+      existingClips: [{ start: 0, duration: 120, type: 'video', layerIndex: 0 }],
+      visualCoverage: 1.0,
+      signalsHash: 'abcdef1234567890',
+    };
+
+    const scenes: SemanticScene[] = [
+      {
+        id: 'scene_devs',
+        start: 0,
+        end: 12,
+        topic: 'فريق الـdevelopers يكتبون الكود',
+        stage: 'hook',
+        entities: ['Developers', 'الكود'],
+        visualOpportunities: ['كتابة الكود'],
+        currentVisualDensity: 1.0,
+      },
+      {
+        id: 'scene_cicd',
+        start: 35,
+        end: 50,
+        topic: 'أدوات خط أنابيب CI/CD للأتمتة',
+        stage: 'core_explanation',
+        entities: ['CI/CD'],
+        visualOpportunities: ['أتمتة CI/CD'],
+        currentVisualDensity: 1.0,
+      }
+    ];
+
+    const suggestions = CreativeIntentEngine.evaluate(signals, scenes, 'balanced');
+    const brolls = suggestions.filter(s => s.type === 'visual_broll');
+    assert.strictEqual(brolls.length, 2, 'Both distinct visual aspects generate B-roll');
+    // Ensure treatments differ: developer topic gets code, ci/cd gets diagram
+    assert.ok(brolls[0].treatmentType === 'code' || brolls[0].treatmentType === 'person');
+    assert.ok(brolls[1].treatmentType === 'diagram' || brolls[1].treatmentType === 'ui');
+    assert.notStrictEqual(brolls[0].treatmentType, brolls[1].treatmentType, 'Visual treatments must be diverse');
+  });
+
+  runTest('Regression B-roll: Opening hook discusses software quality and speed (not premature DevOps)', () => {
+    const signals: ProjectSignals = {
+      projectId: 'proj_opening_quality',
+      duration: 60,
+      aspectRatio: '16:9',
+      transcriptText: 'في هذا الفيديو سنتحدث عن جودة وسرعة تسليم البرمجيات وكيف تحافظ المواقع المشهورة على سرعتها دون التضحية بالجودة',
+      transcriptSegments: [],
+      words: [
+        { word: 'جودة', start: 0.1, end: 0.5 },
+        { word: 'وسرعة', start: 0.6, end: 1.0 },
+        { word: 'تسليم', start: 1.1, end: 1.5 },
+        { word: 'البرمجيات', start: 1.6, end: 2.2 },
+        { word: 'مواقع', start: 2.3, end: 2.7 },
+        { word: 'مشهورة', start: 2.8, end: 3.5 },
+      ],
+      silences: [],
+      existingClips: [{ start: 0, duration: 60, type: 'video', layerIndex: 0 }],
+      visualCoverage: 1.0,
+      signalsHash: 'abcdef1234567890',
+    };
+
+    const scenes: SemanticScene[] = [
+      {
+        id: 'scene_opening',
+        start: 0,
+        end: 10,
+        topic: 'جودة وسرعة تسليم البرمجيات في المواقع المشهورة',
+        stage: 'hook',
+        entities: ['جودة البرمجيات'],
+        visualOpportunities: [],
+        currentVisualDensity: 1.0,
+      }
+    ];
+
+    const suggestions = CreativeIntentEngine.evaluate(signals, scenes, 'balanced');
+    const broll = suggestions.find(s => s.type === 'visual_broll');
+    assert.ok(broll, 'B-roll suggested for opening hook');
+    // Must NOT be DevOps collaboration; must be software quality / delivery
+    assert.ok(broll?.intent.toLowerCase().includes('software') || broll?.intent.toLowerCase().includes('quality') || broll?.intent.toLowerCase().includes('delivery'));
+    assert.ok(!broll?.intent.toLowerCase().includes('devops team collaboration'), 'Must not prematurely force DevOps team collaboration');
+  });
+
+  runTest('Regression Sponsor: "شعار شركة هلالي" -> brand_asset intent with empty search queries', () => {
+    const signals: ProjectSignals = {
+      projectId: 'proj_sponsor_hilali',
+      duration: 45,
+      aspectRatio: '16:9',
+      transcriptText: 'شعار شركة هلالي الراعي الرسمي للمقطع',
+      transcriptSegments: [],
+      words: [
+        { word: 'شعار', start: 12.0, end: 12.4 },
+        { word: 'شركة', start: 12.5, end: 12.9 },
+        { word: 'هلالي', start: 13.0, end: 13.6 },
+      ],
+      silences: [],
+      existingClips: [],
+      visualCoverage: 0,
+      signalsHash: 'abcdef1234567890',
+    };
+
+    const scenes: SemanticScene[] = [
+      {
+        id: 'scene_sponsor',
+        start: 12.0,
+        end: 20.0,
+        topic: 'شعار شركة هلالي الراعي الرسمي',
+        stage: 'sponsor',
+        entities: ['هلالي'],
+        visualOpportunities: ['شعار شركة هلالي'],
+        currentVisualDensity: 0,
+      }
+    ];
+
+    const suggestions = CreativeIntentEngine.evaluate(signals, scenes, 'balanced');
+    const broll = suggestions.find(s => s.type === 'visual_broll');
+    assert.ok(broll, 'Sponsor visual suggested');
+    assert.strictEqual(broll?.assetSource, 'brand_asset');
+    assert.strictEqual(broll?.treatmentType, 'brand_logo');
+    assert.strictEqual(broll?.search.queries.length, 0, 'Must NOT query stock video libraries (Pixabay) for sponsor logo!');
+    assert.ok(broll?.intent.includes('Hilali') || broll?.intent.includes('هلالي') || broll?.intent.includes('sponsor'));
+  });
+
+  runTest('Regression Sponsor: Uses existing_project_asset when sponsor logo is already in project', () => {
+    const signals: ProjectSignals = {
+      projectId: 'proj_sponsor_with_asset',
+      duration: 45,
+      aspectRatio: '16:9',
+      transcriptText: 'شعار شركة هلالي',
+      transcriptSegments: [],
+      words: [
+        { word: 'شعار', start: 10.0, end: 10.5 },
+        { word: 'شركة', start: 10.6, end: 11.0 },
+        { word: 'هلالي', start: 11.1, end: 11.8 },
+      ],
+      silences: [],
+      // Existing clip in project is an image named 'hilali_sponsor_logo.png'
+      existingClips: [
+        { id: 'asset_hilali', name: 'hilali_sponsor_logo.png', start: 0, duration: 5, type: 'image', layerIndex: 2 }
+      ],
+      visualCoverage: 0.2,
+      signalsHash: 'abcdef1234567890',
+    };
+
+    const scenes: SemanticScene[] = [
+      {
+        id: 'scene_sponsor_existing',
+        start: 10.0,
+        end: 18.0,
+        topic: 'شعار شركة هلالي',
+        stage: 'sponsor',
+        entities: ['هلالي'],
+        visualOpportunities: ['شعار شركة هلالي'],
+        currentVisualDensity: 0,
+      }
+    ];
+
+    const suggestions = CreativeIntentEngine.evaluate(signals, scenes, 'balanced');
+    const broll = suggestions.find(s => s.type === 'visual_broll');
+    assert.ok(broll, 'Sponsor visual suggested');
+    assert.strictEqual(broll?.assetSource, 'existing_project_asset', 'Detects existing sponsor logo in project assets');
+    assert.strictEqual(broll?.treatmentType, 'brand_logo');
+    assert.strictEqual(broll?.search.queries.length, 0);
+  });
+
+  runTest('Regression Real Project: Full Arabic DevOps project generates semantically correct, diverse B-roll sequence', () => {
+    const signals: ProjectSignals = {
+      projectId: 'proj_devops_real_sequence',
+      duration: 240,
+      aspectRatio: '16:9',
+      transcriptText: 'DevOps Masterclass',
+      transcriptSegments: [],
+      words: [
+        // 0.0s Opening: software quality & speed of delivery
+        { word: 'جودة', start: 0.1, end: 0.5 },
+        { word: 'وسرعة', start: 0.6, end: 1.0 },
+        { word: 'تسليم', start: 1.1, end: 1.5 },
+        { word: 'البرمجيات', start: 1.6, end: 2.2 },
+
+        // 35.0s: Developers vs Operations
+        { word: 'فريق', start: 35.0, end: 35.4 },
+        { word: 'الـdevelopers', start: 35.5, end: 36.0 },
+        { word: 'وفريق', start: 36.1, end: 36.5 },
+        { word: 'الـoperations', start: 36.6, end: 37.2 },
+
+        // 75.0s: Servers & infrastructure
+        { word: 'توفير', start: 75.0, end: 75.4 },
+        { word: 'السيرفرات', start: 75.5, end: 76.2 },
+        { word: 'وداتا', start: 76.3, end: 76.8 },
+        { word: 'سنتر', start: 76.9, end: 77.4 },
+
+        // 115.0s: Sentry Monitoring
+        { word: 'أدوات', start: 115.0, end: 115.4 },
+        { word: 'المراقبة', start: 115.5, end: 116.1 },
+        { word: 'Sentry', start: 116.2, end: 116.8 },
+
+        // 155.0s: CI/CD Pipeline
+        { word: 'خط', start: 155.0, end: 155.4 },
+        { word: 'أنابيب', start: 155.5, end: 156.0 },
+        { word: 'CI/CD', start: 156.1, end: 156.7 },
+      ],
+      silences: [],
+      existingClips: [{ start: 0, duration: 240, type: 'video', layerIndex: 0 }],
+      visualCoverage: 1.0,
+      signalsHash: 'abcdef1234567890',
+    };
+
+    const scenes: SemanticScene[] = [
+      {
+        id: 'scene_01',
+        start: 0,
+        end: 15,
+        topic: 'جودة وسرعة تسليم البرمجيات في المواقع العالمية',
+        stage: 'hook',
+        entities: ['جودة البرمجيات'],
+        visualOpportunities: [],
+        currentVisualDensity: 1.0,
+      },
+      {
+        id: 'scene_02',
+        start: 35,
+        end: 55,
+        topic: 'التعاون بين فريق developers وفريق operations',
+        stage: 'setup',
+        entities: ['Developers', 'Operations'],
+        visualOpportunities: [],
+        currentVisualDensity: 1.0,
+      },
+      {
+        id: 'scene_03',
+        start: 75,
+        end: 95,
+        topic: 'توفير السيرفرات وإدارة الداتا سنتر',
+        stage: 'core_explanation',
+        entities: ['السيرفرات'],
+        visualOpportunities: [],
+        currentVisualDensity: 1.0,
+      },
+      {
+        id: 'scene_04',
+        start: 115,
+        end: 135,
+        topic: 'Monitoring Tools وتتبع الأخطاء باستخدام Sentry',
+        stage: 'core_explanation',
+        entities: ['Sentry', 'Monitoring'],
+        visualOpportunities: [],
+        currentVisualDensity: 1.0,
+      },
+      {
+        id: 'scene_05',
+        start: 155,
+        end: 175,
+        topic: 'خط أنابيب CI/CD للأتمتة المستمرة',
+        stage: 'core_explanation',
+        entities: ['CI/CD'],
+        visualOpportunities: [],
+        currentVisualDensity: 1.0,
+      }
+    ];
+
+    const suggestions = CreativeIntentEngine.evaluate(signals, scenes, 'balanced');
+    const brolls = suggestions.filter(s => s.type === 'visual_broll');
+
+    // 1. Validate exactly 5 distinct visual B-rolls generated
+    assert.strictEqual(brolls.length, 5);
+
+    // 2. Validate Opening is Software Quality & Delivery (NOT premature DevOps)
+    assert.ok(brolls[0].intent.toLowerCase().includes('software') || brolls[0].intent.toLowerCase().includes('quality'));
+    assert.ok(!brolls[0].intent.toLowerCase().includes('devops team collaboration'), 'Must not prematurely force DevOps team collaboration');
+
+    // 3. Validate Developers / Operations team visual
+    assert.ok(brolls[1].intent.toLowerCase().includes('developer') || brolls[1].intent.toLowerCase().includes('operation'));
+
+    // 4. Validate Servers infrastructure visual
+    assert.ok(brolls[2].intent.toLowerCase().includes('server') || brolls[2].intent.toLowerCase().includes('infrastructure'));
+    assert.strictEqual(brolls[2].treatmentType, 'server');
+
+    // 5. Validate Monitoring / Sentry dashboard visual
+    assert.ok(brolls[3].intent.toLowerCase().includes('monitoring') || brolls[3].intent.toLowerCase().includes('dashboard'));
+    assert.strictEqual(brolls[3].treatmentType, 'dashboard');
+
+    // 6. Validate CI/CD pipeline visual
+    assert.ok(brolls[4].intent.toLowerCase().includes('ci/cd') || brolls[4].intent.toLowerCase().includes('pipeline') || brolls[4].intent.toLowerCase().includes('delivery'));
+    assert.strictEqual(brolls[4].treatmentType, 'diagram');
+
+    // 7. Validate NO repetitive identical intents
+    const intents = brolls.map(b => b.intent);
+    const uniqueIntents = new Set(intents);
+    assert.strictEqual(uniqueIntents.size, intents.length, 'Every B-roll suggestion must have a unique, semantically distinct intent');
+  });
+
+  // -------------------------------------------------------------------------
   // 5. EDIT PLAN GENERATOR & SCHEMA INTEGRATION
   // -------------------------------------------------------------------------
   console.log('\n5. Edit Plan Generator (Full Pipeline Integration)');

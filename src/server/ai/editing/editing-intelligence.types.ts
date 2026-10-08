@@ -45,6 +45,8 @@ export interface SemanticScene {
 
 export interface ExistingClipSignal {
   id?: string;
+  name?: string;
+  src?: string;
   start: number;
   duration: number;
   type: 'video' | 'image' | 'music' | 'text' | 'audio' | 'scene' | 'voice' | 'effect';
@@ -78,6 +80,32 @@ export type SuggestionPriority = 'critical' | 'high' | 'medium' | 'low';
 
 export type SuggestionStatus = 'suggested' | 'prepared' | 'accepted' | 'rejected' | 'applied';
 
+export type VisualAssetSource =
+  | 'stock_visual'
+  | 'existing_project_asset'
+  | 'brand_asset'
+  | 'user_asset'
+  | 'generated_visual';
+
+export type VisualTreatmentType =
+  | 'person'
+  | 'server'
+  | 'dashboard'
+  | 'code'
+  | 'diagram'
+  | 'ui'
+  | 'infrastructure'
+  | 'abstract_visual'
+  | 'brand_logo';
+
+export interface VisualConceptCoverage {
+  concept: string;
+  firstMention: number;
+  lastMention: number;
+  visualizedAt: number[];
+  visualTreatmentTypes: VisualTreatmentType[];
+}
+
 export interface EditSuggestion {
   id: string;
   type: EditSuggestionType;
@@ -91,6 +119,9 @@ export interface EditSuggestion {
     orientation?: 'horizontal' | 'vertical';
     targetDuration?: number;
   };
+  assetSource?: VisualAssetSource;
+  treatmentType?: VisualTreatmentType;
+  conceptId?: string;
   confidence: number; // 0.0 - 1.0
   priority: SuggestionPriority;
   status: SuggestionStatus;

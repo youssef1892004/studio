@@ -117,6 +117,8 @@ export class SignalAggregator {
             if (typeof item.start === 'number' && typeof item.duration === 'number') {
               existingClips.push({
                 id: item.id,
+                name: item.name || item.title,
+                src: item.src || item.url,
                 start: item.start,
                 duration: item.duration,
                 type: item.type || 'video',
@@ -136,6 +138,8 @@ export class SignalAggregator {
           if (!existingClips.some(c => c.id === item.id)) {
             existingClips.push({
               id: item.id,
+              name: item.name || item.title,
+              src: item.src || item.url,
               start: item.start,
               duration: item.duration,
               type: item.type || 'video',

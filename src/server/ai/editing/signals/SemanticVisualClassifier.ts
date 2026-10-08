@@ -1,7 +1,12 @@
+import { 
+  VisualAssetSource, 
+  VisualTreatmentType 
+} from '../editing-intelligence.types';
+
 /**
  * Semantic Visual Classifier
  * Distinguishes concrete visual concepts from abstract ideas and generic conversational filler.
- * Prepares professional English search descriptors for future stock video integration.
+ * Plans visual treatments with diversity awareness and prepares English search descriptors.
  */
 
 export interface VisualConceptAnalysis {
@@ -9,15 +14,24 @@ export interface VisualConceptAnalysis {
   isAbstractConcept: boolean;
   isConversationalFiller: boolean;
   visualizabilityScore: number; // 0.0 to 1.0
+  conceptId?: string;
   primaryConcept?: string;
+  treatmentType?: VisualTreatmentType;
+  availableTreatments?: VisualTreatmentType[];
+  assetSource?: VisualAssetSource;
   searchQueries: string[];
   reason: string;
 }
 
 interface DomainVisualRule {
+  id: string;
+  priority: number; // Specificity priority: higher priority rules match first
   triggersAr: string[];
   triggersEn: string[];
   conceptEn: string;
+  treatmentType: VisualTreatmentType;
+  availableTreatments: VisualTreatmentType[];
+  assetSource: VisualAssetSource;
   searchQueries: string[];
   weight: number; // 0.0 - 1.0
 }
@@ -64,96 +78,201 @@ export class SemanticVisualClassifier {
     'by the way'
   ];
 
-  // Domain visual rules for Tech, DevOps, Infrastructure, Cloud & Development
+  // Specificity-Ranked Domain Visual Rules
   private static readonly DOMAIN_RULES: DomainVisualRule[] = [
+    // 1. Sponsor / Brand Mentions (Highest Priority - Custom Asset Gate)
     {
-      triggersAr: ['سيرفرات', 'توفير السيرفرات', 'خوادم', 'سيرفر', 'داتا سنتر', 'مراكز البيانات'],
-      triggersEn: ['servers', 'server infrastructure', 'datacenter', 'cloud servers'],
-      conceptEn: 'Cloud server infrastructure and datacenter operations',
-      searchQueries: ['server infrastructure', 'cloud datacenter server room', 'DevOps server rack'],
-      weight: 0.96,
-    },
-    {
-      triggersAr: ['فريق الـoperations', 'فريق operations', 'فريق العمليات', 'أوبريشنز', 'ديف أوبس', 'devops'],
-      triggersEn: ['operations team', 'devops team', 'devops engineer', 'operations'],
-      conceptEn: 'DevOps team collaboration and cloud operations',
-      searchQueries: ['DevOps engineer working', 'IT operations team collaboration', 'cloud infrastructure dashboard'],
-      weight: 0.94,
-    },
-    {
-      triggersAr: ['فريق الـdevelopers', 'فريق developers', 'مطورين', 'مبرمجين', 'كود', 'برمجة'],
-      triggersEn: ['developers', 'software developers', 'programmers', 'coding', 'code'],
-      conceptEn: 'Software developers writing code and collaborating',
-      searchQueries: ['software developer coding', 'programming code screen', 'tech software engineering team'],
-      weight: 0.92,
-    },
-    {
-      triggersAr: ['cpu', 'معالج', 'ذاكرة', 'memory', 'ram', 'استخدام cpu'],
-      triggersEn: ['cpu', 'memory', 'ram', 'processor', 'cpu usage'],
-      conceptEn: 'Computer processor CPU and hardware system resources',
-      searchQueries: ['CPU computer processor chip', 'server hardware system resources', 'computing power hardware'],
+      id: 'sponsor_brand',
+      priority: 100,
+      triggersAr: ['شعار شركة', 'شعار', 'شركة هلالي', 'هلالي', 'راعي', 'برعاية', 'شريك رسمي'],
+      triggersEn: ['sponsor', 'sponsored by', 'hilali', 'brand logo', 'official sponsor'],
+      conceptEn: 'Sponsor / brand visual identity',
+      treatmentType: 'brand_logo',
+      availableTreatments: ['brand_logo'],
+      assetSource: 'brand_asset',
+      searchQueries: [], // Strict rule: Never search Pixabay for sponsor logos!
       weight: 0.95,
     },
+    // 2. Monitoring & Error Tracking (e.g. Sentry)
     {
-      triggersAr: ['monitoring tools', 'monitoring', 'أدوات المراقبة', 'مراقبة النظام', 'sentry', 'error logging', 'سجلات الأخطاء'],
+      id: 'monitoring',
+      priority: 90,
+      triggersAr: ['monitoring tools', 'monitoring', 'أدوات المراقبة', 'مراقبة النظام', 'sentry', 'error logging', 'سجلات الأخطاء', 'تتبع الأخطاء'],
       triggersEn: ['monitoring tools', 'monitoring', 'sentry', 'error logging', 'observability'],
       conceptEn: 'Application monitoring dashboard and error tracking UI',
+      treatmentType: 'dashboard',
+      availableTreatments: ['dashboard', 'ui'],
+      assetSource: 'stock_visual',
       searchQueries: ['application monitoring dashboard UI', 'server performance graphs', 'error tracking system analytics'],
       weight: 0.95,
     },
+    // 3. Servers & Datacenter Infrastructure
     {
+      id: 'servers',
+      priority: 85,
+      triggersAr: ['سيرفرات', 'توفير السيرفرات', 'خوادم', 'سيرفر', 'داتا سنتر', 'مراكز البيانات', 'رف سيرفرات'],
+      triggersEn: ['servers', 'server infrastructure', 'datacenter', 'cloud servers', 'server rack'],
+      conceptEn: 'Cloud server infrastructure and datacenter operations',
+      treatmentType: 'server',
+      availableTreatments: ['server', 'infrastructure'],
+      assetSource: 'stock_visual',
+      searchQueries: ['server infrastructure', 'cloud datacenter server room', 'DevOps server rack'],
+      weight: 0.96,
+    },
+    // 4. Hardware System Resources (CPU & Memory)
+    {
+      id: 'hardware_resources',
+      priority: 85,
+      triggersAr: ['cpu', 'معالج', 'ذاكرة', 'memory', 'ram', 'استخدام cpu'],
+      triggersEn: ['cpu', 'memory', 'ram', 'processor', 'cpu usage'],
+      conceptEn: 'Computer processor CPU and hardware system resources',
+      treatmentType: 'infrastructure',
+      availableTreatments: ['infrastructure', 'diagram'],
+      assetSource: 'stock_visual',
+      searchQueries: ['CPU computer processor chip', 'server hardware system resources', 'computing power hardware'],
+      weight: 0.95,
+    },
+    // 5. Automated CI/CD Pipelines
+    {
+      id: 'ci_cd',
+      priority: 80,
       triggersAr: ['ci/cd', 'ci cd', 'أدوات ci/cd', 'خط أنابيب', 'pipeline'],
       triggersEn: ['ci/cd', 'ci cd', 'continuous integration', 'deployment pipeline'],
       conceptEn: 'Automated CI/CD deployment pipeline and continuous delivery',
+      treatmentType: 'diagram',
+      availableTreatments: ['diagram', 'ui', 'code'],
+      assetSource: 'stock_visual',
       searchQueries: ['CI CD pipeline automation', 'software deployment pipeline animation', 'DevOps workflow diagram'],
       weight: 0.95,
     },
+    // 6. Feature Flags & Release Management
     {
+      id: 'feature_flags',
+      priority: 80,
       triggersAr: ['feature flags', 'أعلام الميزات', 'ميزات النظام'],
       triggersEn: ['feature flags', 'feature toggles', 'toggle release'],
       conceptEn: 'Software feature flag control toggles and release management',
+      treatmentType: 'ui',
+      availableTreatments: ['ui', 'dashboard'],
+      assetSource: 'stock_visual',
       searchQueries: ['feature flags software dashboard', 'toggle switch interface control', 'software release deployment'],
       weight: 0.92,
     },
+    // 7. Cryptocurrency & Digital Payment Systems
     {
+      id: 'payments_crypto',
+      priority: 80,
       triggersAr: ['cryptocurrency', 'عملات رقمية', 'عملة مشفرة', 'دفع إلكتروني', 'payment systems', 'بوابات الدفع'],
       triggersEn: ['cryptocurrency', 'crypto payment', 'blockchain', 'digital payment', 'payment systems'],
       conceptEn: 'Digital cryptocurrency payments and financial technology',
+      treatmentType: 'ui',
+      availableTreatments: ['ui', 'abstract_visual'],
+      assetSource: 'stock_visual',
       searchQueries: ['cryptocurrency payment mobile app', 'blockchain digital wallet', 'fintech online payment gateway'],
       weight: 0.95,
     },
+    // 8. Mobile App Store Platforms
     {
+      id: 'app_store',
+      priority: 75,
       triggersAr: ['app store', 'play store', 'متجر التطبيقات', 'تطبيقات الموبايل', 'تطبيق موبايل'],
       triggersEn: ['app store', 'play store', 'mobile app', 'downloading app'],
       conceptEn: 'Mobile application store interface and smartphone download',
+      treatmentType: 'ui',
+      availableTreatments: ['ui', 'person'],
+      assetSource: 'stock_visual',
       searchQueries: ['smartphone app store download', 'mobile app UI mockup screen', 'finger tapping mobile application'],
       weight: 0.92,
     },
+    // 9. Software Quality & Delivery Speed (Opening Hook Concept!)
     {
-      triggersAr: ['backend', 'باك إند', 'قاعدة بيانات', 'database', 'api', 'خوادم خلفية'],
-      triggersEn: ['backend', 'database', 'api', 'backend architecture'],
-      conceptEn: 'Backend server architecture and database systems',
-      searchQueries: ['backend database network', 'cloud API architecture diagram', 'data flow network visualization'],
-      weight: 0.90,
+      id: 'software_quality',
+      priority: 70,
+      triggersAr: [
+        'جودة البرمجيات', 'جودة البرامج', 'سرعة تسليم', 'سرعة الميزات', 'مواقع مشهورة', 
+        'الحفاظ على السرعة', 'جودة وسرعة', 'تطوير البرمجيات', 'جودة وسرعة تسليم البرمجيات'
+      ],
+      triggersEn: [
+        'software quality', 'speed of feature delivery', 'delivery speed', 'feature delivery', 
+        'famous websites', 'quality and speed', 'software development', 'quality and speed of software delivery'
+      ],
+      conceptEn: 'Software delivery speed and platform quality',
+      treatmentType: 'abstract_visual',
+      availableTreatments: ['abstract_visual', 'ui', 'diagram', 'code'],
+      assetSource: 'stock_visual',
+      searchQueries: ['software development workflow', 'web application speed performance', 'modern digital platform UI'],
+      weight: 0.92,
     },
+    // 10. Software Developers & Coding
     {
+      id: 'developers',
+      priority: 65,
+      triggersAr: ['فريق الـdevelopers', 'فريق developers', 'مطورين', 'مبرمجين', 'كود', 'برمجة', 'كتابة الكود'],
+      triggersEn: ['developers', 'software developers', 'programmers', 'coding', 'code'],
+      conceptEn: 'Software developers writing code and collaborating',
+      treatmentType: 'code',
+      availableTreatments: ['code', 'person'],
+      assetSource: 'stock_visual',
+      searchQueries: ['software developer coding', 'programming code screen', 'tech software engineering team'],
+      weight: 0.92,
+    },
+    // 11. Operations Team & Systems Administration
+    {
+      id: 'operations',
+      priority: 60,
+      triggersAr: ['فريق الـoperations', 'فريق operations', 'فريق العمليات', 'أوبريشنز', 'إدارة الأنظمة'],
+      triggersEn: ['operations team', 'operations engineer', 'sysadmin', 'operations'],
+      conceptEn: 'Operations team managing cloud infrastructure',
+      treatmentType: 'person',
+      availableTreatments: ['person', 'infrastructure'],
+      assetSource: 'stock_visual',
+      searchQueries: ['IT operations team collaboration', 'DevOps engineer working', 'cloud infrastructure dashboard'],
+      weight: 0.92,
+    },
+    // 12. Deployment & Production Release
+    {
+      id: 'deployment',
+      priority: 55,
       triggersAr: ['deployment', 'deploy', 'نشر البرمجيات', 'إطلاق التحديث', 'تسليم البرمجيات'],
       triggersEn: ['deployment', 'deploy', 'software release', 'software delivery'],
       conceptEn: 'Software deployment release and production launch',
+      treatmentType: 'dashboard',
+      availableTreatments: ['dashboard', 'diagram'],
+      assetSource: 'stock_visual',
       searchQueries: ['software deployment progress dashboard', 'production system launch button', 'DevOps delivery workflow'],
       weight: 0.88,
     },
+    // 13. Enterprise Infrastructure
     {
+      id: 'infrastructure',
+      priority: 50,
       triggersAr: ['بنية تحتية', 'infrastructure', 'شبكات سحابية', 'cloud'],
       triggersEn: ['infrastructure', 'cloud infrastructure', 'cloud computing'],
       conceptEn: 'Enterprise cloud infrastructure and networking',
+      treatmentType: 'infrastructure',
+      availableTreatments: ['infrastructure', 'server'],
+      assetSource: 'stock_visual',
       searchQueries: ['cloud infrastructure visualization', 'datacenter server room network', 'cloud computing architecture'],
       weight: 0.90,
+    },
+    // 14. Broad DevOps Workflow (Lower priority so specific sub-concepts win)
+    {
+      id: 'devops_workflow',
+      priority: 40,
+      triggersAr: ['ديف أوبس', 'devops'],
+      triggersEn: ['devops', 'devops workflow'],
+      conceptEn: 'DevOps workflow and engineering lifecycle',
+      treatmentType: 'diagram',
+      availableTreatments: ['diagram', 'infrastructure', 'person', 'code'],
+      assetSource: 'stock_visual',
+      searchQueries: ['DevOps lifecycle workflow diagram', 'continuous engineering delivery', 'cloud engineering collaboration'],
+      weight: 0.86,
     }
   ];
 
   /**
-   * Evaluates text for visualizability, categorizing concrete vs abstract vs filler.
+   * Evaluates text for visualizability, categorizing concrete vs abstract vs filler,
+   * assigning concept IDs and visual treatment types.
    */
   public static analyze(text: string, visualOpportunities: string[] = []): VisualConceptAnalysis {
     const cleanText = text.toLowerCase().trim();
@@ -171,8 +290,11 @@ export class SemanticVisualClassifier {
       };
     }
 
-    // 2. Check for Domain Visual Rules (Concrete Concepts)
-    for (const rule of this.DOMAIN_RULES) {
+    // 2. Check for Domain Visual Rules sorted by Specificity Priority
+    // Sort rules to ensure highest priority rules match first
+    const sortedRules = [...this.DOMAIN_RULES].sort((a, b) => b.priority - a.priority);
+
+    for (const rule of sortedRules) {
       const matchAr = rule.triggersAr.some(t => cleanText.includes(t.toLowerCase()));
       const matchEn = rule.triggersEn.some(t => cleanText.includes(t.toLowerCase()));
 
@@ -182,9 +304,13 @@ export class SemanticVisualClassifier {
           isAbstractConcept: false,
           isConversationalFiller: false,
           visualizabilityScore: rule.weight,
+          conceptId: rule.id,
           primaryConcept: rule.conceptEn,
+          treatmentType: rule.treatmentType,
+          availableTreatments: rule.availableTreatments,
+          assetSource: rule.assetSource,
           searchQueries: rule.searchQueries,
-          reason: `Concrete visual concept detected: "${rule.conceptEn}". High visual anchor for explanatory B-roll.`
+          reason: `Visual concept detected: "${rule.conceptEn}" [Treatment: ${rule.treatmentType}]. High visual anchor for explanatory B-roll.`
         };
       }
     }
@@ -197,13 +323,17 @@ export class SemanticVisualClassifier {
         isAbstractConcept: false,
         isConversationalFiller: false,
         visualizabilityScore: 0.88,
+        conceptId: 'scene_opportunity',
         primaryConcept: validOpportunities[0],
+        treatmentType: 'abstract_visual',
+        availableTreatments: ['abstract_visual', 'diagram'],
+        assetSource: 'stock_visual',
         searchQueries: validOpportunities.slice(0, 3),
         reason: `Identified visual opportunities: ${validOpportunities.slice(0, 3).join(', ')}.`
       };
     }
 
-    // 4. Check for Abstract Methodology / Quality Concepts
+    // 4. Check for General Abstract Quality / Methodology Concepts
     const abstractKeywords = [
       'جودة', 'سرعة', 'كفاءة', 'طريقة', 'منهجية', 'تخطيط', 'أداء', 'فكرة', 'هدف',
       'quality', 'speed', 'efficiency', 'methodology', 'planning', 'performance', 'idea', 'goal'
@@ -215,7 +345,11 @@ export class SemanticVisualClassifier {
         isAbstractConcept: true,
         isConversationalFiller: false,
         visualizabilityScore: 0.65,
+        conceptId: 'abstract_performance',
         primaryConcept: 'Software engineering delivery & performance',
+        treatmentType: 'abstract_visual',
+        availableTreatments: ['abstract_visual', 'ui', 'diagram'],
+        assetSource: 'stock_visual',
         searchQueries: ['agile sprint board workflow', 'software development lifecycle progress', 'modern digital productivity dashboard'],
         reason: 'Abstract technical or workflow concept. Secondary candidate for metaphorical B-roll.'
       };
