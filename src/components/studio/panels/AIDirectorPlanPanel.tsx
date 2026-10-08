@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { 
   Film, Sparkles, Volume2, ArrowRightLeft, Scissors, Type, 
   Check, X, Loader2, Play, Sliders, ShieldCheck, Clock, 
@@ -35,6 +36,17 @@ export default function AIDirectorPlanPanel({
   const [selectedCandidateMap, setSelectedCandidateMap] = useState<Record<string, string>>({});
   const [brandNotices, setBrandNotices] = useState<Record<string, string>>({});
   const [previewCandidate, setPreviewCandidate] = useState<RankedStockCandidate | null>(null);
+
+  // Escape key listener for closing preview modal
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && previewCandidate) {
+        setPreviewCandidate(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [previewCandidate]);
 
   // Restore stored plan from localStorage if available
   useEffect(() => {
@@ -657,29 +669,30 @@ export default function AIDirectorPlanPanel({
         </div>
       )}
 
-      {/* Interactive Stock Preview Modal */}
-      {previewCandidate && (
+      {/* Interactive Stock Preview Modal (Portaled directly to document.body to escape sidebar clipping) */}
+      {previewCandidate && typeof document !== 'undefined' && createPortal(
         <div 
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in"
+          className="fixed inset-0 z-[99999] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200"
           onClick={() => setPreviewCandidate(null)}
         >
           <div 
-            className="bg-studio-panel border border-studio-border rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl flex flex-col"
+            className="bg-studio-panel border border-studio-border rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl flex flex-col relative animate-in zoom-in-95 duration-150 mx-4"
             onClick={e => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between p-3 border-b border-studio-border">
-              <span className="text-xs font-bold text-studio-text truncate">
+            <div className="flex items-center justify-between p-3.5 border-b border-studio-border bg-studio-panel-header/50">
+              <span className="text-xs font-bold text-studio-text truncate max-w-md">
                 {previewCandidate.item.title}
               </span>
               <button 
                 onClick={() => setPreviewCandidate(null)}
-                className="text-studio-text-muted hover:text-white p-1 rounded-md"
+                className="text-studio-text-muted hover:text-white p-1 rounded-md transition-colors hover:bg-white/10"
+                title={isRtl ? 'إغلاق المعاينة' : 'Close preview (Esc)'}
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="relative aspect-video bg-black flex items-center justify-center">
+            <div className="relative aspect-video bg-black flex items-center justify-center overflow-hidden">
               {previewCandidate.item.mediaType === 'video' ? (
                 <video 
                   src={previewCandidate.item.previewUrl || previewCandidate.item.downloadUrl} 
@@ -697,9 +710,9 @@ export default function AIDirectorPlanPanel({
               )}
             </div>
 
-            <div className="p-3 flex flex-col gap-2 bg-studio-bg/60">
+            <div className="p-3.5 flex flex-col gap-2.5 bg-studio-bg/70">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-emerald-400">
+                <span className="font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
                   Score: {previewCandidate.score} / 100
                 </span>
                 <span className="text-studio-text-muted font-mono text-[11px]">
@@ -707,16 +720,18 @@ export default function AIDirectorPlanPanel({
                 </span>
               </div>
 
-              <div className="text-[11px] text-studio-text-muted">
-                {previewCandidate.matchReasons.join(' • ')}
-              </div>
+              {previewCandidate.matchReasons.length > 0 && (
+                <div className="text-[11px] text-studio-text-muted bg-studio-panel/60 p-2 rounded-lg border border-studio-border/60">
+                  {previewCandidate.matchReasons.join(' • ')}
+                </div>
+              )}
 
               <div className="flex items-center justify-between pt-2 border-t border-studio-border/60">
                 <a
                   href={previewCandidate.item.sourcePageUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="text-xs text-[#00A6FB] hover:underline flex items-center gap-1"
+                  className="text-xs text-[#00A6FB] hover:underline flex items-center gap-1 font-medium"
                 >
                   Source: Pixabay <ExternalLink className="w-3 h-3" />
                 </a>
@@ -726,15 +741,16 @@ export default function AIDirectorPlanPanel({
                     toast.success(isRtl ? 'تم اختيار اللقطة للمرحلة 2C' : 'Candidate marked for Phase 2C');
                     setPreviewCandidate(null);
                   }}
-                  className="px-3 py-1 bg-[#00A6FB] hover:bg-[#0090DA] text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1"
+                  className="px-3.5 py-1.5 bg-[#00A6FB] hover:bg-[#0090DA] text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-sm"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  {isRtl ? 'استخدم هذا' : 'Use This'}
+                  {isRtl ? 'استخدم هذا (Phase 2C)' : 'Use This (Phase 2C)'}
                 </button>
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
