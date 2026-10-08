@@ -33,6 +33,9 @@ export function PreviewArea({ studio }: PreviewAreaProps) {
     handleTextUpdate,
     handleMediaMetaUpdate,
     activeTextItems,
+    previewZoomMode,
+    setPreviewZoomMode,
+    previewContainerRef,
   } = studio;
 
   return (
@@ -92,6 +95,11 @@ export function PreviewArea({ studio }: PreviewAreaProps) {
           }
         }}
         onMediaMetaUpdate={handleMediaMetaUpdate}
+        zoomMode={previewZoomMode}
+        onZoomChange={setPreviewZoomMode}
+        onContainerRef={(el) => {
+          previewContainerRef.current = el;
+        }}
       />
 
       {/* Empty Project Overlay */}

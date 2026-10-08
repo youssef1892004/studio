@@ -293,26 +293,29 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
       </div>
 
       {/* Navigation Sub-Tabs */}
-      <div className="flex items-center border-b border-slate-800/80 px-4 bg-slate-950/40 text-xs font-semibold overflow-x-auto no-scrollbar">
-        {[
-          { id: 'verdict', label: isRtl ? 'قرار المخرج' : 'Director Verdict' },
-          { id: 'breakdown', label: isRtl ? 'الدرجات واللهجة' : 'Scores & Dialect' },
-          { id: 'pacing_retention', label: isRtl ? 'الإيقاع والاستبقاء' : 'Pacing & Retention' },
-          { id: 'hook_cta', label: isRtl ? 'الهوك والـ CTA' : 'Hook & CTA' },
-          { id: 'rewrite', label: isRtl ? 'إعادة الصياغة' : 'Script Rewrite' }
-        ].map(tab => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id as any)}
-            className={`px-3.5 py-2.5 border-b-2 whitespace-nowrap transition-all ${
-              activeTab === tab.id 
-                ? 'border-blue-500 text-blue-400 font-bold bg-blue-950/20' 
-                : 'border-transparent text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+      <div className="px-4 pt-4 pb-3 border-b border-studio-ui-border/30 bg-slate-950/40 overflow-x-auto no-scrollbar">
+        <div className="flex gap-1 p-1 rounded-lg">
+          {[
+            { id: 'verdict', label: isRtl ? 'قرار المخرج' : 'Director Verdict' },
+            { id: 'breakdown', label: isRtl ? 'الدرجات واللهجة' : 'Scores & Dialect' },
+            { id: 'pacing_retention', label: isRtl ? 'الإيقاع والاستبقاء' : 'Pacing & Retention' },
+            { id: 'hook_cta', label: isRtl ? 'الهوك والـ CTA' : 'Hook & CTA' },
+            { id: 'rewrite', label: isRtl ? 'إعادة الصياغة' : 'Script Rewrite' }
+          ].map(tab => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id as any)}
+              className={[
+                "flex-1 py-1.5 text-[11px] font-bold tracking-wide rounded-lg transition-all whitespace-nowrap px-2",
+                activeTab === tab.id
+                  ? "bg-studio-bg text-white"
+                  : "bg-transparent border border-transparent text-white/40 hover:text-white/70",
+              ].join(" ")}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Main Content Area */}

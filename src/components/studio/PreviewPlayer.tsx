@@ -3,6 +3,7 @@
 import React, { useMemo } from 'react';
 import { DeterministicPreviewRenderer } from './preview/DeterministicPreviewRenderer';
 import { TimelineItem } from '@/lib/types';
+import { ZoomPreset } from '@/lib/composition';
 
 export interface PreviewPlayerProps {
   timelineItems?: TimelineItem[];
@@ -30,6 +31,10 @@ export interface PreviewPlayerProps {
   onMediaMetaUpdate?: (id: string, meta: { w: number; h: number; dur?: number }) => void;
   globalFilter?: string;
   canvasSettings?: { bgColor: string; blur: boolean; safeZone: string; padding: string };
+  /** Controlled zoom driven by the header */
+  zoomMode?: ZoomPreset;
+  onZoomChange?: (mode: ZoomPreset) => void;
+  onContainerRef?: (el: HTMLDivElement | null) => void;
 }
 
 export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
@@ -51,6 +56,9 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
   onTransformUpdate,
   onEditItem,
   canvasSettings,
+  zoomMode,
+  onZoomChange,
+  onContainerRef,
 }) => {
   // Normalize incoming items to standard TimelineItem[]
   const timelineItems: TimelineItem[] = useMemo(() => {
@@ -168,6 +176,9 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
         }}
         onSeek={onSeek}
         onPlayPause={onPlayPause}
+        zoomMode={zoomMode}
+        onZoomChange={onZoomChange}
+        onContainerRef={onContainerRef}
       />
     </div>
   );

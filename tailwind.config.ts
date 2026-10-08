@@ -55,6 +55,7 @@ const config: Config = {
           bg: '#03131F',
           panel: '#0A1C29',
           border: '#0A2D47',
+          'ui-border': '#E4EBF0',
           accent: '#0A2D47',
           highlight: '#284B63',
           text: {

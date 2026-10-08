@@ -7,11 +7,11 @@ import {
   FrameTime,
   CanonicalComposition,
   EvaluatedFrame,
+  ZoomPreset,
 } from '@/lib/composition';
 import { TimelineItem, AspectRatioPreset, ASPECT_RATIO_PRESETS } from '@/lib/types';
 import { usePreviewTransform } from './usePreviewTransform';
 import { CompositionSurface } from './CompositionSurface';
-import { PreviewControls } from './PreviewControls';
 
 export interface DeterministicPreviewRendererProps {
   readonly timelineItems: readonly TimelineItem[];
@@ -33,6 +33,13 @@ export interface DeterministicPreviewRendererProps {
   readonly onTextUpdate?: (id: string, text: string) => void;
   readonly onSeek?: (time: number) => void;
   readonly onPlayPause?: () => void;
+  // Lifted controls — driven by header
+  readonly zoomMode?: ZoomPreset;
+  readonly onZoomChange?: (mode: ZoomPreset) => void;
+  readonly activeSafeZone?: string;
+  readonly onSafeZoneChange?: (zone: string) => void;
+  /** Exposes the canvas container ref so the header can request fullscreen on it */
+  readonly onContainerRef?: (el: HTMLDivElement | null) => void;
 }
 
 // Module-level video pool to preserve hardware decoders across timeline changes
@@ -51,10 +58,17 @@ export const DeterministicPreviewRenderer: React.FC<DeterministicPreviewRenderer
   onSelectLayer,
   onTransformUpdate,
   onTextUpdate,
+  zoomMode: zoomModeProp,
+  onZoomChange: onZoomChangeProp,
+  activeSafeZone: activeSafeZoneProp,
+  onSafeZoneChange: onSafeZoneChangeProp,
+  onContainerRef,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [activeSafeZone, setActiveSafeZone] = useState<string>(canvasSettings?.safeZone || 'none');
+  // Safe zone — prefer lifted prop, fall back to canvasSettings
+  const [internalSafeZone, setInternalSafeZone] = useState<string>(canvasSettings?.safeZone || 'none');
+  const activeSafeZone = activeSafeZoneProp ?? internalSafeZone;
+  const setActiveSafeZone = onSafeZoneChangeProp ?? setInternalSafeZone;
 
   // 1. Resolve Active Preset & Composition Dimensions
   const currentPreset: AspectRatioPreset = useMemo(() => {
@@ -97,15 +111,27 @@ export const DeterministicPreviewRenderer: React.FC<DeterministicPreviewRenderer
   // 3. Compute Viewport Transform & Zoom
   const {
     transform: transformState,
-    zoomMode,
-    setZoomMode,
-    resetView,
+    zoomMode: internalZoomMode,
+    setZoomMode: setInternalZoomMode,
   } = usePreviewTransform({
     containerRef,
     compositionWidth: composition.width,
     compositionHeight: composition.height,
-    defaultZoom: 'fit',
+    defaultZoom: zoomModeProp ?? 'fit',
   });
+
+  // Use lifted zoom if provided, otherwise internal
+  const zoomMode = zoomModeProp ?? internalZoomMode;
+  const setZoomMode = useCallback((mode: ZoomPreset) => {
+    setInternalZoomMode(mode);
+    onZoomChangeProp?.(mode);
+  }, [setInternalZoomMode, onZoomChangeProp]);
+
+  // Expose container ref to parent (for header fullscreen button)
+  useEffect(() => {
+    onContainerRef?.(containerRef.current);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // 4. Evaluate Active Frame Deterministically
   const currentFrame = useMemo(() => {
@@ -116,20 +142,10 @@ export const DeterministicPreviewRenderer: React.FC<DeterministicPreviewRenderer
     return FrameEvaluator.evaluate(composition, currentFrame);
   }, [composition, currentFrame]);
 
-  // 5. Fullscreen Toggle Handler
-  const handleToggleFullscreen = useCallback(() => {
-    if (!containerRef.current) return;
-
-    if (!document.fullscreenElement) {
-      containerRef.current.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {});
-    } else {
-      document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => {});
-    }
-  }, []);
-
   useEffect(() => {
     const handleFullscreenChange = () => {
-      setIsFullscreen(!!document.fullscreenElement);
+      // keep in sync if fullscreen is triggered from outside (e.g. OS shortcut)
+      // nothing to sync here since header owns fullscreen UI
     };
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
@@ -141,23 +157,6 @@ export const DeterministicPreviewRenderer: React.FC<DeterministicPreviewRenderer
       className="relative w-full h-full flex flex-col items-center justify-center bg-[#03131F] overflow-hidden select-none"
       onClick={() => onSelectLayer?.('')}
     >
-      {/* Top Floating Controls Bar */}
-      <div className="absolute top-3 left-3 right-3 z-30 pointer-events-auto">
-        <PreviewControls
-          zoomMode={zoomMode}
-          onZoomChange={setZoomMode}
-          currentFrame={currentFrame}
-          fps={composition.fps}
-          compositionWidth={composition.width}
-          compositionHeight={composition.height}
-          isFullscreen={isFullscreen}
-          onToggleFullscreen={handleToggleFullscreen}
-          activeSafeZone={activeSafeZone}
-          onSafeZoneChange={setActiveSafeZone}
-          activePresetId={activePresetId}
-          onPresetChange={onPresetChange}
-        />
-      </div>
 
       {/* Main Canonical Composition Viewport Surface */}
       <div className="relative w-full h-full flex items-center justify-center pointer-events-auto">

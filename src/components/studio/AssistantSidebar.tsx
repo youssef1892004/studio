@@ -126,11 +126,23 @@ export default function AssistantSidebar({ project, isOpen, onClose, onActionCli
       </div>
 
       {/* Tabs */}
-      <div className="flex px-4 pt-2 border-b border-[#1E293B] shrink-0 gap-4">
-        <button onClick={() => setActiveTab('overview')} className={`pb-2 text-xs font-bold transition-colors ${activeTab === 'overview' ? 'text-white border-b-2 border-blue-500' : 'text-slate-500 hover:text-slate-300'}`}>Overview</button>
-        <button onClick={() => setActiveTab('tasks')} className={`pb-2 text-xs font-bold transition-colors ${activeTab === 'tasks' ? 'text-white border-b-2 border-blue-500' : 'text-slate-500 hover:text-slate-300'}`}>Tasks</button>
-        <button onClick={() => setActiveTab('artifacts')} className={`pb-2 text-xs font-bold transition-colors ${activeTab === 'artifacts' ? 'text-white border-b-2 border-blue-500' : 'text-slate-500 hover:text-slate-300'}`}>Artifacts</button>
-        <button onClick={() => setActiveTab('activity')} className={`pb-2 text-xs font-bold transition-colors ${activeTab === 'activity' ? 'text-white border-b-2 border-blue-500' : 'text-slate-500 hover:text-slate-300'}`}>Activity</button>
+      <div className="px-4 pt-4 pb-3 border-b border-studio-ui-border/30 shrink-0">
+        <div className="flex gap-1 p-1 rounded-lg">
+          {(["overview", "tasks", "artifacts", "activity"] as const).map((tab) => (
+            <button
+              key={tab}
+              onClick={() => setActiveTab(tab)}
+              className={[
+                "flex-1 py-1.5 text-[11px] font-bold rounded-lg transition-all capitalize",
+                activeTab === tab
+                  ? "bg-studio-bg text-white"
+                  : "bg-transparent border border-transparent text-white/40 hover:text-white/70",
+              ].join(" ")}
+            >
+              {tab}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Scrollable Content Area */}

@@ -531,13 +531,13 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
             <FileText className="w-5 h-5 text-primary shrink-0" />
             <div>
               <h2 className="text-sm font-bold tracking-wide">تفريغ الصوت والنصوص</h2>
-              <p className="text-[11px] text-muted-foreground">AI-powered speech to text</p>
+              <p className="text-[12px] text-muted-foreground">AI-powered speech to text</p>
             </div>
           </div>
           {hasActiveOperation && (
             <button
               onClick={handleCancelTranscription}
-              className="text-[11px] flex items-center gap-1 text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 px-2.5 py-1 rounded-md border border-red-500/20 transition-all font-medium"
+              className="text-[12px] flex items-center gap-1 text-red-400 hover:text-red-300 bg-red-500/10 hover:bg-red-500/20 px-2.5 py-1 rounded-md border border-red-500/20 transition-all font-medium"
             >
               <StopCircle className="w-3.5 h-3.5" /> إلغاء
             </button>
@@ -563,12 +563,12 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                     {proStage === 'finalizing' && 'جاري استخراج التوقيتات والصياغة...'}
                   </span>
                 </div>
-                <span className="text-[11px] font-mono font-medium text-amber-300/90 bg-amber-500/15 px-2 py-0.5 rounded-full border border-amber-500/20">
+                <span className="text-[12px] font-mono font-medium text-amber-300/90 bg-amber-500/15 px-2 py-0.5 rounded-full border border-amber-500/20">
                   جارٍ المعالجة — {proElapsedTime} ثانية
                 </span>
               </div>
 
-              <p className="text-[11px] text-amber-200/75 leading-relaxed">
+              <p className="text-[12px] text-amber-200/75 leading-relaxed">
                 {proStage === 'starting_engine' && 'قد تستغرق العملية وقتًا أطول في أول استخدام'}
                 {proStage === 'transcribing' && 'يتم تحليل الصوت باستخدام GPU'}
                 {proStage === 'preparing' && 'تجهيز الوسائط ونقل البيانات لمحرك الذكاء الاصطناعي'}
@@ -617,9 +617,9 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
         {/* MODE SELECTOR CARDS */}
         <div className="space-y-2">
-          <label className="text-xs font-semibold text-foreground/80 flex items-center justify-between">
+          <label className="text-sm py-4 font-semibold text-foreground/80 flex items-center justify-between">
             <span>نمط التفريغ (Mode)</span>
-            <span className="text-[10px] text-muted-foreground">اختر سرعة وجودة المعالجة</span>
+            <span className="text-[12px] text-muted-foreground">اختر سرعة وجودة المعالجة</span>
           </label>
 
           <div className="grid grid-cols-2 gap-2">
@@ -639,7 +639,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
               `}
             >
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5 font-bold text-xs">
+                <div className="flex items-center gap-1.5 font-bold text-sm">
                   <Sparkles className={`w-3.5 h-3.5 ${mode === 'basic' ? 'text-primary' : 'text-muted-foreground'}`} />
                   <span>✦ Basic</span>
                 </div>
@@ -647,7 +647,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                   مجاني
                 </span>
               </div>
-              <p className="text-[10px] text-muted-foreground leading-snug">
+              <p className="text-sm text-muted-foreground leading-snug">
                 معالجة قياسية متوازنة لملفات الصوت والفيديو.
               </p>
             </div>
@@ -676,7 +676,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                   GPU
                 </span>
               </div>
-              <p className="text-[10px] text-muted-foreground leading-snug">
+              <p className="text-sm text-muted-foreground leading-snug">
                 فائق السرعة مع توقيت دقيق على مستوى الكلمات.
               </p>
             </div>
@@ -685,30 +685,30 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
         {/* LANGUAGE SELECTOR */}
         <div className="space-y-2">
-          <label className="text-xs font-semibold text-foreground/80 flex items-center gap-1.5">
-            <Languages className="w-3.5 h-3.5 text-primary" />
+          <label className="text-sm py-4 font-semibold text-foreground/80 flex items-center gap-2">
+            <Languages className=" text-primary" />
             <span>لغة الصوت (Language)</span>
           </label>
 
-          <div className="flex rounded-lg border border-border/40 bg-muted/20 p-0.5 text-xs">
+          <div className="flex rounded-lg border border-border/40 bg-muted/20 p-0.5 text-sm">
             <button
               disabled={hasActiveOperation}
               onClick={() => setLanguage('ar')}
-              className={`flex-1 py-1.5 rounded-md font-medium transition-all ${hasActiveOperation ? 'opacity-60 cursor-not-allowed' : ''} ${language === 'ar' ? 'bg-primary text-white shadow-xs' : 'text-muted-foreground hover:text-foreground'}`}
+              className={`flex-1 py-2 rounded-md font-medium transition-all ${hasActiveOperation ? 'opacity-60 cursor-not-allowed' : ''} ${language === 'ar' ? 'bg-primary text-white shadow-xs' : 'text-muted-foreground hover:text-foreground'}`}
             >
               العربية
             </button>
             <button
               disabled={hasActiveOperation}
               onClick={() => setLanguage('en')}
-              className={`flex-1 py-1.5 rounded-md font-medium transition-all ${hasActiveOperation ? 'opacity-60 cursor-not-allowed' : ''} ${language === 'en' ? 'bg-primary text-white shadow-xs' : 'text-muted-foreground hover:text-foreground'}`}
+              className={`flex-1 py-2 rounded-md font-medium transition-all ${hasActiveOperation ? 'opacity-60 cursor-not-allowed' : ''} ${language === 'en' ? 'bg-primary text-white shadow-xs' : 'text-muted-foreground hover:text-foreground'}`}
             >
               English
             </button>
             <button
               disabled={hasActiveOperation}
               onClick={() => setLanguage('auto')}
-              className={`flex-1 py-1.5 rounded-md font-medium transition-all flex items-center justify-center gap-1 ${hasActiveOperation ? 'opacity-60 cursor-not-allowed' : ''} ${language === 'auto' ? 'bg-primary text-white shadow-xs' : 'text-muted-foreground hover:text-foreground'}`}
+              className={`flex-1 py-2 rounded-md font-medium transition-all flex items-center justify-center gap-1 ${hasActiveOperation ? 'opacity-60 cursor-not-allowed' : ''} ${language === 'auto' ? 'bg-primary text-white shadow-xs' : 'text-muted-foreground hover:text-foreground'}`}
             >
               <Globe className="w-3 h-3" /> تلقائي
             </button>
@@ -717,7 +717,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
         {/* INPUT SOURCE TABS */}
         <div className="space-y-2 pt-1">
-          <div className="flex rounded-lg border border-border/40 text-xs overflow-hidden">
+          <div className="flex rounded-lg border border-border/40 text-sm overflow-hidden">
             <button
               disabled={hasActiveOperation}
               onClick={() => setInputMode('upload')}
@@ -755,10 +755,10 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                 disabled={hasActiveOperation}
               />
               <UploadCloud className="w-7 h-7 text-primary/70 mb-1.5" />
-              <p className="text-xs font-semibold text-foreground">
+              <p className="text-sm font-semibold text-foreground">
                 {isDragging ? 'أسقط الملف هنا' : 'اضغط أو اسحب الملفات هنا'}
               </p>
-              <p className="text-[10px] text-muted-foreground mt-0.5">
+              <p className="text-sm text-muted-foreground mt-0.5">
                 فيديو أو صوت (MP4, MOV, WebM, MP3, WAV, M4A)
               </p>
             </div>
