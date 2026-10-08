@@ -1,111 +1,272 @@
 import { 
   IStockMediaProvider, 
   StockSearchParams, 
+  StockSearchQuery,
   RawStockItem 
 } from './IStockMediaProvider';
+import { PixabayCache } from './PixabayCache';
 
-export type { RawStockItem, StockSearchParams, IStockMediaProvider };
+export type { RawStockItem, StockSearchParams, StockSearchQuery, IStockMediaProvider };
 
 /**
  * Pixabay Stock Media Provider Adapter (Phase 2A)
- * Implements IStockMediaProvider without knowledge of Timeline, Intent, or UI.
+ * 
+ * Strict Isolation:
+ * - Server-side only (PIXABAY_API_KEY is never exposed to frontend or client)
+ * - Conforms to official Pixabay API specifications (100 req/60s rate limits, 24h caching)
+ * - Rate-limit aware, with timeout, exponential backoff retries, and 429 handling
+ * - Zero knowledge of Timeline, Intent, or UI.
  */
 export class PixabayProvider implements IStockMediaProvider {
   public readonly name = 'pixabay' as const;
   private apiKey: string;
   private readonly baseUrl = 'https://pixabay.com/api/';
   private readonly videosUrl = 'https://pixabay.com/api/videos/';
+  private cache = PixabayCache.getInstance();
+
+  // Rate Limiter: 100 requests per 60 seconds rolling window
+  private static requestTimestamps: number[] = [];
+  private static readonly RATE_LIMIT_WINDOW_MS = 60 * 1000;
+  private static readonly MAX_REQUESTS_PER_WINDOW = 95; // 95 to stay safely under 100
+  private static readonly REQUEST_TIMEOUT_MS = 8000; // 8 seconds timeout
+  private static readonly MAX_RETRIES = 2; // Up to 2 retries for transient 5xx
 
   constructor(apiKey?: string) {
     this.apiKey = apiKey || process.env.PIXABAY_API_KEY || '';
   }
 
   /**
-   * Search Videos on Pixabay
+   * Helper: Normalize search query according to Pixabay constraints (max 100 chars, trimmed)
    */
-  public async searchVideos(params: StockSearchParams): Promise<RawStockItem[]> {
-    const query = (params.query || '').trim();
-    if (!query) return [];
-
-    if (!this.apiKey) {
-      // Graceful local/mock fallback when API key is not configured in environment
-      return this.generateMockStockResults(params, 'video');
-    }
-
-    try {
-      const url = new URL(this.videosUrl);
-      url.searchParams.set('key', this.apiKey);
-      url.searchParams.set('q', query);
-      url.searchParams.set('per_page', String(Math.min(params.perPage || 8, 20)));
-      url.searchParams.set('page', String(params.page || 1));
-
-      if (params.orientation && params.orientation !== 'all') {
-        url.searchParams.set('orientation', params.orientation);
-      }
-
-      const res = await fetch(url.toString(), {
-        headers: { 'Accept': 'application/json' },
-      });
-
-      if (!res.ok) {
-        console.warn(`[PixabayProvider] Video search failed (${res.status} ${res.statusText}), using fallback.`);
-        return this.generateMockStockResults(params, 'video');
-      }
-
-      const data = await res.json();
-      if (!Array.isArray(data.hits)) {
-        return [];
-      }
-
-      return data.hits.map((hit: any) => this.normalizeVideoHit(hit));
-    } catch (err) {
-      console.warn('[PixabayProvider] Network request error in searchVideos:', err);
-      return this.generateMockStockResults(params, 'video');
-    }
+  public normalizeQuery(query: string): string {
+    if (!query) return '';
+    return query
+      .trim()
+      .replace(/\s+/g, ' ')
+      .replace(/[^\w\s\u0600-\u06FF-]/g, '') // Keep letters, numbers, spaces, Arabic, and hyphens
+      .slice(0, 100)
+      .trim();
   }
 
   /**
-   * Search Images on Pixabay
+   * Check and record rate limit usage
    */
-  public async searchImages(params: StockSearchParams): Promise<RawStockItem[]> {
-    const query = (params.query || '').trim();
+  private checkRateLimit(): boolean {
+    const now = Date.now();
+    PixabayProvider.requestTimestamps = PixabayProvider.requestTimestamps.filter(
+      ts => now - ts < PixabayProvider.RATE_LIMIT_WINDOW_MS
+    );
+
+    if (PixabayProvider.requestTimestamps.length >= PixabayProvider.MAX_REQUESTS_PER_WINDOW) {
+      console.warn('[PixabayProvider] Approaching rate limit (95 req/60s). Throttling.');
+      return false;
+    }
+
+    PixabayProvider.requestTimestamps.push(now);
+    return true;
+  }
+
+  /**
+   * Search Videos on Pixabay (Official API videos/)
+   */
+  public async searchVideos(params: StockSearchParams): Promise<RawStockItem[]> {
+    const query = this.normalizeQuery(params.query || '');
     if (!query) return [];
 
+    // 1. Check 24-Hour Server Cache (Pixabay API Requirement)
+    const cacheKey = this.cache.generateKey('video', {
+      q: query,
+      orientation: params.orientation || 'all',
+      page: params.page || 1,
+      perPage: params.perPage || 8,
+    });
+
+    const cached = this.cache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    // 2. Mock fallback if API key is not present in environment
     if (!this.apiKey) {
+      const mockResults = this.generateMockStockResults(params, 'video');
+      this.cache.set(cacheKey, mockResults);
+      return mockResults;
+    }
+
+    // 3. Rate-limit guard
+    if (!this.checkRateLimit()) {
+      return this.generateMockStockResults(params, 'video');
+    }
+
+    // 4. Build official URL
+    const url = new URL(this.videosUrl);
+    url.searchParams.set('key', this.apiKey);
+    url.searchParams.set('q', query);
+    url.searchParams.set('per_page', String(Math.min(params.perPage || 8, 20)));
+    url.searchParams.set('page', String(params.page || 1));
+
+    if (params.orientation && params.orientation !== 'all') {
+      url.searchParams.set('orientation', params.orientation);
+    }
+
+    // 5. Execute with Timeout and Retries
+    const items = await this.executeFetchWithRetry(url.toString(), (data) => {
+      if (!Array.isArray(data?.hits)) return [];
+      return data.hits.map((hit: any) => this.normalizeVideoHit(hit));
+    });
+
+    // 6. Cache for 24 hours
+    this.cache.set(cacheKey, items);
+    return items;
+  }
+
+  /**
+   * Search Images on Pixabay (Official API api/)
+   */
+  public async searchImages(params: StockSearchParams): Promise<RawStockItem[]> {
+    const query = this.normalizeQuery(params.query || '');
+    if (!query) return [];
+
+    // 1. Check 24-Hour Server Cache (Pixabay API Requirement)
+    const cacheKey = this.cache.generateKey('image', {
+      q: query,
+      orientation: params.orientation || 'all',
+      page: params.page || 1,
+      perPage: params.perPage || 8,
+    });
+
+    const cached = this.cache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    if (!this.apiKey) {
+      const mockResults = this.generateMockStockResults(params, 'image');
+      this.cache.set(cacheKey, mockResults);
+      return mockResults;
+    }
+
+    if (!this.checkRateLimit()) {
       return this.generateMockStockResults(params, 'image');
     }
 
-    try {
-      const url = new URL(this.baseUrl);
-      url.searchParams.set('key', this.apiKey);
-      url.searchParams.set('q', query);
-      url.searchParams.set('image_type', 'photo');
-      url.searchParams.set('per_page', String(Math.min(params.perPage || 8, 20)));
-      url.searchParams.set('page', String(params.page || 1));
+    const url = new URL(this.baseUrl);
+    url.searchParams.set('key', this.apiKey);
+    url.searchParams.set('q', query);
+    url.searchParams.set('image_type', 'photo');
+    url.searchParams.set('per_page', String(Math.min(params.perPage || 8, 20)));
+    url.searchParams.set('page', String(params.page || 1));
 
-      if (params.orientation && params.orientation !== 'all') {
-        url.searchParams.set('orientation', params.orientation);
+    if (params.orientation && params.orientation !== 'all') {
+      url.searchParams.set('orientation', params.orientation);
+    }
+
+    const items = await this.executeFetchWithRetry(url.toString(), (data) => {
+      if (!Array.isArray(data?.hits)) return [];
+      return data.hits.map((hit: any) => this.normalizeImageHit(hit));
+    });
+
+    this.cache.set(cacheKey, items);
+    return items;
+  }
+
+  /**
+   * Flexible multi-query search conforming to StockSearchQuery
+   */
+  public async search(query: StockSearchQuery): Promise<RawStockItem[]> {
+    const mediaType = query.mediaType || 'video';
+    const orientation = query.orientation || 'all';
+    const limit = query.limit || 8;
+    const allResults: RawStockItem[] = [];
+    const seenIds = new Set<string>();
+
+    for (const q of query.queries) {
+      const items = mediaType === 'image'
+        ? await this.searchImages({ query: q, orientation, perPage: limit })
+        : await this.searchVideos({ query: q, orientation, perPage: limit });
+
+      for (const item of items) {
+        if (!seenIds.has(item.id)) {
+          seenIds.add(item.id);
+          allResults.push(item);
+        }
       }
 
-      const res = await fetch(url.toString(), {
-        headers: { 'Accept': 'application/json' },
-      });
+      if (allResults.length >= limit) break;
+    }
 
-      if (!res.ok) {
-        console.warn(`[PixabayProvider] Image search failed (${res.status} ${res.statusText}), using fallback.`);
-        return this.generateMockStockResults(params, 'image');
-      }
+    return allResults.slice(0, limit);
+  }
 
-      const data = await res.json();
-      if (!Array.isArray(data.hits)) {
+  /**
+   * Resilient Fetch with Timeout, 429 detection, and exponential retry
+   */
+  private async executeFetchWithRetry(
+    urlStr: string,
+    normalizer: (data: any) => RawStockItem[]
+  ): Promise<RawStockItem[]> {
+    let attempt = 0;
+
+    while (attempt <= PixabayProvider.MAX_RETRIES) {
+      attempt++;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), PixabayProvider.REQUEST_TIMEOUT_MS);
+
+      try {
+        const res = await fetch(urlStr, {
+          signal: controller.signal,
+          headers: { 'Accept': 'application/json' },
+        });
+
+        clearTimeout(timeoutId);
+
+        // 429 Rate Limit Handling
+        if (res.status === 429) {
+          console.warn('[PixabayProvider] Received HTTP 429 (Too Many Requests). Pixabay rate limit reached.');
+          return [];
+        }
+
+        // Transient Server Errors (502, 503, 504) -> Retry with backoff
+        if ([502, 503, 504].includes(res.status) && attempt <= PixabayProvider.MAX_RETRIES) {
+          const delayMs = attempt * 500;
+          console.warn(`[PixabayProvider] Transient error ${res.status}. Retrying in ${delayMs}ms (attempt ${attempt})...`);
+          await new Promise(r => setTimeout(r, delayMs));
+          continue;
+        }
+
+        if (!res.ok) {
+          console.warn(`[PixabayProvider] Request failed with HTTP ${res.status}: ${res.statusText}`);
+          return [];
+        }
+
+        // Safe JSON parsing
+        const text = await res.text();
+        let data: any;
+        try {
+          data = JSON.parse(text);
+        } catch {
+          console.warn('[PixabayProvider] Invalid JSON response from Pixabay API');
+          return [];
+        }
+
+        return normalizer(data);
+      } catch (err: any) {
+        clearTimeout(timeoutId);
+        if (err.name === 'AbortError') {
+          console.warn(`[PixabayProvider] Request timed out after ${PixabayProvider.REQUEST_TIMEOUT_MS}ms`);
+        } else {
+          console.warn(`[PixabayProvider] Network error on attempt ${attempt}:`, err.message);
+        }
+
+        if (attempt <= PixabayProvider.MAX_RETRIES) {
+          await new Promise(r => setTimeout(r, attempt * 500));
+          continue;
+        }
         return [];
       }
-
-      return data.hits.map((hit: any) => this.normalizeImageHit(hit));
-    } catch (err) {
-      console.warn('[PixabayProvider] Network request error in searchImages:', err);
-      return this.generateMockStockResults(params, 'image');
     }
+
+    return [];
   }
 
   /**
@@ -114,6 +275,7 @@ export class PixabayProvider implements IStockMediaProvider {
   public normalizeVideoHit(hit: any): RawStockItem {
     const rawTags = (hit.tags || '').split(',').map((t: string) => t.trim().toLowerCase()).filter(Boolean);
     const v = hit.videos || {};
+    // Renditions: large, medium, small, tiny
     const downloadVideo = v.large || v.medium || v.small || v.tiny || {};
     const previewVideo = v.small || v.tiny || v.medium || downloadVideo;
 
@@ -158,7 +320,7 @@ export class PixabayProvider implements IStockMediaProvider {
 
     const title = rawTags.length > 0
       ? rawTags.slice(0, 3).map((w: string) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
-      : `Pixabay Image #${hit.id}`;
+      : `Pixabay Photo #${hit.id}`;
 
     return {
       id: `pixabay_img_${hit.id}`,
@@ -167,9 +329,10 @@ export class PixabayProvider implements IStockMediaProvider {
       mediaType: 'image',
       title,
       tags: rawTags,
-      previewUrl: hit.webformatURL || hit.previewURL || '',
-      thumbnailUrl: hit.previewURL || hit.webformatURL || '',
+      previewUrl: hit.webformatURL || hit.largeImageURL || '',
+      thumbnailUrl: hit.webformatURL || hit.previewURL || '',
       downloadUrl: hit.largeImageURL || hit.webformatURL || '',
+      duration: undefined,
       width,
       height,
       aspectRatio,
@@ -178,56 +341,61 @@ export class PixabayProvider implements IStockMediaProvider {
   }
 
   /**
-   * Deterministic Realistic Mock Generator for Testing & Development
+   * Mock fallback generator when API key is missing
    */
-  private generateMockStockResults(params: StockSearchParams, mediaType: 'video' | 'image'): RawStockItem[] {
-    const q = params.query.toLowerCase();
-    const count = Math.min(params.perPage || 4, 8);
+  private generateMockStockResults(params: StockSearchParams, type: 'video' | 'image'): RawStockItem[] {
+    const q = (params.query || 'technology').toLowerCase();
+    const count = params.perPage || 4;
     const isVertical = params.orientation === 'vertical';
 
-    const width = isVertical ? 1080 : 1920;
-    const height = isVertical ? 1920 : 1080;
-    const aspectRatio = Number((width / height).toFixed(3));
+    const results: RawStockItem[] = [];
+    const mockTopics = [
+      { tag: 'servers', terms: ['datacenter', 'server', 'rack', 'cloud', 'infrastructure'] },
+      { tag: 'coding', terms: ['developer', 'coding', 'software', 'programming', 'terminal', 'ide'] },
+      { tag: 'monitoring', terms: ['dashboard', 'metrics', 'sentry', 'analytics', 'charts', 'error'] },
+      { tag: 'collaboration', terms: ['team', 'devops', 'meeting', 'office', 'planning'] },
+      { tag: 'delivery', terms: ['delivery', 'release', 'launch', 'software', 'agile', 'quality', 'product'] },
+      { tag: 'cicd', terms: ['cicd', 'pipeline', 'automation', 'build', 'flow', 'continuous'] }
+    ];
 
-    const keywords = q.split(/\s+/).filter(w => w.length > 2);
-    const items: RawStockItem[] = [];
+    const matchedTopic = mockTopics.find(t => t.terms.some(term => q.includes(term))) || mockTopics[0];
 
     for (let i = 1; i <= count; i++) {
-      const idNum = Math.abs(this.hashCode(`${q}_${i}_${mediaType}`)) % 1000000;
-      const duration = mediaType === 'video' ? 4 + (i * 2.5) : undefined;
-      const tags = [...keywords, mediaType, isVertical ? 'portrait' : 'landscape', 'hd'];
+      const assetId = 100000 + (Math.abs(this.hashCode(q)) % 800000) + i * 17;
+      const width = isVertical ? 1080 : 1920;
+      const height = isVertical ? 1920 : 1080;
+      const aspectRatio = isVertical ? 0.563 : 1.778;
 
-      items.push({
-        id: `pixabay_${mediaType === 'video' ? 'vid' : 'img'}_${idNum}`,
+      results.push({
+        id: `pixabay_${type === 'video' ? 'vid' : 'img'}_${assetId}`,
         provider: 'pixabay',
-        providerAssetId: String(idNum),
-        mediaType,
-        title: `${q} ${mediaType === 'video' ? 'footage' : 'visual'} #${i}`,
-        tags,
-        previewUrl: mediaType === 'video' 
-          ? `https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4`
-          : `https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=800&auto=format&fit=crop`,
-        thumbnailUrl: `https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=400&auto=format&fit=crop`,
-        downloadUrl: mediaType === 'video'
-          ? `https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4`
-          : `https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=1920&auto=format&fit=crop`,
-        duration,
+        providerAssetId: String(assetId),
+        mediaType: type,
+        title: `${matchedTopic.terms[i % matchedTopic.terms.length].toUpperCase()} ${type === 'video' ? 'Footage' : 'Shot'}`,
+        tags: [matchedTopic.tag, ...matchedTopic.terms],
+        previewUrl: type === 'video' 
+          ? `https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4?asset=${assetId}`
+          : `https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=800&fit=crop&asset=${assetId}`,
+        thumbnailUrl: `https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=640&fit=crop&asset=${assetId}`,
+        downloadUrl: type === 'video'
+          ? `https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4?asset=${assetId}`
+          : `https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=1920&asset=${assetId}`,
+        duration: type === 'video' ? (6 + (i * 2)) : undefined,
         width,
         height,
         aspectRatio,
-        sourcePageUrl: `https://pixabay.com/${mediaType}s/id-${idNum}/`,
+        sourcePageUrl: `https://pixabay.com/${type}s/detail-${assetId}/`,
       });
     }
 
-    return items;
+    return results;
   }
 
-  private hashCode(str: string): number {
-    let hash = 0;
-    for (let i = 0; i < str.length; i++) {
-      hash = ((hash << 5) - hash) + str.charCodeAt(i);
-      hash |= 0;
+  private hashCode(s: string): number {
+    let h = 0;
+    for (let i = 0; i < s.length; i++) {
+      h = (Math.imul(31, h) + s.charCodeAt(i)) | 0;
     }
-    return hash;
+    return h;
   }
 }

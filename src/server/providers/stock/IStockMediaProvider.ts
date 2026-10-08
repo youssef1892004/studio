@@ -5,6 +5,15 @@
  * Strictly isolated: Know nothing about Timeline, Creative Intent, UI, or Project Memory.
  */
 
+export interface StockSearchQuery {
+  queries: string[];
+  mediaType: 'video' | 'image' | 'audio';
+  orientation?: 'horizontal' | 'vertical' | 'all';
+  minDuration?: number;
+  maxDuration?: number;
+  limit?: number;
+}
+
 export interface StockSearchParams {
   query: string;
   orientation?: 'horizontal' | 'vertical' | 'all';
@@ -38,4 +47,5 @@ export interface IStockMediaProvider {
   readonly name: 'pixabay';
   searchImages(params: StockSearchParams): Promise<RawStockItem[]>;
   searchVideos(params: StockSearchParams): Promise<RawStockItem[]>;
+  search?(query: StockSearchQuery): Promise<RawStockItem[]>;
 }

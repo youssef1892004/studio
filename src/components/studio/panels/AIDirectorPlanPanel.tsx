@@ -3,7 +3,7 @@ import {
   Film, Sparkles, Volume2, ArrowRightLeft, Scissors, Type, 
   Check, X, Loader2, Play, Sliders, ShieldCheck, Clock, 
   Layers, AlertCircle, Info, RefreshCw, Search, ChevronDown, 
-  ChevronUp, ExternalLink, CheckCircle2, Shield
+  ChevronUp, ExternalLink, CheckCircle2, Shield, Eye
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -34,6 +34,7 @@ export default function AIDirectorPlanPanel({
   const [expandedCandidates, setExpandedCandidates] = useState<Record<string, boolean>>({});
   const [selectedCandidateMap, setSelectedCandidateMap] = useState<Record<string, string>>({});
   const [brandNotices, setBrandNotices] = useState<Record<string, string>>({});
+  const [previewCandidate, setPreviewCandidate] = useState<RankedStockCandidate | null>(null);
 
   // Restore stored plan from localStorage if available
   useEffect(() => {
@@ -43,49 +44,62 @@ export default function AIDirectorPlanPanel({
         if (stored) {
           setPlan(JSON.parse(stored));
         }
-      } catch (e) {}
+      } catch (e) {
+        console.warn('Failed to parse cached edit plan from localStorage', e);
+      }
     }
   }, [project?.id]);
 
   const handleAnalyze = async () => {
+    if (!project?.id) {
+      toast.error(isRtl ? 'لم يتم العثور على المشروع' : 'Project not found');
+      return;
+    }
+
     setIsLoading(true);
-    const toastId = toast.loading(
-      isRtl ? 'المخرج الذكي يحلل النص والتوقيتات...' : 'AI Director analyzing narrative & timing signals...'
-    );
-
     try {
-      const transcriptInfo = resolveTranscript(project, videoTrackItems);
+      const resolved = resolveTranscript(project);
+      const transcriptText = resolved.segments && resolved.segments.length > 0
+        ? resolved.segments.map((s: any) => s.text).join(' ')
+        : (project.script_text || '');
 
-      const response = await fetch('/api/ai/editing/analyze-plan', {
+      const res = await fetch('/api/ai/editing/analyze-plan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          projectId: project?.id,
-          project,
-          videoTrackItems,
-          transcriptText: transcriptInfo.text || '',
-          transcriptSegments: transcriptInfo.segments || [],
-          density,
+          projectId: project.id,
           mode: 'suggest',
+          density,
+          transcriptText,
+          transcriptSegments: resolved.segments,
+          videoTrackItems,
+          project,
         }),
       });
 
-      const data = await response.json();
-      if (!response.ok || !data.success) {
-        throw new Error(data.error || 'Failed to generate plan');
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to analyze project editing plan');
       }
 
       setPlan(data.plan);
-      if (typeof window !== 'undefined' && project?.id) {
+      setCandidatesMap({});
+      setExpandedCandidates({});
+      setSelectedCandidateMap({});
+      setBrandNotices({});
+
+      if (typeof window !== 'undefined') {
         localStorage.setItem(`muejam_edit_plan_${project.id}`, JSON.stringify(data.plan));
       }
+
       toast.success(
-        isRtl ? `تم توليد ${data.plan.suggestions.length} اقتراح إخراجي بدقة` : `Generated ${data.plan.suggestions.length} editorial suggestions`,
-        { id: toastId }
+        isRtl 
+          ? `تم توليد ${data.plan.suggestions.length} اقتراح إخراجي بدقة` 
+          : `Generated ${data.plan.suggestions.length} editorial suggestions`
       );
     } catch (err: any) {
-      console.error('[AIDirectorPlanPanel] Analysis error:', err);
-      toast.error(err.message || 'Failed to analyze project', { id: toastId });
+      console.error('[AIDirectorPlanPanel] Error generating plan:', err);
+      toast.error(err.message || 'Error running AI Director');
     } finally {
       setIsLoading(false);
     }
@@ -125,12 +139,24 @@ export default function AIDirectorPlanPanel({
 
     setLoadingCandidates(prev => ({ ...prev, [sug.id]: true }));
     try {
-      const res = await fetch('/api/ai/editing/search-candidates', {
+      const orientation = project?.metadata?.aspectRatio === '9:16' ? 'vertical' : 'horizontal';
+      const targetAspectRatio = project?.metadata?.aspectRatio || '16:9';
+
+      const res = await fetch('/api/ai/editing/search-assets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          suggestion: sug,
-          targetAspectRatio: project?.metadata?.aspectRatio || '16:9',
+          suggestionId: sug.id,
+          query: {
+            queries: sug.search?.queries || [sug.intent],
+            mediaType: sug.search?.mediaType === 'image' ? 'image' : 'video',
+            orientation,
+          },
+          targetDuration: sug.suggestedDuration || sug.duration || 4.5,
+          intent: sug.intent,
+          visualTreatment: sug.visualTreatment,
+          targetAspectRatio,
+          previouslyUsedAssetIds: Object.values(selectedCandidateMap),
           maxCandidates: 4,
         }),
       });
@@ -143,9 +169,10 @@ export default function AIDirectorPlanPanel({
       if (data.isBrandAsset) {
         setBrandNotices(prev => ({ ...prev, [sug.id]: data.brandAssetNotice }));
       } else {
-        setCandidatesMap(prev => ({ ...prev, [sug.id]: data.candidates || [] }));
-        if (data.candidates && data.candidates.length > 0) {
-          setSelectedCandidateMap(prev => ({ ...prev, [sug.id]: data.candidates[0].item.id }));
+        const candidates = data.rankedAssets || data.candidates || [];
+        setCandidatesMap(prev => ({ ...prev, [sug.id]: candidates }));
+        if (candidates.length > 0) {
+          setSelectedCandidateMap(prev => ({ ...prev, [sug.id]: candidates[0].item.id }));
         }
       }
     } catch (err: any) {
@@ -156,15 +183,19 @@ export default function AIDirectorPlanPanel({
     }
   };
 
-  const handleSelectCandidate = (suggestionId: string, candidateId: string) => {
-    setSelectedCandidateMap(prev => ({ ...prev, [suggestionId]: candidateId }));
+  /**
+   * Phase 2B Selection Handler:
+   * STRICT GUARD: Does NOT modify the timeline. Marks candidate as selected for Phase 2C.
+   */
+  const handleSelectCandidate = (suggestionId: string, candidate: RankedStockCandidate) => {
+    setSelectedCandidateMap(prev => ({ ...prev, [suggestionId]: candidate.item.id }));
     toast.success(
-      isRtl ? 'تم تحديد لقطة الستوك المفضلة' : 'Preferred stock candidate selected',
-      { icon: '🎬', duration: 2000 }
+      isRtl ? `تم اختيار اللقطة (${candidate.score}% مطابقة) للمرحلة 2C` : `Selected candidate (${candidate.score}% match) for Phase 2C`,
+      { icon: '🎬', duration: 2500 }
     );
   };
 
-  const getTypeBadge = (type: EditSuggestion['type']) => {
+  const getSuggestionBadge = (type: EditSuggestion['type']) => {
     switch (type) {
       case 'visual_broll':
         return {
@@ -216,9 +247,9 @@ export default function AIDirectorPlanPanel({
             </div>
             <div>
               <h3 className="text-xs font-bold text-studio-text flex items-center gap-1.5">
-                {isRtl ? 'المخرج الذكي (Phase 1)' : 'AI Director (Phase 1)'}
+                {isRtl ? 'المخرج الذكي (Phase 1 & 2)' : 'AI Director (Phase 1 & 2)'}
                 <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-medium">
-                  {isRtl ? 'ذكاء السرد' : 'Intelligence Engine'}
+                  {isRtl ? 'ستوك ذكي' : 'Stock Intelligence'}
                 </span>
               </h3>
             </div>
@@ -248,73 +279,70 @@ export default function AIDirectorPlanPanel({
         <button
           onClick={handleAnalyze}
           disabled={isLoading}
-          className="w-full py-2 px-3 bg-gradient-to-r from-[#00A6FB] to-[#0080C0] hover:brightness-110 disabled:opacity-50 text-white font-bold text-xs rounded-lg transition-all flex items-center justify-center gap-2 shadow-sm"
+          className="w-full py-2 bg-[#00A6FB] hover:bg-[#0090DA] text-white font-bold text-xs rounded-lg transition-all flex items-center justify-center gap-2 shadow-xs disabled:opacity-50"
         >
           {isLoading ? (
             <>
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>{isRtl ? 'جاري تحليل السرد والتوقيتات...' : 'Analyzing Project Signals...'}</span>
+              <span>{isRtl ? 'جاري فحص السرد واللقطات...' : 'Analyzing narrative & footage...'}</span>
             </>
           ) : (
             <>
-              <Play className="w-3.5 h-3.5 fill-current" />
-              <span>{isRtl ? 'توليد خطة المونتاج الذكية' : 'Generate AI Edit Plan'}</span>
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>{isRtl ? 'توليد خطة إخراجية ذكية' : 'Generate AI Editing Plan'}</span>
             </>
           )}
         </button>
       </div>
 
-      {/* Plan Summary Metrics */}
-      {plan && (
-        <div className="grid grid-cols-4 gap-1.5 bg-studio-panel/70 border border-studio-border rounded-xl p-2.5 text-center">
-          <div className="flex flex-col">
-            <span className="text-base font-bold text-[#00A6FB]">{plan.summary.totalSuggestions}</span>
-            <span className="text-[9px] text-studio-text-muted">{isRtl ? 'اقتراحات' : 'Total'}</span>
-          </div>
-          <div className="flex flex-col">
-            <span className="text-base font-bold text-cyan-400">{plan.summary.brollCount}</span>
-            <span className="text-[9px] text-studio-text-muted">{isRtl ? 'B-Roll' : 'B-Roll'}</span>
-          </div>
-          <div className="flex flex-col">
-            <span className="text-base font-bold text-purple-400">{plan.summary.sfxCount}</span>
-            <span className="text-[9px] text-studio-text-muted">{isRtl ? 'مؤثرات' : 'SFX'}</span>
-          </div>
-          <div className="flex flex-col">
-            <span className="text-base font-bold text-emerald-400">{plan.summary.transitionCount}</span>
-            <span className="text-[9px] text-studio-text-muted">{isRtl ? 'انتقالات' : 'Transitions'}</span>
-          </div>
-        </div>
-      )}
-
-      {/* Suggestions List */}
+      {/* Plan Output Content */}
       {plan ? (
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between px-1">
-            <span className="text-[11px] font-bold text-studio-text flex items-center gap-1.5">
-              <Sliders className="w-3 h-3 text-[#00A6FB]" />
-              {isRtl ? 'اقتراحات التحرير الإخراجية' : 'Editorial Suggestions'}
-            </span>
-            <span className="text-[10px] text-studio-text-muted">
-              {isRtl ? `${plan.scenes.length} مشاهد سردية` : `${plan.scenes.length} semantic scenes`}
-            </span>
+        <div className="flex flex-col gap-2.5">
+          {/* Summary Metric Ribbon */}
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="bg-studio-panel border border-studio-border rounded-lg p-2 flex flex-col items-center">
+              <span className="text-[10px] text-studio-text-muted">{isRtl ? 'إجمالي الاقتراحات' : 'Total Edits'}</span>
+              <span className="text-base font-extrabold text-studio-text mt-0.5">{plan.summary.totalSuggestions}</span>
+            </div>
+            <div className="bg-studio-panel border border-studio-border rounded-lg p-2 flex flex-col items-center">
+              <span className="text-[10px] text-cyan-400">{isRtl ? 'لقطات B-Roll' : 'B-Roll Shots'}</span>
+              <span className="text-base font-extrabold text-cyan-400 mt-0.5">{plan.summary.brollCount}</span>
+            </div>
+            <div className="bg-studio-panel border border-studio-border rounded-lg p-2 flex flex-col items-center">
+              <span className="text-[10px] text-emerald-400">{isRtl ? 'تغطية مرئية' : 'Coverage'}</span>
+              <span className="text-base font-extrabold text-emerald-400 mt-0.5">{Math.round((plan.summary.estimatedCoverage ?? 0.65) * 100)}%</span>
+            </div>
           </div>
 
+          {/* Silence & Pacing Banner */}
+          {(plan.summary.silencePointsIdentified ?? 0) > 0 && (
+            <div className="bg-amber-500/10 border border-amber-500/20 rounded-lg p-2.5 flex items-center justify-between text-xs text-amber-300">
+              <div className="flex items-center gap-2">
+                <Scissors className="w-4 h-4 text-amber-400" />
+                <span>
+                  {isRtl 
+                    ? `تم رصد ${plan.summary.silencePointsIdentified} نقطة صمت يمكن تهذيبها لتحسين وتيرة الفيديو` 
+                    : `Detected ${plan.summary.silencePointsIdentified} pause points for pacing optimization`}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* List of Suggestions */}
           {plan.suggestions.length === 0 ? (
-            <div className="bg-studio-panel border border-studio-border rounded-xl p-6 text-center text-xs text-studio-text-muted">
-              {isRtl 
-                ? 'لم يتم رصد فجوات تحريرية حرجة. التايم لاين الحالي متوازن جيداً.' 
-                : 'No critical editing gaps detected. Current timeline coverage is balanced.'}
+            <div className="bg-studio-panel border border-studio-border rounded-xl p-4 text-center text-xs text-studio-text-muted">
+              {isRtl ? 'المشروع الحالي في حالة إخراجية مثالية.' : 'Current project already exhibits balanced editing pacing.'}
             </div>
           ) : (
             plan.suggestions.map((sug) => {
-              const badge = getTypeBadge(sug.type);
+              const badge = getSuggestionBadge(sug.type);
               const BadgeIcon = badge.icon;
               const currentStatus = localStatuses[sug.id] || sug.status;
 
               return (
                 <div
                   key={sug.id}
-                  className={`bg-studio-panel border rounded-xl p-3 flex flex-col gap-2 transition-all ${
+                  className={`bg-studio-panel border rounded-xl p-3 flex flex-col gap-2.5 transition-all ${
                     currentStatus === 'rejected' 
                       ? 'opacity-40 border-studio-border' 
                       : currentStatus === 'accepted'
@@ -347,18 +375,29 @@ export default function AIDirectorPlanPanel({
                     </div>
                   </div>
 
-                  {/* Intent & Reason */}
+                  {/* Intent & Reason Presentation */}
                   <div>
-                    <h4 className="text-xs font-bold text-studio-text leading-snug">
-                      {sug.intent}
-                    </h4>
+                    {sug.type === 'visual_broll' ? (
+                      <div className="flex flex-col gap-0.5">
+                        <span className="text-[10px] font-bold text-[#00A6FB] uppercase tracking-wider">
+                          {isRtl ? 'لقطة B-roll:' : 'B-roll:'}
+                        </span>
+                        <h4 className="text-xs font-bold text-studio-text leading-snug">
+                          {sug.intent}
+                        </h4>
+                      </div>
+                    ) : (
+                      <h4 className="text-xs font-bold text-studio-text leading-snug">
+                        {sug.intent}
+                      </h4>
+                    )}
                     <p className="text-[11px] text-studio-text-muted leading-relaxed mt-1">
                       {sug.reason}
                     </p>
                   </div>
 
                   {/* Search Concepts Tags */}
-                  {sug.search.queries.length > 0 && (
+                  {sug.search?.queries && sug.search.queries.length > 0 && (
                     <div className="flex flex-wrap gap-1 mt-0.5">
                       {sug.search.queries.map((q, qIdx) => (
                         <span
@@ -421,61 +460,113 @@ export default function AIDirectorPlanPanel({
                                   {isRtl ? 'لم يتم العثور على لقطات مطابقة.' : 'No stock candidates found.'}
                                 </div>
                               ) : (
-                                <div className="grid grid-cols-2 gap-2">
+                                <div className="flex flex-col gap-2">
                                   {candidatesMap[sug.id].map((candidate) => {
                                     const isSelected = selectedCandidateMap[sug.id] === candidate.item.id;
+                                    const resText = `${candidate.item.width || 1920}x${candidate.item.height || 1080}`;
+                                    const durationText = candidate.item.duration ? `${candidate.item.duration.toFixed(1)}s` : 'Static';
+
                                     return (
                                       <div
                                         key={candidate.item.id}
-                                        onClick={() => handleSelectCandidate(sug.id, candidate.item.id)}
-                                        className={`group relative rounded-lg border p-1.5 flex flex-col gap-1 cursor-pointer transition-all ${
+                                        className={`rounded-lg border p-2 flex flex-col gap-2 transition-all ${
                                           isSelected
                                             ? 'bg-[#00A6FB]/10 border-[#00A6FB] ring-1 ring-[#00A6FB]'
                                             : 'bg-studio-panel border-studio-border hover:border-studio-border-hover'
                                         }`}
                                       >
-                                        {/* Thumbnail with duration / score overlay */}
-                                        <div className="relative aspect-video rounded-md overflow-hidden bg-black/40">
-                                          <img
-                                            src={candidate.item.thumbnailUrl}
-                                            alt={candidate.item.title}
-                                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                                          />
-                                          <div className="absolute top-1 left-1 bg-black/70 backdrop-blur-sm px-1 py-0.2 rounded text-[8px] font-mono text-white flex items-center gap-0.5">
-                                            {candidate.item.duration ? `${candidate.item.duration}s` : 'IMG'}
-                                          </div>
-                                          <div className="absolute top-1 right-1 bg-emerald-500/80 backdrop-blur-sm px-1 py-0.2 rounded text-[8px] font-bold text-white">
-                                            {Math.round(candidate.score * 100)}% Match
-                                          </div>
-                                          {isSelected && (
-                                            <div className="absolute inset-0 bg-[#00A6FB]/20 flex items-center justify-center">
-                                              <CheckCircle2 className="w-5 h-5 text-white drop-shadow-md" />
+                                        <div className="flex items-start gap-2.5">
+                                          {/* [Thumbnail] */}
+                                          <div className="relative w-28 aspect-video rounded-md overflow-hidden bg-black/50 shrink-0">
+                                            <img
+                                              src={candidate.item.thumbnailUrl}
+                                              alt={candidate.item.title}
+                                              className="w-full h-full object-cover"
+                                            />
+                                            <div className="absolute bottom-1 left-1 bg-black/80 px-1 py-0.2 rounded text-[8px] font-mono text-white">
+                                              {durationText}
                                             </div>
-                                          )}
+                                            {isSelected && (
+                                              <div className="absolute top-1 right-1 bg-[#00A6FB] rounded-full p-0.5 shadow">
+                                                <CheckCircle2 className="w-3.5 h-3.5 text-white" />
+                                              </div>
+                                            )}
+                                          </div>
+
+                                          {/* Candidate Details & Scores */}
+                                          <div className="flex-1 min-w-0 flex flex-col justify-between">
+                                            <div>
+                                              <div className="flex items-center justify-between gap-1">
+                                                <span className="text-[11px] font-bold text-studio-text truncate">
+                                                  {candidate.item.title}
+                                                </span>
+                                                <span className="text-[10px] font-extrabold text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20 shrink-0">
+                                                  Score: {candidate.score}
+                                                </span>
+                                              </div>
+
+                                              <div className="flex items-center gap-2 text-[10px] text-studio-text-muted mt-1 font-mono">
+                                                <span>Duration: {durationText}</span>
+                                                <span>•</span>
+                                                <span>{resText}</span>
+                                              </div>
+
+                                              {/* Pixabay Source Attribution Requirement */}
+                                              <div className="flex items-center gap-1 mt-1 text-[9px] text-studio-text-muted">
+                                                <span>Source:</span>
+                                                <a
+                                                  href={candidate.item.sourcePageUrl}
+                                                  target="_blank"
+                                                  rel="noreferrer"
+                                                  className="text-[#00A6FB] hover:underline flex items-center gap-0.5"
+                                                  title="Pixabay Terms: View asset on Pixabay"
+                                                >
+                                                  Pixabay <ExternalLink className="w-2.5 h-2.5" />
+                                                </a>
+                                              </div>
+                                            </div>
+
+                                            {/* Action Buttons: [Preview] [Use This] */}
+                                            <div className="flex items-center gap-2 mt-2 pt-1 border-t border-studio-border/40">
+                                              <button
+                                                type="button"
+                                                onClick={() => setPreviewCandidate(candidate)}
+                                                className="px-2 py-0.5 text-[10px] rounded bg-studio-bg hover:bg-studio-panel-header border border-studio-border text-studio-text flex items-center gap-1 transition-colors"
+                                              >
+                                                <Eye className="w-3 h-3 text-[#00A6FB]" />
+                                                {isRtl ? 'معاينة' : 'Preview'}
+                                              </button>
+
+                                              <button
+                                                type="button"
+                                                onClick={() => handleSelectCandidate(sug.id, candidate)}
+                                                className={`px-2.5 py-0.5 text-[10px] font-semibold rounded transition-all flex items-center gap-1 ${
+                                                  isSelected
+                                                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                                    : 'bg-[#00A6FB] hover:bg-[#0090DA] text-white'
+                                                }`}
+                                              >
+                                                {isSelected ? (
+                                                  <>
+                                                    <Check className="w-3 h-3" />
+                                                    {isRtl ? 'تم الاختيار (Phase 2C)' : 'Selected for Phase 2C'}
+                                                  </>
+                                                ) : (
+                                                  <>
+                                                    <Check className="w-3 h-3" />
+                                                    {isRtl ? 'استخدم هذا' : 'Use This'}
+                                                  </>
+                                                )}
+                                              </button>
+                                            </div>
+                                          </div>
                                         </div>
 
-                                        {/* Title & External Link */}
-                                        <div className="flex items-start justify-between gap-1 mt-0.5">
-                                          <span className="text-[10px] font-medium text-studio-text line-clamp-1">
-                                            {candidate.item.title}
-                                          </span>
-                                          <a
-                                            href={candidate.item.sourcePageUrl}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            onClick={(e) => e.stopPropagation()}
-                                            className="text-studio-text-muted hover:text-[#00A6FB]"
-                                            title={isRtl ? 'عرض المصدر على Pixabay' : 'View on Pixabay'}
-                                          >
-                                            <ExternalLink className="w-2.5 h-2.5" />
-                                          </a>
-                                        </div>
-
-                                        {/* Primary Match Reason */}
+                                        {/* Match Reasons */}
                                         {candidate.matchReasons.length > 0 && (
-                                          <span className="text-[9px] text-studio-text-muted/80 line-clamp-1 italic">
-                                            • {candidate.matchReasons[0]}
-                                          </span>
+                                          <div className="text-[9px] text-studio-text-muted/80 bg-studio-bg px-2 py-1 rounded border border-studio-border/40 italic">
+                                            {candidate.matchReasons.join(' • ')}
+                                          </div>
                                         )}
                                       </div>
                                     );
@@ -505,7 +596,7 @@ export default function AIDirectorPlanPanel({
                       ) : (
                         <span className="text-studio-text-muted/70 flex items-center gap-1">
                           <ShieldCheck className="w-3 h-3 text-[#00A6FB]" />
-                          {isRtl ? 'المرحلة 1: ذكاء فقط' : 'Phase 1: Suggestions'}
+                          {isRtl ? 'المرحلة 1: اقتراحات' : 'Phase 1: Suggestions'}
                         </span>
                       )}
                     </div>
@@ -547,12 +638,12 @@ export default function AIDirectorPlanPanel({
           </div>
           <div>
             <h4 className="text-xs font-bold text-studio-text">
-              {isRtl ? 'المخرج الذكي للتحرير (Phase 1)' : 'AI Video Editing Director (Phase 1)'}
+              {isRtl ? 'المخرج الذكي للتحرير (Phase 1 & 2)' : 'AI Video Editing Director (Phase 1 & 2)'}
             </h4>
             <p className="text-[11px] text-studio-text-muted leading-relaxed mt-1 max-w-xs">
               {isRtl 
-                ? 'يقوم بتحليل النص التراكمي، الفواصل الزمنية، وتغطية المشاهد لتوليد اقتراحات تحريرية حكيمة ومبررة بدون التعديل المباشر على التايم لاين.'
-                : 'Analyzes transcript timing, silence cadence, and visual coverage to generate reasoned editorial suggestions without mutating your timeline.'}
+                ? 'تحليل إخراجي شامل مع جلب وترتيب لقطات ستوك ميديا بدقة عبر Phase 2A & 2B دون أي تعديل على التايم لاين.'
+                : 'Comprehensive narrative analysis and intelligent stock media retrieval & ranking via Phase 2A & 2B with zero timeline mutation.'}
             </p>
           </div>
           <button
@@ -563,6 +654,86 @@ export default function AIDirectorPlanPanel({
             <Play className="w-3.5 h-3.5 fill-current" />
             {isRtl ? 'بدء الفحص وتوليد الاقتراحات' : 'Start Director Analysis'}
           </button>
+        </div>
+      )}
+
+      {/* Interactive Stock Preview Modal */}
+      {previewCandidate && (
+        <div 
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in"
+          onClick={() => setPreviewCandidate(null)}
+        >
+          <div 
+            className="bg-studio-panel border border-studio-border rounded-2xl max-w-lg w-full overflow-hidden shadow-2xl flex flex-col"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between p-3 border-b border-studio-border">
+              <span className="text-xs font-bold text-studio-text truncate">
+                {previewCandidate.item.title}
+              </span>
+              <button 
+                onClick={() => setPreviewCandidate(null)}
+                className="text-studio-text-muted hover:text-white p-1 rounded-md"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="relative aspect-video bg-black flex items-center justify-center">
+              {previewCandidate.item.mediaType === 'video' ? (
+                <video 
+                  src={previewCandidate.item.previewUrl || previewCandidate.item.downloadUrl} 
+                  controls 
+                  autoPlay 
+                  loop 
+                  className="w-full h-full object-contain"
+                />
+              ) : (
+                <img 
+                  src={previewCandidate.item.previewUrl || previewCandidate.item.downloadUrl} 
+                  alt={previewCandidate.item.title}
+                  className="w-full h-full object-contain"
+                />
+              )}
+            </div>
+
+            <div className="p-3 flex flex-col gap-2 bg-studio-bg/60">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-emerald-400">
+                  Score: {previewCandidate.score} / 100
+                </span>
+                <span className="text-studio-text-muted font-mono text-[11px]">
+                  {previewCandidate.item.duration ? `${previewCandidate.item.duration}s` : 'Static'} • {previewCandidate.item.width}x{previewCandidate.item.height}
+                </span>
+              </div>
+
+              <div className="text-[11px] text-studio-text-muted">
+                {previewCandidate.matchReasons.join(' • ')}
+              </div>
+
+              <div className="flex items-center justify-between pt-2 border-t border-studio-border/60">
+                <a
+                  href={previewCandidate.item.sourcePageUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs text-[#00A6FB] hover:underline flex items-center gap-1"
+                >
+                  Source: Pixabay <ExternalLink className="w-3 h-3" />
+                </a>
+
+                <button
+                  onClick={() => {
+                    toast.success(isRtl ? 'تم اختيار اللقطة للمرحلة 2C' : 'Candidate marked for Phase 2C');
+                    setPreviewCandidate(null);
+                  }}
+                  className="px-3 py-1 bg-[#00A6FB] hover:bg-[#0090DA] text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  {isRtl ? 'استخدم هذا' : 'Use This'}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

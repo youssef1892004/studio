@@ -14,6 +14,7 @@ export * from './planner/EditPlanGenerator';
 // Phase 2A & 2B Stock Media Intelligence Exports
 export * from '../../providers/stock/IStockMediaProvider';
 export * from '../../providers/stock/PixabayProvider';
+export * from '../../providers/stock/PixabayCache';
 export * from './search/stock-candidate.types';
 export * from './search/AssetRankingEngine';
 export * from './search/AssetSearchEngine';

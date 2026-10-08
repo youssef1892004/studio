@@ -121,7 +121,11 @@ export interface EditSuggestion {
   };
   assetSource?: VisualAssetSource;
   treatmentType?: VisualTreatmentType;
+  visualTreatment?: VisualTreatmentType;
+  suggestedDuration?: number;
+  suggestedTimeRange?: { start: number; end: number };
   conceptId?: string;
+  sceneId?: string;
   confidence: number; // 0.0 - 1.0
   priority: SuggestionPriority;
   status: SuggestionStatus;
@@ -142,6 +146,8 @@ export interface EditPlan {
     sfxCount: number;
     transitionCount: number;
     otherCount: number;
+    estimatedCoverage?: number;
+    silencePointsIdentified?: number;
   };
 }
 

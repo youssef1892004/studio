@@ -1,6 +1,7 @@
 import assert from 'assert';
 import { PixabayProvider } from '../../src/server/providers/stock/PixabayProvider';
-import { RawStockItem } from '../../src/server/providers/stock/IStockMediaProvider';
+import { PixabayCache } from '../../src/server/providers/stock/PixabayCache';
+import { RawStockItem, StockSearchQuery } from '../../src/server/providers/stock/IStockMediaProvider';
 import { AssetSearchEngine } from '../../src/server/ai/editing/search/AssetSearchEngine';
 import { AssetRankingEngine } from '../../src/server/ai/editing/search/AssetRankingEngine';
 import { EditSuggestion } from '../../src/server/ai/editing/editing-intelligence.types';
@@ -12,20 +13,9 @@ console.log('================================================================\n'
 let passedTests = 0;
 let failedTests = 0;
 
-function runTest(name: string, fn: () => void | Promise<void>) {
+async function runTest(name: string, fn: () => void | Promise<void>) {
   try {
-    const result = fn();
-    if (result instanceof Promise) {
-      return result
-        .then(() => {
-          console.log(`  ✓ [PASS] ${name}`);
-          passedTests++;
-        })
-        .catch((err) => {
-          console.error(`  ✗ [FAIL] ${name}:`, err.message);
-          failedTests++;
-        });
-    }
+    await fn();
     console.log(`  ✓ [PASS] ${name}`);
     passedTests++;
   } catch (err: any) {
@@ -35,12 +25,9 @@ function runTest(name: string, fn: () => void | Promise<void>) {
 }
 
 async function runAllPhase2Tests() {
-  // ---------------------------------------------------------------------------
-  // 1. PHASE 2A: STOCK MEDIA PROVIDER CONTRACT & PIXABAY ADAPTER
-  // ---------------------------------------------------------------------------
-  console.log('1. Phase 2A: Stock Media Provider Contract & Pixabay Adapter');
+  console.log('1. Phase 2A: Pixabay Provider & Network Robustness');
 
-  await runTest('searchVideos returns normalized RawStockItem[] conforming to contract', async () => {
+  await runTest('successful search: searchVideos returns normalized RawStockItem[]', async () => {
     const provider = new PixabayProvider();
     const results = await provider.searchVideos({
       query: 'server datacenter',
@@ -63,9 +50,10 @@ async function runAllPhase2Tests() {
     assert.ok(typeof first.downloadUrl === 'string' && first.downloadUrl.startsWith('http'));
     assert.ok(typeof first.aspectRatio === 'number' && first.aspectRatio > 0);
     assert.ok(typeof first.duration === 'number' && first.duration > 0);
+    assert.ok(typeof first.sourcePageUrl === 'string' && first.sourcePageUrl.includes('pixabay'));
   });
 
-  await runTest('searchImages returns normalized RawStockItem[] with valid aspect ratio', async () => {
+  await runTest('successful search: searchImages returns normalized RawStockItem[]', async () => {
     const provider = new PixabayProvider();
     const results = await provider.searchImages({
       query: 'developer coding',
@@ -81,9 +69,16 @@ async function runAllPhase2Tests() {
     assert.strictEqual(first.mediaType, 'image');
     assert.ok(first.width && first.height);
     assert.ok(first.aspectRatio < 1.0, 'Vertical orientation yields aspect ratio < 1.0');
+    assert.ok(first.sourcePageUrl.includes('pixabay'), 'Includes Pixabay source page URL');
   });
 
-  runTest('normalizeVideoHit maps Pixabay payload correctly', () => {
+  await runTest('empty result: empty query returns empty array cleanly', async () => {
+    const provider = new PixabayProvider();
+    const results = await provider.searchVideos({ query: '' });
+    assert.deepStrictEqual(results, []);
+  });
+
+  await runTest('normalizeVideoHit maps Pixabay payload with large download stream', async () => {
     const provider = new PixabayProvider();
     const mockHit = {
       id: 994821,
@@ -110,233 +105,572 @@ async function runAllPhase2Tests() {
     assert.strictEqual(item.height, 2160);
     assert.strictEqual(item.aspectRatio, 1.778);
     assert.strictEqual(item.downloadUrl, 'https://cdn.pixabay.com/video/large.mp4');
+    assert.strictEqual(item.sourcePageUrl, 'https://pixabay.com/videos/server-rack-994821/');
     assert.ok(item.tags.includes('server') && item.tags.includes('datacenter'));
   });
 
-  // ---------------------------------------------------------------------------
-  // 2. PHASE 2A: ASSET SEARCH ENGINE ORCHESTRATION & BRAND SEPARATION
-  // ---------------------------------------------------------------------------
-  console.log('\n2. Phase 2A: Asset Search Engine Orchestration & Brand Separation');
+  await runTest('query normalization: trims, normalizes whitespace, and truncates to 100 chars', async () => {
+    const provider = new PixabayProvider();
+    const longQuery = '   cloud   server   datacenter    infrastructure   operations   and   monitoring   deployment   pipeline   extra   padding   ';
+    const normalized = provider.normalizeQuery(longQuery);
 
-  await runTest('AssetSearchEngine searches stock media for visual_broll suggestion', async () => {
-    const engine = new AssetSearchEngine();
-    const mockSuggestion: EditSuggestion = {
-      id: 'broll_servers_1',
-      type: 'visual_broll',
-      start: 10.0,
-      duration: 4.0,
-      intent: 'Cloud server infrastructure and datacenter operations',
-      reason: 'Narration introduces server infrastructure',
-      search: {
-        queries: ['server infrastructure', 'cloud datacenter server room'],
-        mediaType: 'video',
-        orientation: 'horizontal',
-        targetDuration: 4.0,
-      },
-      treatmentType: 'server',
-      conceptId: 'servers',
-      confidence: 0.90,
-      priority: 'high',
-      status: 'suggested',
-    };
-
-    const result = await engine.findCandidatesForSuggestion(mockSuggestion, '16:9', 4);
-    assert.strictEqual(result.suggestionId, 'broll_servers_1');
-    assert.strictEqual(result.isBrandAsset, false);
-    assert.ok(result.candidates.length >= 1, 'Returns ranked candidates');
-    assert.strictEqual(result.candidates[0].rank, 1, 'Top candidate has rank 1');
-    assert.ok(result.candidates[0].score > 0.60, 'Candidate receives high match score');
+    assert.ok(!normalized.startsWith(' ') && !normalized.endsWith(' '));
+    assert.ok(!normalized.includes('  '));
+    assert.ok(normalized.length <= 100);
   });
 
-  await runTest('AssetSearchEngine strictly skips stock search for brand_asset / sponsor suggestions', async () => {
-    const engine = new AssetSearchEngine();
-    const sponsorSuggestion: EditSuggestion = {
-      id: 'broll_sponsor_hilali',
+  console.log('\n2. Phase 2A: Caching & Search Engine Orchestration');
+
+  await runTest('cache hit: PixabayCache stores and retrieves results for 24 hours', async () => {
+    const cache = PixabayCache.getInstance();
+    cache.clear();
+
+    const testKey = cache.generateKey('video', { q: 'cloud server', orientation: 'horizontal' });
+    const mockData: RawStockItem[] = [{
+      id: 'pixabay_vid_123',
+      provider: 'pixabay',
+      providerAssetId: '123',
+      mediaType: 'video',
+      title: 'Cloud Server',
+      tags: ['cloud', 'server'],
+      previewUrl: 'https://example.com/p.mp4',
+      thumbnailUrl: 'https://example.com/t.jpg',
+      downloadUrl: 'https://example.com/d.mp4',
+      duration: 10,
+      aspectRatio: 1.778,
+      sourcePageUrl: 'https://pixabay.com/videos/123/'
+    }];
+
+    assert.strictEqual(cache.get(testKey), null, 'Initial lookup is cache miss');
+    cache.set(testKey, mockData);
+    assert.ok(cache.has(testKey), 'Cache has the key');
+
+    const retrieved = cache.get(testKey);
+    assert.ok(retrieved !== null && retrieved.length === 1);
+    assert.strictEqual(retrieved[0].id, 'pixabay_vid_123');
+    assert.strictEqual(cache.stats.hits, 1, 'Hit counter incremented');
+  });
+
+  await runTest('multiple queries & deduplication: AssetSearchEngine queries without duplicates', async () => {
+    const searchEngine = new AssetSearchEngine();
+    const query: StockSearchQuery = {
+      queries: ['server infrastructure', 'cloud datacenter', 'server infrastructure'],
+      mediaType: 'video',
+      orientation: 'horizontal',
+      limit: 6,
+    };
+
+    const result = await searchEngine.searchWithQuery(
+      'sug_test_01',
+      query,
+      {
+        intent: 'Cloud server infrastructure',
+        visualTreatment: 'server',
+        targetDuration: 5.0,
+        targetAspectRatio: '16:9',
+      },
+      4
+    );
+
+    assert.strictEqual(result.suggestionId, 'sug_test_01');
+    assert.strictEqual(result.isBrandAsset, false);
+    assert.ok(result.candidates.length > 0);
+
+    const ids = result.candidates.map(c => c.item.id);
+    const uniqueIds = new Set(ids);
+    assert.strictEqual(ids.length, uniqueIds.size, 'All candidate IDs are unique');
+  });
+
+  await runTest('brand separation: brand_asset strictly skips Pixabay search', async () => {
+    const searchEngine = new AssetSearchEngine();
+    const brandSuggestion: EditSuggestion = {
+      id: 'sug_sponsor_logo',
+      sceneId: 'scene_sponsor',
       type: 'visual_broll',
-      start: 45.0,
-      duration: 5.0,
-      intent: 'Display sponsor logo (شركة هلالي) from project media assets',
-      reason: 'Sponsor mention detected',
+      start: 120.0,
+      duration: 4.0,
+      priority: 'high',
+      confidence: 0.95,
+      intent: 'شعار شركة هلالي لخدمات الاستضافة',
+      reason: 'Sponsor brand identity presentation',
+      visualTreatment: 'brand_logo',
+      assetSource: 'brand_asset',
+      suggestedDuration: 4.0,
+      suggestedTimeRange: { start: 120.0, end: 124.0 },
       search: {
         queries: [],
         mediaType: 'image',
       },
-      assetSource: 'brand_asset',
-      treatmentType: 'brand_logo',
-      conceptId: 'sponsor_brand',
-      confidence: 0.95,
-      priority: 'high',
       status: 'suggested',
     };
 
-    const result = await engine.findCandidatesForSuggestion(sponsorSuggestion, '16:9');
-    assert.strictEqual(result.isBrandAsset, true);
-    assert.strictEqual(result.candidates.length, 0, 'Must NOT query Pixabay for sponsor logos');
-    assert.ok(result.brandAssetNotice?.includes('Brand / sponsor visual identity detected'));
+    const result = await searchEngine.findCandidatesForSuggestion(brandSuggestion, '16:9', 4);
+    assert.strictEqual(result.isBrandAsset, true, 'Marked as isBrandAsset');
+    assert.strictEqual(result.candidates.length, 0, 'Candidates array is empty');
+    assert.ok(result.brandAssetNotice?.includes('Brand / sponsor'), 'Contains brand asset notice');
   });
 
-  // ---------------------------------------------------------------------------
-  // 3. PHASE 2B: ASSET RANKING ENGINE & MULTI-FACTOR CANDIDATE PRESENTATION
-  // ---------------------------------------------------------------------------
   console.log('\n3. Phase 2B: Asset Ranking Engine (Multi-Factor Scoring)');
 
-  runTest('AssetRankingEngine ranks candidate with matching tags and 16:9 orientation at Rank 1', () => {
-    const mockItems: RawStockItem[] = [
-      {
-        id: 'item_mismatch',
-        provider: 'pixabay',
-        providerAssetId: '1',
-        mediaType: 'video',
-        title: 'Cooking food kitchen',
-        tags: ['food', 'kitchen', 'cooking'],
-        previewUrl: 'https://pixabay.com/test1',
-        thumbnailUrl: 'https://pixabay.com/thumb1',
-        downloadUrl: 'https://pixabay.com/dl1',
-        duration: 25,
-        width: 1080,
-        height: 1920,
-        aspectRatio: 0.562, // Vertical
-        sourcePageUrl: 'https://pixabay.com/1',
-      },
-      {
-        id: 'item_perfect_match',
-        provider: 'pixabay',
-        providerAssetId: '2',
-        mediaType: 'video',
-        title: 'Cloud Datacenter Server Room',
-        tags: ['server', 'datacenter', 'cloud', 'rack', 'infrastructure'],
-        previewUrl: 'https://pixabay.com/test2',
-        thumbnailUrl: 'https://pixabay.com/thumb2',
-        downloadUrl: 'https://pixabay.com/dl2',
-        duration: 8,
-        width: 1920,
-        height: 1080,
-        aspectRatio: 1.778, // Perfect horizontal match
-        sourcePageUrl: 'https://pixabay.com/2',
-      },
-      {
-        id: 'item_partial_match',
-        provider: 'pixabay',
-        providerAssetId: '3',
-        mediaType: 'video',
-        title: 'Computer technology network',
-        tags: ['computer', 'technology'],
-        previewUrl: 'https://pixabay.com/test3',
-        thumbnailUrl: 'https://pixabay.com/thumb3',
-        downloadUrl: 'https://pixabay.com/dl3',
-        duration: 10,
-        width: 1920,
-        height: 1080,
-        aspectRatio: 1.778,
-        sourcePageUrl: 'https://pixabay.com/3',
-      }
-    ];
-
-    const suggestion: EditSuggestion = {
-      id: 'sug_test',
-      type: 'visual_broll',
-      start: 10,
-      duration: 3.5,
-      intent: 'Cloud server infrastructure and datacenter operations',
-      reason: 'Server topic explanation',
-      search: {
-        queries: ['server infrastructure', 'cloud datacenter server room'],
-        mediaType: 'video',
-        orientation: 'horizontal',
-      },
-      treatmentType: 'server',
-      conceptId: 'servers',
-      confidence: 0.90,
-      priority: 'high',
-      status: 'suggested',
+  await runTest('semantic match: "server infrastructure" ranks higher than "business meeting"', async () => {
+    const serverItem: RawStockItem = {
+      id: 'pixabay_vid_server',
+      provider: 'pixabay',
+      providerAssetId: '101',
+      mediaType: 'video',
+      title: 'Server Rack Datacenter Cloud Infrastructure',
+      tags: ['server', 'rack', 'datacenter', 'infrastructure', 'cloud'],
+      previewUrl: 'https://example.com/p1.mp4',
+      thumbnailUrl: 'https://example.com/t1.jpg',
+      downloadUrl: 'https://example.com/d1.mp4',
+      duration: 8,
+      width: 1920,
+      height: 1080,
+      aspectRatio: 1.778,
+      sourcePageUrl: 'https://pixabay.com/101/'
     };
 
-    const ranked = AssetRankingEngine.rankCandidates(mockItems, suggestion, '16:9');
+    const meetingItem: RawStockItem = {
+      id: 'pixabay_vid_meeting',
+      provider: 'pixabay',
+      providerAssetId: '102',
+      mediaType: 'video',
+      title: 'Business Team Discussion in Office',
+      tags: ['business', 'meeting', 'discussion', 'office', 'people'],
+      previewUrl: 'https://example.com/p2.mp4',
+      thumbnailUrl: 'https://example.com/t2.jpg',
+      downloadUrl: 'https://example.com/d2.mp4',
+      duration: 8,
+      width: 1920,
+      height: 1080,
+      aspectRatio: 1.778,
+      sourcePageUrl: 'https://pixabay.com/102/'
+    };
 
-    // 1. item_perfect_match must be Rank 1
-    assert.strictEqual(ranked[0].item.id, 'item_perfect_match');
+    const ranked = AssetRankingEngine.rankCandidates(
+      [meetingItem, serverItem],
+      {
+        intent: 'Cloud server infrastructure and datacenter operations',
+        searchQueries: ['server infrastructure', 'datacenter rack'],
+        visualTreatment: 'server',
+        targetDuration: 6.0,
+        targetAspectRatio: '16:9',
+      },
+      '16:9'
+    );
+
+    assert.strictEqual(ranked[0].item.id, 'pixabay_vid_server', 'Server candidate ranks at Rank 1');
     assert.strictEqual(ranked[0].rank, 1);
-    assert.ok(ranked[0].score >= 0.90, 'Rank 1 candidate has high score');
-    assert.strictEqual(ranked[0].aspectRatioMatch, true);
-    assert.ok(ranked[0].matchReasons.some(r => r.includes('16:9') || r.includes('keyword')));
-
-    // 2. item_mismatch must be lowest score
-    assert.strictEqual(ranked[ranked.length - 1].item.id, 'item_mismatch');
-    assert.ok(ranked[0].score > ranked[ranked.length - 1].score);
+    assert.ok(ranked[0].score > ranked[1].score, `Server score (${ranked[0].score}) > Meeting score (${ranked[1].score})`);
+    assert.ok(ranked[0].semanticScore > ranked[1].semanticScore, 'Semantic score is higher');
   });
 
-  runTest('AssetRankingEngine penalizes landscape footage on 9:16 vertical video projects', () => {
-    const mockItems: RawStockItem[] = [
-      {
-        id: 'item_vertical',
-        provider: 'pixabay',
-        providerAssetId: '10',
-        mediaType: 'video',
-        title: 'Mobile App Screen Portrait',
-        tags: ['mobile', 'app', 'ui', 'smartphone', 'portrait'],
-        previewUrl: 'https://pixabay.com/v_test',
-        thumbnailUrl: 'https://pixabay.com/v_thumb',
-        downloadUrl: 'https://pixabay.com/v_dl',
-        duration: 6,
-        width: 1080,
-        height: 1920,
-        aspectRatio: 0.562, // Native 9:16
-        sourcePageUrl: 'https://pixabay.com/10',
-      },
-      {
-        id: 'item_horizontal',
-        provider: 'pixabay',
-        providerAssetId: '11',
-        mediaType: 'video',
-        title: 'Mobile App Screen Landscape',
-        tags: ['mobile', 'app', 'ui', 'smartphone'],
-        previewUrl: 'https://pixabay.com/h_test',
-        thumbnailUrl: 'https://pixabay.com/h_thumb',
-        downloadUrl: 'https://pixabay.com/h_dl',
-        duration: 6,
-        width: 1920,
-        height: 1080,
-        aspectRatio: 1.778, // Landscape on vertical project
-        sourcePageUrl: 'https://pixabay.com/11',
-      }
-    ];
-
-    const verticalSuggestion: EditSuggestion = {
-      id: 'sug_mobile',
-      type: 'visual_broll',
-      start: 5,
-      duration: 3,
-      intent: 'Mobile application store interface',
-      reason: 'Mobile app discussion',
-      search: {
-        queries: ['smartphone app store download', 'mobile app UI mockup screen'],
-        mediaType: 'video',
-        orientation: 'vertical',
-      },
-      treatmentType: 'ui',
-      conceptId: 'app_store',
-      confidence: 0.90,
-      priority: 'high',
-      status: 'suggested',
+  await runTest('orientation fit: horizontal video penalized on 9:16 vertical projects', async () => {
+    const horizontalItem: RawStockItem = {
+      id: 'pixabay_vid_horiz',
+      provider: 'pixabay',
+      providerAssetId: '201',
+      mediaType: 'video',
+      title: 'Developer Coding',
+      tags: ['developer', 'coding', 'software'],
+      previewUrl: 'https://example.com/p1.mp4',
+      thumbnailUrl: 'https://example.com/t1.jpg',
+      downloadUrl: 'https://example.com/d1.mp4',
+      duration: 10,
+      width: 1920,
+      height: 1080,
+      aspectRatio: 1.778,
+      sourcePageUrl: 'https://pixabay.com/201/'
     };
 
-    const ranked = AssetRankingEngine.rankCandidates(mockItems, verticalSuggestion, '9:16');
-    assert.strictEqual(ranked[0].item.id, 'item_vertical', 'Native portrait candidate ranks first for 9:16 target');
+    const verticalItem: RawStockItem = {
+      id: 'pixabay_vid_vert',
+      provider: 'pixabay',
+      providerAssetId: '202',
+      mediaType: 'video',
+      title: 'Developer Coding Smartphone Reel',
+      tags: ['developer', 'coding', 'software'],
+      previewUrl: 'https://example.com/p2.mp4',
+      thumbnailUrl: 'https://example.com/t2.jpg',
+      downloadUrl: 'https://example.com/d2.mp4',
+      duration: 10,
+      width: 1080,
+      height: 1920,
+      aspectRatio: 0.563,
+      sourcePageUrl: 'https://pixabay.com/202/'
+    };
+
+    const ranked = AssetRankingEngine.rankCandidates(
+      [horizontalItem, verticalItem],
+      {
+        intent: 'Developer writing software code',
+        searchQueries: ['developer coding'],
+        visualTreatment: 'code',
+        targetDuration: 8.0,
+        targetAspectRatio: '9:16',
+      },
+      '9:16'
+    );
+
+    assert.strictEqual(ranked[0].item.id, 'pixabay_vid_vert', 'Vertical item wins on 9:16 project');
     assert.strictEqual(ranked[0].aspectRatioMatch, true);
     assert.strictEqual(ranked[1].aspectRatioMatch, false);
-    assert.ok(ranked[0].score > ranked[1].score);
   });
 
-  console.log('\n================================================================');
-  console.log(`Phase 2 Results: ${passedTests} Passed, ${failedTests} Failed`);
-  console.log('================================================================');
+  await runTest('duration fit: 8s clip ranks higher than 60s clip for 4.5s scene', async () => {
+    const usableClip: RawStockItem = {
+      id: 'pixabay_vid_8s',
+      provider: 'pixabay',
+      providerAssetId: '301',
+      mediaType: 'video',
+      title: 'Cloud Datacenter 8s',
+      tags: ['cloud', 'datacenter'],
+      previewUrl: 'https://example.com/p1.mp4',
+      thumbnailUrl: 'https://example.com/t1.jpg',
+      downloadUrl: 'https://example.com/d1.mp4',
+      duration: 8,
+      width: 1920,
+      height: 1080,
+      aspectRatio: 1.778,
+      sourcePageUrl: 'https://pixabay.com/301/'
+    };
 
-  if (failedTests > 0) {
-    process.exit(1);
-  }
+    const longClip: RawStockItem = {
+      id: 'pixabay_vid_60s',
+      provider: 'pixabay',
+      providerAssetId: '302',
+      mediaType: 'video',
+      title: 'Cloud Datacenter 60s',
+      tags: ['cloud', 'datacenter'],
+      previewUrl: 'https://example.com/p2.mp4',
+      thumbnailUrl: 'https://example.com/t2.jpg',
+      downloadUrl: 'https://example.com/d2.mp4',
+      duration: 60,
+      width: 1920,
+      height: 1080,
+      aspectRatio: 1.778,
+      sourcePageUrl: 'https://pixabay.com/302/'
+    };
+
+    const ranked = AssetRankingEngine.rankCandidates(
+      [longClip, usableClip],
+      {
+        intent: 'Cloud datacenter',
+        searchQueries: ['cloud datacenter'],
+        visualTreatment: 'server',
+        targetDuration: 4.5,
+        targetAspectRatio: '16:9',
+      },
+      '16:9'
+    );
+
+    assert.strictEqual(ranked[0].item.id, 'pixabay_vid_8s', '8s clip ranks higher than 60s clip');
+    assert.ok(ranked[0].durationFitScore > ranked[1].durationFitScore);
+  });
+
+  await runTest('visual treatment fit: dashboard treatment ranks monitoring/charts above generic office', async () => {
+    const dashboardClip: RawStockItem = {
+      id: 'pixabay_vid_dash',
+      provider: 'pixabay',
+      providerAssetId: '401',
+      mediaType: 'video',
+      title: 'Sentry Analytics Dashboard Monitoring Screen',
+      tags: ['dashboard', 'analytics', 'monitoring', 'charts', 'screen'],
+      previewUrl: 'https://example.com/p1.mp4',
+      thumbnailUrl: 'https://example.com/t1.jpg',
+      downloadUrl: 'https://example.com/d1.mp4',
+      duration: 10,
+      width: 1920,
+      height: 1080,
+      aspectRatio: 1.778,
+      sourcePageUrl: 'https://pixabay.com/401/'
+    };
+
+    const genericClip: RawStockItem = {
+      id: 'pixabay_vid_generic',
+      provider: 'pixabay',
+      providerAssetId: '402',
+      mediaType: 'video',
+      title: 'Office Coworkers Talking',
+      tags: ['office', 'coworkers', 'people'],
+      previewUrl: 'https://example.com/p2.mp4',
+      thumbnailUrl: 'https://example.com/t2.jpg',
+      downloadUrl: 'https://example.com/d2.mp4',
+      duration: 10,
+      width: 1920,
+      height: 1080,
+      aspectRatio: 1.778,
+      sourcePageUrl: 'https://pixabay.com/402/'
+    };
+
+    const ranked = AssetRankingEngine.rankCandidates(
+      [genericClip, dashboardClip],
+      {
+        intent: 'Application monitoring dashboard Sentry metrics',
+        searchQueries: ['monitoring dashboard sentry', 'metrics analytics'],
+        visualTreatment: 'dashboard',
+        targetDuration: 5.0,
+        targetAspectRatio: '16:9',
+      },
+      '16:9'
+    );
+
+    assert.strictEqual(ranked[0].item.id, 'pixabay_vid_dash');
+    assert.ok(ranked[0].treatmentScore > ranked[1].treatmentScore);
+  });
+
+  await runTest('quality fit: 1080p/4K ranks higher than low resolution clip', async () => {
+    const fhdClip: RawStockItem = {
+      id: 'pixabay_vid_fhd',
+      provider: 'pixabay',
+      providerAssetId: '501',
+      mediaType: 'video',
+      title: 'Server Room FHD',
+      tags: ['server', 'rack'],
+      previewUrl: 'https://example.com/p1.mp4',
+      thumbnailUrl: 'https://example.com/t1.jpg',
+      downloadUrl: 'https://example.com/d1.mp4',
+      duration: 10,
+      width: 1920,
+      height: 1080,
+      aspectRatio: 1.778,
+      sourcePageUrl: 'https://pixabay.com/501/'
+    };
+
+    const sdClip: RawStockItem = {
+      id: 'pixabay_vid_sd',
+      provider: 'pixabay',
+      providerAssetId: '502',
+      mediaType: 'video',
+      title: 'Server Room SD',
+      tags: ['server', 'rack'],
+      previewUrl: 'https://example.com/p2.mp4',
+      thumbnailUrl: 'https://example.com/t2.jpg',
+      downloadUrl: 'https://example.com/d2.mp4',
+      duration: 10,
+      width: 640,
+      height: 360,
+      aspectRatio: 1.778,
+      sourcePageUrl: 'https://pixabay.com/502/'
+    };
+
+    const ranked = AssetRankingEngine.rankCandidates(
+      [sdClip, fhdClip],
+      {
+        intent: 'Server room',
+        searchQueries: ['server rack'],
+        visualTreatment: 'server',
+        targetDuration: 10.0,
+        targetAspectRatio: '16:9',
+      },
+      '16:9'
+    );
+
+    assert.strictEqual(ranked[0].item.id, 'pixabay_vid_fhd');
+    assert.ok(ranked[0].qualityScore > ranked[1].qualityScore);
+  });
+
+  await runTest('novelty fit: previously used asset receives diversity penalty', async () => {
+    const usedClip: RawStockItem = {
+      id: 'pixabay_vid_seen_earlier',
+      provider: 'pixabay',
+      providerAssetId: '601',
+      mediaType: 'video',
+      title: 'DevOps Server',
+      tags: ['server', 'devops'],
+      previewUrl: 'https://example.com/p1.mp4',
+      thumbnailUrl: 'https://example.com/t1.jpg',
+      downloadUrl: 'https://example.com/d1.mp4',
+      duration: 10,
+      width: 1920,
+      height: 1080,
+      aspectRatio: 1.778,
+      sourcePageUrl: 'https://pixabay.com/601/'
+    };
+
+    const freshClip: RawStockItem = {
+      id: 'pixabay_vid_fresh',
+      provider: 'pixabay',
+      providerAssetId: '602',
+      mediaType: 'video',
+      title: 'DevOps Server',
+      tags: ['server', 'devops'],
+      previewUrl: 'https://example.com/p2.mp4',
+      thumbnailUrl: 'https://example.com/t2.jpg',
+      downloadUrl: 'https://example.com/d2.mp4',
+      duration: 10,
+      width: 1920,
+      height: 1080,
+      aspectRatio: 1.778,
+      sourcePageUrl: 'https://pixabay.com/602/'
+    };
+
+    const ranked = AssetRankingEngine.rankCandidates(
+      [usedClip, freshClip],
+      {
+        intent: 'DevOps Server',
+        searchQueries: ['devops server'],
+        visualTreatment: 'server',
+        targetDuration: 10.0,
+        targetAspectRatio: '16:9',
+        previouslyUsedAssetIds: ['pixabay_vid_seen_earlier'],
+      },
+      '16:9'
+    );
+
+    assert.strictEqual(ranked[0].item.id, 'pixabay_vid_fresh', 'Fresh candidate beats previously used candidate');
+    assert.ok(ranked[0].noveltyScore > ranked[1].noveltyScore);
+  });
+
+  console.log('\n4. Real Project Validation: Arabic DevOps Video Topics');
+
+  await runTest('Real Project: Software delivery -> relevant visual candidates', async () => {
+    const searchEngine = new AssetSearchEngine();
+    const result = await searchEngine.searchWithQuery(
+      'sug_real_delivery',
+      {
+        queries: ['software delivery', 'agile release pipeline', 'digital product launch'],
+        mediaType: 'video',
+        orientation: 'horizontal',
+        limit: 4,
+      },
+      {
+        intent: 'Software quality and rapid delivery lifecycle',
+        visualTreatment: 'abstract_visual',
+        targetDuration: 5.0,
+        targetAspectRatio: '16:9',
+      }
+    );
+
+    assert.strictEqual(result.isBrandAsset, false);
+    assert.ok(result.candidates.length >= 2);
+    assert.ok(result.candidates[0].score >= 60, `Top candidate score (${result.candidates[0].score}) is usable`);
+  });
+
+  await runTest('Real Project: Developers -> code/person candidates', async () => {
+    const searchEngine = new AssetSearchEngine();
+    const result = await searchEngine.searchWithQuery(
+      'sug_real_devs',
+      {
+        queries: ['developer coding terminal', 'software engineering team'],
+        mediaType: 'video',
+        orientation: 'horizontal',
+        limit: 4,
+      },
+      {
+        intent: 'Developers writing code in IDE',
+        visualTreatment: 'code',
+        targetDuration: 6.0,
+        targetAspectRatio: '16:9',
+      }
+    );
+
+    assert.ok(result.candidates.length >= 2);
+    assert.ok(result.candidates[0].treatmentScore >= 0.80);
+  });
+
+  await runTest('Real Project: Servers -> server infrastructure candidates', async () => {
+    const searchEngine = new AssetSearchEngine();
+    const result = await searchEngine.searchWithQuery(
+      'sug_real_servers',
+      {
+        queries: ['server infrastructure', 'datacenter rack cables', 'cloud hosting'],
+        mediaType: 'video',
+        orientation: 'horizontal',
+        limit: 4,
+      },
+      {
+        intent: 'توفير السيرفرات وإدارة الموارد السحابية',
+        visualTreatment: 'server',
+        targetDuration: 5.5,
+        targetAspectRatio: '16:9',
+      }
+    );
+
+    assert.ok(result.candidates.length >= 2);
+    assert.ok(result.candidates[0].item.tags.some(t => ['server', 'rack', 'cloud', 'datacenter'].includes(t)));
+  });
+
+  await runTest('Real Project: Sentry -> dashboard/monitoring candidates', async () => {
+    const searchEngine = new AssetSearchEngine();
+    const result = await searchEngine.searchWithQuery(
+      'sug_real_sentry',
+      {
+        queries: ['monitoring dashboard sentry', 'application error tracking metrics'],
+        mediaType: 'video',
+        orientation: 'horizontal',
+        limit: 4,
+      },
+      {
+        intent: 'Monitoring tools مثل Sentry وتتبع الأخطاء البرمجية',
+        visualTreatment: 'dashboard',
+        targetDuration: 5.0,
+        targetAspectRatio: '16:9',
+      }
+    );
+
+    assert.ok(result.candidates.length >= 2);
+    assert.ok(result.candidates[0].item.tags.some(t => ['dashboard', 'analytics', 'charts', 'metrics', 'monitoring'].includes(t)));
+  });
+
+  await runTest('Real Project: CI/CD -> pipeline/diagram candidates', async () => {
+    const searchEngine = new AssetSearchEngine();
+    const result = await searchEngine.searchWithQuery(
+      'sug_real_cicd',
+      {
+        queries: ['cicd pipeline automation', 'continuous integration flow architecture'],
+        mediaType: 'video',
+        orientation: 'horizontal',
+        limit: 4,
+      },
+      {
+        intent: 'CI/CD pipeline automation and build flow',
+        visualTreatment: 'diagram',
+        targetDuration: 4.5,
+        targetAspectRatio: '16:9',
+      }
+    );
+
+    assert.ok(result.candidates.length >= 2);
+    assert.ok(result.candidates[0].score >= 60);
+  });
+
+  await runTest('Real Project: Sponsor -> strictly NO Pixabay request', async () => {
+    const searchEngine = new AssetSearchEngine();
+    const sponsorSug: EditSuggestion = {
+      id: 'sug_real_sponsor_hilali',
+      sceneId: 'scene_sponsor',
+      type: 'visual_broll',
+      start: 130.0,
+      duration: 5.0,
+      priority: 'high',
+      confidence: 0.98,
+      intent: 'شعار شركة هلالي لاستضافة السيرفرات',
+      reason: 'Sponsor endorsement segment',
+      visualTreatment: 'brand_logo',
+      assetSource: 'brand_asset',
+      suggestedDuration: 5.0,
+      suggestedTimeRange: { start: 130.0, end: 135.0 },
+      search: { queries: [], mediaType: 'image' },
+      status: 'suggested',
+    };
+
+    const result = await searchEngine.findCandidatesForSuggestion(sponsorSug, '16:9', 4);
+    assert.strictEqual(result.isBrandAsset, true);
+    assert.strictEqual(result.candidates.length, 0);
+  });
 }
 
-runAllPhase2Tests().catch((err) => {
-  console.error('Unhandled test failure in Phase 2 tests:', err);
-  process.exit(1);
-});
+runAllPhase2Tests()
+  .then(() => {
+    console.log('\n================================================================');
+    console.log(`Phase 2 Results: ${passedTests} Passed, ${failedTests} Failed`);
+    console.log('================================================================');
+    if (failedTests > 0) {
+      process.exit(1);
+    }
+  })
+  .catch((err) => {
+    console.error('Fatal test error:', err);
+    process.exit(1);
+  });
