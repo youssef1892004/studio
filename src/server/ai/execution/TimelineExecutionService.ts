@@ -329,6 +329,12 @@ export class TimelineExecutionService {
         transform = { x: 75, y: 50, scale: 0.5, rotation: 0, width: 960, height: 1080 };
       } else if (mode === 'overlay') {
         transform = { x: 50, y: 50, scale: 0.8, rotation: 0, width: 1920, height: 1080 };
+      } else if (mode === 'custom') {
+        const cx = command.placement.transform?.x ?? (command.placement.position?.x !== undefined ? command.placement.position.x * 100 : 50);
+        const cy = command.placement.transform?.y ?? (command.placement.position?.y !== undefined ? command.placement.position.y * 100 : 50);
+        const cScale = command.placement.transform?.scale ?? (command.placement.size?.scale !== undefined ? command.placement.size.scale : 0.6);
+        const cRot = command.placement.transform?.rotation ?? 0;
+        transform = { x: cx, y: cy, scale: cScale, rotation: cRot, width: 1920, height: 1080 };
       }
 
       // 6. Materialize Timeline Item

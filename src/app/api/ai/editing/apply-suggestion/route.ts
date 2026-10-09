@@ -68,6 +68,9 @@ export async function POST(req: NextRequest) {
         mode: finalMode,
       }),
       mode: finalMode,
+      ...(body.customTransform ? { transform: body.customTransform } : {}),
+      ...(body.position ? { position: body.position } : {}),
+      ...(body.size ? { size: body.size } : {}),
     };
 
     // 3. Create TimelineActionCommand

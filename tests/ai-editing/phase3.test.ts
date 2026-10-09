@@ -399,6 +399,44 @@ async function runAllPhase3Tests() {
     assert.strictEqual(restored.blocks_json.layers[0].id, 'talking_head_0', 'Original layer remains intact');
   });
 
+  await runTest('Custom Placement Mode: Materializes with custom transform and coordinates', async () => {
+    const project = {
+      id: 'p_custom',
+      blocks_json: {
+        layers: [{ id: 'talking_head_0', type: 'video', layerIndex: 0, start: 0, duration: 60 }]
+      }
+    };
+
+    const command: TimelineActionCommand = {
+      commandId: 'cmd_custom_test',
+      type: 'INSERT_VISUAL_ASSET',
+      projectId: 'p_custom',
+      suggestionId: 'sug_custom',
+      asset: {
+        id: 'asset_custom',
+        url: 'https://example.com/asset.mp4',
+        mediaType: 'video',
+        title: 'Custom B-roll',
+      },
+      placement: {
+        start: 20.0,
+        duration: 5.0,
+        mode: 'custom',
+        position: { x: 0.8, y: 0.75 },
+        size: { scale: 0.85 },
+        transform: { x: 80, y: 75, scale: 0.85, rotation: 0 },
+      },
+      evidence: { start: 20.0, end: 25.0, text: 'custom move and scale', matchedConcept: 'custom' },
+    };
+
+    const result = await TimelineExecutionService.executeTimelineCommand(project, command);
+    assert.strictEqual(result.success, true);
+    assert.strictEqual(result.materializedItem.placementMode, 'custom');
+    assert.strictEqual(result.materializedItem.transform.x, 80);
+    assert.strictEqual(result.materializedItem.transform.y, 75);
+    assert.strictEqual(result.materializedItem.transform.scale, 0.85);
+  });
+
   console.log('\n7. Real Arabic DevOps Project Pipeline Validation');
 
   await runTest('Real Arabic DevOps Video: All B-roll suggestions have valid evidence and placement grounding', async () => {

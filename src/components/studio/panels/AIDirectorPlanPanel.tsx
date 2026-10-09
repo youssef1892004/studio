@@ -1,11 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   Film, Sparkles, Volume2, ArrowRightLeft, Scissors, Type, 
   Check, X, Loader2, Play, Sliders, ShieldCheck, Clock, 
   Layers, AlertCircle, Info, RefreshCw, Search, ChevronDown, 
   ChevronUp, ExternalLink, CheckCircle2, Shield, Eye,
-  Maximize2, Columns, Layout, Undo2, Image as ImageIcon, Video
+  Maximize2, Columns, Layout, Undo2, Image as ImageIcon, Video,
+  Move, ZoomIn, ZoomOut, RotateCcw
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -27,6 +28,103 @@ export function formatAspectRatio(ratio: number, width?: number, height?: number
   if (Math.abs(ratio - 1.333) < 0.05) return '4:3';
   if (Math.abs(ratio - 1.0) < 0.05) return '1:1';
   return ratio.toFixed(2);
+}
+
+/**
+ * Resolves the primary background video/image from videoTrackItems or project
+ */
+export function getMainVideoSource(videoTrackItems: any[] = [], project?: any): { url: string; isVideo: boolean } | null {
+  if (videoTrackItems && videoTrackItems.length > 0) {
+    // Look for layer 0 or video/scene item with valid media url
+    const videoItem = videoTrackItems.find((i: any) => 
+      (i.type === 'video' || i.type === 'scene' || !i.type) && 
+      (i.url || i.source || i.src || i.file || (typeof i.content === 'string' && (i.content.startsWith('http') || i.content.startsWith('blob:') || i.content.startsWith('/'))))
+    ) || videoTrackItems.find((i: any) => 
+      i.url || i.source || i.src || i.file || (typeof i.content === 'string' && (i.content.startsWith('http') || i.content.startsWith('blob:') || i.content.startsWith('/')))
+    );
+
+    if (videoItem) {
+      const url = videoItem.url || videoItem.source || videoItem.src || videoItem.file || videoItem.content;
+      return { url, isVideo: videoItem.type !== 'image' };
+    }
+  }
+
+  const projUrl = project?.video_url || project?.preview_url || project?.media_url || project?.source_url || project?.metadata?.videoUrl;
+  if (projUrl && typeof projUrl === 'string') {
+    return { url: projUrl, isVideo: true };
+  }
+
+  if (project?.blocks_json?.layers && Array.isArray(project.blocks_json.layers)) {
+    const layerItem = project.blocks_json.layers.find((l: any) => 
+      (l.type === 'video' || l.type === 'scene' || !l.type) && (l.url || l.content)
+    );
+    if (layerItem) {
+      const url = layerItem.url || layerItem.content;
+      if (typeof url === 'string' && (url.startsWith('http') || url.startsWith('blob:') || url.startsWith('/'))) {
+        return { url, isVideo: layerItem.type !== 'image' };
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Normalizes suggestion to guarantee valid evidence and placement fields
+ */
+export function normalizeSuggestion(sug: any, segments: any[] = []): EditSuggestion {
+  const start = typeof sug.start === 'number' && !isNaN(sug.start) ? Number(sug.start) : 0;
+  const duration = typeof sug.duration === 'number' && !isNaN(sug.duration) ? Number(sug.duration) : 4;
+  const end = typeof sug.end === 'number' && !isNaN(sug.end) ? Number(sug.end) : Number((start + duration).toFixed(2));
+
+  let evidence = sug.evidence;
+  const hasValidEvidence = evidence && 
+    typeof evidence.start === 'number' && !isNaN(evidence.start) &&
+    typeof evidence.end === 'number' && !isNaN(evidence.end) &&
+    typeof evidence.text === 'string' && evidence.text.trim().length > 0;
+
+  if (!hasValidEvidence) {
+    let matchedText = sug.reason || sug.intent || sug.description || '';
+    if (segments && segments.length > 0) {
+      const seg = segments.find((s: any) => 
+        (s.start <= (start + 1.0) && s.end >= (start - 0.5)) ||
+        (s.start >= start && s.start <= end)
+      );
+      if (seg?.text) matchedText = seg.text;
+    }
+    evidence = {
+      start: typeof evidence?.start === 'number' && !isNaN(evidence.start) ? Number(evidence.start) : start,
+      end: typeof evidence?.end === 'number' && !isNaN(evidence.end) ? Number(evidence.end) : end,
+      text: (evidence?.text && evidence.text.trim().length > 0) 
+        ? evidence.text 
+        : (matchedText || (sug.search?.queries?.[0] ? `اقتراح متعلق بسياق: ${sug.search.queries[0]}` : 'مقطع نصي مطابق للسياق الإخراجي')),
+      matchedConcept: evidence?.matchedConcept || sug.conceptId || (sug.search?.queries?.[0]) || 'مفهوم بصري',
+    };
+  }
+
+  let placement = sug.placement;
+  const hasValidPlacement = placement && 
+    typeof placement.start === 'number' && !isNaN(placement.start) &&
+    typeof placement.duration === 'number' && !isNaN(placement.duration) &&
+    !!placement.mode;
+
+  if (!hasValidPlacement) {
+    placement = {
+      start: typeof placement?.start === 'number' && !isNaN(placement.start) ? Number(placement.start) : start,
+      duration: typeof placement?.duration === 'number' && !isNaN(placement.duration) ? Number(placement.duration) : duration,
+      mode: (sug.treatmentType === 'infrastructure' ? 'full_screen' :
+             sug.treatmentType === 'dashboard' ? 'picture_in_picture' :
+             sug.treatmentType === 'diagram' ? 'split_screen' : 'overlay') as VisualPlacementMode,
+    };
+  }
+
+  return {
+    ...sug,
+    start,
+    duration,
+    evidence,
+    placement,
+  };
 }
 
 interface AIDirectorPlanPanelProps {
@@ -66,6 +164,13 @@ export default function AIDirectorPlanPanel({
   const [appliedCandidateMap, setAppliedCandidateMap] = useState<Record<string, string>>({});
   const [undoSnapshots, setUndoSnapshots] = useState<Record<string, any>>({});
 
+  // Phase 3: Custom Placement State (Move & Scale)
+  const [customPos, setCustomPos] = useState<{ x: number; y: number }>({ x: 50, y: 50 });
+  const [customScale, setCustomScale] = useState<number>(75);
+  const [isDragging, setIsDragging] = useState(false);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const dragStartRef = useRef<{ clientX: number; clientY: number; startX: number; startY: number } | null>(null);
+
   // Escape key listener for closing preview modal
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -77,19 +182,50 @@ export default function AIDirectorPlanPanel({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [placementPreview]);
 
-  // Restore stored plan from localStorage if available
+  // Restore stored plan from localStorage if available with automatic normalization
   useEffect(() => {
     if (typeof window !== 'undefined' && project?.id) {
       try {
         const stored = localStorage.getItem(`muejam_edit_plan_${project.id}`);
         if (stored) {
-          setPlan(JSON.parse(stored));
+          const parsed = JSON.parse(stored);
+          const resolved = resolveTranscript(project);
+          if (parsed && Array.isArray(parsed.suggestions)) {
+            parsed.suggestions = parsed.suggestions.map((s: any) => normalizeSuggestion(s, resolved.segments || []));
+          }
+          setPlan(parsed);
         }
       } catch (e) {
         console.warn('Failed to parse cached edit plan from localStorage', e);
       }
     }
   }, [project?.id]);
+
+  const handleCanvasMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (placementPreview?.mode !== 'custom') return;
+    setIsDragging(true);
+    dragStartRef.current = {
+      clientX: e.clientX,
+      clientY: e.clientY,
+      startX: customPos.x,
+      startY: customPos.y,
+    };
+  };
+
+  const handleCanvasMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!isDragging || !dragStartRef.current || !canvasRef.current) return;
+    const rect = canvasRef.current.getBoundingClientRect();
+    const deltaX = ((e.clientX - dragStartRef.current.clientX) / rect.width) * 100;
+    const deltaY = ((e.clientY - dragStartRef.current.clientY) / rect.height) * 100;
+    const newX = Math.max(10, Math.min(90, dragStartRef.current.startX + deltaX));
+    const newY = Math.max(10, Math.min(90, dragStartRef.current.startY + deltaY));
+    setCustomPos({ x: Number(newX.toFixed(1)), y: Number(newY.toFixed(1)) });
+  };
+
+  const handleCanvasMouseUp = () => {
+    setIsDragging(false);
+    dragStartRef.current = null;
+  };
 
   const handleAnalyze = async () => {
     if (!project?.id) {
@@ -123,20 +259,25 @@ export default function AIDirectorPlanPanel({
         throw new Error(data.error || 'Failed to analyze project editing plan');
       }
 
-      setPlan(data.plan);
+      const normalizedPlan = {
+        ...data.plan,
+        suggestions: data.plan.suggestions.map((s: any) => normalizeSuggestion(s, resolved.segments || []))
+      };
+
+      setPlan(normalizedPlan);
       setCandidatesMap({});
       setExpandedCandidates({});
       setSelectedCandidateMap({});
       setBrandNotices({});
 
       if (typeof window !== 'undefined') {
-        localStorage.setItem(`muejam_edit_plan_${project.id}`, JSON.stringify(data.plan));
+        localStorage.setItem(`muejam_edit_plan_${project.id}`, JSON.stringify(normalizedPlan));
       }
 
       toast.success(
         isRtl 
-          ? `تم توليد ${data.plan.suggestions.length} اقتراح إخراجي بدقة` 
-          : `Generated ${data.plan.suggestions.length} editorial suggestions`
+          ? `تم توليد ${normalizedPlan.suggestions.length} اقتراح إخراجي بدقة` 
+          : `Generated ${normalizedPlan.suggestions.length} editorial suggestions`
       );
     } catch (err: any) {
       console.error('[AIDirectorPlanPanel] Error generating plan:', err);
@@ -237,11 +378,21 @@ export default function AIDirectorPlanPanel({
    * Phase 3: Open Placement Preview Modal
    */
   const handleOpenPlacementPreview = (sug: EditSuggestion, candidate: RankedStockCandidate) => {
+    const resolved = resolveTranscript(project);
+    const normalized = normalizeSuggestion(sug, resolved.segments || []);
+    const defaultMode: VisualPlacementMode = normalized.placement?.mode || 'full_screen';
     setPlacementPreview({
       candidate,
-      suggestion: sug,
-      mode: sug.placement?.mode || 'full_screen',
+      suggestion: normalized,
+      mode: defaultMode,
     });
+    if (defaultMode === 'picture_in_picture') {
+      setCustomPos({ x: 75, y: 70 });
+      setCustomScale(35);
+    } else {
+      setCustomPos({ x: 50, y: 50 });
+      setCustomScale(75);
+    }
   };
 
   /**
@@ -250,7 +401,8 @@ export default function AIDirectorPlanPanel({
   const handleApplySuggestion = async (
     sug: EditSuggestion, 
     candidate: RankedStockCandidate, 
-    mode: VisualPlacementMode
+    mode: VisualPlacementMode,
+    customOptions?: { pos?: { x: number; y: number }; scale?: number }
   ) => {
     if (!project?.id) {
       toast.error(isRtl ? 'مشروع غير محدد' : 'No active project');
@@ -259,17 +411,35 @@ export default function AIDirectorPlanPanel({
 
     setIsApplying(true);
     try {
+      const payload: any = {
+        projectId: project.id,
+        suggestion: sug,
+        candidate,
+        placementMode: mode,
+        project,
+        existingItems: videoTrackItems,
+      };
+
+      if (mode === 'custom' && customOptions?.pos) {
+        payload.customTransform = {
+          x: customOptions.pos.x,
+          y: customOptions.pos.y,
+          scale: (customOptions.scale || 75) / 100,
+          rotation: 0,
+        };
+        payload.position = {
+          x: customOptions.pos.x / 100,
+          y: customOptions.pos.y / 100,
+        };
+        payload.size = {
+          scale: (customOptions.scale || 75) / 100,
+        };
+      }
+
       const res = await fetch('/api/ai/editing/apply-suggestion', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          projectId: project.id,
-          suggestion: sug,
-          candidate,
-          placementMode: mode,
-          project,
-          existingItems: videoTrackItems,
-        }),
+        body: JSON.stringify(payload),
       });
 
       const data = await res.json();
@@ -578,30 +748,38 @@ export default function AIDirectorPlanPanel({
                   )}
 
                   {/* Phase 3: Evidence Grounding & Safe Placement Window Card */}
-                  {sug.evidence && (
-                    <div className="p-2 rounded-lg bg-studio-bg/90 border border-studio-border/70 text-[11px] flex flex-col gap-1">
-                      <div className="flex items-center justify-between text-studio-text-muted text-[10px] font-mono">
-                        <span className="flex items-center gap-1 text-[#00A6FB] font-semibold">
-                          <Sparkles className="w-3 h-3 text-[#00A6FB]" />
-                          {isRtl ? 'دليل النص التأسيسي' : 'Transcript Evidence'}: {sug.evidence.start.toFixed(1)}s - {sug.evidence.end.toFixed(1)}s
-                        </span>
-                        <span className="text-studio-text-muted/80">
-                          {isRtl ? 'نافذة التموضع' : 'Placement Window'}: {sug.placement ? `${sug.placement.start.toFixed(1)}s (${sug.placement.duration.toFixed(1)}s)` : `${sug.start.toFixed(1)}s`}
-                        </span>
-                      </div>
-                      <div className="text-studio-text font-medium italic border-r-2 border-[#00A6FB] pr-2 my-0.5 text-[11px] leading-relaxed">
-                        "{sug.evidence.text}"
-                      </div>
-                      <div className="text-[10px] text-studio-text-muted flex items-center justify-between">
-                        <span>{isRtl ? 'المفهوم المطابق' : 'Concept'}: <strong className="text-studio-text">{sug.evidence.matchedConcept}</strong></span>
-                        {sug.placement?.mode && (
-                          <span className="px-1.5 py-0.2 rounded bg-studio-panel border border-studio-border text-[9px] font-mono uppercase text-[#00A6FB]">
-                            {sug.placement.mode.replace('_', ' ')}
+                  {(() => {
+                    const evStart = typeof sug.evidence?.start === 'number' && !isNaN(sug.evidence.start) ? sug.evidence.start : (sug.start ?? 0);
+                    const evEnd = typeof sug.evidence?.end === 'number' && !isNaN(sug.evidence?.end) ? sug.evidence.end : ((sug.start ?? 0) + (sug.duration ?? 4));
+                    const evText = sug.evidence?.text || sug.reason || sug.intent || (sug.search?.queries?.[0] ? `اقتراح متعلق بسياق: ${sug.search.queries[0]}` : 'مقطع نصي مطابق للسياق الإخراجي');
+                    const evConcept = sug.evidence?.matchedConcept || sug.conceptId || (sug.search?.queries?.[0]) || 'مفهوم بصري';
+                    const plStart = typeof sug.placement?.start === 'number' && !isNaN(sug.placement.start) ? sug.placement.start : (sug.start ?? 0);
+                    const plDuration = typeof sug.placement?.duration === 'number' && !isNaN(sug.placement.duration) ? sug.placement.duration : (sug.duration ?? 4);
+                    const plMode = sug.placement?.mode || 'overlay';
+
+                    return (
+                      <div className="p-2.5 rounded-lg bg-studio-bg/95 border border-[#00A6FB]/25 text-[11px] flex flex-col gap-1.5 shadow-sm">
+                        <div className="flex items-center justify-between text-studio-text-muted text-[10px] font-mono">
+                          <span className="flex items-center gap-1 text-[#00A6FB] font-semibold bg-[#00A6FB]/10 px-2 py-0.5 rounded border border-[#00A6FB]/20">
+                            <Sparkles className="w-3 h-3 text-[#00A6FB]" />
+                            {isRtl ? 'دليل النص التأسيسي' : 'Transcript Evidence'}: {evStart.toFixed(1)}s - {evEnd.toFixed(1)}s
                           </span>
-                        )}
+                          <span className="text-emerald-400 font-semibold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                            {isRtl ? 'نافذة التموضع' : 'Placement Window'}: {plStart.toFixed(1)}s ({plDuration.toFixed(1)}s)
+                          </span>
+                        </div>
+                        <div className="text-studio-text font-medium italic border-r-2 border-[#00A6FB] pr-2 my-0.5 text-[11px] leading-relaxed">
+                          "{evText}"
+                        </div>
+                        <div className="text-[10px] text-studio-text-muted flex items-center justify-between pt-1 border-t border-studio-border/50">
+                          <span>{isRtl ? 'المفهوم المطابق' : 'Concept'}: <strong className="text-studio-text font-semibold">{evConcept}</strong></span>
+                          <span className="px-1.5 py-0.5 rounded bg-studio-panel border border-studio-border text-[9px] font-mono uppercase text-[#00A6FB]">
+                            {plMode.replace('_', ' ')}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
 
                   {/* Phase 2B & Phase 3: Candidate Presentation / Sponsor Asset Notice */}
                   {sug.type === 'visual_broll' && (
@@ -949,11 +1127,11 @@ export default function AIDirectorPlanPanel({
             </div>
 
             {/* Layout Mode Switcher Tabs (Requirement 9 & 10) */}
-            <div className="flex items-center justify-between px-4 py-2 border-b border-studio-border/60 bg-studio-bg/60 text-xs">
+            <div className="flex flex-wrap items-center justify-between px-4 py-2 border-b border-studio-border/60 bg-studio-bg/60 text-xs gap-2">
               <span className="text-studio-text-muted font-medium text-[11px]">
                 {isRtl ? 'نمط التموضع البصري:' : 'Visual Placement Mode:'}
               </span>
-              <div className="flex items-center gap-1.5 bg-studio-panel p-1 rounded-xl border border-studio-border">
+              <div className="flex flex-wrap items-center gap-1.5 bg-studio-panel p-1 rounded-xl border border-studio-border">
                 <button
                   type="button"
                   onClick={() => setPlacementPreview(prev => prev ? { ...prev, mode: 'full_screen' } : null)}
@@ -1005,155 +1183,349 @@ export default function AIDirectorPlanPanel({
                   <Layers className="w-3 h-3" />
                   <span>{isRtl ? 'طبقة علوية' : 'Overlay'}</span>
                 </button>
+
+                {/* 5th Mode: Custom Freeform Move & Scale */}
+                <button
+                  type="button"
+                  onClick={() => setPlacementPreview(prev => prev ? { ...prev, mode: 'custom' } : null)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-all ${
+                    placementPreview.mode === 'custom'
+                      ? 'bg-[#00A6FB] text-white shadow-sm'
+                      : 'text-studio-text-muted hover:text-studio-text hover:bg-white/5'
+                  }`}
+                >
+                  <Move className="w-3 h-3" />
+                  <span>{isRtl ? 'تخصيص حر (تحريك وحجم)' : 'Custom (Move & Scale)'}</span>
+                </button>
               </div>
             </div>
 
-            {/* Interactive Visual Canvas Simulator (Requirement 9) */}
-            <div className="relative aspect-video bg-neutral-950 flex items-center justify-center overflow-hidden border-b border-studio-border">
-              {/* Background Video Simulation: Main Video Track */}
-              <div className="absolute inset-0 w-full h-full bg-gradient-to-br from-slate-900 via-neutral-900 to-black flex items-center justify-center overflow-hidden">
-                <div className="absolute inset-0 opacity-20 bg-[radial-gradient(#00A6FB_1px,transparent_1px)] [background-size:16px_16px]" />
-                <div className="text-center opacity-60 flex flex-col items-center gap-1.5 z-0">
-                  <Film className="w-8 h-8 text-neutral-500" />
-                  <span className="text-xs font-mono font-bold tracking-wider text-neutral-400">
-                    MAIN VIDEO TRACK (LAYER 0)
-                  </span>
-                </div>
-              </div>
-
-              {/* Layout Mode Rendering: Full Screen */}
-              {placementPreview.mode === 'full_screen' && (
-                <div className="absolute inset-0 w-full h-full z-10 animate-in fade-in zoom-in-95 duration-150">
-                  {placementPreview.candidate.item.mediaType === 'video' ? (
-                    <video 
-                      src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
-                      controls 
-                      autoPlay 
-                      loop 
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <img 
-                      src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
-                      alt={placementPreview.candidate.item.title}
-                      className="w-full h-full object-cover"
-                    />
-                  )}
-                  <div className="absolute top-2 left-2 bg-black/80 px-2 py-0.5 rounded text-[10px] font-mono text-cyan-400 border border-cyan-500/30">
-                    FULL SCREEN B-ROLL
-                  </div>
-                </div>
-              )}
-
-              {/* Layout Mode Rendering: Picture In Picture */}
-              {placementPreview.mode === 'picture_in_picture' && (
-                <div className="absolute bottom-4 right-4 w-[34%] aspect-video z-20 rounded-xl overflow-hidden shadow-2xl border-2 border-[#00A6FB] bg-black ring-4 ring-black/40 animate-in fade-in slide-in-from-bottom-2 duration-150">
-                  {placementPreview.candidate.item.mediaType === 'video' ? (
-                    <video 
-                      src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
-                      controls 
-                      autoPlay 
-                      loop 
-                      className="w-full h-full object-contain"
-                    />
-                  ) : (
-                    <img 
-                      src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
-                      alt={placementPreview.candidate.item.title}
-                      className="w-full h-full object-contain"
-                    />
-                  )}
-                  <div className="absolute top-1 left-1 bg-black/80 px-1.5 py-0.2 rounded text-[8px] font-mono text-cyan-400">
-                    PiP B-ROLL
-                  </div>
-                </div>
-              )}
-
-              {/* Layout Mode Rendering: Split Screen */}
-              {placementPreview.mode === 'split_screen' && (
-                <div className="absolute inset-0 w-full h-full z-10 flex">
-                  {/* Left Half: Main Video */}
-                  <div className="w-1/2 h-full border-r border-[#00A6FB]/50 flex items-center justify-center bg-black/40">
-                    <span className="text-[10px] font-mono font-bold text-neutral-400 bg-black/70 px-2 py-0.5 rounded">
-                      MAIN VIDEO (50%)
+            {/* Custom Mode Dedicated Controls Toolbar */}
+            {placementPreview.mode === 'custom' && (
+              <div className="flex flex-wrap items-center justify-between px-4 py-2 bg-studio-panel/90 border-b border-studio-border/60 text-xs gap-2">
+                <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] text-studio-text-muted font-medium">{isRtl ? 'الحجم:' : 'Scale:'}</span>
+                    <button
+                      type="button"
+                      onClick={() => setCustomScale(prev => Math.max(20, prev - 10))}
+                      className="p-1 rounded bg-studio-bg border border-studio-border text-studio-text hover:bg-white/5"
+                      title="Zoom Out"
+                    >
+                      <ZoomOut className="w-3 h-3" />
+                    </button>
+                    <span className="text-[11px] font-mono font-bold text-[#00A6FB] w-10 text-center">
+                      {customScale}%
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => setCustomScale(prev => Math.min(150, prev + 10))}
+                      className="p-1 rounded bg-studio-bg border border-studio-border text-studio-text hover:bg-white/5"
+                      title="Zoom In"
+                    >
+                      <ZoomIn className="w-3 h-3" />
+                    </button>
                   </div>
-                  {/* Right Half: B-Roll Asset */}
-                  <div className="w-1/2 h-full bg-black relative animate-in fade-in duration-150">
-                    {placementPreview.candidate.item.mediaType === 'video' ? (
-                      <video 
-                        src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
-                        controls 
-                        autoPlay 
-                        loop 
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <img 
-                        src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
-                        alt={placementPreview.candidate.item.title}
-                        className="w-full h-full object-cover"
-                      />
-                    )}
-                    <div className="absolute top-2 right-2 bg-black/80 px-2 py-0.5 rounded text-[10px] font-mono text-cyan-400 border border-cyan-500/30">
-                      SPLIT B-ROLL (50%)
-                    </div>
-                  </div>
-                </div>
-              )}
 
-              {/* Layout Mode Rendering: Overlay */}
-              {placementPreview.mode === 'overlay' && (
-                <div className="absolute inset-4 z-20 rounded-xl overflow-hidden border border-[#00A6FB]/60 shadow-2xl bg-black/60 flex items-center justify-center animate-in fade-in zoom-in-95 duration-150">
-                  {placementPreview.candidate.item.mediaType === 'video' ? (
-                    <video 
-                      src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
-                      controls 
-                      autoPlay 
-                      loop 
-                      className="w-full h-full object-contain"
-                    />
-                  ) : (
-                    <img 
-                      src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
-                      alt={placementPreview.candidate.item.title}
-                      className="w-full h-full object-contain"
-                    />
-                  )}
-                  <div className="absolute top-2 left-2 bg-black/80 px-2 py-0.5 rounded text-[10px] font-mono text-cyan-400 border border-cyan-500/30">
-                    OVERLAY
-                  </div>
+                  <input
+                    type="range"
+                    min="20"
+                    max="150"
+                    value={customScale}
+                    onChange={(e) => setCustomScale(Number(e.target.value))}
+                    className="w-24 accent-[#00A6FB] cursor-pointer"
+                  />
                 </div>
-              )}
-            </div>
+
+                {/* Presets and Reset */}
+                <div className="flex items-center gap-1.5 text-[10px]">
+                  <span className="text-studio-text-muted mr-1">{isRtl ? 'محاذاة سريعة:' : 'Quick Align:'}</span>
+                  <button
+                    type="button"
+                    onClick={() => setCustomPos({ x: 50, y: 50 })}
+                    className="px-2 py-0.5 rounded bg-studio-bg border border-studio-border text-studio-text hover:text-[#00A6FB]"
+                  >
+                    {isRtl ? 'الوسط' : 'Center'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCustomPos({ x: 80, y: 75 })}
+                    className="px-2 py-0.5 rounded bg-studio-bg border border-studio-border text-studio-text hover:text-[#00A6FB]"
+                  >
+                    {isRtl ? 'أسفل يمين' : 'Bottom Right'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCustomPos({ x: 20, y: 75 })}
+                    className="px-2 py-0.5 rounded bg-studio-bg border border-studio-border text-studio-text hover:text-[#00A6FB]"
+                  >
+                    {isRtl ? 'أسفل يسار' : 'Bottom Left'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setCustomPos({ x: 50, y: 50 }); setCustomScale(75); }}
+                    className="p-1 rounded bg-studio-bg border border-studio-border text-studio-text-muted hover:text-white"
+                    title={isRtl ? 'إعادة ضبط' : 'Reset'}
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Interactive Visual Canvas Simulator (Requirement 9 & Phase 3 Visual Canvas) */}
+            {(() => {
+              const mainVideoSource = getMainVideoSource(videoTrackItems, project);
+
+              return (
+                <div 
+                  ref={canvasRef}
+                  onMouseMove={handleCanvasMouseMove}
+                  onMouseUp={handleCanvasMouseUp}
+                  className="relative aspect-video bg-neutral-950 flex items-center justify-center overflow-hidden border-b border-studio-border select-none"
+                >
+                  {/* Background Video: Actual Main Video Track (Layer 0) */}
+                  <div className="absolute inset-0 w-full h-full bg-black flex items-center justify-center overflow-hidden">
+                    {mainVideoSource?.url ? (
+                      mainVideoSource.isVideo ? (
+                        <video
+                          src={mainVideoSource.url}
+                          autoPlay
+                          loop
+                          muted
+                          playsInline
+                          className="w-full h-full object-contain bg-black"
+                        />
+                      ) : (
+                        <img
+                          src={mainVideoSource.url}
+                          alt="Main Video Track"
+                          className="w-full h-full object-contain bg-black"
+                        />
+                      )
+                    ) : (
+                      <div className="absolute inset-0 w-full h-full bg-gradient-to-br from-slate-900 via-neutral-900 to-black flex items-center justify-center overflow-hidden">
+                        <div className="absolute inset-0 opacity-20 bg-[radial-gradient(#00A6FB_1px,transparent_1px)] [background-size:16px_16px]" />
+                        <div className="text-center opacity-60 flex flex-col items-center gap-1.5 z-0">
+                          <Film className="w-8 h-8 text-neutral-500" />
+                          <span className="text-xs font-mono font-bold tracking-wider text-neutral-400">
+                            MAIN VIDEO TRACK (LAYER 0)
+                          </span>
+                          <span className="text-[10px] text-neutral-500 font-mono">
+                            {isRtl ? 'محاكاة طبقة الفيديو الأساسية' : 'Simulated Primary Track'}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Main Track Indicator Badge */}
+                    {mainVideoSource?.url && (
+                      <div className="absolute top-2 left-2 z-10 bg-black/80 backdrop-blur-sm px-2 py-0.5 rounded text-[9px] font-mono text-emerald-400 border border-emerald-500/30 flex items-center gap-1.5 shadow-sm">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                        <span>MAIN TRACK (LAYER 0)</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Layout Mode Rendering: Full Screen */}
+                  {placementPreview.mode === 'full_screen' && (
+                    <div className="absolute inset-0 w-full h-full z-10 animate-in fade-in zoom-in-95 duration-150">
+                      {placementPreview.candidate.item.mediaType === 'video' ? (
+                        <video 
+                          src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
+                          controls 
+                          autoPlay 
+                          loop 
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <img 
+                          src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
+                          alt={placementPreview.candidate.item.title}
+                          className="w-full h-full object-cover"
+                        />
+                      )}
+                      <div className="absolute top-2 left-2 bg-black/80 px-2 py-0.5 rounded text-[10px] font-mono text-cyan-400 border border-cyan-500/30">
+                        FULL SCREEN B-ROLL
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Layout Mode Rendering: Picture In Picture */}
+                  {placementPreview.mode === 'picture_in_picture' && (
+                    <div className="absolute bottom-4 right-4 w-[34%] aspect-video z-20 rounded-xl overflow-hidden shadow-2xl border-2 border-[#00A6FB] bg-black ring-4 ring-black/40 animate-in fade-in slide-in-from-bottom-2 duration-150">
+                      {placementPreview.candidate.item.mediaType === 'video' ? (
+                        <video 
+                          src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
+                          controls 
+                          autoPlay 
+                          loop 
+                          className="w-full h-full object-contain"
+                        />
+                      ) : (
+                        <img 
+                          src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
+                          alt={placementPreview.candidate.item.title}
+                          className="w-full h-full object-contain"
+                        />
+                      )}
+                      <div className="absolute top-1 left-1 bg-black/80 px-1.5 py-0.2 rounded text-[8px] font-mono text-cyan-400">
+                        PiP B-ROLL
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Layout Mode Rendering: Split Screen */}
+                  {placementPreview.mode === 'split_screen' && (
+                    <div className="absolute inset-0 w-full h-full z-10 flex">
+                      {/* Left Half: Main Video */}
+                      <div className="w-1/2 h-full border-r border-[#00A6FB]/50 flex items-center justify-center bg-black/40">
+                        <span className="text-[10px] font-mono font-bold text-neutral-400 bg-black/70 px-2 py-0.5 rounded">
+                          MAIN VIDEO (50%)
+                        </span>
+                      </div>
+                      {/* Right Half: B-Roll Asset */}
+                      <div className="w-1/2 h-full bg-black relative animate-in fade-in duration-150">
+                        {placementPreview.candidate.item.mediaType === 'video' ? (
+                          <video 
+                            src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
+                            controls 
+                            autoPlay 
+                            loop 
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <img 
+                            src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
+                            alt={placementPreview.candidate.item.title}
+                            className="w-full h-full object-cover"
+                          />
+                        )}
+                        <div className="absolute top-2 right-2 bg-black/80 px-2 py-0.5 rounded text-[10px] font-mono text-cyan-400 border border-cyan-500/30">
+                          SPLIT B-ROLL (50%)
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Layout Mode Rendering: Overlay */}
+                  {placementPreview.mode === 'overlay' && (
+                    <div className="absolute inset-4 z-20 rounded-xl overflow-hidden border border-[#00A6FB]/60 shadow-2xl bg-black/60 flex items-center justify-center animate-in fade-in zoom-in-95 duration-150">
+                      {placementPreview.candidate.item.mediaType === 'video' ? (
+                        <video 
+                          src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
+                          controls 
+                          autoPlay 
+                          loop 
+                          className="w-full h-full object-contain"
+                        />
+                      ) : (
+                        <img 
+                          src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
+                          alt={placementPreview.candidate.item.title}
+                          className="w-full h-full object-contain"
+                        />
+                      )}
+                      <div className="absolute top-2 left-2 bg-black/80 px-2 py-0.5 rounded text-[10px] font-mono text-cyan-400 border border-cyan-500/30">
+                        OVERLAY
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Layout Mode Rendering: Custom (Move & Scale) */}
+                  {placementPreview.mode === 'custom' && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        left: `${customPos.x}%`,
+                        top: `${customPos.y}%`,
+                        transform: `translate(-50%, -50%) scale(${customScale / 100})`,
+                        width: '45%',
+                        cursor: isDragging ? 'grabbing' : 'grab',
+                      }}
+                      onMouseDown={handleCanvasMouseDown}
+                      className="z-20 aspect-video rounded-xl overflow-hidden shadow-2xl border-2 border-[#00A6FB] bg-black ring-4 ring-[#00A6FB]/30 select-none animate-in fade-in duration-150"
+                    >
+                      {placementPreview.candidate.item.mediaType === 'video' ? (
+                        <video 
+                          src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
+                          controls={false}
+                          autoPlay 
+                          loop 
+                          muted
+                          playsInline
+                          className="w-full h-full object-contain pointer-events-none"
+                        />
+                      ) : (
+                        <img 
+                          src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
+                          alt={placementPreview.candidate.item.title}
+                          className="w-full h-full object-contain pointer-events-none"
+                        />
+                      )}
+                      <div className="absolute top-1 left-1 bg-black/85 px-1.5 py-0.2 rounded text-[8px] font-mono text-cyan-400 flex items-center gap-1">
+                        <Move className="w-2.5 h-2.5" />
+                        <span>CUSTOM • {Math.round(customPos.x)}%, {Math.round(customPos.y)}% ({customScale}%)</span>
+                      </div>
+                      <div className="absolute bottom-1 right-1 text-[8px] text-white/70 bg-black/80 px-1 py-0.2 rounded font-mono">
+                        {isRtl ? 'اسحب للتحريك' : 'Drag to move'}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Modal Bottom: Grounded Evidence & Timing Summary & Apply Action */}
             <div className="p-3.5 flex flex-col gap-2.5 bg-studio-bg/70">
               {/* Evidence & Placement Summary Box */}
-              <div className="p-2.5 rounded-xl bg-studio-panel/80 border border-studio-border flex flex-col gap-1.5 text-xs">
-                <div className="flex items-center justify-between text-[11px] font-mono">
-                  <span className="text-[#00A6FB] font-semibold flex items-center gap-1">
-                    <Sparkles className="w-3.5 h-3.5 text-[#00A6FB]" />
-                    {isRtl ? 'دليل النص المطابق:' : 'Evidence:'} {placementPreview.suggestion.evidence?.start.toFixed(1)}s - {placementPreview.suggestion.evidence?.end.toFixed(1)}s
-                  </span>
-                  <span className="text-emerald-400 font-semibold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
-                    {isRtl ? 'التموضع المقترح:' : 'Placement:'} {placementPreview.suggestion.placement?.start.toFixed(1)}s ({placementPreview.suggestion.placement?.duration.toFixed(1)}s)
-                  </span>
-                </div>
+              {(() => {
+                const evStart = typeof placementPreview.suggestion.evidence?.start === 'number' && !isNaN(placementPreview.suggestion.evidence.start)
+                  ? placementPreview.suggestion.evidence.start
+                  : (placementPreview.suggestion.start ?? 0);
+                const evEnd = typeof placementPreview.suggestion.evidence?.end === 'number' && !isNaN(placementPreview.suggestion.evidence.end)
+                  ? placementPreview.suggestion.evidence.end
+                  : ((placementPreview.suggestion.start ?? 0) + (placementPreview.suggestion.duration ?? 4));
+                const evText = placementPreview.suggestion.evidence?.text || placementPreview.suggestion.reason || placementPreview.suggestion.intent || (placementPreview.suggestion.search?.queries?.[0] ? `اقتراح متعلق بسياق: ${placementPreview.suggestion.search.queries[0]}` : 'مقطع نصي مطابق للسياق');
+                const evConcept = placementPreview.suggestion.evidence?.matchedConcept || placementPreview.suggestion.conceptId || (placementPreview.suggestion.search?.queries?.[0]) || 'مفهوم بصري';
 
-                <div className="text-studio-text italic font-medium border-r-2 border-[#00A6FB] pr-2 my-0.5 leading-relaxed text-[11px]">
-                  "{placementPreview.suggestion.evidence?.text}"
-                </div>
+                const plStart = typeof placementPreview.suggestion.placement?.start === 'number' && !isNaN(placementPreview.suggestion.placement.start)
+                  ? placementPreview.suggestion.placement.start
+                  : (placementPreview.suggestion.start ?? 0);
+                const plDuration = typeof placementPreview.suggestion.placement?.duration === 'number' && !isNaN(placementPreview.suggestion.placement.duration)
+                  ? placementPreview.suggestion.placement.duration
+                  : (placementPreview.suggestion.duration ?? 4);
 
-                <div className="flex items-center justify-between text-[10px] text-studio-text-muted font-mono pt-1 border-t border-studio-border/50">
-                  <span>
-                    Resolution: {placementPreview.candidate.item.width} × {placementPreview.candidate.item.height} (Aspect: {formatAspectRatio(placementPreview.candidate.item.aspectRatio, placementPreview.candidate.item.width, placementPreview.candidate.item.height)})
-                  </span>
-                  <span>
-                    Score: {placementPreview.candidate.score} / 100
-                  </span>
-                </div>
-              </div>
+                return (
+                  <div className="p-2.5 rounded-xl bg-studio-panel/80 border border-studio-border flex flex-col gap-1.5 text-xs">
+                    <div className="flex items-center justify-between text-[11px] font-mono">
+                      <span className="text-[#00A6FB] font-semibold flex items-center gap-1">
+                        <Sparkles className="w-3.5 h-3.5 text-[#00A6FB]" />
+                        {isRtl ? 'دليل النص المطابق:' : 'Evidence:'} {evStart.toFixed(1)}s - {evEnd.toFixed(1)}s
+                      </span>
+                      <span className="text-emerald-400 font-semibold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                        {isRtl ? 'التموضع المقترح:' : 'Placement:'} {plStart.toFixed(1)}s ({plDuration.toFixed(1)}s)
+                      </span>
+                    </div>
+
+                    <div className="text-studio-text italic font-medium border-r-2 border-[#00A6FB] pr-2 my-0.5 leading-relaxed text-[11px]">
+                      "{evText}"
+                    </div>
+
+                    <div className="flex items-center justify-between text-[10px] text-studio-text-muted font-mono pt-1 border-t border-studio-border/50">
+                      <span>
+                        {isRtl ? 'المفهوم المطابق:' : 'Concept:'} <strong className="text-studio-text font-semibold">{evConcept}</strong>
+                      </span>
+                      <span>
+                        Resolution: {placementPreview.candidate.item.width} × {placementPreview.candidate.item.height} (Aspect: {formatAspectRatio(placementPreview.candidate.item.aspectRatio, placementPreview.candidate.item.width, placementPreview.candidate.item.height)})
+                      </span>
+                      <span>
+                        Score: {placementPreview.candidate.score} / 100
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Action Buttons: Cancel and [Apply to Timeline] */}
               <div className="flex items-center justify-between pt-1 border-t border-studio-border/60">
@@ -1181,7 +1553,8 @@ export default function AIDirectorPlanPanel({
                     onClick={() => handleApplySuggestion(
                       placementPreview.suggestion,
                       placementPreview.candidate,
-                      placementPreview.mode
+                      placementPreview.mode,
+                      placementPreview.mode === 'custom' ? { pos: customPos, scale: customScale } : undefined
                     )}
                     disabled={isApplying}
                     className="px-4 py-1.5 bg-[#00A6FB] hover:bg-[#0090DA] text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-md disabled:opacity-50"

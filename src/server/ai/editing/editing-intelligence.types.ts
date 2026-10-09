@@ -110,7 +110,8 @@ export type VisualPlacementMode =
   | 'full_screen'
   | 'overlay'
   | 'picture_in_picture'
-  | 'split_screen';
+  | 'split_screen'
+  | 'custom';
 
 export interface VisualPlacement {
   start: number;
@@ -121,8 +122,15 @@ export interface VisualPlacement {
     y: number;
   };
   size?: {
-    width: number;
-    height: number;
+    width?: number;
+    height?: number;
+    scale?: number;
+  };
+  transform?: {
+    x?: number;
+    y?: number;
+    scale?: number;
+    rotation?: number;
   };
   fit?: 'cover' | 'contain';
 }
