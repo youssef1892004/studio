@@ -13,6 +13,7 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { resolveTranscript } from '@/lib/project-state';
 import { EditPlan, EditSuggestion, VisualPlacementMode } from '@/server/ai/editing/editing-intelligence.types';
 import { RankedStockCandidate } from '@/server/ai/editing/search/stock-candidate.types';
+import { resolvePlayableMediaUrl } from '@/components/studio/preview/VideoLayerRenderer';
 
 export function formatAspectRatio(ratio: number, width?: number, height?: number): string {
   if (width && height && width > 0 && height > 0) {
@@ -45,13 +46,13 @@ export function getMainVideoSource(videoTrackItems: any[] = [], project?: any): 
 
     if (videoItem) {
       const url = videoItem.url || videoItem.source || videoItem.src || videoItem.file || videoItem.content;
-      return { url, isVideo: videoItem.type !== 'image' };
+      return { url: resolvePlayableMediaUrl(url), isVideo: videoItem.type !== 'image' };
     }
   }
 
   const projUrl = project?.video_url || project?.preview_url || project?.media_url || project?.source_url || project?.metadata?.videoUrl;
   if (projUrl && typeof projUrl === 'string') {
-    return { url: projUrl, isVideo: true };
+    return { url: resolvePlayableMediaUrl(projUrl), isVideo: true };
   }
 
   if (project?.blocks_json?.layers && Array.isArray(project.blocks_json.layers)) {
@@ -61,7 +62,7 @@ export function getMainVideoSource(videoTrackItems: any[] = [], project?: any): 
     if (layerItem) {
       const url = layerItem.url || layerItem.content;
       if (typeof url === 'string' && (url.startsWith('http') || url.startsWith('blob:') || url.startsWith('/'))) {
-        return { url, isVideo: layerItem.type !== 'image' };
+        return { url: resolvePlayableMediaUrl(url), isVideo: layerItem.type !== 'image' };
       }
     }
   }
@@ -170,6 +171,50 @@ export default function AIDirectorPlanPanel({
   const [isDragging, setIsDragging] = useState(false);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const dragStartRef = useRef<{ clientX: number; clientY: number; startX: number; startY: number } | null>(null);
+
+  const mainVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  // Synchronize background video to relevant scene window & prevent unbounded full-file downloads
+  useEffect(() => {
+    if (!placementPreview) return;
+    const video = mainVideoRef.current;
+    if (!video) return;
+
+    const targetStart = typeof placementPreview.suggestion.placement?.start === 'number'
+      ? placementPreview.suggestion.placement.start
+      : (placementPreview.suggestion.start ?? 0);
+    const targetDuration = typeof placementPreview.suggestion.placement?.duration === 'number'
+      ? placementPreview.suggestion.placement.duration
+      : 4.5;
+    const targetEnd = targetStart + targetDuration;
+
+    const handleLoadedMetadata = () => {
+      try {
+        video.currentTime = targetStart;
+      } catch {}
+    };
+
+    if (video.readyState >= 1) {
+      try {
+        video.currentTime = targetStart;
+      } catch {}
+    } else {
+      video.addEventListener('loadedmetadata', handleLoadedMetadata, { once: true });
+    }
+
+    // Loop exclusively within the relevant scene window
+    const handleTimeUpdate = () => {
+      if (video.currentTime >= targetEnd || video.currentTime < targetStart - 0.2) {
+        video.currentTime = targetStart;
+      }
+    };
+
+    video.addEventListener('timeupdate', handleTimeUpdate);
+    return () => {
+      video.removeEventListener('timeupdate', handleTimeUpdate);
+      video.removeEventListener('loadedmetadata', handleLoadedMetadata);
+    };
+  }, [placementPreview]);
 
   // Escape key listener for closing preview modal
   useEffect(() => {
@@ -1289,11 +1334,12 @@ export default function AIDirectorPlanPanel({
                     {mainVideoSource?.url ? (
                       mainVideoSource.isVideo ? (
                         <video
+                          ref={mainVideoRef}
                           src={mainVideoSource.url}
                           autoPlay
-                          loop
                           muted
                           playsInline
+                          preload="metadata"
                           className="w-full h-full object-contain bg-black"
                         />
                       ) : (

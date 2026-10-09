@@ -107,11 +107,30 @@ export async function GET(request: NextRequest) {
 
 
         const range = request.headers.get('range'); // Capture Client Range Request
+        let forwardRange = range || undefined;
+
+        // Smooth Video Streaming Optimization:
+        // Limit open-ended or excessively large Range requests to 2.5MB slices.
+        // This avoids transferring 30MB+ in a single blocking response, eliminating video stuttering and 8+ second latency.
+        const CHUNK_SIZE = 2.5 * 1024 * 1024; // 2.5 MB chunk
+        if (range && range.startsWith('bytes=')) {
+            const rangeSpec = range.replace('bytes=', '').trim();
+            const [startStr, endStr] = rangeSpec.split('-');
+            const start = parseInt(startStr, 10);
+            const end = endStr ? parseInt(endStr, 10) : NaN;
+
+            if (!isNaN(start)) {
+                if (isNaN(end) || (end - start + 1) > CHUNK_SIZE) {
+                    const boundedEnd = start + CHUNK_SIZE - 1;
+                    forwardRange = `bytes=${start}-${boundedEnd}`;
+                }
+            }
+        }
 
         const command = new GetObjectCommand({
             Bucket: S3_BUCKET_NAME,
             Key: key,
-            Range: range || undefined, // Forward to S3
+            Range: forwardRange, // Forward bounded chunk to S3
         });
 
         const response = await s3Client.send(command);
