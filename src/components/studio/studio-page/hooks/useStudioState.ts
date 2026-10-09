@@ -63,6 +63,10 @@ export function useStudioState() {
   const [manualLayerCount, setManualLayerCount] = useState(2);
   const [masterVolume, setMasterVolume] = useState(1);
 
+  // Preview viewport controls (lifted so header + renderer stay in sync)
+  const [previewZoomMode, setPreviewZoomMode] = useState<import('@/lib/composition').ZoomPreset>('fit');
+  const previewContainerRef = useRef<HTMLElement | null>(null);
+
   const [layersState, setLayersState] = useState<TimelineLayer[]>([]); // V2 Layer Metadata Tracker
 
   // [CREATOR MODE] Lifted State
@@ -195,6 +199,9 @@ export function useStudioState() {
     setManualLayerCount,
     masterVolume,
     setMasterVolume,
+    previewZoomMode,
+    setPreviewZoomMode,
+    previewContainerRef,
     layersState,
     setLayersState,
     isCreatorMode,

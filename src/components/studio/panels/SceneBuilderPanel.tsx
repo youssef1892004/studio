@@ -5,51 +5,48 @@ const SceneBuilderPanel: React.FC = () => {
     const [description, setDescription] = useState('');
     const [mood, setMood] = useState('cinematic');
 
+    const inputBase = "w-full px-4 py-2.5 rounded-xl focus:outline-none focus:ring-1 focus:ring-studio-ui-border bg-studio-bg border border-studio-ui-border text-white placeholder-white/30";
+    const labelBase = "flex items-center gap-2 text-sm font-semibold text-white mb-2";
+
     return (
-        <div className="h-full flex flex-col bg-studio-bg-light dark:bg-studio-bg p-6 space-y-6 overflow-y-auto">
+        <div className="h-full flex flex-col p-6 space-y-6 overflow-y-auto custom-scrollbar bg-studio-panel text-white">
+
             {/* Header */}
             <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-studio-accent/20 rounded-xl">
-                    <Layers className="w-6 h-6 text-studio-accent" />
+                <div className="p-2.5 rounded-xl bg-studio-bg border border-studio-ui-border">
+                    <Layers className="w-6 h-6 text-white" />
                 </div>
                 <div>
-                    <h2 className="text-xl font-bold text-studio-text-light dark:text-studio-text">
-                        بناء المشهد (Scene Builder)
-                    </h2>
-                    <p className="text-sm text-studio-text-light/70 dark:text-studio-text/70">
-                        صمم مشاهد قصصية متكاملة
-                    </p>
+                    <h2 className="text-xl font-bold text-white">Scene Builder</h2>
+                    <p className="text-sm text-white/45">Design complete story scenes</p>
                 </div>
             </div>
 
             {/* Scene Description */}
             <div className="space-y-2">
-                <label className="block text-sm font-semibold text-studio-text-light dark:text-studio-text">
-                    وصف المشهد
-                </label>
+                <label className={labelBase}>Scene Description</label>
                 <textarea
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    placeholder="صف المشهد بالتفصيل..."
-                    className="w-full h-24 px-4 py-3 bg-studio-panel-light dark:bg-studio-panel border border-studio-border-light dark:border-studio-border rounded-xl text-studio-text-light dark:text-studio-text placeholder-studio-text-light/50 dark:placeholder-studio-text/50 focus:outline-none focus:ring-2 focus:ring-studio-accent resize-none"
+                    placeholder="Describe the scene in detail..."
+                    className={`${inputBase} h-24 resize-none py-3`}
                 />
             </div>
 
-            {/* Mood Selection */}
+            {/* Mood */}
             <div className="space-y-2">
-                <label className="block text-sm font-semibold text-studio-text-light dark:text-studio-text flex items-center gap-2">
-                    <Palette className="w-4 h-4" />
-                    المزاج (Mood)
-                </label>
+                <label className={labelBase}><Palette className="w-4 h-4" /> Mood</label>
                 <div className="grid grid-cols-2 gap-2">
                     {['Cinematic', 'Cheerful', 'Dark', 'Fantasy'].map((m) => (
                         <button
                             key={m}
                             onClick={() => setMood(m.toLowerCase())}
-                            className={`px-4 py-2.5 rounded-xl border transition-all text-sm font-medium ${mood === m.toLowerCase()
-                                ? 'border-studio-accent bg-studio-accent/10 text-studio-accent'
-                                : 'border-studio-border-light dark:border-studio-border text-studio-text-light dark:text-studio-text hover:border-studio-accent/50'
-                                }`}
+                            className={[
+                                'px-4 py-2.5 rounded-xl transition-all text-sm font-medium text-white border',
+                                mood === m.toLowerCase()
+                                    ? 'bg-studio-panel border-white/70'
+                                    : 'bg-studio-bg border-studio-ui-border hover:border-white/50',
+                            ].join(' ')}
                         >
                             {m}
                         </button>
@@ -59,11 +56,8 @@ const SceneBuilderPanel: React.FC = () => {
 
             {/* Camera Angle */}
             <div className="space-y-2">
-                <label className="block text-sm font-semibold text-studio-text-light dark:text-studio-text flex items-center gap-2">
-                    <Camera className="w-4 h-4" />
-                    زاوية الكاميرا
-                </label>
-                <select className="w-full px-4 py-2.5 bg-studio-panel-light dark:bg-studio-panel border border-studio-border-light dark:border-studio-border rounded-xl text-studio-text-light dark:text-studio-text focus:outline-none focus:ring-2 focus:ring-studio-accent">
+                <label className={labelBase}><Camera className="w-4 h-4" /> Camera Angle</label>
+                <select className={`${inputBase} cursor-pointer`}>
                     <option>Wide Shot</option>
                     <option>Close Up</option>
                     <option>Aerial View</option>
@@ -73,21 +67,21 @@ const SceneBuilderPanel: React.FC = () => {
 
             {/* Background Options */}
             <div className="space-y-2">
-                <label className="block text-sm font-semibold text-studio-text-light dark:text-studio-text flex items-center gap-2">
-                    <Layout className="w-4 h-4" />
-                    الخلفية
-                </label>
+                <label className={labelBase}><Layout className="w-4 h-4" /> Background</label>
                 <div className="grid grid-cols-3 gap-2">
                     {[1, 2, 3].map((i) => (
-                        <div key={i} className="aspect-video bg-studio-panel-light dark:bg-studio-panel rounded-lg border border-studio-border-light dark:border-studio-border hover:border-studio-accent cursor-pointer transition-all"></div>
+                        <div
+                            key={i}
+                            className="aspect-video rounded-lg cursor-pointer bg-studio-bg border border-studio-ui-border hover:border-white/50 transition-colors"
+                        />
                     ))}
                 </div>
             </div>
 
-            {/* Create Scene Button */}
-            <button className="w-full flex items-center justify-center gap-2 px-6 py-4 bg-studio-accent hover:bg-studio-accent/90 text-white font-bold rounded-xl transition-all duration-300 shadow-lg hover:shadow-xl mt-auto">
+            {/* Create Button */}
+            <button className="w-full flex items-center justify-center gap-2 px-6 py-4 font-bold rounded-xl transition-all duration-300 mt-auto text-white bg-studio-bg border border-studio-ui-border hover:border-white/70">
                 <Layers className="w-5 h-5" />
-                إنشاء المشهد
+                Create Scene
             </button>
         </div>
     );

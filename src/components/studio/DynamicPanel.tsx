@@ -107,27 +107,27 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
                 return <EffectsPanel onAddToTimeline={handleAddEffectToTimeline} />;
             case 'harakat':
                 return (
-                    <div className="h-full flex flex-col items-center justify-center text-studio-text-light/50 dark:text-studio-text/50 gap-4 p-8 text-center">
-                        <div className="p-4 bg-muted/10 rounded-full mb-2">
-                            <div className="text-4xl">ً</div>
+                    <div className="h-full flex flex-col items-center justify-center gap-4 p-8 text-center bg-studio-panel">
+                        <div className="p-4 rounded-full mb-2 bg-studio-bg border border-studio-ui-border">
+                            <div className="text-4xl text-white">ً</div>
                         </div>
-                        <h3 className="text-lg font-medium text-foreground">Harakat Editor</h3>
-                        <p className="text-sm max-w-xs">Auto-tashkeel and diacritics editing coming soon.</p>
+                        <h3 className="text-lg font-medium text-white">Harakat Editor</h3>
+                        <p className="text-sm max-w-xs text-white/45">Auto-tashkeel and diacritics editing coming soon.</p>
                     </div>
                 );
             case 'layers':
                 return (
-                    <div className="h-full flex flex-col items-center justify-center text-studio-text-light/50 dark:text-studio-text/50 gap-4 p-8 text-center">
-                        <div className="p-4 bg-muted/10 rounded-full mb-2">
-                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-layers w-8 h-8"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z" /><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65" /><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65" /></svg>
+                    <div className="h-full flex flex-col items-center justify-center gap-4 p-8 text-center bg-studio-panel">
+                        <div className="p-4 rounded-full mb-2 bg-studio-bg border border-studio-ui-border">
+                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-8 h-8"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z" /><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65" /><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65" /></svg>
                         </div>
-                        <h3 className="text-lg font-medium text-foreground">Layers</h3>
-                        <p className="text-sm max-w-xs">Manage timeline layers and stacking order here.</p>
+                        <h3 className="text-lg font-medium text-white">Layers</h3>
+                        <p className="text-sm max-w-xs text-white/45">Manage timeline layers and stacking order here.</p>
                     </div>
                 );
             default:
                 return (
-                    <div className="h-full flex items-center justify-center text-studio-text-light/50 dark:text-studio-text/50">
+                    <div className="h-full flex items-center justify-center bg-studio-panel text-white/45">
                         <p>Select a tool to start editing</p>
                     </div>
                 );
@@ -135,7 +135,7 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
     };
 
     return (
-        <div className="flex-1 bg-card border-t border-border overflow-hidden h-full flex flex-col min-h-0 relative">
+        <div className="flex-1 border-t border-border overflow-hidden h-full flex flex-col min-h-0 relative bg-studio-panel">
             {/* TranscriptPanel is ALWAYS mounted to preserve upload/polling state across tab switches */}
             <div style={{ display: activeTool === 'transcript' ? 'flex' : 'none' }} className="h-full flex-1 min-h-0 flex flex-col overflow-hidden">
                 <TranscriptPanel

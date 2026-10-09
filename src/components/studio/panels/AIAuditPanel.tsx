@@ -298,27 +298,31 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
       </div>
 
       {/* Navigation Sub-Tabs */}
-      <div className="flex items-center border-b border-studio-border px-2 bg-studio-panel/60 text-xs font-medium overflow-x-auto no-scrollbar shrink-0">
-        {[
-          { id: 'verdict', label: isRtl ? 'قرار المخرج' : 'Verdict' },
-          { id: 'director_plan', label: isRtl ? 'خطة المونتاج 🎬' : 'Edit Plan 🎬' },
-          { id: 'viral_graph', label: isRtl ? 'الانتشار والتريند 🔥' : 'Viral & Trends 🔥' },
-          { id: 'breakdown', label: isRtl ? 'الدرجات واللهجة' : 'Scores & Dialect' },
-          { id: 'pacing_retention', label: isRtl ? 'الإيقاع والاستبقاء' : 'Pacing' },
-          { id: 'hook_cta', label: isRtl ? 'الهوك والـ CTA' : 'Hook & CTA' },
-          { id: 'rewrite', label: isRtl ? 'إعادة الصياغة' : 'Rewrite' }
-        ].map(tab => (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id as any)}
-            className={`px-3 py-2 border-b-2 whitespace-nowrap text-xs transition-all ${activeTab === tab.id
-              ? 'border-[#00A6FB] text-[#00A6FB] font-bold bg-[#00A6FB]/10'
-              : 'border-transparent text-studio-text-muted hover:text-studio-text hover:bg-studio-panel/40'
-              }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+      <div className="px-4 pt-4 pb-3 border-b border-studio-ui-border/30 bg-slate-950/40 overflow-x-auto no-scrollbar">
+        <div className="flex gap-1 p-1 rounded-lg">
+          {[
+            { id: 'verdict', label: isRtl ? 'قرار المخرج' : 'Verdict' },
+            { id: 'director_plan', label: isRtl ? 'خطة المونتاج 🎬' : 'Edit Plan 🎬' },
+            { id: 'viral_graph', label: isRtl ? 'الانتشار والتريند 🔥' : 'Viral & Trends 🔥' },
+            { id: 'breakdown', label: isRtl ? 'الدرجات واللهجة' : 'Scores & Dialect' },
+            { id: 'pacing_retention', label: isRtl ? 'الإيقاع والاستبقاء' : 'Pacing' },
+            { id: 'hook_cta', label: isRtl ? 'الهوك والـ CTA' : 'Hook & CTA' },
+            { id: 'rewrite', label: isRtl ? 'إعادة الصياغة' : 'Rewrite' }
+          ].map(tab => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id as any)}
+              className={[
+                "flex-1 py-1.5 text-[11px] font-bold tracking-wide rounded-lg transition-all whitespace-nowrap px-2.5",
+                activeTab === tab.id
+                  ? "bg-studio-bg text-white shadow-sm"
+                  : "bg-transparent border border-transparent text-white/40 hover:text-white/70",
+              ].join(" ")}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Main Content Area */}

@@ -18,3 +18,4 @@ export * from '../../providers/stock/PixabayCache';
 export * from './search/stock-candidate.types';
 export * from './search/AssetRankingEngine';
 export * from './search/AssetSearchEngine';
+export * from './execution/PlacementCalculator';

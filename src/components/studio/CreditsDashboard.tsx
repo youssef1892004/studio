@@ -76,40 +76,28 @@ export default function CreditsDashboard() {
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-[#262626] text-xs font-medium space-x-4 space-x-reverse">
-        <button
-          onClick={() => setActiveTab('overview')}
-          className={`pb-3 px-1 border-b-2 transition-colors flex items-center gap-2 ${
-            activeTab === 'overview'
-              ? 'border-[#8B5CF6] text-white font-bold'
-              : 'border-transparent text-gray-400 hover:text-gray-200'
-          }`}
-        >
-          <Zap className="w-3.5 h-3.5" />
-          ملخص الرصيد (Overview)
-        </button>
-        <button
-          onClick={() => setActiveTab('history')}
-          className={`pb-3 px-1 border-b-2 transition-colors flex items-center gap-2 ${
-            activeTab === 'history'
-              ? 'border-[#8B5CF6] text-white font-bold'
-              : 'border-transparent text-gray-400 hover:text-gray-200'
-          }`}
-        >
-          <History className="w-3.5 h-3.5" />
-          سجل الاستهلاك (History)
-        </button>
-        <button
-          onClick={() => setActiveTab('plans')}
-          className={`pb-3 px-1 border-b-2 transition-colors flex items-center gap-2 ${
-            activeTab === 'plans'
-              ? 'border-[#8B5CF6] text-white font-bold'
-              : 'border-transparent text-gray-400 hover:text-gray-200'
-          }`}
-        >
-          <Layers className="w-3.5 h-3.5" />
-          الباقت والترقية (Plans)
-        </button>
+      <div className="px-4 pt-4 pb-3 border-b border-studio-ui-border/30">
+        <div className="flex gap-1 p-1 rounded-lg">
+          {([
+            { id: 'overview', icon: Zap, label: 'ملخص الرصيد (Overview)' },
+            { id: 'history', icon: History, label: 'سجل الاستهلاك (History)' },
+            { id: 'plans', icon: Layers, label: 'الباقت والترقية (Plans)' },
+          ] as const).map(({ id, icon: Icon, label }) => (
+            <button
+              key={id}
+              onClick={() => setActiveTab(id)}
+              className={[
+                "flex-1 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center justify-center gap-1.5",
+                activeTab === id
+                  ? "bg-studio-bg text-white"
+                  : "bg-transparent border border-transparent text-white/40 hover:text-white/70",
+              ].join(" ")}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Content */}

@@ -1,14 +1,22 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { Mic, Loader2, Play, Pause, Plus, RefreshCw, Trash2 } from "lucide-react";
+import {
+  Mic,
+  Loader2,
+  Play,
+  Pause,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import Button from "@/components/ui/Button";
 import toast from "react-hot-toast";
-import { useAuth } from '@/contexts/AuthContext';
-import { emitProjectEvent } from '@/lib/project-events';
-import { useCredits } from '@/hooks/useCredits';
-import CreditsLimitModal from '@/components/studio/CreditsLimitModal';
-import { calculateVoiceGenerationCredits } from '@/server/credits/credits.pricing';
+import { useAuth } from "@/contexts/AuthContext";
+import { emitProjectEvent } from "@/lib/project-events";
+import { useCredits } from "@/hooks/useCredits";
+import CreditsLimitModal from "@/components/studio/CreditsLimitModal";
+import { calculateVoiceGenerationCredits } from "@/server/credits/credits.pricing";
 
 interface Voice {
   voiceId: string;
@@ -30,17 +38,24 @@ interface VoiceStudioPanelProps {
   videoTrackItems?: any[];
 }
 
-export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, videoTrackItems = [] }: VoiceStudioPanelProps) {
+export default function VoiceStudioPanel({
+  project,
+  projectId,
+  onAddToTimeline,
+  videoTrackItems = [],
+}: VoiceStudioPanelProps) {
   const { token } = useAuth();
   const { remainingCredits, refreshCredits } = useCredits();
-  const [activeTab, setActiveTab] = useState<"generate" | "history">("generate");
+  const [activeTab, setActiveTab] = useState<"generate" | "history">(
+    "generate",
+  );
   const [text, setText] = useState("");
   const [voices, setVoices] = useState<Voice[]>([]);
   const [selectedVoice, setSelectedVoice] = useState<string>("");
   const [isLoadingVoices, setIsLoadingVoices] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isLimitModalOpen, setIsLimitModalOpen] = useState(false);
-  
+
   const [history, setHistory] = useState<any[]>([]);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [isDeleting, setIsDeleting] = useState<Record<string, boolean>>({});
@@ -74,8 +89,10 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
   useEffect(() => {
     if (project?.blocks_json?.aiRewrites) {
       const rewrites = project.blocks_json.aiRewrites;
-      const selected = rewrites.find((r: any) => r.selectedForVoice) || rewrites.find((r: any) => r.status === 'approved');
-      
+      const selected =
+        rewrites.find((r: any) => r.selectedForVoice) ||
+        rewrites.find((r: any) => r.status === "approved");
+
       if (selected && !text.trim()) {
         setText(selected.script);
       }
@@ -138,8 +155,8 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
     setGeneratedAsset(null);
 
     try {
-      const voiceObj = voices.find(v => v.voiceId === selectedVoice);
-      
+      const voiceObj = voices.find((v) => v.voiceId === selectedVoice);
+
       const res = await fetch("/api/voice/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -147,8 +164,8 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
           text,
           voiceId: selectedVoice,
           voiceName: voiceObj?.name,
-          projectId
-        })
+          projectId,
+        }),
       });
 
       const data = await res.json();
@@ -165,8 +182,8 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
             assetId: data.assetId,
             generationId: data.generationId,
             url: data.url,
-            duration: audio.duration || (text.split(' ').length / 150) * 60,
-            voiceName: voiceObj?.name
+            duration: audio.duration || (text.split(" ").length / 150) * 60,
+            voiceName: voiceObj?.name,
           });
           fetchHistory();
         });
@@ -175,14 +192,19 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
             assetId: data.assetId,
             generationId: data.generationId,
             url: data.url,
-            duration: (text.split(' ').length / 150) * 60,
-            voiceName: voiceObj?.name
+            duration: (text.split(" ").length / 150) * 60,
+            voiceName: voiceObj?.name,
           });
           fetchHistory();
         });
 
         if (project && token) {
-          emitProjectEvent('voice_generated', { generationId: data.generationId }, project, token);
+          emitProjectEvent(
+            "voice_generated",
+            { generationId: data.generationId },
+            project,
+            token,
+          );
         }
 
         // Refresh user credits status after generation
@@ -206,12 +228,12 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
       audioRef.current.pause();
       setPlayingUrl(null);
     } else {
-      const proxiedUrl = url.startsWith('http') 
-        ? `/api/asset-proxy?url=${encodeURIComponent(url)}` 
+      const proxiedUrl = url.startsWith("http")
+        ? `/api/asset-proxy?url=${encodeURIComponent(url)}`
         : url;
-        
+
       audioRef.current.src = proxiedUrl;
-      audioRef.current.play().catch(e => console.error("Playback error:", e));
+      audioRef.current.play().catch((e) => console.error("Playback error:", e));
       setPlayingUrl(url);
     }
   };
@@ -227,16 +249,21 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
       url: asset.url || asset.assetUrl,
       text: asset.text || asset.textContent,
       duration: asset.duration,
-      voiceName: asset.voiceName
+      voiceName: asset.voiceName,
     });
-    
+
     if (!isHistory) {
       setGeneratedAsset(null);
       setText("");
     }
 
     if (project && token) {
-      emitProjectEvent('voice_added_to_timeline', { assetId: asset.assetId || asset.id }, project, token);
+      emitProjectEvent(
+        "voice_added_to_timeline",
+        { assetId: asset.assetId || asset.id },
+        project,
+        token,
+      );
     }
 
     toast.success("Added to timeline");
@@ -244,59 +271,69 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
 
   const handleDelete = async (item: any) => {
     const isUsedInTimeline = videoTrackItems.some(
-      (trackItem) => trackItem.type === "voice" && trackItem.generationId === item.id
+      (trackItem) =>
+        trackItem.type === "voice" && trackItem.generationId === item.id,
     );
 
     if (isUsedInTimeline) {
-      const confirmMsg = "This voice is currently used in the project.\nRemoving it from the library will not remove it from the timeline.\n\nContinue with deletion?";
+      const confirmMsg =
+        "This voice is currently used in the project.\nRemoving it from the library will not remove it from the timeline.\n\nContinue with deletion?";
       if (!window.confirm(confirmMsg)) {
         return;
       }
     } else {
-      if (!window.confirm("Are you sure you want to remove this voice from your library?")) {
+      if (
+        !window.confirm(
+          "Are you sure you want to remove this voice from your library?",
+        )
+      ) {
         return;
       }
     }
 
-    setIsDeleting(prev => ({ ...prev, [item.id]: true }));
+    setIsDeleting((prev) => ({ ...prev, [item.id]: true }));
     try {
       const res = await fetch(`/api/voice/history?generationId=${item.id}`, {
         method: "DELETE",
       });
       if (!res.ok) throw new Error("Failed to delete");
-      
-      setHistory(prev => prev.filter(h => h.id !== item.id));
+
+      setHistory((prev) => prev.filter((h) => h.id !== item.id));
       toast.success("Voice removed from library");
     } catch (err) {
       console.error(err);
       toast.error("Error removing voice");
     } finally {
-      setIsDeleting(prev => ({ ...prev, [item.id]: false }));
+      setIsDeleting((prev) => ({ ...prev, [item.id]: false }));
     }
   };
 
   return (
-    <div className="flex flex-col h-full bg-[#1A1A1A] text-white overflow-hidden w-full">
-      <div className="p-4 border-b border-[#2A2A2A] flex items-center justify-between sticky top-0 bg-[#1A1A1A] z-10 shrink-0">
+    <div className="flex flex-col h-full bg-studio-panel text-white overflow-hidden w-full">
+      <div className="p-4 border-b border-[#2A2A2A] bg-studio-bg flex items-center justify-between sticky top-0 z-10 shrink-0">
         <h2 className="text-sm font-semibold flex items-center">
           <Mic className="w-4 h-4 mr-2 text-[#8B5CF6]" />
           AI Voice Generator
         </h2>
       </div>
 
-      <div className="flex border-b border-[#2A2A2A] shrink-0">
-        <button
-          className={`flex-1 py-3 text-xs font-medium transition-colors ${activeTab === "generate" ? "text-white border-b-2 border-[#8B5CF6]" : "text-gray-400 hover:text-gray-200"}`}
-          onClick={() => setActiveTab("generate")}
-        >
-          Generate
-        </button>
-        <button
-          className={`flex-1 py-3 text-xs font-medium transition-colors ${activeTab === "history" ? "text-white border-b-2 border-[#8B5CF6]" : "text-gray-400 hover:text-gray-200"}`}
-          onClick={() => setActiveTab("history")}
-        >
-          Library
-        </button>
+      <div className="px-4 pt-4 pb-3 border-b border-studio-ui-border/30">
+        <div className="flex gap-1 p-1 rounded-lg">
+          {(["generate", "history"] as const).map((tab) => (
+            <button
+              key={tab}
+              onClick={() => setActiveTab(tab)}
+              className={[
+                "flex-1 py-1.5 text-[16px] font-semibold rounded-lg transition-all",
+                activeTab === tab
+                  ? "bg-studio-bg text-white"
+                  : "bg-transparent border border-transparent text-white/40 hover:text-white/70",
+              ].join(" ")}
+            >
+              {tab === "generate" ? "Generate" : "Library"}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4">
@@ -304,27 +341,31 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
           <div className="space-y-6">
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-medium text-gray-400">Select Voice</label>
-                <button 
-                  onClick={fetchVoices} 
+                <label className="text-xs font-medium text-gray-400">
+                  Select Voice
+                </label>
+                <button
+                  onClick={fetchVoices}
                   disabled={isLoadingVoices}
                   className="text-gray-500 hover:text-white"
                 >
-                  <RefreshCw className={`w-3 h-3 ${isLoadingVoices ? 'animate-spin' : ''}`} />
+                  <RefreshCw
+                    className={`w-3 h-3 ${isLoadingVoices ? "animate-spin" : ""}`}
+                  />
                 </button>
               </div>
-              <select 
+              <select
                 value={selectedVoice}
                 onChange={(e) => setSelectedVoice(e.target.value)}
                 disabled={isLoadingVoices || isGenerating}
-                className="w-full bg-[#2A2A2A] border border-[#3A3A3A] text-sm rounded-md p-2 focus:border-[#8B5CF6] focus:outline-none focus:ring-1 focus:ring-[#8B5CF6] disabled:opacity-50"
+                className="w-full bg-studio-bg border border-[#3A3A3A] text-sm rounded-md p-2 focus:border-[#8B5CF6] focus:outline-none focus:ring-1 focus:ring-[#8B5CF6] disabled:opacity-50"
               >
                 {isLoadingVoices ? (
                   <option>Loading voices...</option>
                 ) : voices.length === 0 ? (
                   <option>No voices found</option>
-                ) : (
-                  voices.map(v => (
+                ) : ( 
+                  voices.map((v) => (
                     <option key={v.voiceId} value={v.voiceId}>
                       {v.name}
                     </option>
@@ -334,29 +375,39 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
             </div>
 
             <div className="space-y-2">
-              <label className="text-xs font-medium text-gray-400">Script</label>
-              <textarea 
+              <label className="text-xs font-medium text-gray-400">
+                Script
+              </label>
+              <textarea
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 disabled={isGenerating}
                 placeholder="Type what you want the AI to say..."
-                className="w-full h-32 bg-[#2A2A2A] border border-[#3A3A3A] text-sm rounded-md p-3 resize-none focus:border-[#8B5CF6] focus:outline-none focus:ring-1 focus:ring-[#8B5CF6] disabled:opacity-50"
+                className="w-full h-32 bg-studio-bg border border-[#3A3A3A] text-sm rounded-md p-3 resize-none focus:border-[#8B5CF6] focus:outline-none focus:ring-1 focus:ring-[#8B5CF6] disabled:opacity-50"
               />
               <div className="flex justify-between items-center text-[10px]">
-                <span className={isInsufficientCredits ? "text-amber-400 font-bold" : "text-gray-400"}>
-                  {text.trim() ? `التكلفة: ${requiredCredits} رصيد` : "1 رصيد / 10 حروف"}
+                <span
+                  className={
+                    isInsufficientCredits
+                      ? "text-amber-400 font-bold"
+                      : "text-gray-400"
+                  }
+                >
+                  {text.trim()
+                    ? `التكلفة: ${requiredCredits} رصيد`
+                    : "1 رصيد / 10 حروف"}
                 </span>
-                <span className="text-gray-500">
-                  {text.length} characters
-                </span>
+                <span className="text-gray-500">{text.length} characters</span>
               </div>
             </div>
 
-            <Button 
-              onClick={handleGenerate} 
+            <Button
+              onClick={handleGenerate}
               disabled={isGenerating || !text.trim() || !selectedVoice}
               className={`w-full text-white py-2 rounded-md transition-colors flex items-center justify-center font-medium ${
-                isInsufficientCredits ? 'bg-amber-600 hover:bg-amber-700' : 'bg-[#8B5CF6] hover:bg-[#7C3AED]'
+                isInsufficientCredits
+                  ? "bg-amber-600 hover:bg-amber-700"
+                  : "bg-[#8B5CF6] hover:bg-[#7C3AED]"
               }`}
             >
               {isGenerating ? (
@@ -381,21 +432,29 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
             {generatedAsset && (
               <div className="mt-6 p-4 bg-[#222222] border border-[#333333] rounded-lg space-y-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-green-400">Generation Complete</span>
-                  <span className="text-xs text-gray-400">{Math.round(generatedAsset.duration)}s</span>
+                  <span className="text-xs font-medium text-green-400">
+                    Generation Complete
+                  </span>
+                  <span className="text-xs text-gray-400">
+                    {Math.round(generatedAsset.duration)}s
+                  </span>
                 </div>
-                
+
                 <div className="flex space-x-2">
-                  <Button 
+                  <Button
                     onClick={() => togglePlayback(generatedAsset.url)}
                     variant="secondary"
                     className="flex-1 py-2 rounded-md flex items-center justify-center text-sm"
                   >
-                    {playingUrl === generatedAsset.url ? <Pause className="w-4 h-4 mr-2" /> : <Play className="w-4 h-4 mr-2" />}
+                    {playingUrl === generatedAsset.url ? (
+                      <Pause className="w-4 h-4 mr-2" />
+                    ) : (
+                      <Play className="w-4 h-4 mr-2" />
+                    )}
                     {playingUrl === generatedAsset.url ? "Pause" : "Preview"}
                   </Button>
-                  
-                  <Button 
+
+                  <Button
                     onClick={() => handleAddClick(generatedAsset)}
                     className="flex-1 bg-white text-black hover:bg-gray-200 py-2 rounded-md flex items-center justify-center text-sm font-medium"
                   >
@@ -419,33 +478,44 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
             ) : (
               <div className="flex flex-col gap-3">
                 {history.map((item) => (
-                  <div key={item.id} className="bg-[#222222] border border-[#333333] rounded-lg p-3 hover:border-[#444] transition-colors">
+                  <div
+                    key={item.id}
+                    className="bg-[#222222] border border-[#333333] rounded-lg p-3 hover:border-[#444] transition-colors"
+                  >
                     <div className="flex justify-between items-start mb-2">
                       <div className="flex flex-col">
-                        <span className="text-xs font-medium text-gray-200">{item.voiceName}</span>
-                        <span className="text-[10px] text-gray-500">{new Date(item.createdAt).toLocaleDateString()}</span>
+                        <span className="text-xs font-medium text-gray-200">
+                          {item.voiceName}
+                        </span>
+                        <span className="text-[10px] text-gray-500">
+                          {new Date(item.createdAt).toLocaleDateString()}
+                        </span>
                       </div>
                       <span className="text-[10px] bg-[#111] px-2 py-1 rounded text-gray-400">
                         {Math.round(item.duration)}s
                       </span>
                     </div>
-                    
+
                     <p className="text-xs text-gray-400 line-clamp-2 mb-3 bg-[#1A1A1A] p-2 rounded">
                       "{item.textContent}"
                     </p>
-                    
+
                     <div className="flex space-x-2">
-                      <Button 
+                      <Button
                         onClick={() => togglePlayback(item.assetUrl)}
                         variant="secondary"
                         disabled={!item.assetUrl || isDeleting[item.id]}
                         className="flex-1 h-8 py-0 rounded flex items-center justify-center text-xs"
                       >
-                        {playingUrl === item.assetUrl ? <Pause className="w-3 h-3 mr-1" /> : <Play className="w-3 h-3 mr-1" />}
+                        {playingUrl === item.assetUrl ? (
+                          <Pause className="w-3 h-3 mr-1" />
+                        ) : (
+                          <Play className="w-3 h-3 mr-1" />
+                        )}
                         {playingUrl === item.assetUrl ? "Pause" : "Play"}
                       </Button>
-                      
-                      <Button 
+
+                      <Button
                         onClick={() => handleAddClick(item, true)}
                         disabled={!item.assetUrl || isDeleting[item.id]}
                         className="flex-1 bg-[#8B5CF6] hover:bg-[#7C3AED] text-white h-8 py-0 rounded flex items-center justify-center text-xs font-medium"
@@ -453,14 +523,18 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
                         <Plus className="w-3 h-3 mr-1" />
                         Add
                       </Button>
-                      
-                      <Button 
+
+                      <Button
                         onClick={() => handleDelete(item)}
                         disabled={isDeleting[item.id]}
                         className="bg-red-500/10 hover:bg-red-500/20 text-red-500 h-8 px-3 rounded flex items-center justify-center transition-colors"
                         title="Remove from library"
                       >
-                        {isDeleting[item.id] ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
+                        {isDeleting[item.id] ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-3 h-3" />
+                        )}
                       </Button>
                     </div>
                   </div>
@@ -471,11 +545,7 @@ export default function VoiceStudioPanel({ project, projectId, onAddToTimeline, 
         )}
       </div>
 
-      <audio 
-        ref={audioRef} 
-        onEnded={handleAudioEnded}
-        className="hidden" 
-      />
+      <audio ref={audioRef} onEnded={handleAudioEnded} className="hidden" />
     </div>
   );
 }
