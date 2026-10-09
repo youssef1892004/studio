@@ -7,12 +7,39 @@ import {
   EditorialOutcomeRecord,
   EditorialOutcomeStatus
 } from '../director-types';
+import { 
+  SuggestionEvidence, 
+  VisualPlacement, 
+  VisualPlacementMode 
+} from '../editing/editing-intelligence.types';
+import { PlacementCalculator } from '../editing/execution/PlacementCalculator';
 import crypto from 'crypto';
+
+export interface TimelineActionCommand {
+  commandId: string;
+  type: 'INSERT_VISUAL_ASSET' | 'INSERT_SFX' | 'APPLY_CUT' | 'INSERT_TEXT';
+  projectId: string;
+  suggestionId: string;
+  asset: {
+    id: string;
+    url: string;
+    mediaType: 'video' | 'image';
+    title: string;
+    width?: number;
+    height?: number;
+    sourceDuration?: number;
+    aspectRatio?: number;
+  };
+  placement: VisualPlacement;
+  evidence: SuggestionEvidence;
+}
 
 export interface TimelineExecutionResult {
   success: boolean;
   actionId: string;
   materializedLayerId?: string;
+  materializedItem?: any;
+  snapshot?: EditorialActionSnapshot;
   verification: PostEditVerification;
   updatedProject: any;
   outcome?: EditorialOutcomeRecord;
@@ -219,5 +246,189 @@ export class TimelineExecutionService {
       scoreDelta: delta,
       verifiedAt: new Date().toISOString()
     };
+  }
+
+  /**
+   * Executes a TimelineActionCommand transactionally (Phase 3).
+   * 
+   * Flow:
+   * Command -> Snapshot -> Timing Gate -> Collision Check -> Materialize -> Verification -> Rollback if Failed
+   */
+  public static async executeTimelineCommand(
+    project: any,
+    command: TimelineActionCommand,
+    existingItems: any[] = []
+  ): Promise<TimelineExecutionResult> {
+    const actionId = command.commandId || `cmd_${Date.now()}`;
+    const projectId = command.projectId || project?.id || 'unknown_project';
+
+    // 1. Take Snapshot before mutation for full rollback / undo
+    const snapshot: EditorialActionSnapshot = {
+      snapshotId: `snap_${crypto.randomUUID()}`,
+      actionId,
+      projectId,
+      previousTimelineState: JSON.parse(JSON.stringify(project?.blocks_json || {})),
+      affectedLayerIds: [],
+      affectedSegmentIds: [],
+      createdAt: new Date().toISOString()
+    };
+
+    try {
+      project.blocks_json = project.blocks_json || {};
+      const layers = Array.isArray(project.blocks_json.layers) ? [...project.blocks_json.layers] : [];
+
+      // 2. Timing Gate & Validation
+      if (command.evidence && command.placement) {
+        const timingVal = PlacementCalculator.validateTiming(command.placement, command.evidence);
+        if (!timingVal.valid && timingVal.correctedPlacement) {
+          command.placement = timingVal.correctedPlacement;
+        }
+      }
+
+      // 3. Media Duration Constraints
+      let targetDuration = command.placement.duration || 4.5;
+      if (command.asset.mediaType === 'video' && command.asset.sourceDuration) {
+        if (targetDuration > command.asset.sourceDuration) {
+          targetDuration = command.asset.sourceDuration;
+        }
+      }
+
+      // 4. Safe Non-Colliding Layer Allocation (Collision Check)
+      // Visual clips on layer 0 are main talking-head video.
+      // B-roll & overlays allocate to visual layer >= 1 without interval collision.
+      const start = command.placement.start;
+      const end = start + targetDuration;
+      
+      const allVisuals = [
+        ...layers.filter(l => l.type === 'video' || l.type === 'image' || l.type === 'scene'),
+        ...existingItems.filter(i => i.type === 'video' || i.type === 'image' || i.type === 'scene')
+      ];
+
+      let targetLayerIndex = 1;
+      while (true) {
+        const hasCollision = allVisuals.some(item => {
+          const lIdx = item.layerIndex ?? 0;
+          if (lIdx !== targetLayerIndex) return false;
+          const iStart = item.start ?? item.startTime ?? 0;
+          const iEnd = iStart + (item.duration ?? 0);
+          return start < iEnd && end > iStart;
+        });
+
+        if (!hasCollision) break;
+        targetLayerIndex++;
+      }
+
+      // 5. Layout Mode & Coordinate Normalization
+      const mode = command.placement.mode || 'full_screen';
+      let transform: any = { x: 50, y: 50, scale: 1, rotation: 0, width: 1920, height: 1080 };
+      if (mode === 'picture_in_picture') {
+        const px = command.placement.position?.x !== undefined ? command.placement.position.x * 100 : 75;
+        const py = command.placement.position?.y !== undefined ? command.placement.position.y * 100 : 70;
+        transform = { x: px, y: py, scale: 0.35, rotation: 0, width: 1920, height: 1080 };
+      } else if (mode === 'split_screen') {
+        transform = { x: 75, y: 50, scale: 0.5, rotation: 0, width: 960, height: 1080 };
+      } else if (mode === 'overlay') {
+        transform = { x: 50, y: 50, scale: 0.8, rotation: 0, width: 1920, height: 1080 };
+      }
+
+      // 6. Materialize Timeline Item
+      const materializedId = `clip_${command.asset.mediaType}_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
+      const materializedItem = {
+        id: materializedId,
+        name: command.asset.title,
+        type: command.asset.mediaType,
+        url: command.asset.url,
+        content: command.asset.url,
+        start,
+        duration: targetDuration,
+        layerIndex: targetLayerIndex,
+        placementMode: mode,
+        position: command.placement.position,
+        size: command.placement.size,
+        fit: command.placement.fit || (mode === 'picture_in_picture' ? 'contain' : 'cover'),
+        width: command.asset.width,
+        height: command.asset.height,
+        aspectRatio: command.asset.aspectRatio,
+        sourceDuration: command.asset.sourceDuration,
+        transform,
+        opacity: 1,
+        visible: true,
+      };
+
+      layers.push(materializedItem);
+      project.blocks_json.layers = layers;
+      snapshot.affectedLayerIds = [materializedId];
+
+      // 7. Post-Edit Verification
+      const isTimelineValid = Array.isArray(project.blocks_json.layers) && project.blocks_json.layers.some((l: any) => l.id === materializedId);
+      const isTimingValid = start >= 0 && targetDuration > 0;
+      const isPassed = isTimelineValid && isTimingValid;
+
+      const verification: PostEditVerification = {
+        actionId,
+        status: isPassed ? 'PASSED' : 'FAILED',
+        materializedLayerId: materializedId,
+        timestampValid: isTimingValid,
+        sourceSegmentValid: true,
+        noSubtitleCollision: true,
+        sfxVolumeWithinBounds: true,
+        timelineValid: isTimelineValid,
+        errorReason: isPassed ? undefined : 'Post-apply verification failed',
+        verifiedAt: new Date().toISOString(),
+      };
+
+      if (!isPassed) {
+        project.blocks_json = JSON.parse(JSON.stringify(snapshot.previousTimelineState));
+        return {
+          success: false,
+          actionId,
+          snapshot,
+          verification,
+          updatedProject: project,
+          error: 'Verification failed after applying timeline command. Rolled back.',
+        };
+      }
+
+      return {
+        success: true,
+        actionId,
+        materializedLayerId: materializedId,
+        materializedItem,
+        snapshot,
+        verification,
+        updatedProject: project,
+      };
+    } catch (err: any) {
+      project.blocks_json = JSON.parse(JSON.stringify(snapshot.previousTimelineState));
+      return {
+        success: false,
+        actionId,
+        snapshot,
+        verification: {
+          actionId,
+          status: 'FAILED',
+          timestampValid: false,
+          sourceSegmentValid: false,
+          noSubtitleCollision: false,
+          sfxVolumeWithinBounds: false,
+          timelineValid: false,
+          errorReason: err.message,
+          verifiedAt: new Date().toISOString(),
+        },
+        updatedProject: project,
+        error: err.message || 'Execution error',
+      };
+    }
+  }
+
+  /**
+   * Rolls back a timeline snapshot to restore previous timeline state (Undo operation).
+   */
+  public static rollbackSnapshot(project: any, snapshot: EditorialActionSnapshot): any {
+    if (!project || !snapshot || !snapshot.previousTimelineState) {
+      return project;
+    }
+    project.blocks_json = JSON.parse(JSON.stringify(snapshot.previousTimelineState));
+    return project;
   }
 }

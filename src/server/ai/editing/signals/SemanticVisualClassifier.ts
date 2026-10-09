@@ -1,6 +1,9 @@
 import { 
   VisualAssetSource, 
-  VisualTreatmentType 
+  VisualTreatmentType,
+  SuggestionEvidence,
+  ProjectSignals,
+  SemanticScene
 } from '../editing-intelligence.types';
 
 /**
@@ -20,6 +23,7 @@ export interface VisualConceptAnalysis {
   availableTreatments?: VisualTreatmentType[];
   assetSource?: VisualAssetSource;
   searchQueries: string[];
+  matchedTriggers?: string[];
   reason: string;
 }
 
@@ -310,6 +314,7 @@ export class SemanticVisualClassifier {
           availableTreatments: rule.availableTreatments,
           assetSource: rule.assetSource,
           searchQueries: rule.searchQueries,
+          matchedTriggers: [...rule.triggersAr, ...rule.triggersEn],
           reason: `Visual concept detected: "${rule.conceptEn}" [Treatment: ${rule.treatmentType}]. High visual anchor for explanatory B-roll.`
         };
       }
@@ -372,4 +377,94 @@ export class SemanticVisualClassifier {
     const enMatch = this.FILLER_PHRASES_EN.some(p => text.includes(p.toLowerCase()));
     return enMatch;
   }
+
+  /**
+   * Identifies all grounded concept matches with exact word evidence within a scene.
+   */
+  public static findConceptMatchesInScene(
+    signals: ProjectSignals,
+    scene: SemanticScene
+  ): ConceptEvidenceMatch[] {
+    const results: ConceptEvidenceMatch[] = [];
+    const sceneWords = (signals.words || []).filter(w => w.start >= scene.start - 0.2 && w.end <= scene.end + 0.2);
+    const sceneText = sceneWords.map(w => w.word).join(' ').toLowerCase();
+
+    // Sort rules by priority
+    const sortedRules = [...this.DOMAIN_RULES].sort((a, b) => b.priority - a.priority);
+
+    for (const rule of sortedRules) {
+      // Check triggers against sceneText or visual opportunities
+      const matchingTriggers = [...rule.triggersAr, ...rule.triggersEn].filter(trigger => {
+        const clean = trigger.toLowerCase();
+        return sceneText.includes(clean) || scene.visualOpportunities.some(vo => vo.toLowerCase().includes(clean));
+      });
+
+      if (matchingTriggers.length === 0) continue;
+
+      // Extract exact evidence span
+      let evidenceStart = scene.start;
+      let evidenceEnd = Math.min(scene.end, scene.start + 4.0);
+      let evidenceText = matchingTriggers[0];
+
+      // Try locating exact words
+      for (const trigger of matchingTriggers) {
+        const triggerTokens = trigger.split(/\s+/).filter(Boolean);
+        let foundWordMatch = false;
+
+        for (let i = 0; i <= sceneWords.length - triggerTokens.length; i++) {
+          let matches = true;
+          for (let j = 0; j < triggerTokens.length; j++) {
+            const wText = sceneWords[i + j].word.toLowerCase().replace(/[^\w\u0600-\u06FF]/g, '');
+            const tToken = triggerTokens[j].replace(/[^\w\u0600-\u06FF]/g, '');
+            if (!wText.includes(tToken) && !tToken.includes(wText)) {
+              matches = false;
+              break;
+            }
+          }
+
+          if (matches) {
+            const matchedSlice = sceneWords.slice(i, i + triggerTokens.length);
+            evidenceStart = Number(matchedSlice[0].start.toFixed(2));
+            evidenceEnd = Number(matchedSlice[matchedSlice.length - 1].end.toFixed(2));
+            evidenceText = matchedSlice.map(w => w.word).join(' ');
+            foundWordMatch = true;
+            break;
+          }
+        }
+
+        if (foundWordMatch) break;
+      }
+
+      results.push({
+        ruleId: rule.id,
+        conceptEn: rule.conceptEn,
+        treatmentType: rule.treatmentType,
+        availableTreatments: rule.availableTreatments,
+        assetSource: rule.assetSource,
+        searchQueries: rule.searchQueries,
+        matchedTriggers: matchingTriggers,
+        weight: rule.weight,
+        evidence: {
+          start: evidenceStart,
+          end: Math.max(evidenceStart + 1.0, evidenceEnd),
+          text: evidenceText,
+          matchedConcept: rule.conceptEn,
+        },
+      });
+    }
+
+    return results;
+  }
+}
+
+export interface ConceptEvidenceMatch {
+  ruleId: string;
+  conceptEn: string;
+  treatmentType: VisualTreatmentType;
+  availableTreatments: VisualTreatmentType[];
+  assetSource: VisualAssetSource;
+  searchQueries: string[];
+  matchedTriggers: string[];
+  weight: number;
+  evidence: SuggestionEvidence;
 }

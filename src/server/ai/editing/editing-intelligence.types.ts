@@ -106,6 +106,34 @@ export interface VisualConceptCoverage {
   visualTreatmentTypes: VisualTreatmentType[];
 }
 
+export type VisualPlacementMode =
+  | 'full_screen'
+  | 'overlay'
+  | 'picture_in_picture'
+  | 'split_screen';
+
+export interface VisualPlacement {
+  start: number;
+  duration: number;
+  mode: VisualPlacementMode;
+  position?: {
+    x: number;
+    y: number;
+  };
+  size?: {
+    width: number;
+    height: number;
+  };
+  fit?: 'cover' | 'contain';
+}
+
+export interface SuggestionEvidence {
+  start: number;
+  end: number;
+  text: string;
+  matchedConcept: string;
+}
+
 export interface EditSuggestion {
   id: string;
   type: EditSuggestionType;
@@ -113,6 +141,8 @@ export interface EditSuggestion {
   duration: number;
   intent: string;
   reason: string;
+  evidence: SuggestionEvidence;
+  placement: VisualPlacement;
   search: {
     queries: string[];
     mediaType: 'video' | 'image' | 'audio';

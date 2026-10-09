@@ -4,13 +4,30 @@ import {
   Film, Sparkles, Volume2, ArrowRightLeft, Scissors, Type, 
   Check, X, Loader2, Play, Sliders, ShieldCheck, Clock, 
   Layers, AlertCircle, Info, RefreshCw, Search, ChevronDown, 
-  ChevronUp, ExternalLink, CheckCircle2, Shield, Eye
+  ChevronUp, ExternalLink, CheckCircle2, Shield, Eye,
+  Maximize2, Columns, Layout, Undo2, Image as ImageIcon, Video
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { resolveTranscript } from '@/lib/project-state';
-import { EditPlan, EditSuggestion } from '@/server/ai/editing/editing-intelligence.types';
+import { EditPlan, EditSuggestion, VisualPlacementMode } from '@/server/ai/editing/editing-intelligence.types';
 import { RankedStockCandidate } from '@/server/ai/editing/search/stock-candidate.types';
+
+export function formatAspectRatio(ratio: number, width?: number, height?: number): string {
+  if (width && height && width > 0 && height > 0) {
+    const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
+    const d = gcd(width, height);
+    const w = Math.round(width / d);
+    const h = Math.round(height / d);
+    if (w <= 16 && h <= 16) return `${w}:${h}`;
+  }
+  if (Math.abs(ratio - 1.778) < 0.05) return '16:9';
+  if (Math.abs(ratio - 0.563) < 0.05) return '9:16';
+  if (Math.abs(ratio - 1.5) < 0.05) return '3:2';
+  if (Math.abs(ratio - 1.333) < 0.05) return '4:3';
+  if (Math.abs(ratio - 1.0) < 0.05) return '1:1';
+  return ratio.toFixed(2);
+}
 
 interface AIDirectorPlanPanelProps {
   project?: any;
@@ -27,26 +44,38 @@ export default function AIDirectorPlanPanel({
   const [isLoading, setIsLoading] = useState(false);
   const [density, setDensity] = useState<'minimal' | 'balanced' | 'dynamic'>('balanced');
   const [plan, setPlan] = useState<EditPlan | null>(null);
-  const [localStatuses, setLocalStatuses] = useState<Record<string, 'suggested' | 'accepted' | 'rejected'>>({});
+  const [localStatuses, setLocalStatuses] = useState<Record<string, 'suggested' | 'accepted' | 'rejected' | 'applied'>>({});
 
-  // Phase 2B: Stock Media Candidate Presentation State
+  // Phase 2B & Phase 3 State
   const [candidatesMap, setCandidatesMap] = useState<Record<string, RankedStockCandidate[]>>({});
   const [loadingCandidates, setLoadingCandidates] = useState<Record<string, boolean>>({});
   const [expandedCandidates, setExpandedCandidates] = useState<Record<string, boolean>>({});
   const [selectedCandidateMap, setSelectedCandidateMap] = useState<Record<string, string>>({});
   const [brandNotices, setBrandNotices] = useState<Record<string, string>>({});
-  const [previewCandidate, setPreviewCandidate] = useState<RankedStockCandidate | null>(null);
+  
+  // Phase 3: Media Type Filter ('video' | 'image')
+  const [mediaTypeFilter, setMediaTypeFilter] = useState<Record<string, 'video' | 'image'>>({});
+
+  // Phase 3: Visual Placement Preview & Timeline Apply
+  const [placementPreview, setPlacementPreview] = useState<{
+    candidate: RankedStockCandidate;
+    suggestion: EditSuggestion;
+    mode: VisualPlacementMode;
+  } | null>(null);
+  const [isApplying, setIsApplying] = useState(false);
+  const [appliedCandidateMap, setAppliedCandidateMap] = useState<Record<string, string>>({});
+  const [undoSnapshots, setUndoSnapshots] = useState<Record<string, any>>({});
 
   // Escape key listener for closing preview modal
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && previewCandidate) {
-        setPreviewCandidate(null);
+      if (e.key === 'Escape' && placementPreview) {
+        setPlacementPreview(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [previewCandidate]);
+  }, [placementPreview]);
 
   // Restore stored plan from localStorage if available
   useEffect(() => {
@@ -135,18 +164,10 @@ export default function AIDirectorPlanPanel({
     );
   };
 
-  const handleToggleCandidates = async (sug: EditSuggestion) => {
-    const isCurrentlyExpanded = expandedCandidates[sug.id];
-    if (isCurrentlyExpanded) {
-      setExpandedCandidates(prev => ({ ...prev, [sug.id]: false }));
-      return;
-    }
-
-    setExpandedCandidates(prev => ({ ...prev, [sug.id]: true }));
-
-    // If already fetched, don't re-fetch
-    if (candidatesMap[sug.id] || brandNotices[sug.id]) {
-      return;
+  const handleFetchCandidates = async (sug: EditSuggestion, forcedMediaType?: 'video' | 'image') => {
+    const targetMediaType = forcedMediaType || mediaTypeFilter[sug.id] || (sug.search?.mediaType === 'image' ? 'image' : 'video');
+    if (forcedMediaType) {
+      setMediaTypeFilter(prev => ({ ...prev, [sug.id]: forcedMediaType }));
     }
 
     setLoadingCandidates(prev => ({ ...prev, [sug.id]: true }));
@@ -161,7 +182,7 @@ export default function AIDirectorPlanPanel({
           suggestionId: sug.id,
           query: {
             queries: sug.search?.queries || [sug.intent],
-            mediaType: sug.search?.mediaType === 'image' ? 'image' : 'video',
+            mediaType: targetMediaType,
             orientation,
           },
           targetDuration: sug.suggestedDuration || sug.duration || 4.5,
@@ -169,7 +190,7 @@ export default function AIDirectorPlanPanel({
           visualTreatment: sug.visualTreatment,
           targetAspectRatio,
           previouslyUsedAssetIds: Object.values(selectedCandidateMap),
-          maxCandidates: 4,
+          maxCandidates: 6,
         }),
       });
 
@@ -195,16 +216,150 @@ export default function AIDirectorPlanPanel({
     }
   };
 
+  const handleToggleCandidates = async (sug: EditSuggestion) => {
+    const isCurrentlyExpanded = expandedCandidates[sug.id];
+    if (isCurrentlyExpanded) {
+      setExpandedCandidates(prev => ({ ...prev, [sug.id]: false }));
+      return;
+    }
+
+    setExpandedCandidates(prev => ({ ...prev, [sug.id]: true }));
+
+    // If already fetched for current filter, don't re-fetch
+    if (candidatesMap[sug.id] || brandNotices[sug.id]) {
+      return;
+    }
+
+    await handleFetchCandidates(sug);
+  };
+
   /**
-   * Phase 2B Selection Handler:
-   * STRICT GUARD: Does NOT modify the timeline. Marks candidate as selected for Phase 2C.
+   * Phase 3: Open Placement Preview Modal
    */
-  const handleSelectCandidate = (suggestionId: string, candidate: RankedStockCandidate) => {
-    setSelectedCandidateMap(prev => ({ ...prev, [suggestionId]: candidate.item.id }));
-    toast.success(
-      isRtl ? `تم اختيار اللقطة (${candidate.score}% مطابقة) للمرحلة 2C` : `Selected candidate (${candidate.score}% match) for Phase 2C`,
-      { icon: '🎬', duration: 2500 }
-    );
+  const handleOpenPlacementPreview = (sug: EditSuggestion, candidate: RankedStockCandidate) => {
+    setPlacementPreview({
+      candidate,
+      suggestion: sug,
+      mode: sug.placement?.mode || 'full_screen',
+    });
+  };
+
+  /**
+   * Phase 3: Transactional Timeline Apply Handler
+   */
+  const handleApplySuggestion = async (
+    sug: EditSuggestion, 
+    candidate: RankedStockCandidate, 
+    mode: VisualPlacementMode
+  ) => {
+    if (!project?.id) {
+      toast.error(isRtl ? 'مشروع غير محدد' : 'No active project');
+      return;
+    }
+
+    setIsApplying(true);
+    try {
+      const res = await fetch('/api/ai/editing/apply-suggestion', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: project.id,
+          suggestion: sug,
+          candidate,
+          placementMode: mode,
+          project,
+          existingItems: videoTrackItems,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to apply suggestion to timeline');
+      }
+
+      // Record snapshot for undo
+      if (data.snapshot) {
+        setUndoSnapshots(prev => ({ ...prev, [sug.id]: data.snapshot }));
+      }
+
+      // Mark applied
+      setAppliedCandidateMap(prev => ({ ...prev, [sug.id]: candidate.item.id }));
+      setLocalStatuses(prev => ({ ...prev, [sug.id]: 'applied' }));
+
+      // Update project blocks state in memory
+      if (data.updatedProject?.blocks_json && project) {
+        project.blocks_json = data.updatedProject.blocks_json;
+      }
+
+      setPlacementPreview(null);
+
+      toast.success(
+        (t) => (
+          <div className="flex items-center justify-between gap-3 min-w-[240px]">
+            <span>{isRtl ? 'تم تطبيق اللقطة على التايم لاين بنجاح!' : 'Applied to Timeline successfully!'}</span>
+            <button
+              onClick={() => {
+                toast.dismiss(t.id);
+                handleUndoSuggestion(sug.id);
+              }}
+              className="px-2 py-0.5 rounded bg-white/20 hover:bg-white/30 text-white font-bold text-[10px] flex items-center gap-1 transition-colors"
+            >
+              <Undo2 className="w-3 h-3" />
+              {isRtl ? 'تراجع' : 'Undo'}
+            </button>
+          </div>
+        ),
+        { duration: 6000 }
+      );
+    } catch (err: any) {
+      console.error('[AIDirectorPlanPanel] Error applying suggestion:', err);
+      toast.error(err.message || 'Error applying suggestion');
+    } finally {
+      setIsApplying(false);
+    }
+  };
+
+  /**
+   * Phase 3: Rollback / Undo Handler
+   */
+  const handleUndoSuggestion = async (sugId: string) => {
+    const snapshot = undoSnapshots[sugId];
+    if (!snapshot || !project) {
+      toast.error(isRtl ? 'لا يوجد نقطة تراجع متاحة' : 'No undo snapshot available');
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/ai/editing/undo-suggestion', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          project,
+          snapshot,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to roll back suggestion');
+      }
+
+      if (data.updatedProject?.blocks_json) {
+        project.blocks_json = data.updatedProject.blocks_json;
+      }
+
+      setAppliedCandidateMap(prev => {
+        const next = { ...prev };
+        delete next[sugId];
+        return next;
+      });
+
+      setLocalStatuses(prev => ({ ...prev, [sugId]: 'suggested' }));
+      toast.success(isRtl ? 'تم التراجع عن التعديل واستعادة حالة التايم لاين' : 'Rollback successful: timeline restored', { icon: '↩️' });
+    } catch (err: any) {
+      console.error('[AIDirectorPlanPanel] Error rolling back:', err);
+      toast.error(err.message || 'Error rolling back');
+    }
   };
 
   const getSuggestionBadge = (type: EditSuggestion['type']) => {
@@ -422,7 +577,33 @@ export default function AIDirectorPlanPanel({
                     </div>
                   )}
 
-                  {/* Phase 2B: Candidate Presentation / Sponsor Asset Notice */}
+                  {/* Phase 3: Evidence Grounding & Safe Placement Window Card */}
+                  {sug.evidence && (
+                    <div className="p-2 rounded-lg bg-studio-bg/90 border border-studio-border/70 text-[11px] flex flex-col gap-1">
+                      <div className="flex items-center justify-between text-studio-text-muted text-[10px] font-mono">
+                        <span className="flex items-center gap-1 text-[#00A6FB] font-semibold">
+                          <Sparkles className="w-3 h-3 text-[#00A6FB]" />
+                          {isRtl ? 'دليل النص التأسيسي' : 'Transcript Evidence'}: {sug.evidence.start.toFixed(1)}s - {sug.evidence.end.toFixed(1)}s
+                        </span>
+                        <span className="text-studio-text-muted/80">
+                          {isRtl ? 'نافذة التموضع' : 'Placement Window'}: {sug.placement ? `${sug.placement.start.toFixed(1)}s (${sug.placement.duration.toFixed(1)}s)` : `${sug.start.toFixed(1)}s`}
+                        </span>
+                      </div>
+                      <div className="text-studio-text font-medium italic border-r-2 border-[#00A6FB] pr-2 my-0.5 text-[11px] leading-relaxed">
+                        "{sug.evidence.text}"
+                      </div>
+                      <div className="text-[10px] text-studio-text-muted flex items-center justify-between">
+                        <span>{isRtl ? 'المفهوم المطابق' : 'Concept'}: <strong className="text-studio-text">{sug.evidence.matchedConcept}</strong></span>
+                        {sug.placement?.mode && (
+                          <span className="px-1.5 py-0.2 rounded bg-studio-panel border border-studio-border text-[9px] font-mono uppercase text-[#00A6FB]">
+                            {sug.placement.mode.replace('_', ' ')}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Phase 2B & Phase 3: Candidate Presentation / Sponsor Asset Notice */}
                   {sug.type === 'visual_broll' && (
                     <div className="mt-1 flex flex-col gap-1.5">
                       {sug.assetSource === 'brand_asset' || sug.assetSource === 'existing_project_asset' ? (
@@ -446,7 +627,7 @@ export default function AIDirectorPlanPanel({
                           >
                             <span className="flex items-center gap-1.5 font-medium">
                               <Search className="w-3 h-3 text-[#00A6FB]" />
-                              {isRtl ? 'عرض لقطات ستوك المقترحة (Phase 2B)' : 'Stock Media Candidates (Phase 2B)'}
+                              {isRtl ? 'عرض لقطات ستوك المقترحة (Phase 2B & 3)' : 'Stock Media Candidates (Phase 2B & 3)'}
                               {candidatesMap[sug.id]?.length > 0 && (
                                 <span className="px-1.5 py-0.2 rounded-full bg-[#00A6FB]/20 text-[#00A6FB] text-[9px] font-bold">
                                   {candidatesMap[sug.id].length}
@@ -458,6 +639,37 @@ export default function AIDirectorPlanPanel({
 
                           {expandedCandidates[sug.id] && (
                             <div className="flex flex-col gap-2 p-2 bg-studio-bg/60 rounded-xl border border-studio-border">
+                              {/* Media Type Filter Tabs (Video vs Image) */}
+                              <div className="flex items-center justify-between gap-1 pb-1 border-b border-studio-border/50 text-[10px]">
+                                <span className="text-studio-text-muted">{isRtl ? 'نوع الوسائط:' : 'Media Type:'}</span>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleFetchCandidates(sug, 'video')}
+                                    className={`px-2 py-0.5 rounded text-[10px] font-medium flex items-center gap-1 transition-colors ${
+                                      (mediaTypeFilter[sug.id] || sug.search?.mediaType || 'video') === 'video'
+                                        ? 'bg-[#00A6FB] text-white shadow-sm'
+                                        : 'bg-studio-panel border border-studio-border text-studio-text-muted hover:text-white'
+                                    }`}
+                                  >
+                                    <Video className="w-3 h-3" />
+                                    {isRtl ? 'فيديو' : 'Videos'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleFetchCandidates(sug, 'image')}
+                                    className={`px-2 py-0.5 rounded text-[10px] font-medium flex items-center gap-1 transition-colors ${
+                                      mediaTypeFilter[sug.id] === 'image'
+                                        ? 'bg-[#00A6FB] text-white shadow-sm'
+                                        : 'bg-studio-panel border border-studio-border text-studio-text-muted hover:text-white'
+                                    }`}
+                                  >
+                                    <ImageIcon className="w-3 h-3" />
+                                    {isRtl ? 'صور' : 'Images'}
+                                  </button>
+                                </div>
+                              </div>
+
                               {loadingCandidates[sug.id] ? (
                                 <div className="flex items-center justify-center py-4 gap-2 text-xs text-studio-text-muted">
                                   <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00A6FB]" />
@@ -475,14 +687,19 @@ export default function AIDirectorPlanPanel({
                                 <div className="flex flex-col gap-2">
                                   {candidatesMap[sug.id].map((candidate) => {
                                     const isSelected = selectedCandidateMap[sug.id] === candidate.item.id;
-                                    const resText = `${candidate.item.width || 1920}x${candidate.item.height || 1080}`;
-                                    const durationText = candidate.item.duration ? `${candidate.item.duration.toFixed(1)}s` : 'Static';
+                                    const isApplied = appliedCandidateMap[sug.id] === candidate.item.id;
+                                    const isImg = candidate.item.mediaType === 'image';
+                                    const aspectStr = formatAspectRatio(candidate.item.aspectRatio, candidate.item.width, candidate.item.height);
+                                    const dimText = `${candidate.item.width || (isImg ? 4000 : 1920)} × ${candidate.item.height || (isImg ? 2667 : 1080)}`;
+                                    const durationText = candidate.item.duration ? `${candidate.item.duration.toFixed(1)}s` : null;
 
                                     return (
                                       <div
                                         key={candidate.item.id}
                                         className={`rounded-lg border p-2 flex flex-col gap-2 transition-all ${
-                                          isSelected
+                                          isApplied
+                                            ? 'bg-emerald-500/10 border-emerald-500/50'
+                                            : isSelected
                                             ? 'bg-[#00A6FB]/10 border-[#00A6FB] ring-1 ring-[#00A6FB]'
                                             : 'bg-studio-panel border-studio-border hover:border-studio-border-hover'
                                         }`}
@@ -495,10 +712,24 @@ export default function AIDirectorPlanPanel({
                                               alt={candidate.item.title}
                                               className="w-full h-full object-cover"
                                             />
-                                            <div className="absolute bottom-1 left-1 bg-black/80 px-1 py-0.2 rounded text-[8px] font-mono text-white">
-                                              {durationText}
+                                            <div className="absolute bottom-1 left-1 bg-black/85 px-1 py-0.2 rounded text-[8px] font-mono text-white flex items-center gap-1">
+                                              {isImg ? (
+                                                <>
+                                                  <ImageIcon className="w-2.5 h-2.5 text-[#00A6FB]" />
+                                                  <span>{aspectStr}</span>
+                                                </>
+                                              ) : (
+                                                <>
+                                                  <Video className="w-2.5 h-2.5 text-emerald-400" />
+                                                  <span>{durationText}</span>
+                                                </>
+                                              )}
                                             </div>
-                                            {isSelected && (
+                                            {isApplied ? (
+                                              <div className="absolute top-1 right-1 bg-emerald-500 rounded-full p-0.5 shadow">
+                                                <CheckCircle2 className="w-3.5 h-3.5 text-white" />
+                                              </div>
+                                            ) : isSelected && (
                                               <div className="absolute top-1 right-1 bg-[#00A6FB] rounded-full p-0.5 shadow">
                                                 <CheckCircle2 className="w-3.5 h-3.5 text-white" />
                                               </div>
@@ -517,10 +748,23 @@ export default function AIDirectorPlanPanel({
                                                 </span>
                                               </div>
 
-                                              <div className="flex items-center gap-2 text-[10px] text-studio-text-muted mt-1 font-mono">
-                                                <span>Duration: {durationText}</span>
-                                                <span>•</span>
-                                                <span>{resText}</span>
+                                              {/* Dimensions & Duration (Requirement 6) */}
+                                              <div className="flex flex-col gap-0.5 mt-1 text-[10px] text-studio-text-muted font-mono">
+                                                {isImg ? (
+                                                  <div className="flex items-center gap-1.5">
+                                                    <span className="text-[#00A6FB] font-semibold">Image:</span>
+                                                    <span>{dimText}</span>
+                                                    <span>•</span>
+                                                    <span>Aspect: {aspectStr}</span>
+                                                  </div>
+                                                ) : (
+                                                  <div className="flex items-center gap-1.5">
+                                                    <span className="text-emerald-400 font-semibold">Video:</span>
+                                                    <span>{dimText}</span>
+                                                    <span>•</span>
+                                                    <span>Duration: {durationText}</span>
+                                                  </div>
+                                                )}
                                               </div>
 
                                               {/* Pixabay Source Attribution Requirement */}
@@ -538,30 +782,30 @@ export default function AIDirectorPlanPanel({
                                               </div>
                                             </div>
 
-                                            {/* Action Buttons: [Preview] [Use This] */}
+                                            {/* Action Buttons: [معاينة التموضع] [استخدم هذا] */}
                                             <div className="flex items-center gap-2 mt-2 pt-1 border-t border-studio-border/40">
                                               <button
                                                 type="button"
-                                                onClick={() => setPreviewCandidate(candidate)}
+                                                onClick={() => handleOpenPlacementPreview(sug, candidate)}
                                                 className="px-2 py-0.5 text-[10px] rounded bg-studio-bg hover:bg-studio-panel-header border border-studio-border text-studio-text flex items-center gap-1 transition-colors"
                                               >
-                                                <Eye className="w-3 h-3 text-[#00A6FB]" />
-                                                {isRtl ? 'معاينة' : 'Preview'}
+                                                <Layout className="w-3 h-3 text-[#00A6FB]" />
+                                                {isRtl ? 'معاينة التموضع' : 'Placement Preview'}
                                               </button>
 
                                               <button
                                                 type="button"
-                                                onClick={() => handleSelectCandidate(sug.id, candidate)}
+                                                onClick={() => handleOpenPlacementPreview(sug, candidate)}
                                                 className={`px-2.5 py-0.5 text-[10px] font-semibold rounded transition-all flex items-center gap-1 ${
-                                                  isSelected
+                                                  isApplied
                                                     ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                                                     : 'bg-[#00A6FB] hover:bg-[#0090DA] text-white'
                                                 }`}
                                               >
-                                                {isSelected ? (
+                                                {isApplied ? (
                                                   <>
                                                     <Check className="w-3 h-3" />
-                                                    {isRtl ? 'تم الاختيار (Phase 2C)' : 'Selected for Phase 2C'}
+                                                    {isRtl ? 'تم التطبيق على التايم لاين' : 'Applied to Timeline'}
                                                   </>
                                                 ) : (
                                                   <>
@@ -669,83 +913,292 @@ export default function AIDirectorPlanPanel({
         </div>
       )}
 
-      {/* Interactive Stock Preview Modal (Portaled directly to document.body to escape sidebar clipping) */}
-      {previewCandidate && typeof document !== 'undefined' && createPortal(
+      {/* Phase 3: Visual Placement Preview & Safe Apply Modal */}
+      {placementPreview && typeof document !== 'undefined' && createPortal(
         <div 
-          className="fixed inset-0 z-[99999] bg-black/85 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200"
-          onClick={() => setPreviewCandidate(null)}
+          className="fixed inset-0 z-[99999] bg-black/90 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200"
+          onClick={() => !isApplying && setPlacementPreview(null)}
         >
           <div 
-            className="bg-studio-panel border border-studio-border rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl flex flex-col relative animate-in zoom-in-95 duration-150 mx-4"
+            className="bg-studio-panel border border-studio-border rounded-2xl max-w-3xl w-full overflow-hidden shadow-2xl flex flex-col relative animate-in zoom-in-95 duration-150 mx-4"
             onClick={e => e.stopPropagation()}
           >
+            {/* Modal Header */}
             <div className="flex items-center justify-between p-3.5 border-b border-studio-border bg-studio-panel-header/50">
-              <span className="text-xs font-bold text-studio-text truncate max-w-md">
-                {previewCandidate.item.title}
-              </span>
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="p-1.5 rounded-lg bg-[#00A6FB]/15 border border-[#00A6FB]/30 text-[#00A6FB]">
+                  <Layout className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <span className="text-xs font-bold text-studio-text truncate block">
+                    {placementPreview.candidate.item.title}
+                  </span>
+                  <span className="text-[10px] text-studio-text-muted font-mono block">
+                    {isRtl ? 'معاينة وضعية التموضع قبل التطبيق على التايم لاين' : 'Visual placement preview before timeline application'}
+                  </span>
+                </div>
+              </div>
               <button 
-                onClick={() => setPreviewCandidate(null)}
-                className="text-studio-text-muted hover:text-white p-1 rounded-md transition-colors hover:bg-white/10"
+                onClick={() => !isApplying && setPlacementPreview(null)}
+                disabled={isApplying}
+                className="text-studio-text-muted hover:text-white p-1 rounded-md transition-colors hover:bg-white/10 disabled:opacity-50"
                 title={isRtl ? 'إغلاق المعاينة' : 'Close preview (Esc)'}
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="relative aspect-video bg-black flex items-center justify-center overflow-hidden">
-              {previewCandidate.item.mediaType === 'video' ? (
-                <video 
-                  src={previewCandidate.item.previewUrl || previewCandidate.item.downloadUrl} 
-                  controls 
-                  autoPlay 
-                  loop 
-                  className="w-full h-full object-contain"
-                />
-              ) : (
-                <img 
-                  src={previewCandidate.item.previewUrl || previewCandidate.item.downloadUrl} 
-                  alt={previewCandidate.item.title}
-                  className="w-full h-full object-contain"
-                />
-              )}
+            {/* Layout Mode Switcher Tabs (Requirement 9 & 10) */}
+            <div className="flex items-center justify-between px-4 py-2 border-b border-studio-border/60 bg-studio-bg/60 text-xs">
+              <span className="text-studio-text-muted font-medium text-[11px]">
+                {isRtl ? 'نمط التموضع البصري:' : 'Visual Placement Mode:'}
+              </span>
+              <div className="flex items-center gap-1.5 bg-studio-panel p-1 rounded-xl border border-studio-border">
+                <button
+                  type="button"
+                  onClick={() => setPlacementPreview(prev => prev ? { ...prev, mode: 'full_screen' } : null)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-all ${
+                    placementPreview.mode === 'full_screen'
+                      ? 'bg-[#00A6FB] text-white shadow-sm'
+                      : 'text-studio-text-muted hover:text-studio-text hover:bg-white/5'
+                  }`}
+                >
+                  <Maximize2 className="w-3 h-3" />
+                  <span>{isRtl ? 'شاشة كاملة' : 'Full Screen'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPlacementPreview(prev => prev ? { ...prev, mode: 'picture_in_picture' } : null)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-all ${
+                    placementPreview.mode === 'picture_in_picture'
+                      ? 'bg-[#00A6FB] text-white shadow-sm'
+                      : 'text-studio-text-muted hover:text-studio-text hover:bg-white/5'
+                  }`}
+                >
+                  <Layout className="w-3 h-3" />
+                  <span>{isRtl ? 'صورة داخل صورة' : 'Picture in Picture'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPlacementPreview(prev => prev ? { ...prev, mode: 'split_screen' } : null)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-all ${
+                    placementPreview.mode === 'split_screen'
+                      ? 'bg-[#00A6FB] text-white shadow-sm'
+                      : 'text-studio-text-muted hover:text-studio-text hover:bg-white/5'
+                  }`}
+                >
+                  <Columns className="w-3 h-3" />
+                  <span>{isRtl ? 'شاشة منقسمة' : 'Split Screen'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPlacementPreview(prev => prev ? { ...prev, mode: 'overlay' } : null)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 transition-all ${
+                    placementPreview.mode === 'overlay'
+                      ? 'bg-[#00A6FB] text-white shadow-sm'
+                      : 'text-studio-text-muted hover:text-studio-text hover:bg-white/5'
+                  }`}
+                >
+                  <Layers className="w-3 h-3" />
+                  <span>{isRtl ? 'طبقة علوية' : 'Overlay'}</span>
+                </button>
+              </div>
             </div>
 
-            <div className="p-3.5 flex flex-col gap-2.5 bg-studio-bg/70">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
-                  Score: {previewCandidate.score} / 100
-                </span>
-                <span className="text-studio-text-muted font-mono text-[11px]">
-                  {previewCandidate.item.duration ? `${previewCandidate.item.duration}s` : 'Static'} • {previewCandidate.item.width}x{previewCandidate.item.height}
-                </span>
+            {/* Interactive Visual Canvas Simulator (Requirement 9) */}
+            <div className="relative aspect-video bg-neutral-950 flex items-center justify-center overflow-hidden border-b border-studio-border">
+              {/* Background Video Simulation: Main Video Track */}
+              <div className="absolute inset-0 w-full h-full bg-gradient-to-br from-slate-900 via-neutral-900 to-black flex items-center justify-center overflow-hidden">
+                <div className="absolute inset-0 opacity-20 bg-[radial-gradient(#00A6FB_1px,transparent_1px)] [background-size:16px_16px]" />
+                <div className="text-center opacity-60 flex flex-col items-center gap-1.5 z-0">
+                  <Film className="w-8 h-8 text-neutral-500" />
+                  <span className="text-xs font-mono font-bold tracking-wider text-neutral-400">
+                    MAIN VIDEO TRACK (LAYER 0)
+                  </span>
+                </div>
               </div>
 
-              {previewCandidate.matchReasons.length > 0 && (
-                <div className="text-[11px] text-studio-text-muted bg-studio-panel/60 p-2 rounded-lg border border-studio-border/60">
-                  {previewCandidate.matchReasons.join(' • ')}
+              {/* Layout Mode Rendering: Full Screen */}
+              {placementPreview.mode === 'full_screen' && (
+                <div className="absolute inset-0 w-full h-full z-10 animate-in fade-in zoom-in-95 duration-150">
+                  {placementPreview.candidate.item.mediaType === 'video' ? (
+                    <video 
+                      src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
+                      controls 
+                      autoPlay 
+                      loop 
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <img 
+                      src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
+                      alt={placementPreview.candidate.item.title}
+                      className="w-full h-full object-cover"
+                    />
+                  )}
+                  <div className="absolute top-2 left-2 bg-black/80 px-2 py-0.5 rounded text-[10px] font-mono text-cyan-400 border border-cyan-500/30">
+                    FULL SCREEN B-ROLL
+                  </div>
                 </div>
               )}
 
-              <div className="flex items-center justify-between pt-2 border-t border-studio-border/60">
+              {/* Layout Mode Rendering: Picture In Picture */}
+              {placementPreview.mode === 'picture_in_picture' && (
+                <div className="absolute bottom-4 right-4 w-[34%] aspect-video z-20 rounded-xl overflow-hidden shadow-2xl border-2 border-[#00A6FB] bg-black ring-4 ring-black/40 animate-in fade-in slide-in-from-bottom-2 duration-150">
+                  {placementPreview.candidate.item.mediaType === 'video' ? (
+                    <video 
+                      src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
+                      controls 
+                      autoPlay 
+                      loop 
+                      className="w-full h-full object-contain"
+                    />
+                  ) : (
+                    <img 
+                      src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
+                      alt={placementPreview.candidate.item.title}
+                      className="w-full h-full object-contain"
+                    />
+                  )}
+                  <div className="absolute top-1 left-1 bg-black/80 px-1.5 py-0.2 rounded text-[8px] font-mono text-cyan-400">
+                    PiP B-ROLL
+                  </div>
+                </div>
+              )}
+
+              {/* Layout Mode Rendering: Split Screen */}
+              {placementPreview.mode === 'split_screen' && (
+                <div className="absolute inset-0 w-full h-full z-10 flex">
+                  {/* Left Half: Main Video */}
+                  <div className="w-1/2 h-full border-r border-[#00A6FB]/50 flex items-center justify-center bg-black/40">
+                    <span className="text-[10px] font-mono font-bold text-neutral-400 bg-black/70 px-2 py-0.5 rounded">
+                      MAIN VIDEO (50%)
+                    </span>
+                  </div>
+                  {/* Right Half: B-Roll Asset */}
+                  <div className="w-1/2 h-full bg-black relative animate-in fade-in duration-150">
+                    {placementPreview.candidate.item.mediaType === 'video' ? (
+                      <video 
+                        src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
+                        controls 
+                        autoPlay 
+                        loop 
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <img 
+                        src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
+                        alt={placementPreview.candidate.item.title}
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                    <div className="absolute top-2 right-2 bg-black/80 px-2 py-0.5 rounded text-[10px] font-mono text-cyan-400 border border-cyan-500/30">
+                      SPLIT B-ROLL (50%)
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Layout Mode Rendering: Overlay */}
+              {placementPreview.mode === 'overlay' && (
+                <div className="absolute inset-4 z-20 rounded-xl overflow-hidden border border-[#00A6FB]/60 shadow-2xl bg-black/60 flex items-center justify-center animate-in fade-in zoom-in-95 duration-150">
+                  {placementPreview.candidate.item.mediaType === 'video' ? (
+                    <video 
+                      src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
+                      controls 
+                      autoPlay 
+                      loop 
+                      className="w-full h-full object-contain"
+                    />
+                  ) : (
+                    <img 
+                      src={placementPreview.candidate.item.previewUrl || placementPreview.candidate.item.downloadUrl} 
+                      alt={placementPreview.candidate.item.title}
+                      className="w-full h-full object-contain"
+                    />
+                  )}
+                  <div className="absolute top-2 left-2 bg-black/80 px-2 py-0.5 rounded text-[10px] font-mono text-cyan-400 border border-cyan-500/30">
+                    OVERLAY
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Modal Bottom: Grounded Evidence & Timing Summary & Apply Action */}
+            <div className="p-3.5 flex flex-col gap-2.5 bg-studio-bg/70">
+              {/* Evidence & Placement Summary Box */}
+              <div className="p-2.5 rounded-xl bg-studio-panel/80 border border-studio-border flex flex-col gap-1.5 text-xs">
+                <div className="flex items-center justify-between text-[11px] font-mono">
+                  <span className="text-[#00A6FB] font-semibold flex items-center gap-1">
+                    <Sparkles className="w-3.5 h-3.5 text-[#00A6FB]" />
+                    {isRtl ? 'دليل النص المطابق:' : 'Evidence:'} {placementPreview.suggestion.evidence?.start.toFixed(1)}s - {placementPreview.suggestion.evidence?.end.toFixed(1)}s
+                  </span>
+                  <span className="text-emerald-400 font-semibold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                    {isRtl ? 'التموضع المقترح:' : 'Placement:'} {placementPreview.suggestion.placement?.start.toFixed(1)}s ({placementPreview.suggestion.placement?.duration.toFixed(1)}s)
+                  </span>
+                </div>
+
+                <div className="text-studio-text italic font-medium border-r-2 border-[#00A6FB] pr-2 my-0.5 leading-relaxed text-[11px]">
+                  "{placementPreview.suggestion.evidence?.text}"
+                </div>
+
+                <div className="flex items-center justify-between text-[10px] text-studio-text-muted font-mono pt-1 border-t border-studio-border/50">
+                  <span>
+                    Resolution: {placementPreview.candidate.item.width} × {placementPreview.candidate.item.height} (Aspect: {formatAspectRatio(placementPreview.candidate.item.aspectRatio, placementPreview.candidate.item.width, placementPreview.candidate.item.height)})
+                  </span>
+                  <span>
+                    Score: {placementPreview.candidate.score} / 100
+                  </span>
+                </div>
+              </div>
+
+              {/* Action Buttons: Cancel and [Apply to Timeline] */}
+              <div className="flex items-center justify-between pt-1 border-t border-studio-border/60">
                 <a
-                  href={previewCandidate.item.sourcePageUrl}
+                  href={placementPreview.candidate.item.sourcePageUrl}
                   target="_blank"
                   rel="noreferrer"
                   className="text-xs text-[#00A6FB] hover:underline flex items-center gap-1 font-medium"
                 >
-                  Source: Pixabay <ExternalLink className="w-3 h-3" />
+                  Pixabay Attribution <ExternalLink className="w-3 h-3" />
                 </a>
 
-                <button
-                  onClick={() => {
-                    toast.success(isRtl ? 'تم اختيار اللقطة للمرحلة 2C' : 'Candidate marked for Phase 2C');
-                    setPreviewCandidate(null);
-                  }}
-                  className="px-3.5 py-1.5 bg-[#00A6FB] hover:bg-[#0090DA] text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-sm"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  {isRtl ? 'استخدم هذا (Phase 2C)' : 'Use This (Phase 2C)'}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPlacementPreview(null)}
+                    disabled={isApplying}
+                    className="px-3.5 py-1.5 rounded-lg border border-studio-border text-studio-text-muted hover:text-white text-xs font-semibold hover:bg-white/5 transition-colors disabled:opacity-50"
+                  >
+                    {isRtl ? 'إلغاء' : 'Cancel'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleApplySuggestion(
+                      placementPreview.suggestion,
+                      placementPreview.candidate,
+                      placementPreview.mode
+                    )}
+                    disabled={isApplying}
+                    className="px-4 py-1.5 bg-[#00A6FB] hover:bg-[#0090DA] text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 shadow-md disabled:opacity-50"
+                  >
+                    {isApplying ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>{isRtl ? 'جاري التطبيق على التايم لاين...' : 'Applying to Timeline...'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>{isRtl ? 'تطبيق على التايم لاين' : 'Apply to Timeline'}</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
           </div>

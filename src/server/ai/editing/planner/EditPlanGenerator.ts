@@ -8,10 +8,12 @@ import { SignalAggregator } from '../signals/SignalAggregator';
 import { SceneAnalyzer } from '../signals/SceneAnalyzer';
 import { CreativeIntentEngine } from './CreativeIntentEngine';
 
+import { PlacementCalculator } from '../execution/PlacementCalculator';
+
 /**
  * Edit Plan Generator
- * Orchestrates the Phase 1 AI Editing Intelligence pipeline:
- * Signals -> Silence Classification -> Scene Analysis -> Creative Intent -> Validated EditPlan.
+ * Orchestrates the Phase 1 & Phase 3 AI Editing Intelligence pipeline:
+ * Signals -> Silence Classification -> Scene Analysis -> Creative Intent -> Timing Drift Gate -> Validated EditPlan.
  */
 export class EditPlanGenerator {
   public static async generatePlan(request: AnalyzePlanRequest): Promise<EditPlan> {
@@ -33,20 +35,40 @@ export class EditPlanGenerator {
     // 3. Creative Intent Evaluation (Conservative suggestions)
     const rawSuggestions = CreativeIntentEngine.evaluate(signals, scenes, density);
 
-    // 4. Validate & Sanitize Suggestions
+    // 4. Validate & Sanitize Suggestions with Timing Drift Gate
     const validSuggestions: EditSuggestion[] = [];
     for (const s of rawSuggestions) {
       if (
-        typeof s.start === 'number' &&
-        typeof s.duration === 'number' &&
-        s.duration > 0 &&
-        s.confidence >= 0 &&
-        s.confidence <= 1.0 &&
-        typeof s.intent === 'string' &&
-        typeof s.reason === 'string'
+        typeof s.start !== 'number' ||
+        typeof s.duration !== 'number' ||
+        s.duration <= 0 ||
+        s.confidence < 0 ||
+        s.confidence > 1.0 ||
+        typeof s.intent !== 'string' ||
+        typeof s.reason !== 'string'
       ) {
-        validSuggestions.push(s);
+        continue;
       }
+
+      // Timing Drift Gate (Reject or correct bad timing)
+      if (s.evidence && s.placement) {
+        const timingVal = PlacementCalculator.validateTiming(s.placement, s.evidence);
+        if (!timingVal.valid) {
+          // Reject suggestions with severe timing drift (> 5s before evidence)
+          if (s.evidence.start - s.placement.start > 5.0) {
+            console.warn(`[EditPlanGenerator] Rejecting suggestion ${s.id} due to severe timing drift (${s.placement.start}s vs evidence ${s.evidence.start}s)`);
+            continue;
+          }
+          // Otherwise safely correct placement
+          if (timingVal.correctedPlacement) {
+            s.placement = timingVal.correctedPlacement;
+            s.start = timingVal.correctedPlacement.start;
+            s.duration = timingVal.correctedPlacement.duration;
+          }
+        }
+      }
+
+      validSuggestions.push(s);
     }
 
     // 5. Generate Summary Statistics

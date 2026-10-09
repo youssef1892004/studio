@@ -8,6 +8,7 @@ import {
   VisualAssetSource
 } from '../editing-intelligence.types';
 import { SemanticVisualClassifier } from '../signals/SemanticVisualClassifier';
+import { PlacementCalculator } from '../execution/PlacementCalculator';
 
 /**
  * Creative Intent Engine (V2 - Multi-Factor Intelligence)
@@ -72,6 +73,17 @@ export class CreativeIntentEngine {
           duration: Number(silence.duration.toFixed(2)),
           intent: 'Remove excessive awkward silence to maintain viewer pacing and retention.',
           reason: silence.reason || `Detected ${silence.duration.toFixed(1)}s of inactive silence with no speech or visual media.`,
+          evidence: {
+            start: Number(silence.start.toFixed(2)),
+            end: Number(silence.end.toFixed(2)),
+            text: silence.reason || 'Detected dead air silence interval',
+            matchedConcept: 'dead_air',
+          },
+          placement: {
+            start: Number(silence.start.toFixed(2)),
+            duration: Number(silence.duration.toFixed(2)),
+            mode: 'full_screen',
+          },
           search: {
             queries: [],
             mediaType: 'video',
@@ -202,12 +214,35 @@ export class CreativeIntentEngine {
         0.10 * (1.0 - sRel)
       ).toFixed(2));
 
-      const isSpacingAdequate = (scene.start - lastEditTime) >= config.minSpacing;
+      // ---------------------------------------------------------------------
+      // Phase 3: Evidence Grounding and Placement Window Calculation
+      // ---------------------------------------------------------------------
+      const triggers = visualAnalysis.matchedTriggers || scene.visualOpportunities;
+      const evidence = PlacementCalculator.extractEvidenceSpan(
+        signals,
+        triggers,
+        visualAnalysis.primaryConcept || scene.topic,
+        { start: scene.start, end: scene.end, text: spokenWords || scene.topic }
+      );
+
+      // Deterministic Safe Placement Window Calculation
+      const placement = PlacementCalculator.calculatePlacement(evidence, {
+        treatmentType: selectedTreatment,
+        conceptId,
+        projectDuration: signals.duration,
+        lastEditTime,
+        existingClips: signals.existingClips,
+        minSpacing: config.minSpacing,
+      });
+
+      // Timing Validation Gate (recalculates or corrects if drifting significantly before evidence)
+      const timingVal = PlacementCalculator.validateTiming(placement, evidence);
+      const finalPlacement = timingVal.valid ? placement : (timingVal.correctedPlacement || placement);
+
+      const isSpacingAdequate = (finalPlacement.start - lastEditTime) >= config.minSpacing;
 
       // Decision Gate: Score exceeds density threshold AND spacing is respected
       if (brollScore >= config.minBrollScore && isSpacingAdequate && !hasOverlayBrollAlready) {
-        const brollDuration = Number(Math.min(4.5, Math.max(2.5, sceneDuration * 0.55)).toFixed(1));
-        
         // ---------------------------------------------------------------------
         // Sponsor / Brand Mentions vs Stock Visual Resolution
         // ---------------------------------------------------------------------
@@ -239,21 +274,26 @@ export class CreativeIntentEngine {
           }
         }
 
+        const isStaticMedia = selectedTreatment === 'diagram' || selectedTreatment === 'brand_logo' || assetSource === 'brand_asset';
+
         suggestions.push({
-          id: `broll_${scene.id}_${Math.round(scene.start)}`,
+          id: `broll_${scene.id}_${Math.round(finalPlacement.start)}`,
           type: 'visual_broll',
-          start: Number(scene.start.toFixed(2)),
-          duration: brollDuration,
+          start: finalPlacement.start,
+          duration: finalPlacement.duration,
+          evidence,
+          placement: finalPlacement,
           intent: intentTitle,
           reason: reasonText,
           search: {
             queries: searchQueries,
-            mediaType: 'video',
+            mediaType: isStaticMedia ? 'image' : 'video',
             orientation: signals.aspectRatio === '9:16' ? 'vertical' : 'horizontal',
-            targetDuration: brollDuration,
+            targetDuration: finalPlacement.duration,
           },
           assetSource,
           treatmentType: selectedTreatment,
+          visualTreatment: selectedTreatment,
           conceptId,
           confidence: brollScore,
           priority: (scene.stage === 'hook' || brollScore >= 0.85) ? 'critical' : 'high',
@@ -261,21 +301,36 @@ export class CreativeIntentEngine {
         });
 
         // Update Coverage & Treatment History
-        coverage.visualizedAt.push(scene.start);
+        coverage.visualizedAt.push(finalPlacement.start);
         coverage.visualTreatmentTypes.push(selectedTreatment);
-        recentTreatments.push({ type: selectedTreatment, time: scene.start });
-        recentVisualConcepts.push({ concept: conceptKey, time: scene.start });
-        lastEditTime = scene.start + brollDuration;
+        recentTreatments.push({ type: selectedTreatment, time: finalPlacement.start });
+        recentVisualConcepts.push({ concept: conceptKey, time: finalPlacement.start });
+        lastEditTime = finalPlacement.start + finalPlacement.duration;
       }
 
       // Rule: Hook Text Emphasis
       if (scene.stage === 'hook' && scene.entities.length > 0 && density !== 'minimal') {
         const textDuration = 2.0;
+        const textStart = Number((scene.start + 0.3).toFixed(2));
         suggestions.push({
           id: `text_emphasis_${scene.id}`,
           type: 'text_emphasis',
-          start: Number((scene.start + 0.3).toFixed(2)),
+          start: textStart,
           duration: textDuration,
+          evidence: {
+            start: Number(scene.start.toFixed(2)),
+            end: Number((scene.start + textDuration).toFixed(2)),
+            text: scene.entities[0],
+            matchedConcept: 'text_hook',
+          },
+          placement: {
+            start: textStart,
+            duration: textDuration,
+            mode: 'overlay',
+            position: { x: 0.1, y: 0.75 },
+            size: { width: 0.8, height: 0.15 },
+            fit: 'contain',
+          },
           intent: `Display bold key subject anchor "${scene.entities[0]}" to hook viewer immediately.`,
           reason: `Early retention hook benefits from immediate on-screen textual anchor for the subject "${scene.entities[0]}".`,
           search: {
@@ -300,6 +355,17 @@ export class CreativeIntentEngine {
           type: 'sound_effect',
           start: 0.1,
           duration: 1.0,
+          evidence: {
+            start: 0.1,
+            end: 1.1,
+            text: 'Intro acoustic accent',
+            matchedConcept: 'sound_effect',
+          },
+          placement: {
+            start: 0.1,
+            duration: 1.0,
+            mode: 'overlay',
+          },
           intent: 'Intro acoustic riser/whoosh to capture immediate audio attention.',
           reason: 'Beginning of the video benefits from subtle sound design to accentuate the opening visual.',
           search: {
@@ -325,6 +391,17 @@ export class CreativeIntentEngine {
               type: 'sound_effect',
               start: Number(silence.start.toFixed(2)),
               duration: 1.2,
+              evidence: {
+                start: Number(silence.start.toFixed(2)),
+                end: Number(silence.end.toFixed(2)),
+                text: silence.reason || 'Dramatic pause acoustic accent',
+                matchedConcept: 'sound_effect',
+              },
+              placement: {
+                start: Number(silence.start.toFixed(2)),
+                duration: 1.2,
+                mode: 'overlay',
+              },
               intent: 'Add subtle acoustic punctuation to accentuate dramatic reveal.',
               reason: silence.reason || 'Dramatic pause following significant statement or key figure.',
               search: {
@@ -347,11 +424,6 @@ export class CreativeIntentEngine {
     // -------------------------------------------------------------------------
     // 4. Evaluate Justified Topic Transitions
     // -------------------------------------------------------------------------
-    // A transition is strictly gated on:
-    // 1. Legitimate semantic scene boundary
-    // 2. Narrative structure change (e.g. core explanation -> sponsor / cta / climax)
-    // 3. Clear pause duration (>= 0.8s) at a completed thought
-    // NOT pause duration alone!
     if (config.enableTransitions && scenes.length >= 2) {
       for (let i = 0; i < scenes.length - 1; i++) {
         const sceneA = scenes[i];
@@ -379,6 +451,18 @@ export class CreativeIntentEngine {
               type: 'transition',
               start: Number(Math.max(0, boundaryTime - 0.3).toFixed(2)),
               duration: 0.6,
+              evidence: {
+                start: Number(boundaryTime.toFixed(2)),
+                end: Number((boundaryTime + 0.6).toFixed(2)),
+                text: `Transition between "${sceneA.topic.slice(0, 25)}" and "${sceneB.topic.slice(0, 25)}"`,
+                matchedConcept: 'topic_transition',
+              },
+              placement: {
+                start: Number(Math.max(0, boundaryTime - 0.3).toFixed(2)),
+                duration: 0.6,
+                mode: 'full_screen',
+                fit: 'cover',
+              },
               intent: `Smooth transition between "${sceneA.topic.slice(0, 25)}" and "${sceneB.topic.slice(0, 25)}".`,
               reason: `Narrative boundary shift from ${sceneA.stage} to ${sceneB.stage} with a natural thought pause (${matchingSilence.duration.toFixed(2)}s).`,
               search: {

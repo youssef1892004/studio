@@ -201,6 +201,17 @@ async function runAllPhase2Tests() {
         queries: [],
         mediaType: 'image',
       },
+      evidence: {
+        start: 120.0,
+        end: 124.0,
+        text: 'شعار شركة هلالي',
+        matchedConcept: 'sponsor_brand',
+      },
+      placement: {
+        start: 120.0,
+        duration: 4.0,
+        mode: 'picture_in_picture',
+      },
       status: 'suggested',
     };
 
@@ -652,6 +663,17 @@ async function runAllPhase2Tests() {
       suggestedDuration: 5.0,
       suggestedTimeRange: { start: 130.0, end: 135.0 },
       search: { queries: [], mediaType: 'image' },
+      evidence: {
+        start: 130.0,
+        end: 135.0,
+        text: 'شعار شركة هلالي',
+        matchedConcept: 'sponsor_brand',
+      },
+      placement: {
+        start: 130.0,
+        duration: 5.0,
+        mode: 'picture_in_picture',
+      },
       status: 'suggested',
     };
 
