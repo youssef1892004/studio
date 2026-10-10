@@ -16,13 +16,12 @@ export const TextLayerRenderer: React.FC<TextLayerRendererProps> = ({
   compositionWidth,
 }) => {
   const textData = layer.textData;
-  if (!textData || !textData.content) return null;
-
-  const content = textData.content;
+  const content = textData?.content || '';
   const isSubtitle = layer.type === 'subtitle';
 
   // Format multi-line subtitles into at most 2 balanced lines
   const displayLines = useMemo(() => {
+    if (!content) return [];
     if (isSubtitle) {
       return formatSubtitleLinesWidthAware(content);
     }
@@ -31,6 +30,8 @@ export const TextLayerRenderer: React.FC<TextLayerRendererProps> = ({
     }
     return [content];
   }, [content, isSubtitle]);
+
+  if (!textData || !content) return null;
 
   // Construct shadow and stroke styles
   const textShadowStyle = textData.textShadow?.enabled
