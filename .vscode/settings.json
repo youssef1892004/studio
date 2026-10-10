@@ -1,0 +1,4 @@
+{
+    "css.lint.unknownAtRules": "ignore",
+    "cmake.sourceDirectory": "/home/alaar/Desktop/proDev/Muejam/studio/video_to_text/pkg/whisper.cpp"
+}

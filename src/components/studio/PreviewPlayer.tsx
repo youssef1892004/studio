@@ -1,0 +1,176 @@
+'use client';
+
+import React, { useMemo } from 'react';
+import { DeterministicPreviewRenderer } from './preview/DeterministicPreviewRenderer';
+import { TimelineItem } from '@/lib/types';
+
+export interface PreviewPlayerProps {
+  timelineItems?: TimelineItem[];
+  // Multi-layer support
+  layers?: any[];
+  activeId?: string | null;
+
+  // Legacy/Single Item support
+  activeMedia?: { id?: string; url: string; type: string; start: number; volume?: number; mediaStartOffset?: number } | null;
+
+  isPlaying?: boolean;
+  currentTime?: number;
+  onPlayPause?: () => void;
+  onSeek?: (time: number) => void;
+  onVolumeChange?: (volume: number) => void;
+  playbackRate?: number;
+  activeTextItems?: { id: string; content: string; style: any; animation?: any; start?: number; duration?: number }[];
+  onTextUpdate?: (id: string, newStyle: any) => void;
+  aspectRatio?: number;
+  activePresetId?: string;
+  onPresetChange?: (presetId: string) => void;
+  activeTransform?: { scale: number; x: number; y: number; rotation: number; baseWidthPercent?: number; baseHeightPercent?: number };
+  onTransformUpdate?: (transform: { scale: number; x: number; y: number; rotation: number; baseWidthPercent?: number; baseHeightPercent?: number }) => void;
+  onEditItem?: (id: string | null, type?: 'text' | 'media') => void;
+  onMediaMetaUpdate?: (id: string, meta: { w: number; h: number; dur?: number }) => void;
+  globalFilter?: string;
+  canvasSettings?: { bgColor: string; blur: boolean; safeZone: string; padding: string };
+}
+
+export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
+  timelineItems: timelineItemsProp,
+  layers = [],
+  activeId,
+  activeMedia,
+  isPlaying = false,
+  currentTime = 0,
+  onPlayPause,
+  onSeek,
+  playbackRate = 1.0,
+  activeTextItems = [],
+  onTextUpdate,
+  aspectRatio = 16 / 9,
+  activePresetId,
+  onPresetChange,
+  activeTransform,
+  onTransformUpdate,
+  onEditItem,
+  canvasSettings,
+}) => {
+  // Normalize incoming items to standard TimelineItem[]
+  const timelineItems: TimelineItem[] = useMemo(() => {
+    // 1. Prefer explicitly passed complete timelineItems array
+    const sourceItems =
+      timelineItemsProp && timelineItemsProp.length > 0
+        ? timelineItemsProp
+        : layers && layers.length > 0
+        ? layers
+        : [];
+
+    if (sourceItems.length > 0) {
+      const mapped: TimelineItem[] = sourceItems.map((layer, index) => {
+        const itemUrl =
+          layer.url ||
+          layer.source ||
+          (layer as any).src ||
+          (layer as any).file ||
+          (typeof layer.content === 'string' &&
+          (layer.content.startsWith('http') ||
+            layer.content.startsWith('blob:') ||
+            layer.content.startsWith('/') ||
+            layer.content.startsWith('data:'))
+            ? layer.content
+            : undefined);
+
+        return {
+          id: layer.id || `layer-${index}`,
+          type: layer.type || 'video',
+          start: layer.start ?? 0,
+          duration: layer.duration ?? 10,
+          content: layer.content || itemUrl || '',
+          url: itemUrl,
+          layerIndex: layer.layerIndex ?? index,
+          mediaStartOffset: layer.mediaStartOffset ?? 0,
+          volume: layer.volume ?? 1.0,
+          transform: layer.id === activeId && activeTransform ? activeTransform : layer.transform,
+          textStyle: layer.textStyle || layer.style,
+          visible: layer.visible ?? true,
+          hidden: layer.hidden ?? false,
+          locked: layer.locked ?? false,
+        };
+      });
+
+      // Merge activeTextItems if any are passed separately and not already in mapped
+      if (activeTextItems && activeTextItems.length > 0) {
+        activeTextItems.forEach((t, idx) => {
+          if (!mapped.some((m) => m.id === t.id)) {
+            mapped.push({
+              id: t.id || `text-${idx}`,
+              type: 'text',
+              content: t.content,
+              start: t.start ?? 0,
+              duration: t.duration ?? 1000,
+              textStyle: t.style,
+            });
+          }
+        });
+      }
+
+      return mapped;
+    }
+
+    // 2. Fallback for single activeMedia / activeTextItems
+    const fallbackItems: TimelineItem[] = [];
+    if (activeMedia) {
+      fallbackItems.push({
+        id: activeMedia.id || 'active-media',
+        type: (activeMedia.type || 'video') as any,
+        content: activeMedia.url,
+        url: activeMedia.url,
+        start: activeMedia.start || 0,
+        duration: 1000,
+        mediaStartOffset: activeMedia.mediaStartOffset || 0,
+        volume: activeMedia.volume ?? 1.0,
+        transform: activeTransform,
+      });
+    }
+
+    if (activeTextItems && activeTextItems.length > 0) {
+      activeTextItems.forEach((t, idx) => {
+        fallbackItems.push({
+          id: t.id || `text-${idx}`,
+          type: 'text',
+          content: t.content,
+          start: t.start ?? 0,
+          duration: t.duration ?? 1000,
+          textStyle: t.style,
+        });
+      });
+    }
+
+    return fallbackItems;
+  }, [timelineItemsProp, layers, activeMedia, activeTransform, activeTextItems, activeId]);
+
+  return (
+    <div className="w-full h-full relative select-none">
+      <DeterministicPreviewRenderer
+        timelineItems={timelineItems}
+        currentTime={currentTime}
+        isPlaying={isPlaying}
+        playbackRate={playbackRate}
+        aspectRatio={aspectRatio}
+        activePresetId={activePresetId}
+        onPresetChange={onPresetChange}
+        canvasSettings={canvasSettings}
+        activeId={activeId}
+        onSelectLayer={(id) => onEditItem?.(id || null, 'media')}
+        onTransformUpdate={onTransformUpdate}
+        onTextUpdate={(id, text) => {
+          const textItem = activeTextItems.find((t) => t.id === id);
+          if (textItem && onTextUpdate) {
+            onTextUpdate(id, { ...textItem.style, content: text });
+          }
+        }}
+        onSeek={onSeek}
+        onPlayPause={onPlayPause}
+      />
+    </div>
+  );
+};
+
+export default PreviewPlayer;

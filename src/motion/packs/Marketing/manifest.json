@@ -1,0 +1,10 @@
+{
+  "id": "marketing",
+  "name": "Marketing Pack",
+  "version": "1.0.0",
+  "description": "Promotional, discounts, CTA buttons, social media and lead gen motion assets.",
+  "supportedLanguages": ["en", "ar"],
+  "supportedPlatforms": ["web", "mobile"],
+  "categories": ["icons", "emoji", "stickers", "callouts", "shapes"],
+  "minEngineVersion": "1.0.0"
+}

@@ -1,0 +1,10 @@
+{
+  "id": "gaming",
+  "name": "Gaming Pack",
+  "version": "1.0.0",
+  "description": "Esports, streamer, gaming overlays and high energy motion graphics.",
+  "supportedLanguages": ["en", "ar"],
+  "supportedPlatforms": ["web", "mobile"],
+  "categories": ["icons", "emoji", "stickers", "callouts", "shapes"],
+  "minEngineVersion": "1.0.0"
+}

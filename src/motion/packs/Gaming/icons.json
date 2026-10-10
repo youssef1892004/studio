@@ -1,0 +1,14 @@
+[
+  {
+    "id": "game_controller",
+    "name": "Game Controller Icon",
+    "category": "icons",
+    "keywords": ["game", "controller", "joystick", "play", "esports", "gaming"],
+    "style": "neon",
+    "language": "en",
+    "supportedPlatforms": ["web", "mobile"],
+    "tags": ["gaming"],
+    "relativePath": "icons/game_controller.svg",
+    "version": "1.0.0"
+  }
+]

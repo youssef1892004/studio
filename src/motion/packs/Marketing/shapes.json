@@ -1,0 +1,14 @@
+[
+  {
+    "id": "mkt_sparkle_star",
+    "name": "Sparkle Burst Shape",
+    "category": "shapes",
+    "keywords": ["sparkle", "burst", "star", "magic"],
+    "style": "animated",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["marketing"],
+    "relativePath": "shapes/mkt_sparkle_star.svg",
+    "version": "1.0.0"
+  }
+]

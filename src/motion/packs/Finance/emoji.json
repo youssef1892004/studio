@@ -1,0 +1,14 @@
+[
+  {
+    "id": "fin_coin_emoji",
+    "name": "Gold Coin Emoji",
+    "category": "emoji",
+    "keywords": ["coin", "gold", "crypto", "profit"],
+    "style": "3d_emoji",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["finance"],
+    "relativePath": "emoji/fin_coin_emoji.png",
+    "version": "1.0.0"
+  }
+]

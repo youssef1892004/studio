@@ -1,0 +1,4363 @@
+{
+  "resource_version": 702,
+  "metadata": {
+    "version": 3,
+    "sources": [
+      {
+        "name": "default",
+        "kind": "postgres",
+        "tables": [
+          {
+            "table": {
+              "name": "Asset",
+              "schema": "Voice_Studio"
+            },
+            "array_relationships": [
+              {
+                "name": "effects",
+                "using": {
+                  "foreign_key_constraint_on": {
+                    "column": "asset_id",
+                    "table": {
+                      "name": "effects",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "project_links",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "project_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "projects",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              }
+            ],
+            "insert_permissions": [
+              {
+                "role": "user",
+                "permission": {
+                  "check": {},
+                  "columns": [
+                    "image_url",
+                    "video_url",
+                    "voice_url",
+                    "id",
+                    "project_id"
+                  ]
+                },
+                "comment": ""
+              }
+            ],
+            "select_permissions": [
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "image_url",
+                    "video_url",
+                    "voice_url",
+                    "id",
+                    "project_id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              }
+            ],
+            "update_permissions": [
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "image_url",
+                    "video_url",
+                    "voice_url",
+                    "id",
+                    "project_id"
+                  ],
+                  "filter": {},
+                  "check": null
+                },
+                "comment": ""
+              }
+            ],
+            "delete_permissions": [
+              {
+                "role": "user",
+                "permission": {
+                  "filter": {}
+                },
+                "comment": ""
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "Plans",
+              "schema": "Voice_Studio"
+            },
+            "array_relationships": [
+              {
+                "name": "plainspayment",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "plan_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "payments",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "plainsubs",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "plan_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "subscriptions",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "user_plains",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "paln_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "admin_log",
+              "schema": "Voice_Studio"
+            },
+            "array_relationships": [
+              {
+                "name": "adminlogs",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "admin_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "audio_assets",
+              "schema": "Voice_Studio"
+            },
+            "object_relationships": [
+              {
+                "name": "project",
+                "using": {
+                  "foreign_key_constraint_on": "project_id"
+                }
+              }
+            ],
+            "array_relationships": [
+              {
+                "name": "voice_generations",
+                "using": {
+                  "foreign_key_constraint_on": {
+                    "column": "audio_asset_id",
+                    "table": {
+                      "name": "voice_generations",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "blocks",
+              "schema": "Voice_Studio"
+            },
+            "array_relationships": [
+              {
+                "name": "projectblock",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "project_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "projects",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              }
+            ],
+            "insert_permissions": [
+              {
+                "role": "user",
+                "permission": {
+                  "check": {},
+                  "columns": [
+                    "block_index",
+                    "content",
+                    "created_at",
+                    "error",
+                    "id",
+                    "project_id",
+                    "provider",
+                    "s3_url",
+                    "voice"
+                  ]
+                },
+                "comment": ""
+              }
+            ],
+            "select_permissions": [
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "block_index",
+                    "content",
+                    "error",
+                    "provider",
+                    "s3_url",
+                    "voice",
+                    "created_at",
+                    "id",
+                    "project_id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              }
+            ],
+            "update_permissions": [
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "block_index",
+                    "content",
+                    "error",
+                    "provider",
+                    "s3_url",
+                    "voice",
+                    "created_at",
+                    "id",
+                    "project_id"
+                  ],
+                  "filter": {},
+                  "check": null
+                },
+                "comment": ""
+              }
+            ],
+            "delete_permissions": [
+              {
+                "role": "user",
+                "permission": {
+                  "filter": {}
+                },
+                "comment": ""
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "colne_voice",
+              "schema": "Voice_Studio"
+            },
+            "array_relationships": [
+              {
+                "name": "uservioces_clones",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "user_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "conversation_memory",
+              "schema": "Voice_Studio"
+            },
+            "array_relationships": [
+              {
+                "name": "conv_mem",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "conversation_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "conversations",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "conversations",
+              "schema": "Voice_Studio"
+            },
+            "array_relationships": [
+              {
+                "name": "conv_mem",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "conversation_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "conversation_memory",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "conv_mes",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "conversation_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "messages",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "conv_pro",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "project_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "projects",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "conv_user",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "user_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "effect_instances",
+              "schema": "Voice_Studio"
+            },
+            "object_relationships": [
+              {
+                "name": "effect",
+                "using": {
+                  "foreign_key_constraint_on": "effect_id"
+                }
+              },
+              {
+                "name": "project",
+                "using": {
+                  "foreign_key_constraint_on": "project_id"
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "effects",
+              "schema": "Voice_Studio"
+            },
+            "object_relationships": [
+              {
+                "name": "Asset",
+                "using": {
+                  "foreign_key_constraint_on": "asset_id"
+                }
+              },
+              {
+                "name": "user",
+                "using": {
+                  "foreign_key_constraint_on": "created_by"
+                }
+              }
+            ],
+            "array_relationships": [
+              {
+                "name": "effect_instances",
+                "using": {
+                  "foreign_key_constraint_on": {
+                    "column": "effect_id",
+                    "table": {
+                      "name": "effect_instances",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "project_effect_instances",
+                "using": {
+                  "foreign_key_constraint_on": {
+                    "column": "effect_id",
+                    "table": {
+                      "name": "project_effect_instances",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              }
+            ],
+            "insert_permissions": [
+              {
+                "role": "public",
+                "permission": {
+                  "check": {},
+                  "columns": [
+                    "tags",
+                    "size_bytes",
+                    "is_public",
+                    "channels",
+                    "duration_ms",
+                    "height",
+                    "sample_rate",
+                    "width",
+                    "fps",
+                    "attribution",
+                    "cdn_url",
+                    "file_ext",
+                    "kind",
+                    "license_name",
+                    "license_url",
+                    "mime_type",
+                    "name",
+                    "s3_bucket",
+                    "s3_key",
+                    "created_at",
+                    "updated_at",
+                    "asset_id",
+                    "created_by",
+                    "id"
+                  ]
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "check": {},
+                  "columns": [
+                    "tags",
+                    "size_bytes",
+                    "is_public",
+                    "channels",
+                    "duration_ms",
+                    "height",
+                    "sample_rate",
+                    "width",
+                    "fps",
+                    "attribution",
+                    "cdn_url",
+                    "file_ext",
+                    "kind",
+                    "license_name",
+                    "license_url",
+                    "mime_type",
+                    "name",
+                    "s3_bucket",
+                    "s3_key",
+                    "created_at",
+                    "updated_at",
+                    "asset_id",
+                    "created_by",
+                    "id"
+                  ]
+                },
+                "comment": ""
+              }
+            ],
+            "select_permissions": [
+              {
+                "role": "public",
+                "permission": {
+                  "columns": [
+                    "tags",
+                    "size_bytes",
+                    "is_public",
+                    "channels",
+                    "duration_ms",
+                    "height",
+                    "sample_rate",
+                    "width",
+                    "fps",
+                    "attribution",
+                    "cdn_url",
+                    "file_ext",
+                    "kind",
+                    "license_name",
+                    "license_url",
+                    "mime_type",
+                    "name",
+                    "s3_bucket",
+                    "s3_key",
+                    "created_at",
+                    "updated_at",
+                    "asset_id",
+                    "created_by",
+                    "id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "tags",
+                    "size_bytes",
+                    "is_public",
+                    "channels",
+                    "duration_ms",
+                    "height",
+                    "sample_rate",
+                    "width",
+                    "fps",
+                    "attribution",
+                    "cdn_url",
+                    "file_ext",
+                    "kind",
+                    "license_name",
+                    "license_url",
+                    "mime_type",
+                    "name",
+                    "s3_bucket",
+                    "s3_key",
+                    "created_at",
+                    "updated_at",
+                    "asset_id",
+                    "created_by",
+                    "id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              }
+            ],
+            "update_permissions": [
+              {
+                "role": "public",
+                "permission": {
+                  "columns": [
+                    "tags",
+                    "size_bytes",
+                    "is_public",
+                    "channels",
+                    "duration_ms",
+                    "height",
+                    "sample_rate",
+                    "width",
+                    "fps",
+                    "attribution",
+                    "cdn_url",
+                    "file_ext",
+                    "kind",
+                    "license_name",
+                    "license_url",
+                    "mime_type",
+                    "name",
+                    "s3_bucket",
+                    "s3_key",
+                    "created_at",
+                    "updated_at",
+                    "asset_id",
+                    "created_by",
+                    "id"
+                  ],
+                  "filter": {},
+                  "check": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "tags",
+                    "size_bytes",
+                    "is_public",
+                    "channels",
+                    "duration_ms",
+                    "height",
+                    "sample_rate",
+                    "width",
+                    "fps",
+                    "attribution",
+                    "cdn_url",
+                    "file_ext",
+                    "kind",
+                    "license_name",
+                    "license_url",
+                    "mime_type",
+                    "name",
+                    "s3_bucket",
+                    "s3_key",
+                    "created_at",
+                    "updated_at",
+                    "asset_id",
+                    "created_by",
+                    "id"
+                  ],
+                  "filter": {},
+                  "check": {}
+                },
+                "comment": ""
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "evaluation_metrics",
+              "schema": "Voice_Studio"
+            },
+            "array_relationships": [
+              {
+                "name": "eva_metr",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "evaluation_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "video_evaluations",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "messages",
+              "schema": "Voice_Studio"
+            },
+            "array_relationships": [
+              {
+                "name": "conv_mes",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "conversation_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "conversations",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "payments",
+              "schema": "Voice_Studio"
+            },
+            "array_relationships": [
+              {
+                "name": "plainspayment",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "plan_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Plans",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "userpayments",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "user_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "project_effect_instances",
+              "schema": "Voice_Studio"
+            },
+            "object_relationships": [
+              {
+                "name": "effect",
+                "using": {
+                  "foreign_key_constraint_on": "effect_id"
+                }
+              },
+              {
+                "name": "project",
+                "using": {
+                  "foreign_key_constraint_on": "project_id"
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "projects",
+              "schema": "Voice_Studio"
+            },
+            "array_relationships": [
+              {
+                "name": "audio_assets",
+                "using": {
+                  "foreign_key_constraint_on": {
+                    "column": "project_id",
+                    "table": {
+                      "name": "audio_assets",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "bookvoice",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "book_URL": "viocestd_URL"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Book",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "conv_pro",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "project_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "conversations",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "effect_instances",
+                "using": {
+                  "foreign_key_constraint_on": {
+                    "column": "project_id",
+                    "table": {
+                      "name": "effect_instances",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "goal_pro",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "project_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "user_goals",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "project_effect_instances",
+                "using": {
+                  "foreign_key_constraint_on": {
+                    "column": "project_id",
+                    "table": {
+                      "name": "project_effect_instances",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "project_links",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "project_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Asset",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "projectblock",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "project_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "blocks",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "trans",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "project_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "video_transcripts",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "transcription_usages",
+                "using": {
+                  "foreign_key_constraint_on": {
+                    "column": "project_id",
+                    "table": {
+                      "name": "transcription_usage",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "userprojects",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "user_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "vid_pro",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "project_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "videos",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "voice_generations",
+                "using": {
+                  "foreign_key_constraint_on": {
+                    "column": "project_id",
+                    "table": {
+                      "name": "voice_generations",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              }
+            ],
+            "insert_permissions": [
+              {
+                "role": "user",
+                "permission": {
+                  "check": {},
+                  "set": {
+                    "user_id": "X-Hasura-User-Id"
+                  },
+                  "columns": [
+                    "blocks_json",
+                    "crated_at",
+                    "description",
+                    "id",
+                    "name"
+                  ]
+                },
+                "comment": ""
+              }
+            ],
+            "select_permissions": [
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "blocks_json",
+                    "description",
+                    "name",
+                    "crated_at",
+                    "id",
+                    "user_id"
+                  ],
+                  "filter": {
+                    "user_id": {
+                      "_eq": "X-Hasura-User-Id"
+                    }
+                  },
+                  "allow_aggregations": true
+                },
+                "comment": ""
+              }
+            ],
+            "update_permissions": [
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "blocks_json",
+                    "description",
+                    "name",
+                    "crated_at",
+                    "id",
+                    "user_id"
+                  ],
+                  "filter": {},
+                  "check": null
+                },
+                "comment": ""
+              }
+            ],
+            "delete_permissions": [
+              {
+                "role": "user",
+                "permission": {
+                  "filter": {}
+                },
+                "comment": ""
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "subscriptions",
+              "schema": "Voice_Studio"
+            },
+            "array_relationships": [
+              {
+                "name": "plainsubs",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "plan_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Plans",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "usersubs",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "user_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "transcript_chunks",
+              "schema": "Voice_Studio"
+            },
+            "array_relationships": [
+              {
+                "name": "trank_trance",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "transcript_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "video_transcripts",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "transcription_usage",
+              "schema": "Voice_Studio"
+            },
+            "object_relationships": [
+              {
+                "name": "project",
+                "using": {
+                  "foreign_key_constraint_on": "project_id"
+                }
+              },
+              {
+                "name": "user",
+                "using": {
+                  "foreign_key_constraint_on": "user_id"
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "tts_request",
+              "schema": "Voice_Studio"
+            },
+            "array_relationships": [
+              {
+                "name": "userrequist",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "user_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "viocesrequist",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "voice_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "voices",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "usage_logs",
+              "schema": "Voice_Studio"
+            },
+            "array_relationships": [
+              {
+                "name": "userlogs",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "user_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              }
+            ],
+            "insert_permissions": [
+              {
+                "role": "user",
+                "permission": {
+                  "check": {},
+                  "columns": [
+                    "chars_used",
+                    "action",
+                    "device",
+                    "ip_address",
+                    "created_at",
+                    "id",
+                    "user_id"
+                  ]
+                },
+                "comment": ""
+              }
+            ],
+            "select_permissions": [
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "chars_used",
+                    "action",
+                    "device",
+                    "ip_address",
+                    "created_at",
+                    "id",
+                    "user_id"
+                  ],
+                  "filter": {},
+                  "allow_aggregations": true
+                },
+                "comment": ""
+              }
+            ],
+            "update_permissions": [
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "chars_used",
+                    "action",
+                    "device",
+                    "ip_address",
+                    "created_at",
+                    "id",
+                    "user_id"
+                  ],
+                  "filter": {},
+                  "check": null
+                },
+                "comment": ""
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "user_goals",
+              "schema": "Voice_Studio"
+            },
+            "array_relationships": [
+              {
+                "name": "eva_goal",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "goal_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "video_evaluations",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "goal_pro",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "project_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "projects",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "goal_user",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "user_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "goal_vid",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "video_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "videos",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "video_evaluations",
+              "schema": "Voice_Studio"
+            },
+            "array_relationships": [
+              {
+                "name": "eva_goal",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "goal_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "user_goals",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "eva_metr",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "evaluation_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "evaluation_metrics",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "eva_vid",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "video_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "videos",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "video_transcripts",
+              "schema": "Voice_Studio"
+            },
+            "object_relationships": [
+              {
+                "name": "trank_trance",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "transcript_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "transcript_chunks",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              }
+            ],
+            "array_relationships": [
+              {
+                "name": "project_link",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "project_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "projects",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "project_links",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "video_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "videos",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "videos",
+              "schema": "Voice_Studio"
+            },
+            "array_relationships": [
+              {
+                "name": "eva_vid",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "video_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "video_evaluations",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "goal_vid",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "video_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "user_goals",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "tarns",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "video_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "video_transcripts",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "vid_pro",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "project_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "projects",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "voice_generations",
+              "schema": "Voice_Studio"
+            },
+            "object_relationships": [
+              {
+                "name": "audio_asset",
+                "using": {
+                  "foreign_key_constraint_on": "audio_asset_id"
+                }
+              },
+              {
+                "name": "project",
+                "using": {
+                  "foreign_key_constraint_on": "project_id"
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "voices",
+              "schema": "Voice_Studio"
+            },
+            "array_relationships": [
+              {
+                "name": "viocesrequist",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "voice_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "tts_request",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "migrations",
+              "schema": "auth"
+            }
+          },
+          {
+            "table": {
+              "name": "provider_requests",
+              "schema": "auth"
+            },
+            "configuration": {
+              "column_config": {
+                "id": {
+                  "custom_name": "id"
+                },
+                "options": {
+                  "custom_name": "options"
+                }
+              },
+              "custom_column_names": {
+                "id": "id",
+                "options": "options"
+              },
+              "custom_name": "authProviderRequests",
+              "custom_root_fields": {
+                "delete": "deleteAuthProviderRequests",
+                "delete_by_pk": "deleteAuthProviderRequest",
+                "insert": "insertAuthProviderRequests",
+                "insert_one": "insertAuthProviderRequest",
+                "select": "authProviderRequests",
+                "select_aggregate": "authProviderRequestsAggregate",
+                "select_by_pk": "authProviderRequest",
+                "update": "updateAuthProviderRequests",
+                "update_by_pk": "updateAuthProviderRequest"
+              }
+            }
+          },
+          {
+            "table": {
+              "name": "providers",
+              "schema": "auth"
+            },
+            "configuration": {
+              "column_config": {
+                "id": {
+                  "custom_name": "id"
+                }
+              },
+              "custom_column_names": {
+                "id": "id"
+              },
+              "custom_name": "authProviders",
+              "custom_root_fields": {
+                "delete": "deleteAuthProviders",
+                "delete_by_pk": "deleteAuthProvider",
+                "insert": "insertAuthProviders",
+                "insert_one": "insertAuthProvider",
+                "select": "authProviders",
+                "select_aggregate": "authProvidersAggregate",
+                "select_by_pk": "authProvider",
+                "update": "updateAuthProviders",
+                "update_by_pk": "updateAuthProvider"
+              }
+            },
+            "array_relationships": [
+              {
+                "name": "userProviders",
+                "using": {
+                  "foreign_key_constraint_on": {
+                    "column": "provider_id",
+                    "table": {
+                      "name": "user_providers",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "refresh_token_types",
+              "schema": "auth"
+            },
+            "is_enum": true,
+            "configuration": {
+              "column_config": {},
+              "custom_column_names": {},
+              "custom_name": "authRefreshTokenTypes",
+              "custom_root_fields": {
+                "delete": "deleteAuthRefreshTokenTypes",
+                "delete_by_pk": "deleteAuthRefreshTokenType",
+                "insert": "insertAuthRefreshTokenTypes",
+                "insert_one": "insertAuthRefreshTokenType",
+                "select": "authRefreshTokenTypes",
+                "select_aggregate": "authRefreshTokenTypesAggregate",
+                "select_by_pk": "authRefreshTokenType",
+                "update": "updateAuthRefreshTokenTypes",
+                "update_by_pk": "updateAuthRefreshTokenType"
+              }
+            },
+            "array_relationships": [
+              {
+                "name": "refreshTokens",
+                "using": {
+                  "foreign_key_constraint_on": {
+                    "column": "type",
+                    "table": {
+                      "name": "refresh_tokens",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "refresh_tokens",
+              "schema": "auth"
+            },
+            "configuration": {
+              "column_config": {
+                "created_at": {
+                  "custom_name": "createdAt"
+                },
+                "expires_at": {
+                  "custom_name": "expiresAt"
+                },
+                "refresh_token_hash": {
+                  "custom_name": "refreshTokenHash"
+                },
+                "user_id": {
+                  "custom_name": "userId"
+                }
+              },
+              "custom_column_names": {
+                "created_at": "createdAt",
+                "expires_at": "expiresAt",
+                "refresh_token_hash": "refreshTokenHash",
+                "user_id": "userId"
+              },
+              "custom_name": "authRefreshTokens",
+              "custom_root_fields": {
+                "delete": "deleteAuthRefreshTokens",
+                "delete_by_pk": "deleteAuthRefreshToken",
+                "insert": "insertAuthRefreshTokens",
+                "insert_one": "insertAuthRefreshToken",
+                "select": "authRefreshTokens",
+                "select_aggregate": "authRefreshTokensAggregate",
+                "select_by_pk": "authRefreshToken",
+                "update": "updateAuthRefreshTokens",
+                "update_by_pk": "updateAuthRefreshToken"
+              }
+            },
+            "object_relationships": [
+              {
+                "name": "refresh_token_type",
+                "using": {
+                  "foreign_key_constraint_on": "type"
+                }
+              },
+              {
+                "name": "user",
+                "using": {
+                  "foreign_key_constraint_on": "user_id"
+                }
+              }
+            ],
+            "select_permissions": [
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "id",
+                    "created_at",
+                    "expires_at",
+                    "metadata",
+                    "type",
+                    "user_id"
+                  ],
+                  "filter": {
+                    "user_id": {
+                      "_eq": "X-Hasura-User-Id"
+                    }
+                  }
+                }
+              }
+            ],
+            "delete_permissions": [
+              {
+                "role": "user",
+                "permission": {
+                  "filter": {
+                    "_and": [
+                      {
+                        "user_id": {
+                          "_eq": "X-Hasura-User-Id"
+                        }
+                      },
+                      {
+                        "type": {
+                          "_eq": "pat"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "roles",
+              "schema": "auth"
+            },
+            "configuration": {
+              "column_config": {
+                "role": {
+                  "custom_name": "role"
+                }
+              },
+              "custom_column_names": {
+                "role": "role"
+              },
+              "custom_name": "authRoles",
+              "custom_root_fields": {
+                "delete": "deleteAuthRoles",
+                "delete_by_pk": "deleteAuthRole",
+                "insert": "insertAuthRoles",
+                "insert_one": "insertAuthRole",
+                "select": "authRoles",
+                "select_aggregate": "authRolesAggregate",
+                "select_by_pk": "authRole",
+                "update": "updateAuthRoles",
+                "update_by_pk": "updateAuthRole"
+              }
+            },
+            "array_relationships": [
+              {
+                "name": "userRoles",
+                "using": {
+                  "foreign_key_constraint_on": {
+                    "column": "role",
+                    "table": {
+                      "name": "user_roles",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "usersByDefaultRole",
+                "using": {
+                  "foreign_key_constraint_on": {
+                    "column": "default_role",
+                    "table": {
+                      "name": "users",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              }
+            ],
+            "select_permissions": [
+              {
+                "role": "author",
+                "permission": {
+                  "columns": [
+                    "role"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "public",
+                "permission": {
+                  "columns": [
+                    "role"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "role"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "user_providers",
+              "schema": "auth"
+            },
+            "configuration": {
+              "column_config": {
+                "access_token": {
+                  "custom_name": "accessToken"
+                },
+                "created_at": {
+                  "custom_name": "createdAt"
+                },
+                "id": {
+                  "custom_name": "id"
+                },
+                "provider_id": {
+                  "custom_name": "providerId"
+                },
+                "provider_user_id": {
+                  "custom_name": "providerUserId"
+                },
+                "refresh_token": {
+                  "custom_name": "refreshToken"
+                },
+                "updated_at": {
+                  "custom_name": "updatedAt"
+                },
+                "user_id": {
+                  "custom_name": "userId"
+                }
+              },
+              "custom_column_names": {
+                "access_token": "accessToken",
+                "created_at": "createdAt",
+                "id": "id",
+                "provider_id": "providerId",
+                "provider_user_id": "providerUserId",
+                "refresh_token": "refreshToken",
+                "updated_at": "updatedAt",
+                "user_id": "userId"
+              },
+              "custom_name": "authUserProviders",
+              "custom_root_fields": {
+                "delete": "deleteAuthUserProviders",
+                "delete_by_pk": "deleteAuthUserProvider",
+                "insert": "insertAuthUserProviders",
+                "insert_one": "insertAuthUserProvider",
+                "select": "authUserProviders",
+                "select_aggregate": "authUserProvidersAggregate",
+                "select_by_pk": "authUserProvider",
+                "update": "updateAuthUserProviders",
+                "update_by_pk": "updateAuthUserProvider"
+              }
+            },
+            "object_relationships": [
+              {
+                "name": "provider",
+                "using": {
+                  "foreign_key_constraint_on": "provider_id"
+                }
+              },
+              {
+                "name": "user",
+                "using": {
+                  "foreign_key_constraint_on": "user_id"
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "user_roles",
+              "schema": "auth"
+            },
+            "configuration": {
+              "column_config": {
+                "created_at": {
+                  "custom_name": "createdAt"
+                },
+                "id": {
+                  "custom_name": "id"
+                },
+                "role": {
+                  "custom_name": "role"
+                },
+                "user_id": {
+                  "custom_name": "userId"
+                }
+              },
+              "custom_column_names": {
+                "created_at": "createdAt",
+                "id": "id",
+                "role": "role",
+                "user_id": "userId"
+              },
+              "custom_name": "authUserRoles",
+              "custom_root_fields": {
+                "delete": "deleteAuthUserRoles",
+                "delete_by_pk": "deleteAuthUserRole",
+                "insert": "insertAuthUserRoles",
+                "insert_one": "insertAuthUserRole",
+                "select": "authUserRoles",
+                "select_aggregate": "authUserRolesAggregate",
+                "select_by_pk": "authUserRole",
+                "update": "updateAuthUserRoles",
+                "update_by_pk": "updateAuthUserRole"
+              }
+            },
+            "object_relationships": [
+              {
+                "name": "roleByRole",
+                "using": {
+                  "foreign_key_constraint_on": "role"
+                }
+              },
+              {
+                "name": "user",
+                "using": {
+                  "foreign_key_constraint_on": "user_id"
+                }
+              }
+            ],
+            "array_relationships": [
+              {
+                "name": "roles_user",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "role": "default_role"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "users",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "user_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "user_security_keys",
+              "schema": "auth"
+            },
+            "configuration": {
+              "column_config": {
+                "credential_id": {
+                  "custom_name": "credentialId"
+                },
+                "credential_public_key": {
+                  "custom_name": "credentialPublicKey"
+                },
+                "id": {
+                  "custom_name": "id"
+                },
+                "user_id": {
+                  "custom_name": "userId"
+                }
+              },
+              "custom_column_names": {
+                "credential_id": "credentialId",
+                "credential_public_key": "credentialPublicKey",
+                "id": "id",
+                "user_id": "userId"
+              },
+              "custom_name": "authUserSecurityKeys",
+              "custom_root_fields": {
+                "delete": "deleteAuthUserSecurityKeys",
+                "delete_by_pk": "deleteAuthUserSecurityKey",
+                "insert": "insertAuthUserSecurityKeys",
+                "insert_one": "insertAuthUserSecurityKey",
+                "select": "authUserSecurityKeys",
+                "select_aggregate": "authUserSecurityKeysAggregate",
+                "select_by_pk": "authUserSecurityKey",
+                "update": "updateAuthUserSecurityKeys",
+                "update_by_pk": "updateAuthUserSecurityKey"
+              }
+            },
+            "object_relationships": [
+              {
+                "name": "user",
+                "using": {
+                  "foreign_key_constraint_on": "user_id"
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "users",
+              "schema": "auth"
+            },
+            "configuration": {
+              "column_config": {
+                "active_mfa_type": {
+                  "custom_name": "activeMfaType"
+                },
+                "avatar_url": {
+                  "custom_name": "avatarUrl"
+                },
+                "created_at": {
+                  "custom_name": "createdAt"
+                },
+                "default_role": {
+                  "custom_name": "defaultRole"
+                },
+                "disabled": {
+                  "custom_name": "disabled"
+                },
+                "display_name": {
+                  "custom_name": "displayName"
+                },
+                "email": {
+                  "custom_name": "email"
+                },
+                "email_verified": {
+                  "custom_name": "emailVerified"
+                },
+                "id": {
+                  "custom_name": "id"
+                },
+                "is_anonymous": {
+                  "custom_name": "isAnonymous"
+                },
+                "last_seen": {
+                  "custom_name": "lastSeen"
+                },
+                "locale": {
+                  "custom_name": "locale"
+                },
+                "new_email": {
+                  "custom_name": "newEmail"
+                },
+                "otp_hash": {
+                  "custom_name": "otpHash"
+                },
+                "otp_hash_expires_at": {
+                  "custom_name": "otpHashExpiresAt"
+                },
+                "otp_method_last_used": {
+                  "custom_name": "otpMethodLastUsed"
+                },
+                "password_hash": {
+                  "custom_name": "passwordHash"
+                },
+                "phone_number": {
+                  "custom_name": "phoneNumber"
+                },
+                "phone_number_verified": {
+                  "custom_name": "phoneNumberVerified"
+                },
+                "ticket": {
+                  "custom_name": "ticket"
+                },
+                "ticket_expires_at": {
+                  "custom_name": "ticketExpiresAt"
+                },
+                "totp_secret": {
+                  "custom_name": "totpSecret"
+                },
+                "updated_at": {
+                  "custom_name": "updatedAt"
+                },
+                "webauthn_current_challenge": {
+                  "custom_name": "currentChallenge"
+                }
+              },
+              "custom_column_names": {
+                "active_mfa_type": "activeMfaType",
+                "avatar_url": "avatarUrl",
+                "created_at": "createdAt",
+                "default_role": "defaultRole",
+                "disabled": "disabled",
+                "display_name": "displayName",
+                "email": "email",
+                "email_verified": "emailVerified",
+                "id": "id",
+                "is_anonymous": "isAnonymous",
+                "last_seen": "lastSeen",
+                "locale": "locale",
+                "new_email": "newEmail",
+                "otp_hash": "otpHash",
+                "otp_hash_expires_at": "otpHashExpiresAt",
+                "otp_method_last_used": "otpMethodLastUsed",
+                "password_hash": "passwordHash",
+                "phone_number": "phoneNumber",
+                "phone_number_verified": "phoneNumberVerified",
+                "ticket": "ticket",
+                "ticket_expires_at": "ticketExpiresAt",
+                "totp_secret": "totpSecret",
+                "updated_at": "updatedAt",
+                "webauthn_current_challenge": "currentChallenge"
+              },
+              "custom_name": "users",
+              "custom_root_fields": {
+                "delete": "deleteUsers",
+                "delete_by_pk": "deleteUser",
+                "insert": "insertUsers",
+                "insert_one": "insertUser",
+                "select": "users",
+                "select_aggregate": "usersAggregate",
+                "select_by_pk": "user",
+                "update": "updateUsers",
+                "update_by_pk": "updateUser"
+              }
+            },
+            "object_relationships": [
+              {
+                "name": "defaultRoleByRole",
+                "using": {
+                  "foreign_key_constraint_on": "default_role"
+                }
+              }
+            ],
+            "array_relationships": [
+              {
+                "name": "UserReview",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "user_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Review",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "adminlogs",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "admin_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "admin_log",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "conv_user",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "user_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "conversations",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "effects",
+                "using": {
+                  "foreign_key_constraint_on": {
+                    "column": "created_by",
+                    "table": {
+                      "name": "effects",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "refreshTokens",
+                "using": {
+                  "foreign_key_constraint_on": {
+                    "column": "user_id",
+                    "table": {
+                      "name": "refresh_tokens",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "roles",
+                "using": {
+                  "foreign_key_constraint_on": {
+                    "column": "user_id",
+                    "table": {
+                      "name": "user_roles",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "securityKeys",
+                "using": {
+                  "foreign_key_constraint_on": {
+                    "column": "user_id",
+                    "table": {
+                      "name": "user_security_keys",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "transcription_usages",
+                "using": {
+                  "foreign_key_constraint_on": {
+                    "column": "user_id",
+                    "table": {
+                      "name": "transcription_usage",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "userProviders",
+                "using": {
+                  "foreign_key_constraint_on": {
+                    "column": "user_id",
+                    "table": {
+                      "name": "user_providers",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "user_auth",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "user_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Autor",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "user_fav",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "user_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Favorite",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "user_goal",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "user_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "user_goals",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "user_plains",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "paln_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Plans",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "user_reading",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "user_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Reading_history",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "user_tts",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "user_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "tts_request",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "userlogs",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "user_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "usage_logs",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "userpayments",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "user_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "payments",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "userprojectss",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "user_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "projects",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "userrequist",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "user_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "tts_request",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "usersubs",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "user_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "subscriptions",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "uservioces_clones",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "user_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "colne_voice",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              }
+            ],
+            "insert_permissions": [
+              {
+                "role": "author",
+                "permission": {
+                  "check": {},
+                  "columns": [
+                    "disabled",
+                    "email_verified",
+                    "is_anonymous",
+                    "phone_number_verified",
+                    "locale",
+                    "metadata",
+                    "active_mfa_type",
+                    "avatar_url",
+                    "default_role",
+                    "display_name",
+                    "otp_hash",
+                    "otp_method_last_used",
+                    "password_hash",
+                    "phone_number",
+                    "ticket",
+                    "totp_secret",
+                    "webauthn_current_challenge",
+                    "created_at",
+                    "last_seen",
+                    "otp_hash_expires_at",
+                    "ticket_expires_at",
+                    "updated_at",
+                    "email",
+                    "new_email",
+                    "category_id",
+                    "id"
+                  ]
+                },
+                "comment": ""
+              },
+              {
+                "role": "public",
+                "permission": {
+                  "check": {},
+                  "columns": [
+                    "disabled",
+                    "email_verified",
+                    "is_anonymous",
+                    "phone_number_verified",
+                    "locale",
+                    "metadata",
+                    "active_mfa_type",
+                    "avatar_url",
+                    "default_role",
+                    "display_name",
+                    "otp_hash",
+                    "otp_method_last_used",
+                    "password_hash",
+                    "phone_number",
+                    "ticket",
+                    "totp_secret",
+                    "webauthn_current_challenge",
+                    "created_at",
+                    "last_seen",
+                    "otp_hash_expires_at",
+                    "ticket_expires_at",
+                    "updated_at",
+                    "email",
+                    "new_email",
+                    "category_id",
+                    "id"
+                  ]
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "check": {},
+                  "columns": [
+                    "disabled",
+                    "email_verified",
+                    "is_anonymous",
+                    "phone_number_verified",
+                    "locale",
+                    "metadata",
+                    "active_mfa_type",
+                    "avatar_url",
+                    "default_role",
+                    "display_name",
+                    "otp_hash",
+                    "otp_method_last_used",
+                    "password_hash",
+                    "phone_number",
+                    "ticket",
+                    "totp_secret",
+                    "webauthn_current_challenge",
+                    "created_at",
+                    "last_seen",
+                    "otp_hash_expires_at",
+                    "ticket_expires_at",
+                    "updated_at",
+                    "email",
+                    "new_email",
+                    "category_id",
+                    "id"
+                  ]
+                },
+                "comment": ""
+              }
+            ],
+            "select_permissions": [
+              {
+                "role": "author",
+                "permission": {
+                  "columns": [
+                    "disabled",
+                    "email_verified",
+                    "is_anonymous",
+                    "phone_number_verified",
+                    "locale",
+                    "metadata",
+                    "active_mfa_type",
+                    "avatar_url",
+                    "default_role",
+                    "display_name",
+                    "otp_hash",
+                    "otp_method_last_used",
+                    "password_hash",
+                    "phone_number",
+                    "ticket",
+                    "totp_secret",
+                    "webauthn_current_challenge",
+                    "created_at",
+                    "last_seen",
+                    "otp_hash_expires_at",
+                    "ticket_expires_at",
+                    "updated_at",
+                    "email",
+                    "new_email",
+                    "category_id",
+                    "id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "public",
+                "permission": {
+                  "columns": [
+                    "disabled",
+                    "email_verified",
+                    "is_anonymous",
+                    "phone_number_verified",
+                    "locale",
+                    "metadata",
+                    "active_mfa_type",
+                    "avatar_url",
+                    "default_role",
+                    "display_name",
+                    "otp_hash",
+                    "otp_method_last_used",
+                    "password_hash",
+                    "phone_number",
+                    "ticket",
+                    "totp_secret",
+                    "webauthn_current_challenge",
+                    "created_at",
+                    "last_seen",
+                    "otp_hash_expires_at",
+                    "ticket_expires_at",
+                    "updated_at",
+                    "email",
+                    "new_email",
+                    "category_id",
+                    "id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "disabled",
+                    "email_verified",
+                    "is_anonymous",
+                    "phone_number_verified",
+                    "locale",
+                    "metadata",
+                    "active_mfa_type",
+                    "avatar_url",
+                    "default_role",
+                    "display_name",
+                    "otp_hash",
+                    "otp_method_last_used",
+                    "password_hash",
+                    "phone_number",
+                    "ticket",
+                    "totp_secret",
+                    "webauthn_current_challenge",
+                    "created_at",
+                    "last_seen",
+                    "otp_hash_expires_at",
+                    "ticket_expires_at",
+                    "updated_at",
+                    "email",
+                    "new_email",
+                    "category_id",
+                    "id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              }
+            ],
+            "update_permissions": [
+              {
+                "role": "author",
+                "permission": {
+                  "columns": [
+                    "disabled",
+                    "email_verified",
+                    "is_anonymous",
+                    "phone_number_verified",
+                    "locale",
+                    "metadata",
+                    "active_mfa_type",
+                    "avatar_url",
+                    "default_role",
+                    "display_name",
+                    "otp_hash",
+                    "otp_method_last_used",
+                    "password_hash",
+                    "phone_number",
+                    "ticket",
+                    "totp_secret",
+                    "webauthn_current_challenge",
+                    "created_at",
+                    "last_seen",
+                    "otp_hash_expires_at",
+                    "ticket_expires_at",
+                    "updated_at",
+                    "email",
+                    "new_email",
+                    "category_id",
+                    "id"
+                  ],
+                  "filter": {},
+                  "check": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "public",
+                "permission": {
+                  "columns": [
+                    "disabled",
+                    "email_verified",
+                    "is_anonymous",
+                    "phone_number_verified",
+                    "locale",
+                    "metadata",
+                    "active_mfa_type",
+                    "avatar_url",
+                    "default_role",
+                    "display_name",
+                    "otp_hash",
+                    "otp_method_last_used",
+                    "password_hash",
+                    "phone_number",
+                    "ticket",
+                    "totp_secret",
+                    "webauthn_current_challenge",
+                    "created_at",
+                    "last_seen",
+                    "otp_hash_expires_at",
+                    "ticket_expires_at",
+                    "updated_at",
+                    "email",
+                    "new_email",
+                    "category_id",
+                    "id"
+                  ],
+                  "filter": {},
+                  "check": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "disabled",
+                    "email_verified",
+                    "is_anonymous",
+                    "phone_number_verified",
+                    "locale",
+                    "metadata",
+                    "active_mfa_type",
+                    "avatar_url",
+                    "default_role",
+                    "display_name",
+                    "otp_hash",
+                    "otp_method_last_used",
+                    "password_hash",
+                    "phone_number",
+                    "ticket",
+                    "totp_secret",
+                    "webauthn_current_challenge",
+                    "created_at",
+                    "last_seen",
+                    "otp_hash_expires_at",
+                    "ticket_expires_at",
+                    "updated_at",
+                    "email",
+                    "new_email",
+                    "category_id",
+                    "id"
+                  ],
+                  "filter": {},
+                  "check": {}
+                },
+                "comment": ""
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "Autor",
+              "schema": "libaray"
+            },
+            "array_relationships": [
+              {
+                "name": "Book_Author",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "author_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Book",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "auther_category",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "Category_Id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Category",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "user_auth",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "user_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              }
+            ],
+            "select_permissions": [
+              {
+                "role": "public",
+                "permission": {
+                  "columns": [
+                    "book_num",
+                    "bio",
+                    "image_url",
+                    "name",
+                    "id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "book_num",
+                    "bio",
+                    "image_url",
+                    "name",
+                    "id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "Book",
+              "schema": "libaray"
+            },
+            "array_relationships": [
+              {
+                "name": "Book_Author",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "author_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Autor",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "Bookchapters",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "book__id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Chapter",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "book_category",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "Category_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Category",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "book_fav",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "book_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Favorite",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "bookhistory",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "book_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Reading_history",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "bookviews",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "book_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "book_view_events",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "bookvoice",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "viocestd_URL": "book_URL"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "projects",
+                      "schema": "Voice_Studio"
+                    }
+                  }
+                }
+              }
+            ],
+            "insert_permissions": [
+              {
+                "role": "author",
+                "permission": {
+                  "check": {},
+                  "columns": [
+                    "publicationDate",
+                    "chapter_num",
+                    "ISBN",
+                    "total_pages",
+                    "coverImage",
+                    "description",
+                    "title",
+                    "author_id",
+                    "Category_id",
+                    "id"
+                  ]
+                },
+                "comment": ""
+              }
+            ],
+            "select_permissions": [
+              {
+                "role": "author",
+                "permission": {
+                  "columns": [
+                    "publicationDate",
+                    "chapter_num",
+                    "ISBN",
+                    "total_pages",
+                    "coverImage",
+                    "description",
+                    "title",
+                    "author_id",
+                    "Category_id",
+                    "id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "public",
+                "permission": {
+                  "columns": [
+                    "publicationDate",
+                    "chapter_num",
+                    "ISBN",
+                    "total_pages",
+                    "coverImage",
+                    "description",
+                    "title",
+                    "author_id",
+                    "Category_id",
+                    "id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "publicationDate",
+                    "chapter_num",
+                    "ISBN",
+                    "total_pages",
+                    "coverImage",
+                    "description",
+                    "title",
+                    "author_id",
+                    "Category_id",
+                    "id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              }
+            ],
+            "update_permissions": [
+              {
+                "role": "author",
+                "permission": {
+                  "columns": [
+                    "publicationDate",
+                    "chapter_num",
+                    "ISBN",
+                    "total_pages",
+                    "coverImage",
+                    "description",
+                    "title",
+                    "author_id",
+                    "Category_id",
+                    "id"
+                  ],
+                  "filter": {},
+                  "check": {}
+                },
+                "comment": ""
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "Category",
+              "schema": "libaray"
+            },
+            "array_relationships": [
+              {
+                "name": "category_book",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "Category_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Book",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              }
+            ],
+            "insert_permissions": [
+              {
+                "role": "author",
+                "permission": {
+                  "check": {},
+                  "columns": [
+                    "name",
+                    "id"
+                  ]
+                },
+                "comment": ""
+              }
+            ],
+            "select_permissions": [
+              {
+                "role": "author",
+                "permission": {
+                  "columns": [
+                    "name",
+                    "id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "public",
+                "permission": {
+                  "columns": [
+                    "name",
+                    "id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "name",
+                    "id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              }
+            ],
+            "update_permissions": [
+              {
+                "role": "author",
+                "permission": {
+                  "columns": [
+                    "name",
+                    "id"
+                  ],
+                  "filter": {},
+                  "check": {}
+                },
+                "comment": ""
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "Chapter",
+              "schema": "libaray"
+            },
+            "array_relationships": [
+              {
+                "name": "category_Autor",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "Category_Id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Autor",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "chapter_book",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "book__id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Book",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "charseccions",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "chapter_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "chapter_read_sessions",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "reading_chapter",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "chapter_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Reading_history",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              }
+            ],
+            "insert_permissions": [
+              {
+                "role": "author",
+                "permission": {
+                  "check": {},
+                  "columns": [
+                    "chapter_num",
+                    "content",
+                    "title",
+                    "Create_at",
+                    "book__id",
+                    "id"
+                  ]
+                },
+                "comment": ""
+              }
+            ],
+            "select_permissions": [
+              {
+                "role": "author",
+                "permission": {
+                  "columns": [
+                    "chapter_num",
+                    "content",
+                    "title",
+                    "Create_at",
+                    "book__id",
+                    "id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "public",
+                "permission": {
+                  "columns": [
+                    "chapter_num",
+                    "content",
+                    "title",
+                    "Create_at",
+                    "book__id",
+                    "id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "chapter_num",
+                    "content",
+                    "title",
+                    "Create_at",
+                    "book__id",
+                    "id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              }
+            ],
+            "update_permissions": [
+              {
+                "role": "author",
+                "permission": {
+                  "columns": [
+                    "chapter_num",
+                    "content",
+                    "title",
+                    "Create_at",
+                    "book__id",
+                    "id"
+                  ],
+                  "filter": {},
+                  "check": {}
+                },
+                "comment": ""
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "Favorite",
+              "schema": "libaray"
+            },
+            "array_relationships": [
+              {
+                "name": "favo_book",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "book_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Book",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "user_fav",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "user_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              }
+            ],
+            "insert_permissions": [
+              {
+                "role": "public",
+                "permission": {
+                  "check": {},
+                  "columns": [
+                    "added_at",
+                    "book_id",
+                    "id",
+                    "user_id"
+                  ]
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "check": {},
+                  "columns": [
+                    "added_at",
+                    "book_id",
+                    "id",
+                    "user_id"
+                  ]
+                },
+                "comment": ""
+              }
+            ],
+            "select_permissions": [
+              {
+                "role": "public",
+                "permission": {
+                  "columns": [
+                    "added_at",
+                    "book_id",
+                    "id",
+                    "user_id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "added_at",
+                    "book_id",
+                    "id",
+                    "user_id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              }
+            ],
+            "update_permissions": [
+              {
+                "role": "public",
+                "permission": {
+                  "columns": [
+                    "added_at",
+                    "book_id",
+                    "id",
+                    "user_id"
+                  ],
+                  "filter": {},
+                  "check": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "added_at",
+                    "book_id",
+                    "id",
+                    "user_id"
+                  ],
+                  "filter": {},
+                  "check": {}
+                },
+                "comment": ""
+              }
+            ],
+            "delete_permissions": [
+              {
+                "role": "public",
+                "permission": {
+                  "filter": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "filter": {}
+                },
+                "comment": ""
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "Payment",
+              "schema": "libaray"
+            },
+            "array_relationships": [
+              {
+                "name": "userpayments",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "userid": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "Reading_history",
+              "schema": "libaray"
+            },
+            "array_relationships": [
+              {
+                "name": "reading_chapter",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "chapter_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Chapter",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "readinghis_book",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "book_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Book",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "readinghis_user",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "user_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              }
+            ],
+            "insert_permissions": [
+              {
+                "role": "public",
+                "permission": {
+                  "check": {},
+                  "columns": [
+                    "is_completed",
+                    "last_read",
+                    "last_read_at",
+                    "book_id",
+                    "id",
+                    "user_id"
+                  ]
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "check": {},
+                  "columns": [
+                    "is_completed",
+                    "last_read",
+                    "last_read_at",
+                    "book_id",
+                    "id",
+                    "user_id"
+                  ]
+                },
+                "comment": ""
+              }
+            ],
+            "select_permissions": [
+              {
+                "role": "public",
+                "permission": {
+                  "columns": [
+                    "is_completed",
+                    "last_read",
+                    "last_read_at",
+                    "book_id",
+                    "id",
+                    "user_id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "is_completed",
+                    "last_read",
+                    "last_read_at",
+                    "book_id",
+                    "id",
+                    "user_id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              }
+            ],
+            "update_permissions": [
+              {
+                "role": "public",
+                "permission": {
+                  "columns": [
+                    "is_completed",
+                    "last_read",
+                    "last_read_at",
+                    "book_id",
+                    "id",
+                    "user_id"
+                  ],
+                  "filter": {},
+                  "check": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "is_completed",
+                    "last_read",
+                    "last_read_at",
+                    "book_id",
+                    "id",
+                    "user_id"
+                  ],
+                  "filter": {},
+                  "check": {}
+                },
+                "comment": ""
+              }
+            ],
+            "delete_permissions": [
+              {
+                "role": "public",
+                "permission": {
+                  "filter": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "filter": {}
+                },
+                "comment": ""
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "Review",
+              "schema": "libaray"
+            },
+            "array_relationships": [
+              {
+                "name": "UserReview",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "user_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "auth"
+                    }
+                  }
+                }
+              }
+            ],
+            "insert_permissions": [
+              {
+                "role": "public",
+                "permission": {
+                  "check": {},
+                  "columns": [
+                    "rating",
+                    "q1_answer",
+                    "q2_answer",
+                    "q3_answer",
+                    "id",
+                    "user_id"
+                  ]
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "check": {},
+                  "columns": [
+                    "rating",
+                    "q1_answer",
+                    "q2_answer",
+                    "q3_answer",
+                    "id",
+                    "user_id"
+                  ]
+                },
+                "comment": ""
+              }
+            ],
+            "select_permissions": [
+              {
+                "role": "public",
+                "permission": {
+                  "columns": [
+                    "rating",
+                    "q1_answer",
+                    "q2_answer",
+                    "q3_answer",
+                    "id",
+                    "user_id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "rating",
+                    "q1_answer",
+                    "q2_answer",
+                    "q3_answer",
+                    "id",
+                    "user_id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "book_view_events",
+              "schema": "libaray"
+            },
+            "array_relationships": [
+              {
+                "name": "bookviews",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "book_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Book",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "userviews",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "user_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "chapter_read_sessions",
+              "schema": "libaray"
+            },
+            "array_relationships": [
+              {
+                "name": "charseccions",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "chapter_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Chapter",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "userseccions",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "user_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "chapter_view_event",
+              "schema": "libaray"
+            },
+            "array_relationships": [
+              {
+                "name": "usercharviews",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "user_id": "id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "users",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "users",
+              "schema": "libaray"
+            },
+            "array_relationships": [
+              {
+                "name": "UserReview",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "user_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Review",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "user_fav",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "user_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Favorite",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "user_reading",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "user_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "Reading_history",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "usercharviews",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "user_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "chapter_view_event",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "userseccions",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "user_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "chapter_read_sessions",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "userviews",
+                "using": {
+                  "manual_configuration": {
+                    "column_mapping": {
+                      "id": "user_id"
+                    },
+                    "insertion_order": null,
+                    "remote_table": {
+                      "name": "book_view_events",
+                      "schema": "libaray"
+                    }
+                  }
+                }
+              }
+            ],
+            "select_permissions": [
+              {
+                "role": "public",
+                "permission": {
+                  "columns": [
+                    "avater_url",
+                    "frist_name",
+                    "last_name",
+                    "role",
+                    "bio",
+                    "password",
+                    "status",
+                    "username",
+                    "id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              },
+              {
+                "role": "user",
+                "permission": {
+                  "columns": [
+                    "avater_url",
+                    "frist_name",
+                    "last_name",
+                    "role",
+                    "bio",
+                    "password",
+                    "status",
+                    "username",
+                    "id"
+                  ],
+                  "filter": {}
+                },
+                "comment": ""
+              }
+            ]
+          },
+          {
+            "table": {
+              "name": "author_pass",
+              "schema": "public"
+            }
+          },
+          {
+            "table": {
+              "name": "libaray_Feedback",
+              "schema": "public"
+            }
+          }
+        ],
+        "configuration": {
+          "connection_info": {
+            "database_url": {
+              "from_env": "HASURA_GRAPHQL_DATABASE_URL"
+            },
+            "isolation_level": "read-committed",
+            "pool_settings": {
+              "connection_lifetime": 600,
+              "idle_timeout": 180,
+              "max_connections": 50,
+              "retries": 1
+            },
+            "use_prepared_statements": true
+          }
+        }
+      }
+    ],
+    "query_collections": [
+      {
+        "name": "allowed-queries",
+        "definition": {
+          "queries": [
+            {
+              "name": "user",
+              "query": "query user($id: uuid!) {\n  user(id: $id) {\n    activeMfaType\n    avatarUrl\n    createdAt\n    currentChallenge\n    defaultRole\n    disabled\n    displayName\n    email\n    emailVerified\n    id\n    isAnonymous\n    lastSeen\n    locale\n    metadata\n    newEmail\n    otpHash\n    otpHashExpiresAt\n    otpMethodLastUsed\n    passwordHash\n    phoneNumber\n    phoneNumberVerified\n    ticket\n    ticketExpiresAt\n    totpSecret\n    updatedAt\n  }\n}\n"
+            },
+            {
+              "name": "users",
+              "query": "query users {\n  users {\n    activeMfaType\n    avatarUrl\n    createdAt\n    currentChallenge\n    defaultRole\n    disabled\n    displayName\n    email\n    emailVerified\n    id\n    isAnonymous\n    lastSeen\n    locale\n    metadata\n    newEmail\n    otpHash\n    otpHashExpiresAt\n    otpMethodLastUsed\n    passwordHash\n    phoneNumber\n    phoneNumberVerified\n    ticket\n    ticketExpiresAt\n    totpSecret\n    updatedAt\n  }\n}\n"
+            },
+            {
+              "name": "insertUser",
+              "query": "mutation insertUser($object: users_insert_input!) {\n  insertUser(object: $object) {\n    activeMfaType\n    avatarUrl\n    createdAt\n    currentChallenge\n    defaultRole\n    disabled\n    displayName\n    email\n    emailVerified\n    id\n    isAnonymous\n    lastSeen\n    locale\n    metadata\n    newEmail\n    otpHash\n    otpHashExpiresAt\n    otpMethodLastUsed\n    passwordHash\n    phoneNumber\n    phoneNumberVerified\n    ticket\n    ticketExpiresAt\n    totpSecret\n    updatedAt\n  }\n}\n"
+            },
+            {
+              "name": "updateUser",
+              "query": "mutation updateUser($id: uuid!, $object: users_set_input!) {\n  updateUser(pk_columns: {id: $id}, _set: $object) {\n    activeMfaType\n    avatarUrl\n    createdAt\n    currentChallenge\n    defaultRole\n    disabled\n    displayName\n    email\n    emailVerified\n    id\n    isAnonymous\n    lastSeen\n    locale\n    metadata\n    newEmail\n    otpHash\n    otpHashExpiresAt\n    otpMethodLastUsed\n    passwordHash\n    phoneNumber\n    phoneNumberVerified\n    ticket\n    ticketExpiresAt\n    totpSecret\n    updatedAt\n  }\n}\n"
+            },
+            {
+              "name": "deleteUser",
+              "query": "mutation deleteUser($id: uuid!) {\n  deleteUser(id: $id) {\n    activeMfaType\n    avatarUrl\n    createdAt\n    currentChallenge\n    defaultRole\n    disabled\n    displayName\n    email\n    emailVerified\n    id\n    isAnonymous\n    lastSeen\n    locale\n    metadata\n    newEmail\n    otpHash\n    otpHashExpiresAt\n    otpMethodLastUsed\n    passwordHash\n    phoneNumber\n    phoneNumberVerified\n    ticket\n    ticketExpiresAt\n    totpSecret\n    updatedAt\n  }\n}\n"
+            },
+            {
+              "name": "authRoles",
+              "query": "query authRoles {\n  authRoles {\n    role\n  }\n}\n"
+            },
+            {
+              "name": "authRole",
+              "query": "query authRole($role: String!) {\n  authRole(role: $role) {\n    role\n  }\n}\n"
+            },
+            {
+              "name": "insertAuthRole",
+              "query": "mutation insertAuthRole($object: authRoles_insert_input!) {\n  insertAuthRole(object: $object) {\n    role\n  }\n}\n"
+            },
+            {
+              "name": "updateAuthRole",
+              "query": "mutation updateAuthRole($role: String!, $object: authRoles_set_input!) {\n  updateAuthRole(pk_columns: {role: $role}, _set: $object) {\n    role\n  }\n}\n"
+            },
+            {
+              "name": "deleteAuthRole",
+              "query": "mutation deleteAuthRole($role: String!) {\n  deleteAuthRole(role: $role) {\n    role\n  }\n}\n"
+            },
+            {
+              "name": "authUserRoles",
+              "query": "query authUserRoles {\n  authUserRoles {\n    createdAt\n    id\n    role\n    userId\n  }\n}\n"
+            },
+            {
+              "name": "updateAuthUserRole",
+              "query": "mutation updateAuthUserRole($id: uuid!, $object: authUserRoles_set_input!) {\n  updateAuthUserRole(pk_columns: {id: $id}, _set: $object) {\n    createdAt\n    id\n    role\n    userId\n  }\n}\n"
+            },
+            {
+              "name": "insert_Voice_Studio_projects_one",
+              "query": "mutation insert_Voice_Studio_projects_one($object: Voice_Studio_projects_insert_input!) {\n  insert_Voice_Studio_projects_one(object: $object) {\n    blocks_json\n    book_URL\n    crated_at\n    description\n    id\n    name\n    user_id\n  }\n}\n"
+            }
+          ]
+        }
+      }
+    ],
+    "allowlist": [
+      {
+        "collection": "allowed-queries",
+        "scope": {
+          "global": true
+        }
+      }
+    ],
+    "actions": [
+      {
+        "name": "send_email_otp",
+        "definition": {
+          "handler": "https://studio.muejam.com/api/send-otp",
+          "output_type": "SendOTPOutput",
+          "arguments": [
+            {
+              "name": "email",
+              "type": "String!"
+            }
+          ],
+          "type": "mutation",
+          "kind": "synchronous"
+        },
+        "comment": "send_email_otp"
+      },
+      {
+        "name": "verify_email_otp",
+        "definition": {
+          "handler": "https://studio.muejam.com/api/verify-otp",
+          "output_type": "VerifyOutput",
+          "arguments": [
+            {
+              "name": "email",
+              "type": "String!"
+            },
+            {
+              "name": "otp",
+              "type": "String!"
+            }
+          ],
+          "type": "mutation",
+          "kind": "synchronous"
+        }
+      }
+    ],
+    "custom_types": {
+      "objects": [
+        {
+          "name": "UserOutput",
+          "fields": [
+            {
+              "name": "id",
+              "type": "uuid!"
+            },
+            {
+              "name": "displayName",
+              "type": "String!"
+            },
+            {
+              "name": "email",
+              "type": "citext!"
+            },
+            {
+              "name": "roles",
+              "type": "[String!]!"
+            }
+          ]
+        },
+        {
+          "name": "LoginOutput",
+          "fields": [
+            {
+              "name": "accessToken",
+              "type": "String!"
+            },
+            {
+              "name": "user",
+              "type": "UserOutput!"
+            }
+          ]
+        },
+        {
+          "name": "Mutation",
+          "fields": [
+            {
+              "name": "login",
+              "type": "LoginOutput"
+            }
+          ]
+        },
+        {
+          "name": "VerifyOutput",
+          "fields": [
+            {
+              "name": "success",
+              "type": "Boolean!"
+            },
+            {
+              "name": "message",
+              "type": "String!"
+            }
+          ]
+        },
+        {
+          "name": "SendOTPOutput",
+          "fields": [
+            {
+              "name": "success",
+              "type": "Boolean!"
+            },
+            {
+              "name": "message",
+              "type": "String!"
+            }
+          ]
+        }
+      ]
+    },
+    "rest_endpoints": [
+      {
+        "comment": "",
+        "definition": {
+          "query": {
+            "collection_name": "allowed-queries",
+            "query_name": "authRoles"
+          }
+        },
+        "methods": [
+          "GET"
+        ],
+        "name": "authRoles",
+        "url": "authRoles"
+      },
+      {
+        "comment": "",
+        "definition": {
+          "query": {
+            "collection_name": "allowed-queries",
+            "query_name": "insertAuthRole"
+          }
+        },
+        "methods": [
+          "POST"
+        ],
+        "name": "insertAuthRole",
+        "url": "authRoles"
+      },
+      {
+        "comment": "",
+        "definition": {
+          "query": {
+            "collection_name": "allowed-queries",
+            "query_name": "authRole"
+          }
+        },
+        "methods": [
+          "GET"
+        ],
+        "name": "authRole",
+        "url": "authRoles/:role"
+      },
+      {
+        "comment": "",
+        "definition": {
+          "query": {
+            "collection_name": "allowed-queries",
+            "query_name": "updateAuthRole"
+          }
+        },
+        "methods": [
+          "POST"
+        ],
+        "name": "updateAuthRole",
+        "url": "authRoles/:role"
+      },
+      {
+        "comment": "",
+        "definition": {
+          "query": {
+            "collection_name": "allowed-queries",
+            "query_name": "deleteAuthRole"
+          }
+        },
+        "methods": [
+          "DELETE"
+        ],
+        "name": "deleteAuthRole",
+        "url": "authRoles/:role"
+      },
+      {
+        "comment": "",
+        "definition": {
+          "query": {
+            "collection_name": "allowed-queries",
+            "query_name": "authUserRoles"
+          }
+        },
+        "methods": [
+          "GET"
+        ],
+        "name": "authUserRoles",
+        "url": "authUserRoles"
+      },
+      {
+        "comment": "",
+        "definition": {
+          "query": {
+            "collection_name": "allowed-queries",
+            "query_name": "updateAuthUserRole"
+          }
+        },
+        "methods": [
+          "POST"
+        ],
+        "name": "updateAuthUserRole",
+        "url": "authUserRoles/:id"
+      },
+      {
+        "comment": "",
+        "definition": {
+          "query": {
+            "collection_name": "allowed-queries",
+            "query_name": "insert_Voice_Studio_projects_one"
+          }
+        },
+        "methods": [
+          "POST"
+        ],
+        "name": "insert_Voice_Studio_projects_one",
+        "url": "projects"
+      },
+      {
+        "comment": "",
+        "definition": {
+          "query": {
+            "collection_name": "allowed-queries",
+            "query_name": "users"
+          }
+        },
+        "methods": [
+          "GET"
+        ],
+        "name": "users",
+        "url": "users"
+      },
+      {
+        "comment": "",
+        "definition": {
+          "query": {
+            "collection_name": "allowed-queries",
+            "query_name": "insertUser"
+          }
+        },
+        "methods": [
+          "POST"
+        ],
+        "name": "insertUser",
+        "url": "users"
+      },
+      {
+        "comment": "",
+        "definition": {
+          "query": {
+            "collection_name": "allowed-queries",
+            "query_name": "user"
+          }
+        },
+        "methods": [
+          "GET"
+        ],
+        "name": "user",
+        "url": "users/:id"
+      },
+      {
+        "comment": "",
+        "definition": {
+          "query": {
+            "collection_name": "allowed-queries",
+            "query_name": "updateUser"
+          }
+        },
+        "methods": [
+          "POST"
+        ],
+        "name": "updateUser",
+        "url": "users/:id"
+      },
+      {
+        "comment": "",
+        "definition": {
+          "query": {
+            "collection_name": "allowed-queries",
+            "query_name": "deleteUser"
+          }
+        },
+        "methods": [
+          "DELETE"
+        ],
+        "name": "deleteUser",
+        "url": "users/:id"
+      }
+    ]
+  }
+}

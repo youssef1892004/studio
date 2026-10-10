@@ -1,0 +1,10 @@
+{
+  "id": "podcast",
+  "name": "Podcast Pack",
+  "version": "1.0.0",
+  "description": "Audio visualizers, microphones, guest lower thirds, and audio waveform motion assets.",
+  "supportedLanguages": ["en", "ar"],
+  "supportedPlatforms": ["web", "mobile"],
+  "categories": ["icons", "emoji", "stickers", "callouts", "shapes"],
+  "minEngineVersion": "1.0.0"
+}

@@ -1,0 +1,14 @@
+[
+  {
+    "id": "pod_studio_mic",
+    "name": "Studio Microphone",
+    "category": "icons",
+    "keywords": ["microphone", "mic", "podcast", "audio", "voice", "talk", "speaker"],
+    "style": "flat_vector",
+    "language": "en",
+    "supportedPlatforms": ["web", "mobile"],
+    "tags": ["podcast"],
+    "relativePath": "icons/pod_studio_mic.svg",
+    "version": "1.0.0"
+  }
+]

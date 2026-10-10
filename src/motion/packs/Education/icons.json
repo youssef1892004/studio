@@ -1,0 +1,14 @@
+[
+  {
+    "id": "edu_book_open",
+    "name": "Open Book",
+    "category": "icons",
+    "keywords": ["book", "study", "learning", "education", "read", "tutorial"],
+    "style": "flat_vector",
+    "language": "en",
+    "supportedPlatforms": ["web", "mobile"],
+    "tags": ["education"],
+    "relativePath": "icons/edu_book_open.svg",
+    "version": "1.0.0"
+  }
+]

@@ -1,0 +1,26 @@
+[
+  {
+    "id": "biz_trophy_gold",
+    "name": "Gold Trophy",
+    "category": "icons",
+    "keywords": ["trophy", "gold", "success", "winner", "award", "highlight", "ناجح"],
+    "style": "flat_vector",
+    "language": "en",
+    "supportedPlatforms": ["web", "mobile"],
+    "tags": ["business", "achievement"],
+    "relativePath": "icons/biz_trophy_gold.svg",
+    "version": "1.0.0"
+  },
+  {
+    "id": "biz_chart_up",
+    "name": "Growth Chart",
+    "category": "icons",
+    "keywords": ["chart", "growth", "profit", "analytics", "stats", "trending"],
+    "style": "flat_vector",
+    "language": "en",
+    "supportedPlatforms": ["web", "mobile"],
+    "tags": ["business", "finance"],
+    "relativePath": "icons/biz_chart_up.svg",
+    "version": "1.0.0"
+  }
+]

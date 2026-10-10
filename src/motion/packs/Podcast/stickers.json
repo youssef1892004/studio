@@ -1,0 +1,14 @@
+[
+  {
+    "id": "pod_live_badge",
+    "name": "Live On Air Badge",
+    "category": "stickers",
+    "keywords": ["live", "onair", "stream", "badge"],
+    "style": "animated_sticker",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["podcast"],
+    "relativePath": "stickers/pod_live_badge.json",
+    "version": "1.0.0"
+  }
+]

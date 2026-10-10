@@ -1,0 +1,14 @@
+[
+  {
+    "id": "game_victory_sticker",
+    "name": "Victory Banner Sticker",
+    "category": "stickers",
+    "keywords": ["victory", "win", "gg", "sticker"],
+    "style": "animated_sticker",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["gaming"],
+    "relativePath": "stickers/game_victory_sticker.json",
+    "version": "1.0.0"
+  }
+]

@@ -1,0 +1,14 @@
+[
+  {
+    "id": "edu_pencil_line",
+    "name": "Underline Sketch Shape",
+    "category": "shapes",
+    "keywords": ["underline", "pencil", "sketch", "highlight"],
+    "style": "hand_drawn",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["education"],
+    "relativePath": "shapes/edu_pencil_line.svg",
+    "version": "1.0.0"
+  }
+]

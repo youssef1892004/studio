@@ -1,0 +1,14 @@
+[
+  {
+    "id": "mkt_cta_button",
+    "name": "Subscribe Callout Button",
+    "category": "callouts",
+    "keywords": ["subscribe", "cta", "button", "click", "callout"],
+    "style": "vibrant",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["marketing"],
+    "relativePath": "callouts/mkt_cta_button.json",
+    "version": "1.0.0"
+  }
+]

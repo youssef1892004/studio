@@ -1,0 +1,14 @@
+[
+  {
+    "id": "game_score_callout",
+    "name": "Live Score Callout",
+    "category": "callouts",
+    "keywords": ["score", "hud", "callout", "live"],
+    "style": "cyberpunk",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["gaming"],
+    "relativePath": "callouts/game_score_callout.json",
+    "version": "1.0.0"
+  }
+]

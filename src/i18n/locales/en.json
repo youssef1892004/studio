@@ -1,0 +1,473 @@
+{
+  "nav": {
+    "projects": "Projects",
+    "pricing": "Pricing",
+    "contact": "Contact",
+    "myProjects": "My Projects",
+    "login": "Login",
+    "signup":"Sign Up",
+    "profile":"Profile"
+  },
+  "auth": {
+    "title":"Studio",
+    "subTitle":"Turn your ideas into motion",
+    "createAccount":"Create your account!",
+    "loginAccount":"Welcome back!",
+    "common": {
+      "email": "Email",
+      "password": "Password",
+      "confirmPassword": "Confirm Password",
+      "fullName": "Full Name",
+      "phoneNumber": "Phone Number",
+      "rememberMe": "Remember me",
+      "forgotPassword": "Forgot password?",
+      "processing": "Processing...",
+      "login": "Login",
+      "signup": "Sign up",
+      "logout": "Logout",
+      "otpCode": "OTP Code",
+      "resendCode": "Resend Code",
+      "verifyCode": "Verify Code"
+    },
+    "placeholders": {
+      "fullName": "John Doe",
+      "phoneNumber": "+1234567890",
+      "email": "Enter your email",
+      "password": "Enter your password",
+      "confirmPassword": "Confirm your password",
+      "otp": "123456"
+    },
+    "messages": {
+      "passwordsNotMatch": "Passwords do not match.",
+      "passwordValidation": "Password must contain at least 8 characters, including uppercase, lowercase letters, and a number.",
+      "registrationFailed": "Registration failed.",
+      "otpSendFailed": "Failed to send verification code.",
+      "otpInvalid": "Invalid verification code.",
+      "otpVerifyFailed": "Verification failed.",
+      "otpResendFailed": "Failed to resend code.",
+      "unexpectedError": "An unexpected error occurred.",
+      "accountCreated": "Account created successfully! Verification code sent to your email.",
+      "otpResent": "Verification code resent successfully!",
+      "loginSuccess": "Logged in successfully!",
+      "accountVerified": "Your account has been verified successfully! Logging you in..."
+    },
+    "otp": {
+      "title": "Verify Email",
+      "subtitle": "Enter the 6-digit code sent to",
+      "verifying": "Verifying...",
+      "resendCooldown": "Resend Code ({{seconds}}s)"
+    },
+    "switch": {
+      "alreadyHaveAccount": "Already have an account?",
+      "dontHaveAccount": "Don’t have an account?"
+    }
+  },
+  "hero": {
+    "badge": "Muejam Studio",
+    "title": "Turn ideas into ",
+    "highlightedWord": " Motion",
+    "description": "A system to plan, create, and publish content — all in one place.",
+    "cta": "Try for free"
+  },
+  "socialCard": {
+    "title": "Creating Social Content Shouldn't Be This Hard",
+    "pain1": "Too many steps to create a single piece of content",
+    "pain2": "No clear system to plan your content ideas",
+    "pain3": "Turning ideas into content takes longer than it should",
+    "solutionTitle": "That's why we built Muejam Studio",
+    "solutionSubtitle": "One place to manage your entire content pipeline",
+    "cta": "Try for free"
+  },
+  "stepsCard": {
+    "title": "Create content with 3 simple steps",
+    "step1Title": "1 - Describe your idea",
+    "step1Desc": "Write your script or describe your idea — the studio will help you turn it into professional content instantly.",
+    "step2Title": "2 - AI Generates content",
+    "step2Desc": "Our AI generates voices, syncs audio to visuals, and builds your timeline automatically.",
+    "step3Title": "3 - Edit & Publish",
+    "step3Desc": "Fine-tune in the timeline editor, export in 1080p, and publish directly to your platform.",
+    "cta": "Try for free"
+  },
+  "features": {
+    "title": "Powerful features built for creators",
+    "items": {
+      "1": {
+        "title": "Multi-Track Timeline",
+        "description": "A comprehensive studio for content creation: video editing, audio dubbing, voice cloning, and realistic Arabic text-to-speech. Create professional videos in seconds.",
+        "hijriLabel": "Hijri",
+        "tags": ["Split & Trim", "Drag & Drop"]
+      },
+      "2": {
+        "title": "Audio Transitions",
+        "description": "Create smooth fades and seamless audio flow between clips with simple, intuitive controls built for fast editing.",
+        "tags": ["Fade In/Out", "Crossfade"]
+      },
+      "3": {
+        "title": "Color Grading",
+        "description": "Enhance every frame with cinematic color tools that help you give your videos a polished, professional look.",
+        "tags": ["LUT Support", "Tone Control"]
+      },
+      "4": {
+        "title": "AI Effects",
+        "description": "Use smart effects and automatic enhancements to speed up your workflow and create better visuals effortlessly.",
+        "tags": ["Smart Filters", "Auto Enhance"]
+      },
+      "5": {
+        "title": "Scene Management",
+        "description": "Keep your workflow organized with easy scene arrangement and fast access to all parts of your project.",
+        "tags": ["Fast Access", "Organized Flow"]
+      },
+      "6": {
+        "title": "Creative Control",
+        "description": "Fine-tune every part of your content with flexible controls built for creators who want more freedom.",
+        "tags": ["Flexible Tools", "Precise Editing"]
+      }
+    }
+  },
+  "content": {
+    "hLine": "Built for every type of creator",
+    "para": "Create, edit, and publish content faster with AI-powered tools.",
+    "link": "Explore more",
+
+    "items": {
+      "1": {
+        "title": "For Marketers",
+        "description": "Scale your campaigns with AI-generated voiceovers and high-quality localized video content."
+      },
+
+      "2": {
+        "title": "For Content Creators",
+        "description": "Streamline your workflow and produce high-quality videos and podcasts faster than ever before."
+      },
+
+      "3": {
+        "title": "Voice Cloning",
+        "description": "Create a digital replica of your voice to narrate videos flawlessly in any language."
+      },
+
+      "4": {
+        "title": "Text to Speech",
+        "description": "Transform written text into natural-sounding Arabic speech with diverse, high-fidelity AI voices."
+      }
+    },
+
+    "qes": "Ready to create content faster?",
+    "ans": "Start building your next project with Muejam Studio today.",
+    "btn": "Try for free"
+  },
+  "reviews":{
+    "title": "What Our Users Say",
+    "items": {
+      "1": {
+        "name": "Sami Khan",
+        "role": "Content Creator",
+        "text": "I used to spend hours editing my videos. Muejam Studio cut that time in half! The AI tools are incredible and the timeline editor gives me full control.",
+        "rating": 5
+      },
+      "2": {
+        "name": "Aisha Rehman",
+        "role": "Digital Marketer",
+        "text": "This platform transformed how we create content for our brand. The ability to generate voiceovers and sync them automatically saves us so much time.",
+        "rating": 5
+      },
+      "3": {
+        "name": "Hassan Javed",
+        "role": "Youtuber",
+        "text": "The multi-track timeline and audio transition features are top-notch. I can finally create professional-looking videos without the usual hassle.",
+        "rating": 5
+      },
+      "4": {
+        "name": "Fatima Ali",
+        "role": "Social Media Manager",
+        "text": "Muejam Studio is a game-changer for my team. The workflow is seamless and the AI effects help us produce high-quality content faster than ever.",
+        "rating": 5
+      },
+      "5": {
+        "name": "Omar Bilal",
+        "role": "Video Editor",
+        "text": "I love the creative control this tool gives me. The color grading and scene management features are perfect for my editing workflow.",
+        "rating": 5
+      },
+      "6": {
+        "name": "Zoya Khan",
+        "role": "Brand Strategist",
+        "text": "The quality of the AI-generated content is outstanding. It helps us scale our campaigns and deliver professional videos to our clients.",
+        "rating": 5
+      }
+    }
+  },
+  "faq": {
+    "title": "Frequently Asked Questions",
+    "items": {
+      "1": {
+        "question": "Can I use Muejam Studio for free?",
+        "answer": "Yes! The basic plan is free. You can create projects, generate voices, and edit timelines. Publishing and premium voices require a paid plan."
+      },
+      "2": {
+        "question": "What Arabic dialects does Muejam Studio support?",
+        "answer": "We support over 30 Arabic dialects including Egyptian, Saudi, Emirati, Levantine, Moroccan, and more — with natural, context-aware pronunciation."
+      },
+      "3": {
+        "question": "Why should I upgrade to a paid plan?",
+        "answer": "A paid plan gives you access to higher audio quality, premium voices, more projects, broader publishing options, and commercial use rights for platforms like YouTube."
+      },
+      "4": {
+        "question": "What payment methods do you accept?",
+        "answer": "We accept major credit cards, PayPal, and local payment methods in the Middle East."
+      },
+      "5": {
+        "question": "How does billing work for businesses?",
+        "answer": "You can add team members and manage billing from your dashboard. Costs can be split or invoiced centrally depending on your needs."
+      },
+      "6": {
+        "question": "Can I cancel my subscription anytime?",
+        "answer": "Yes, you can cancel or change your plan anytime from your account settings. Changes take effect at the end of your current billing cycle."
+      },
+      "7": {
+        "question": "Can I use the generated voices for commercial purposes (YouTube monetization)?",
+        "answer": "Yes, with any paid plan you can use the generated voices in monetized YouTube content and earn revenue."
+      },
+      "8": {
+        "question": "Do I need a powerful computer to use Muejam Studio?",
+        "answer": "No. Muejam Studio runs entirely in the cloud, so you only need a standard computer and an internet connection."
+      }
+    },
+    "bottomTitle": "Ready to create content faster?",
+    "bottomDescription": "Start building your next project with Muejam Studio today.",
+    "button": "Try for free"
+  },
+  "footer": {
+    "description": "The all-in-one platform for video creators and storytellers.",
+
+    "sections": {
+      "product": {
+        "title": "Product",
+        "links": {
+          "studio": "Studio",
+          "pricing": "Pricing",
+          "tts": "Text to Speech",
+          "voice": "Voice Cloning"
+        }
+      },
+
+      "solutions": {
+        "title": "Solutions",
+        "links": {
+          "marketers": "For Marketers",
+          "creators": "For Content Creators"
+        }
+      },
+
+      "company": {
+        "title": "Company",
+        "links": {
+          "about": "About Us",
+          "contact": "Contact Us"
+        }
+      },
+
+      "legal": {
+        "title": "Legal",
+        "links": {
+          "privacy": "Privacy",
+          "terms": "Terms"
+        }
+      }
+    },
+
+    "allRightsReserved": "All rights reserved.",
+    "privacyPolicy": "Privacy Policy",
+    "termsOfService": "Terms of Service"
+  },
+
+  
+
+  "profile": {
+    "title": "Account Settings",
+    "subtitle": "Manage your personal data, privacy, and subscriptions from one unified interface.",
+    "loading": "Loading data...",
+    "verification": {
+      "title": "Your account is not verified!",
+      "desc": "Please verify your email to secure your account and avoid suspension.",
+      "cta": "Verify Account Now"
+    },
+    "tabs": {
+      "profile": "Profile",
+      "profileDesc": "Manage identity and contact info",
+      "security": "Password & Security",
+      "securityDesc": "Change password and secure your account",
+      "subscription": "Subscriptions & Plans",
+      "subscriptionDesc": "Manage and renew your plan"
+    },
+    "logout": "Secure Logout",
+    "profileTab": {
+      "title": "Personal Information",
+      "desc": "Update your avatar, name, and contact details.",
+      "cam":"change",
+      "avatarTitle": "Profile Picture",
+      "avatarDesc": "Your image represents your identity. Use a square image under 2MB.",
+      "browse": "Browse Files",
+      "name": "Display Name",
+      "phone": "Phone Number",
+      "email": "Primary Email",
+      "emailLocked": "Locked",
+      "save": "Save Changes",
+      "saving": "Saving...",
+      "success": "Profile updated successfully!"
+    },
+    "securityTab": {
+      "title": "Security & Account Protection",
+      "desc": "Update your password to ensure maximum security.",
+      "current": "Current Password",
+      "new": "New Password",
+      "hint": "Must be at least 8 characters with uppercase, lowercase, and numbers.",
+      "update": "Update Password",
+      "updating": "Updating...",
+      "success": "Your password has been updated successfully!"
+    },
+    "subscriptionTab": {
+      "title": "Subscriptions & Plans",
+      "desc": "Details about your current plan and renewal date.",
+      "freePlan": {
+        "badge": "STANDARD PLAN",
+        "title": "Starter Plan",
+        "desc": "You're using the free workspace. Upgrade to unlock premium features."
+      },
+      "proPlan": {
+        "badge": "PRO PLAN",
+        "title": "Professional Plan",
+        "desc": "Your account is fully activated with all advanced features unlocked."
+      },
+      "upgrade": "Upgrade Now",
+      "renew": "Auto-renewal on"
+    }
+  },
+  "pricing": {
+    "title": "Plans & Pricing",
+    "subtitle": "Choose the plan that fits your creative needs",
+    "monthly": "Monthly",
+    "yearly": "Yearly",
+    "savePercent": "Save 17%",
+    "mostPopular": "Most Popular",
+    "currencyEGP": "EGP",
+    "currencyUSD": "USD",
+    "perMonth": "/month",
+    "perYear": "/year",
+    "free": { "name": "Free" },
+    "creator": { "name": "Creator" },
+    "pro": { "name": "Pro" },
+    "business": { "name": "Business" },
+    "cta": {
+      "free": "Start for Free",
+      "creator": "Subscribe Now",
+      "pro": "Subscribe Now",
+      "business": "Contact Sales"
+    },
+    "features": {
+      "ttsMinutes10": "10 min TTS / month",
+      "ttsMinutes200": "200 min TTS / month",
+      "ttsMinutes600": "600 min TTS / month",
+      "ttsUnlimited": "Unlimited TTS",
+      "basicEditor": "Basic Video Editor",
+      "fullEditor": "Full Multi-Track Editor",
+      "voiceClone1": "1 Voice Clone",
+      "voiceClone5": "5 Voice Clones",
+      "voiceClone20": "20 Voice Clones",
+      "voiceClone50": "50+ Voice Clones",
+      "export720p": "720p Export (Watermark)",
+      "export1080p": "1080p Export (No Watermark)",
+      "export4k": "4K Export",
+      "dialects3": "3 Arabic Dialects",
+      "allDialects": "All Arabic Dialects",
+      "subtitles": "Auto Subtitles",
+      "aiEffects": "AI Effects & Transitions",
+      "colorGrading": "Color Grading & LUTs",
+      "commercialLicense": "Commercial License",
+      "team3": "3 Team Accounts",
+      "team10": "10 Team Accounts",
+      "priorityProcessing": "Priority Processing",
+      "api": "API Access",
+      "whiteLabel": "White Label Option"
+    }
+  },
+  "contact": {
+    "backHome": "Back to Home",
+    "titlePart1": "Get in",
+    "titlePart2": "Touch",
+    "description": "Whether you have a technical question, suggestion, or business inquiry — we’re here to listen.",
+
+    "emailTitle": "Email",
+    "emailDesc": "General inquiries & support",
+    "phoneTitle": "Phone",
+    "phoneDesc": "Direct support contact",
+
+    "workingHours": "Working Hours",
+    "workingHoursValue": "9 AM – 5 PM",
+    "responseTime": "Response Time",
+    "responseTimeValue": "Within 24 hours",
+    "location": "Location",
+    "locationValue": "Cairo, Egypt"
+  },
+  "projects": {
+    "home": "Home",
+    "search": "Search",
+    "aiTools": "AI tools",
+    "settings": "Settings",
+    "pricing": "Pricing",
+    "docs": "Documentation",
+    "teamFolders": "Team Folders",
+    "newFolder": "New Folder",
+    "privateFolders": "Private Folders",
+    "privateDesc":"Projects in these folders are only accessible by you.",
+    "myProjects": "My Projects",
+    "sharedWithMe": "Shared with Me",
+    "help": "Help and Resources",
+    "contactUs": "Contact Us",
+    "logout": "Logout",
+    "showMore": "Show More",
+    "Soon": "Soon",
+    "whatAreYouCreating": "What are you creating today?",
+    "recentProjects": "Recent Projects",
+    "createNew": "Create new",
+    "voiceCloning": "Voice cloning",
+    "comingSoon": "Coming Soon",
+    "searchPlaceholder": "search",
+    "noProjects": "No projects found",
+    "startFirstProject": "Start your first project",
+    "loading": "Loading Projects...",
+    "upgrade": "UPGRADE"
+  },
+  "creators": {
+    "hero": {
+      "title": "Content Creators Video Maker"
+    },
+    "explore": "Explore now",
+    "cards": {
+      "transcript": {
+        "title": "Transcript",
+        "desc": "Responsible for analyzing speech in videos and converting it into text using AI technologies."
+      },
+      "workflow": {
+        "title": "Content Creator Workflow",
+        "desc": "A complete workflow followed by Arabic content creators to produce professional high-quality videos."
+      },
+      "tts": {
+        "title": "Text To Speech (TTS)",
+        "desc": "An AI specialized in converting text into realistic human-like speech."
+      },
+      "clone": {
+        "title": "Voice Clone",
+        "desc": "Responsible for cloning voice prints with high accuracy."
+      }
+    },
+    "aiChat": {
+      "title": "AI Chat",
+      "desc": "Helps with content creation and writing professional scripts for free."
+    },
+    "cta": {
+      "title": "Start creating content in minutes!",
+      "desc": "From idea to publishing — everything you need to create better content faster.",
+      "button": "Try it for free"
+    }
+  }
+}

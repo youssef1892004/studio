@@ -1,0 +1,14 @@
+[
+  {
+    "id": "biz_stat_callout",
+    "name": "Key Metric Callout",
+    "category": "callouts",
+    "keywords": ["metric", "kpi", "statistic", "callout", "number"],
+    "style": "minimal_glass",
+    "language": "en",
+    "supportedPlatforms": ["web"],
+    "tags": ["business", "ui"],
+    "relativePath": "callouts/biz_stat_callout.json",
+    "version": "1.0.0"
+  }
+]

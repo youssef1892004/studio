@@ -1,0 +1,10 @@
+{
+  "id": "education",
+  "name": "Education Pack",
+  "version": "1.0.0",
+  "description": "Learning, academic, courses and tutorial motion graphic assets.",
+  "supportedLanguages": ["en", "ar"],
+  "supportedPlatforms": ["web", "mobile"],
+  "categories": ["icons", "emoji", "stickers", "callouts", "shapes"],
+  "minEngineVersion": "1.0.0"
+}

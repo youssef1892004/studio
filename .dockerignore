@@ -1,0 +1,37 @@
+node_modules
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# Next.js & Build Artifacts (should not be copied to builder stage)
+.next
+out
+build
+media-engine/target
+media-engine/pkg
+
+# Environment Variables and Secrets (sensitive data)
+.env
+.env*
+*.env*
+*copy*.local
+1.env*
+*.local
+*.pem
+*.key
+.ghaymah.json
+
+# Source Control and Configuration
+.git
+.gitignore
+.ghaymah.json  # لأنه يحتوي على معلومات خاصة بالنشر
+
+# Logs and Cache
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.log
+.DS_Store
+.vscode
