@@ -23,6 +23,22 @@ export const ImageLayerRenderer: React.FC<ImageLayerRendererProps> = ({ layer })
     );
   }
 
+  const filterStyle = useMemo(() => {
+    const parts: string[] = [];
+    if (layer.adjustments) {
+      if (typeof layer.adjustments.brightness === 'number' && layer.adjustments.brightness !== 1) {
+        parts.push(`brightness(${layer.adjustments.brightness})`);
+      }
+      if (typeof layer.adjustments.contrast === 'number' && layer.adjustments.contrast !== 1) {
+        parts.push(`contrast(${layer.adjustments.contrast})`);
+      }
+      if (typeof layer.adjustments.saturation === 'number' && layer.adjustments.saturation !== 1) {
+        parts.push(`saturate(${layer.adjustments.saturation})`);
+      }
+    }
+    return parts.length ? parts.join(' ') : undefined;
+  }, [layer.adjustments]);
+
   return (
     <img
       src={resolvedUrl}
@@ -32,6 +48,7 @@ export const ImageLayerRenderer: React.FC<ImageLayerRendererProps> = ({ layer })
       className="w-full h-full select-none pointer-events-none"
       style={{
         objectFit: fitMode === 'native' ? 'none' : fitMode,
+        filter: filterStyle,
       }}
     />
   );

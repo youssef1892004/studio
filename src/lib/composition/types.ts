@@ -152,6 +152,15 @@ export interface CanonicalLayer {
   readonly textData?: CanonicalTextData;
   /** Audio properties if layer contains audio */
   readonly audioData?: CanonicalAudioData;
+  /** Visual adjustments (brightness, contrast, saturation) */
+  readonly adjustments?: CanonicalAdjustments;
+}
+
+export interface CanonicalAdjustments {
+  readonly brightness?: number;
+  readonly contrast?: number;
+  readonly saturation?: number;
+  readonly opacity?: number;
 }
 
 /**

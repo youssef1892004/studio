@@ -95,6 +95,8 @@ export class TrustedMP4Muxer {
 
     if (chunk instanceof EncodedPacket) {
       packet = chunk;
+    } else if (typeof (EncodedPacket as any).fromEncodedChunk === 'function' && typeof chunk?.copyTo === 'function') {
+      packet = (EncodedPacket as any).fromEncodedChunk(chunk);
     } else if (typeof chunk?.copyTo === 'function') {
       // Standard WebCodecs EncodedVideoChunk
       const byteLen = chunk.byteLength || 0;
@@ -209,6 +211,8 @@ export class TrustedMP4Muxer {
 
     if (chunk instanceof EncodedPacket) {
       packet = chunk;
+    } else if (typeof (EncodedPacket as any).fromEncodedChunk === 'function' && typeof chunk?.copyTo === 'function') {
+      packet = (EncodedPacket as any).fromEncodedChunk(chunk);
     } else if (typeof chunk?.copyTo === 'function') {
       const byteLen = chunk.byteLength || 0;
       const payload = new Uint8Array(byteLen);

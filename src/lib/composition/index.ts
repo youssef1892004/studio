@@ -35,4 +35,6 @@ export * from './mp4-muxer';
 export * from './h264-sample';
 export * from './trusted-mp4-muxer';
 export * from './audio-pipeline';
+export * from './export-guardrail';
+export * from './text-layout';
 

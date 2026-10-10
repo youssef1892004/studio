@@ -100,9 +100,13 @@ self.onmessage = function(event) {
             case FFMessageType.EXEC:
                 if (!ffmpeg) return replyError(new Error('FFmpeg not loaded'));
                 try {
+                    var heapBefore = (ffmpeg.HEAPU8 && ffmpeg.HEAPU8.byteLength) || (ffmpeg.HEAP8 && ffmpeg.HEAP8.length) || -1;
+                    console.log('[FFmpeg Worker] EXEC start, heap: ' + (heapBefore > 0 ? (heapBefore / (1024 * 1024)).toFixed(1) + ' MB' : 'unknown') + ', args:', data.args);
                     ffmpeg.setTimeout(data.timeout || -1);
                     ffmpeg.exec.apply(ffmpeg, data.args || []);
                     var ret = ffmpeg.ret;
+                    var heapAfter = (ffmpeg.HEAPU8 && ffmpeg.HEAPU8.byteLength) || (ffmpeg.HEAP8 && ffmpeg.HEAP8.length) || -1;
+                    console.log('[FFmpeg Worker] EXEC end, heap: ' + (heapAfter > 0 ? (heapAfter / (1024 * 1024)).toFixed(1) + ' MB' : 'unknown') + ', ret: ' + ret);
                     ffmpeg.reset();
                     reply(ret);
                 } catch(e) { replyError(e); }

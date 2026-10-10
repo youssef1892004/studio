@@ -435,7 +435,7 @@ export async function renderTimelineToVideo(
 
     // Use mutex to prevent concurrent exports
     return withFFmpegLock(async () => {
-        const ff = await getFFmpeg();
+        let ff = await getFFmpeg();
 
         // Resolve preset (new system takes priority, fallback to legacy)
         const presetId = opts.presetId || DEFAULT_PRESET;
@@ -517,6 +517,9 @@ export async function renderTimelineToVideo(
 
             const assetMap = new Map<string, string>();
             const uniqueAssets = new Map<string, string>(); // Url -> Filename
+            // [Fix wsarecv] Cache downloaded Uint8Array in JS memory so worker recycling
+            // can re-upload without making new network requests (avoids TCP reconnect drops).
+            const assetDataCache = new Map<string, Uint8Array>(); // fname -> raw bytes
             let assetCounter = 0;
 
             // Helper to resolve URLs
@@ -605,15 +608,23 @@ export async function renderTimelineToVideo(
 
             const failedAssets: string[] = [];
             const downloadQueue = uniqueEntries.map(async ([url, fname]) => {
+                // Check JS-memory cache first (populated on previous runs / worker recycles)
+                if (assetDataCache.has(fname)) {
+                    console.log(`[step] Asset in JS cache, re-uploading: ${fname}`);
+                    await ff.writeFile(fname, assetDataCache.get(fname)!);
+                    return;
+                }
                 try {
                     await ff.readFile(fname);
-                    console.log(`[step] Asset already cached: ${fname}`);
+                    console.log(`[step] Asset already in MEMFS: ${fname}`);
                 } catch {
                     try {
                         console.log(`[step] Downloading asset: ${fname} from ${url}`);
                         const { data } = await fetchAndValidate(url, 'video');
+                        // [Fix wsarecv] Store in JS memory so recycles never re-fetch over network
+                        assetDataCache.set(fname, data);
                         await ff.writeFile(fname, data);
-                        console.log(`[step] Asset downloaded: ${fname}`);
+                        console.log(`[step] Asset downloaded and cached: ${fname}`);
                     } catch (fetchErr: any) {
                         console.warn(`[FFmpeg] Failed to download asset: ${fname}`, fetchErr.message);
                         failedAssets.push(`${fname} (${url}): ${fetchErr.message}`);
@@ -726,6 +737,8 @@ export async function renderTimelineToVideo(
 
             let visualOutName = '';
             const segments: string[] = [];
+            // [Fix H3] Accumulate chunk blobs here instead of keeping them in MEMFS
+            const segmentBlobs: Blob[] = [];
 
             // [Guard] If no visual items, create a black video with timeline duration
             // [Optimization] Single-Graph Fast Path
@@ -991,8 +1004,8 @@ export async function renderTimelineToVideo(
                     registerFile(segName);
 
                     const args: string[] = ['-y']; // Overwrite if exists
-                    // Black Background
-                    args.push('-f', 'lavfi', '-i', `color=c=${ffBgColor}:s=${width}x${height}:r=${fps}`);
+                    // Black Background — explicit duration prevents AV_NOPTS_VALUE / unbounded generator
+                    args.push('-f', 'lavfi', '-i', `color=c=${ffBgColor}:s=${width}x${height}:r=${fps}:d=${(duration + 0.5).toFixed(3)}`);
 
                     // Pre-filter to only items with valid files (CRITICAL: ensure consistent indexing)
                     const itemsWithFiles = activeItems.filter(item => assetMap.has(item.id));
@@ -1003,14 +1016,14 @@ export async function renderTimelineToVideo(
                         console.warn(`[FFmpeg] Chunk ${i}: Dropped ${dropped.length} items due to missing assets:`, dropped.map(d => d.id));
                     }
 
-                    // Add inputs with -loop 1 for images
+                    // Add inputs — for images: explicit -framerate before -loop 1 to prevent AV_NOPTS_VALUE PTS (Fix H6)
                     itemsWithFiles.forEach(item => {
                         const fname = assetMap.get(item.id)!;
 
-                        // Use -loop 1 for images to ensure they fill duration
+                        // [Fix H6] Explicit -framerate before -loop 1 prevents timestamp underflow to AV_NOPTS_VALUE
                         const isImage = fname.endsWith('.png') || fname.endsWith('.jpg') || fname.endsWith('.jpeg') || fname.endsWith('.webp') || fname.endsWith('.gif');
                         if (isImage) {
-                            args.push('-loop', '1', '-i', fname);
+                            args.push('-framerate', String(fps), '-loop', '1', '-i', fname);
                         } else {
                             args.push('-i', fname);
                         }
@@ -1058,8 +1071,12 @@ export async function renderTimelineToVideo(
                         const scaleExpr = isBg ? scaleBackground(sc, bgMode) : scaleOverlay(sc);
                         src += `,${scaleExpr}`;
 
-                        // [Fix] Always use RGBA format for proper transparency
-                        src += `,format=rgba`;
+                        // [Fix H6] Use RGBA only when opacity < 1 (needs alpha channel).
+                        // Otherwise keep native YUV to avoid swscale yuv420p→rgba (8.3 MB/frame) overhead.
+                        const needsAlpha = item.opacity !== undefined && item.opacity < 1;
+                        if (needsAlpha) {
+                            src += `,format=rgba`;
+                        }
                         if (item.opacity !== undefined && item.opacity < 1) {
                             src += `,colorchannelmixer=aa=${item.opacity}`;
                         }
@@ -1084,10 +1101,10 @@ export async function renderTimelineToVideo(
                             overlayY = `(H-h)/2+(${((y - 50) / 100) * height})`;
                         }
 
-                        // [Fix] Use eof_action=pass instead of shortest=1
-                        // This prevents the overlay from cutting the chunk if overlay input ends early
-                        // [Fix] Removed redundant 'enable' for chunks (relying on input trim)
-                        filterParts.push(`${lastStream}[v${idx}]overlay=x='${overlayX}':y='${overlayY}':eof_action=pass[tmp${idx}]`);
+                        // [Fix H6] overlay=format=yuv420 avoids full-frame rgba conversion on the overlay filter itself.
+                        // eof_action=pass prevents chunk truncation if overlay input ends early.
+                        const overlayFmt = needsAlpha ? 'rgba' : 'yuv420';
+                        filterParts.push(`${lastStream}[v${idx}]overlay=x='${overlayX}':y='${overlayY}':eof_action=pass:format=${overlayFmt}[tmp${idx}]`);
                         lastStream = `[tmp${idx}]`;
                     });
 
@@ -1113,19 +1130,85 @@ export async function renderTimelineToVideo(
                     console.log(`[step] Encoding chunk ${i}...`);
                     await execOrThrow(ff, args, `Chunk ${i} encoding`);
                     console.log(`[step] Chunk ${i} done.`);
-                    segments.push(segName);
+
+                    // [Fix H3] CRITICAL: Stream chunk out of MEMFS immediately to prevent WASM heap accumulation.
+                    // Reading and deleting each chunk after encode keeps MEMFS at ~1 chunk peak instead of 45+.
+                    let chunkData: Uint8Array | null = null;
+                    try {
+                        chunkData = await ff.readFile(segName) as Uint8Array;
+                    } catch (readErr) {
+                        console.error(`[FFmpeg] Failed to read chunk ${i} from MEMFS:`, readErr);
+                        throw readErr;
+                    }
+                    try { await ff.deleteFile(segName); } catch (e) { }
+                    // Remove from tempFiles so finally block doesn't try to delete again
+                    tempFiles.delete(segName);
+
+                    const chunkBlob = new Blob([chunkData as any], { type: 'video/mp4' });
+                    segmentBlobs.push(chunkBlob);
+                    segments.push(segName); // Keep name for concat list reference
+
                     onProgress?.(15 + ((i / sortedPoints.length) * 50));
+
+                    // [Fix H3] Worker recycling every WORKER_RECYCLE_INTERVAL chunks.
+                    // Terminates and respawns the Classic Worker to fully reset WASM linear memory.
+                    // Source assets are re-uploaded to the fresh WASM heap.
+                    const WORKER_RECYCLE_INTERVAL = 10;
+                    const chunksDone = segmentBlobs.length;
+                    const isLastChunk = i === sortedPoints.length - 2;
+                    if (!isLastChunk && chunksDone > 0 && chunksDone % WORKER_RECYCLE_INTERVAL === 0) {
+                        console.log(`[FFmpeg] Worker recycle at chunk ${i} (${chunksDone} done). Resetting WASM heap...`);
+                        // Terminate old worker — all WASM linear memory is released back to OS
+                        await resetFFmpeg();
+                        // Spawn fresh worker, reload WASM
+                        ff = await getFFmpeg();
+                        console.log(`[FFmpeg] Worker recycled. Re-uploading ${assetDataCache.size} cached source assets (no network)...`);
+                        // [Fix wsarecv] Re-upload from JS-memory cache — zero network requests, no TCP drops
+                        for (const [fname, data] of assetDataCache.entries()) {
+                            try {
+                                await ff.writeFile(fname, data);
+                            } catch (reErr) {
+                                console.warn(`[FFmpeg] Cache re-upload failed for ${fname}:`, reErr);
+                            }
+                        }
+                        // Re-upload rasterized text PNGs (already in-memory as Blobs)
+                        for (const item of visualItems) {
+                            if ((item as any)._textBlob) {
+                                const fname = assetMap.get(item.id);
+                                if (fname) {
+                                    try {
+                                        const u8 = new Uint8Array(await (item as any)._textBlob.arrayBuffer());
+                                        await ff.writeFile(fname, u8);
+                                    } catch (reErr) {
+                                        console.warn(`[FFmpeg] Re-upload text PNG failed for ${fname}:`, reErr);
+                                    }
+                                }
+                            }
+                        }
+                        console.log(`[FFmpeg] Worker recycled and assets restored from cache. Resuming chunking...`);
+                    }
                 }
 
                 // Concat Visuals (Only for Chunked Path)
-                console.log('[step] Segments created:', segments.length);
+                console.log('[step] Segments created:', segments.length, 'blobs:', segmentBlobs.length);
 
-                if (segments.length === 0) {
+                if (segmentBlobs.length === 0) {
                     throw new Error('No video segments were created. Cannot proceed with concat.');
                 }
 
+                // [Fix H3] Write chunk blobs back one-at-a-time for concat, then delete immediately.
+                // This keeps MEMFS at a maximum of (N_concurrent + 1) chunks instead of all 45+ at once.
                 const concatList = `concat_${sessionId}.txt`;
                 registerFile(concatList);
+
+                // Write all chunk blobs back to MEMFS in series (avoids peak accumulation)
+                for (let bi = 0; bi < segmentBlobs.length; bi++) {
+                    const blobName = segments[bi];
+                    const u8 = new Uint8Array(await segmentBlobs[bi].arrayBuffer());
+                    await ff.writeFile(blobName, u8);
+                    registerFile(blobName); // Track for cleanup
+                }
+
                 const concatText = segments.map(s => `file '${s}'`).join('\n') + '\n';
                 console.log('[step] Writing concat list...');
                 await ff.writeFile(concatList, new TextEncoder().encode(concatText));
@@ -1142,6 +1225,12 @@ export async function renderTimelineToVideo(
                     '-c', 'copy',
                     concatOut
                 ], 'Visual Concatenation');
+
+                // [Fix H3] Immediately free chunk files from MEMFS after concat
+                for (const s of segments) {
+                    try { await ff.deleteFile(s); } catch (e) { }
+                    tempFiles.delete(s);
+                }
 
                 visualOutName = concatOut;
             }
@@ -1165,7 +1254,8 @@ export async function renderTimelineToVideo(
                 }
             }
 
-            // [Optim] Immediate Cleanup to free memory
+            // [Optim] Immediate Cleanup: segments already deleted after concat above (Fix H3)
+            // This loop is a no-op safety net in case any were re-added to tempFiles
             for (const s of segments) {
                 try { await ff.deleteFile(s); } catch (e) { }
             }

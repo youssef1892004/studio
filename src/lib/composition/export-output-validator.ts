@@ -164,12 +164,22 @@ export class ExportOutputValidator {
       }
     }
 
-    if (!hasVideoStream && (hasMoov || hasMdat)) {
-      hasVideoStream = true; // Fallback for simple single-track formats
+    if (!hasVideoStream) {
+      return {
+        isValid: false,
+        fileSizeBytes: fileSize,
+        hasFtypBox: hasFtyp,
+        hasMoovBox: hasMoov,
+        hasMdatBox: hasMdat,
+        hasVideoStream: false,
+        hasAudioStream,
+        errorCode: 'ERR_NO_VIDEO_TRACK',
+        errorMessage: 'Exported MP4 does not contain a valid video track (handler type "vide")',
+      };
     }
 
     return {
-      isValid: hasFtyp && hasMoov && hasMdat,
+      isValid: hasFtyp && hasMoov && hasMdat && hasVideoStream,
       fileSizeBytes: fileSize,
       hasFtypBox: hasFtyp,
       hasMoovBox: hasMoov,

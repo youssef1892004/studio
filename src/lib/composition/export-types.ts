@@ -31,6 +31,7 @@ export type ExportJobStage =
   | 'VALIDATING'
   | 'RESOLVING_ASSETS'
   | 'PREPARING_PLANS'
+  | 'CONFIGURING'
   | 'RENDERING_FRAMES'
   | 'ENCODING'
   | 'VERIFYING_OUTPUT'

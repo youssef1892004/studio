@@ -44,6 +44,8 @@ export interface AcceleratedExportOptions {
   cancellationToken?: { isCancelled: boolean };
   onProgress?: (event: ExportProgressEvent) => void;
   forceFallback?: boolean;
+  enableProfiling?: boolean;
+  maxEncodeQueue?: number;
 }
 
 export interface CodecCandidateConfig {
@@ -59,6 +61,7 @@ export interface CodecCandidateConfig {
 export class WebCodecsAcceleratedExporter {
   public static readonly DEFAULT_BITRATE = 6_000_000;
   public static readonly MAX_ENCODE_QUEUE = 5;
+  public static readonly DEFAULT_MAX_ENCODE_QUEUE = 12;
 
   /**
    * Generates ranked AVC/H.264 codec candidate strings based on target resolution.
@@ -126,6 +129,10 @@ export class WebCodecsAcceleratedExporter {
           };
           const res = await (globalThis as any).VideoEncoder.isConfigSupported(config);
           if (res && res.supported) {
+            console.log('[AcceleratedExporter] VideoEncoder.isConfigSupported selected config:', {
+              config,
+              result: res,
+            });
             return config;
           }
         } catch {
@@ -195,11 +202,10 @@ export class WebCodecsAcceleratedExporter {
       typeof (globalThis as any).VideoEncoder !== 'undefined';
 
     if (!canUseAccelerated) {
-      console.log('[AcceleratedExporter] WebCodecs hardware path unavailable, routing to FFmpeg WASM fallback.');
-      return CanonicalExportRenderer.exportComposition(composition, {
-        settings: options?.settings,
-        cancellationToken: options?.cancellationToken,
-        onProgress: options?.onProgress,
+      throw new ExportEngineError({
+        code: 'EXPORT_ENCODE_FAILED',
+        stage: 'CONFIGURING',
+        message: 'WebCodecs VideoEncoder hardware acceleration is not supported in this browser.',
       });
     }
 
@@ -214,11 +220,10 @@ export class WebCodecsAcceleratedExporter {
     const validatedConfig = await this.resolveSupportedConfig(plan.width, plan.height, plan.fps, bitrate);
 
     if (!validatedConfig) {
-      console.warn(`[AcceleratedExporter] No supported H.264 profile found for ${plan.width}x${plan.height}, falling back.`);
-      return CanonicalExportRenderer.exportComposition(composition, {
-        settings: options?.settings,
-        cancellationToken: options?.cancellationToken,
-        onProgress: options?.onProgress,
+      throw new ExportEngineError({
+        code: 'EXPORT_ENCODE_FAILED',
+        stage: 'CONFIGURING',
+        message: `No supported H.264 profile found for ${plan.width}x${plan.height} via VideoEncoder.isConfigSupported().`,
       });
     }
 
@@ -227,13 +232,6 @@ export class WebCodecsAcceleratedExporter {
     const encodedChunks: any[] = [];
 
     const triggerCleanFallback = async (reason: string): Promise<ExportResult> => {
-      if (sessionState.fallbackStarted) {
-        throw new Error('Fallback already in progress');
-      }
-      sessionState.fallbackStarted = true;
-      console.warn(`[AcceleratedExporter] Routing to FFmpeg fallback: ${reason}`);
-
-      // Orderly resource teardown
       sessionState.encoderState = 'CLOSED';
       if (encoder) {
         try {
@@ -248,10 +246,10 @@ export class WebCodecsAcceleratedExporter {
         compositor = null;
       }
 
-      return CanonicalExportRenderer.exportComposition(composition, {
-        settings: options?.settings,
-        cancellationToken: options?.cancellationToken,
-        onProgress: options?.onProgress,
+      throw new ExportEngineError({
+        code: 'EXPORT_ENCODE_FAILED',
+        stage: 'FAILED',
+        message: `WebCodecs GPU export failed: ${reason}`,
       });
     };
 
@@ -295,11 +293,86 @@ export class WebCodecsAcceleratedExporter {
       encoder.configure(validatedConfig);
       sessionState.encoderState = 'READY';
 
+      // 6.5. Image Asset Preflight — decode all image layers into GPU ImageBitmaps before frame loop
+      emitProgress('RENDERING_FRAMES', 0.28, 0, 'Preflight: decoding image assets for GPU compositor...');
+      checkCancelled('RENDERING_FRAMES');
+
+      const imageLayers = composition.layers.filter((l) => l.type === 'image' && l.visible && l.source?.url);
+      if (imageLayers.length > 0) {
+        console.log(`[EXPORT] IMAGE PREFLIGHT: ${imageLayers.length} image layer(s) to decode.`);
+        const imagePreflightResults = await Promise.allSettled(
+          imageLayers.map(async (imgLayer) => {
+            const url = imgLayer.source!.url;
+            const assetId = imgLayer.source?.assetId;
+            try {
+              await compositor!.preloadImageAsset(imgLayer.id, url, assetId);
+            } catch (err) {
+              // Non-fatal per-layer: log loudly, mark as failed, continue
+              console.error(
+                `[EXPORT] IMAGE PREFLIGHT FAILED for layer '${imgLayer.id}' (${url}):`,
+                err
+              );
+              throw err; // bubble to allSettled
+            }
+          })
+        );
+
+        const failed = imagePreflightResults.filter((r) => r.status === 'rejected');
+        if (failed.length > 0) {
+          console.error(
+            `[EXPORT] ${failed.length}/${imageLayers.length} image layer(s) failed to preload. ` +
+            `These layers will be missing from the export.`
+          );
+          // Treat as non-fatal: continue so that video/text layers still render
+        } else {
+          console.log(`[EXPORT] IMAGE PREFLIGHT complete: all ${imageLayers.length} image layer(s) ready.`);
+        }
+      }
+
       // 7. Frame Production & Encode Loop with Zero GC Leaks
       sessionState.encoderState = 'ENCODING';
       const totalFrames = plan.totalFrames;
       const fps = plan.fps;
-      console.log(`[EXPORT] LOOP START totalFrames=${totalFrames}`);
+      const logStep = Math.max(1, Math.floor(totalFrames / 10));
+      console.log(`[EXPORT] LOOP START totalFrames=${totalFrames}, fps=${fps}, keyframeInterval=${fps * 2} frames (2.0s)`);
+
+      const isProfiling = Boolean(
+        options?.enableProfiling ||
+        (typeof window !== 'undefined' && (
+          (window as any).__GPU_EXPORT_PROFILING__ === true ||
+          new URLSearchParams(window.location.search).get('gpu_profile') === '1' ||
+          localStorage?.getItem('gpu_profile') === '1'
+        ))
+      );
+      if (isProfiling) {
+        console.log('[GPU Profiling] Stage timers ACTIVE (accumulated & printed every 300 frames).');
+      } else {
+        console.log('[AcceleratedExporter] Tip: Add ?gpu_profile=1 to URL or run localStorage.setItem("gpu_profile","1") for per-stage 300-frame timings.');
+      }
+
+      const maxQueueLimit = options?.maxEncodeQueue ?? WebCodecsAcceleratedExporter.MAX_ENCODE_QUEUE;
+
+      // 300-frame window accumulators
+      let winDecodeMs = 0;
+      let winComposeMs = 0;
+      let winCreateMs = 0;
+      let winEncodeWaitMs = 0;
+      let winUiMs = 0;
+      let winResidualMs = 0;
+      let winIterTotalMs = 0;
+      let winFramesCount = 0;
+
+      // Cumulative run accumulators
+      let cumDecodeMs = 0;
+      let cumComposeMs = 0;
+      let cumCreateMs = 0;
+      let cumEncodeWaitMs = 0;
+      let cumUiMs = 0;
+      let cumResidualMs = 0;
+      let cumIterTotalMs = 0;
+
+      let lastProgressEmitTime = 0;
+      const tLoopStart = performance.now();
 
       for (let f = 0; f < totalFrames; f++) {
         checkCancelled('RENDERING_FRAMES');
@@ -308,24 +381,36 @@ export class WebCodecsAcceleratedExporter {
           break; // Stop frame loop immediately on failure
         }
 
-        console.log(`[FRAME ${f}] START`);
+        const tIterStart = performance.now();
 
-        // Backpressure Throttle
-        if (encoder.encodeQueueSize > this.MAX_ENCODE_QUEUE) {
-          await new Promise((r) => setTimeout(r, 4));
+        if (f === 0 || f === totalFrames - 1 || f % logStep === 0) {
+          console.log(`[EXPORT] Encoding progress: frame ${f}/${totalFrames} (${Math.round((f / totalFrames) * 100)}%), queueSize=${encoder.encodeQueueSize}`);
         }
 
+        // Backpressure Throttle: wait while encoder queue exceeds limit
+        const tBpStart = performance.now();
+        while (encoder.encodeQueueSize > maxQueueLimit) {
+          await new Promise((r) => setTimeout(r, 4));
+        }
+        const backpressureWaitMs = performance.now() - tBpStart;
+
         let videoFrame: any = null;
+        let composited: any = null;
+        let encodeCallMs = 0;
         try {
-          const composited = await compositor.renderFrame(composition, f, fps);
+          composited = await compositor.renderFrame(composition, f, fps);
           videoFrame = composited.videoFrame;
 
-          if (videoFrame) {
-            videoFramesCreated++;
-            if (sessionState.encoderState === 'ENCODING') {
-              const isKeyFrame = f % 30 === 0;
-              encoder.encode(videoFrame, { keyFrame: isKeyFrame });
-            }
+          if (!videoFrame) {
+            throw new Error(`Failed to capture VideoFrame at frame ${f} (${(f / fps).toFixed(2)}s)`);
+          }
+
+          videoFramesCreated++;
+          if (sessionState.encoderState === 'ENCODING') {
+            const isKeyFrame = f % (fps * 2) === 0;
+            const tEncStart = performance.now();
+            encoder.encode(videoFrame, { keyFrame: isKeyFrame });
+            encodeCallMs = performance.now() - tEncStart;
           }
         } finally {
           // Strict Ownership Rule: Close VideoFrame immediately in finally block
@@ -335,14 +420,107 @@ export class WebCodecsAcceleratedExporter {
               videoFramesClosed++;
             } catch {}
           }
-          console.log(`[FRAME ${f}] COMPLETE`);
         }
 
-        const progressFrac = 0.25 + (f / totalFrames) * 0.5;
-        emitProgress('RENDERING_FRAMES', progressFrac, f, `Accelerated rendering frame ${f + 1} of ${totalFrames}`);
+        // UI Progress update (throttled to at most ~10 Hz, always on last frame)
+        let uiMs = 0;
+        const now = performance.now();
+        const isLastFrame = f === totalFrames - 1;
+        if (isLastFrame || now - lastProgressEmitTime >= 100) {
+          lastProgressEmitTime = now;
+          const tUiStart = performance.now();
+          const progressFrac = 0.25 + ((f + 1) / totalFrames) * 0.5;
+          emitProgress('RENDERING_FRAMES', progressFrac, f, `Accelerated rendering frame ${f + 1} of ${totalFrames}`);
+          uiMs = performance.now() - tUiStart;
+        }
+
+        const tIterEnd = performance.now();
+        const iterTotalMs = tIterEnd - tIterStart;
+        const decodeMs = composited?.timings?.decodeMs || 0;
+        const composeMs = composited?.timings?.composeMs || 0;
+        const frameCreateMs = composited?.timings?.frameCreateMs || 0;
+        const encodeWaitMs = backpressureWaitMs + encodeCallMs;
+        const accountedMs = decodeMs + composeMs + frameCreateMs + encodeWaitMs + uiMs;
+        const residualMs = Math.max(0, iterTotalMs - accountedMs);
+
+        if (isProfiling) {
+          winDecodeMs += decodeMs;
+          winComposeMs += composeMs;
+          winCreateMs += frameCreateMs;
+          winEncodeWaitMs += encodeWaitMs;
+          winUiMs += uiMs;
+          winResidualMs += residualMs;
+          winIterTotalMs += iterTotalMs;
+          winFramesCount++;
+
+          cumDecodeMs += decodeMs;
+          cumComposeMs += composeMs;
+          cumCreateMs += frameCreateMs;
+          cumEncodeWaitMs += encodeWaitMs;
+          cumUiMs += uiMs;
+          cumResidualMs += residualMs;
+          cumIterTotalMs += iterTotalMs;
+
+          if (winFramesCount === 300 || f === totalFrames - 1) {
+            const avgDecode = winDecodeMs / winFramesCount;
+            const avgCompose = winComposeMs / winFramesCount;
+            const avgCreate = winCreateMs / winFramesCount;
+            const avgEncodeWait = winEncodeWaitMs / winFramesCount;
+            const avgUi = winUiMs / winFramesCount;
+            const avgResidual = winResidualMs / winFramesCount;
+            const avgTotal = winIterTotalMs / winFramesCount;
+            const winFps = avgTotal > 0 ? (1000 / avgTotal) : 0;
+
+            console.log(
+              `[GPU Profiling] Window frames [${f - winFramesCount + 1}..${f}] (${winFramesCount} frames) | FPS: ${winFps.toFixed(1)} | encodeQueue: ${encoder.encodeQueueSize}\n` +
+              `  (a) Decode:          ${avgDecode.toFixed(2)} ms/frame (${((avgDecode / avgTotal) * 100).toFixed(1)}%)\n` +
+              `  (b) Compose:         ${avgCompose.toFixed(2)} ms/frame (${((avgCompose / avgTotal) * 100).toFixed(1)}%)\n` +
+              `  (c) VideoFrame:      ${avgCreate.toFixed(2)} ms/frame (${((avgCreate / avgTotal) * 100).toFixed(1)}%)\n` +
+              `  (d) Encode+Wait:     ${avgEncodeWait.toFixed(2)} ms/frame (${((avgEncodeWait / avgTotal) * 100).toFixed(1)}%)\n` +
+              `  (e) UI Progress:     ${avgUi.toFixed(2)} ms/frame (${((avgUi / avgTotal) * 100).toFixed(1)}%)\n` +
+              `  (f) Residual:        ${avgResidual.toFixed(2)} ms/frame (${((avgResidual / avgTotal) * 100).toFixed(1)}%)\n` +
+              `  Total per frame:     ${avgTotal.toFixed(2)} ms/frame`
+            );
+
+            winDecodeMs = 0;
+            winComposeMs = 0;
+            winCreateMs = 0;
+            winEncodeWaitMs = 0;
+            winUiMs = 0;
+            winResidualMs = 0;
+            winIterTotalMs = 0;
+            winFramesCount = 0;
+          }
+        }
       }
 
-      console.log('[EXPORT] ALL FRAMES RENDERED');
+      const tLoopEnd = performance.now();
+      const actualLoopDurationSec = (tLoopEnd - tLoopStart) / 1000;
+      const actualFps = totalFrames / actualLoopDurationSec;
+      console.log(`[EXPORT] ALL FRAMES RENDERED in ${actualLoopDurationSec.toFixed(2)}s (${actualFps.toFixed(1)} fps)`);
+
+      if (isProfiling && totalFrames > 0) {
+        const cumAvgDecode = cumDecodeMs / totalFrames;
+        const cumAvgCompose = cumComposeMs / totalFrames;
+        const cumAvgCreate = cumCreateMs / totalFrames;
+        const cumAvgEncodeWait = cumEncodeWaitMs / totalFrames;
+        const cumAvgUi = cumUiMs / totalFrames;
+        const cumAvgResidual = cumResidualMs / totalFrames;
+        const cumAvgTotal = cumIterTotalMs / totalFrames;
+
+        console.log(
+          `\n=======================================================\n` +
+          `[GPU Profiling] CUMULATIVE STAGE SUMMARY (${totalFrames} frames):\n` +
+          `  Total Loop Time:     ${actualLoopDurationSec.toFixed(2)}s (${actualFps.toFixed(1)} fps)\n` +
+          `  (a) Decode:          ${cumAvgDecode.toFixed(2)} ms/frame (${((cumAvgDecode / cumAvgTotal) * 100).toFixed(1)}%)\n` +
+          `  (b) Compose:         ${cumAvgCompose.toFixed(2)} ms/frame (${((cumAvgCompose / cumAvgTotal) * 100).toFixed(1)}%)\n` +
+          `  (c) VideoFrame:      ${cumAvgCreate.toFixed(2)} ms/frame (${((cumAvgCreate / cumAvgTotal) * 100).toFixed(1)}%)\n` +
+          `  (d) Encode+Wait:     ${cumAvgEncodeWait.toFixed(2)} ms/frame (${((cumAvgEncodeWait / cumAvgTotal) * 100).toFixed(1)}%)\n` +
+          `  (e) UI Progress:     ${cumAvgUi.toFixed(2)} ms/frame (${((cumAvgUi / cumAvgTotal) * 100).toFixed(1)}%)\n` +
+          `  (f) Residual:        ${cumAvgResidual.toFixed(2)} ms/frame (${((cumAvgResidual / cumAvgTotal) * 100).toFixed(1)}%)\n` +
+          `=======================================================\n`
+        );
+      }
 
       // Check if encoder failed during the frame loop
       const isFailedState = (sessionState.encoderState as string) === 'FAILED' || sessionState.primaryError !== null;
@@ -353,13 +531,15 @@ export class WebCodecsAcceleratedExporter {
 
       // 8. Flush & Close Encoder
       console.log('[EXPORT] encoder flush START');
+      const tFlushStart = performance.now();
       emitProgress('ENCODING', 0.8, totalFrames, 'Flushing hardware video encoder bitstream...');
       checkCancelled('ENCODING');
 
       sessionState.encoderState = 'FLUSHING';
       await encoder.flush();
       sessionState.encoderState = 'COMPLETED';
-      console.log('[EXPORT] encoder flush END');
+      const tFlushEnd = performance.now();
+      console.log(`[EXPORT] encoder flush END in ${((tFlushEnd - tFlushStart) / 1000).toFixed(2)}s`);
 
       encoder.close();
       sessionState.encoderState = 'CLOSED';
@@ -367,8 +547,9 @@ export class WebCodecsAcceleratedExporter {
 
       // 9. Real Standards-Compliant ISO-BMFF MP4 Container Packaging via TrustedMP4Muxer (Mediabunny)
       console.log('[EXPORT] mux START');
-      emitProgress('FINALIZING' as any, 0.85, totalFrames, 'Muxing WebCodecs H.264 bitstream into standards-compliant ISO-BMFF MP4 container...');
-      checkCancelled('FINALIZING' as any);
+      const tMuxStart = performance.now();
+      emitProgress('COMMITTING', 0.85, totalFrames, 'Muxing WebCodecs H.264 bitstream into standards-compliant ISO-BMFF MP4 container...');
+      checkCancelled('COMMITTING');
 
       const hasAudio = plan.audioStreams.length > 0;
       const trustedMuxer = new TrustedMP4Muxer({
@@ -391,20 +572,28 @@ export class WebCodecsAcceleratedExporter {
         await trustedMuxer.addVideoChunk(chunk, metadata);
       }
 
+      let tAudioStart = 0;
+      let tAudioEnd = 0;
       if (hasAudio) {
-        await AudioPipeline.mixAndEncodeAudio(plan, trustedMuxer);
+        tAudioStart = performance.now();
+        console.log('[EXPORT] audio processing START');
+        await AudioPipeline.mixAndEncodeAudio(plan, trustedMuxer, compositor.getRawAssetCache());
+        tAudioEnd = performance.now();
+        console.log(`[EXPORT] audio processing END in ${((tAudioEnd - tAudioStart) / 1000).toFixed(2)}s`);
       }
 
       const compliantMp4Bytes = await trustedMuxer.finalize();
-      console.log('[EXPORT] mux END');
+      const tMuxEnd = performance.now();
+      console.log(`[EXPORT] mux END in ${((tMuxEnd - tMuxStart) / 1000).toFixed(2)}s`);
 
       const outputBlob = new Blob([compliantMp4Bytes.buffer as ArrayBuffer], { type: 'video/mp4' });
-      console.log('[EXPORT] FILE WRITE COMPLETE');
+      console.log(`[EXPORT] FILE WRITE COMPLETE (${(outputBlob.size / 1024 / 1024).toFixed(2)} MB)`);
 
       // 10. Deep Output Structural & Playability Validation
       console.log('[EXPORT] VALIDATION START');
-      emitProgress('VERIFYING' as any, 0.95, totalFrames, 'Validating output container integrity and playability...');
-      checkCancelled('VERIFYING' as any);
+      const tValidateStart = performance.now();
+      emitProgress('VERIFYING_OUTPUT', 0.95, totalFrames, 'Validating output container integrity and playability...');
+      checkCancelled('VERIFYING_OUTPUT');
 
       const validation = await ExportOutputValidator.validateMP4(compliantMp4Bytes, {
         durationSeconds: plan.durationSeconds,
@@ -414,22 +603,41 @@ export class WebCodecsAcceleratedExporter {
         expectAudio: plan.audioStreams.length > 0,
       });
 
+      const tValidateEnd = performance.now();
+
       if (!validation.isValid) {
         console.warn('[AcceleratedExporter] ExportOutputValidator rejected accelerated output:', validation.errorMessage);
         return await triggerCleanFallback(validation.errorMessage || 'Invalid MP4 container structure');
       }
-      console.log('[EXPORT] VALIDATION COMPLETE');
+      console.log(`[EXPORT] VALIDATION COMPLETE in ${((tValidateEnd - tValidateStart) / 1000).toFixed(2)}s`);
 
       // Teardown ONLY after all processing and validation is finished
       if (compositor) {
+        const auditSummary = compositor.getLayerAuditSummary();
+        const drawnLayerCount = Object.keys(auditSummary.drawn).length;
+        const skippedLayerCount = Object.keys(auditSummary.skipped).length;
+        console.log(`[EXPORT] LAYER AUDIT SUMMARY: ${drawnLayerCount} layer(s) drawn, ${skippedLayerCount} skipped`, auditSummary);
+        if (skippedLayerCount > 0) {
+          console.warn('[EXPORT] SKIPPED LAYERS (check preload pipeline):', auditSummary.skipped);
+        }
         compositor.destroy();
         compositor = null;
       }
+
+      const totalTimeMs = Date.now() - startTime;
+      console.log('[EXPORT] Phase Timings Breakdown:', {
+        frameLoopSec: Number(((tLoopEnd - tLoopStart) / 1000).toFixed(2)),
+        averageFps: Number((totalFrames / ((tLoopEnd - tLoopStart) / 1000)).toFixed(1)),
+        encoderFlushSec: Number(((tFlushEnd - tFlushStart) / 1000).toFixed(2)),
+        audioProcessingSec: hasAudio ? Number(((tAudioEnd - tAudioStart) / 1000).toFixed(2)) : 0,
+        muxingSec: Number(((tMuxEnd - tMuxStart) / 1000).toFixed(2)),
+        validationSec: Number(((tValidateEnd - tValidateStart) / 1000).toFixed(2)),
+        totalTimeSec: Number((totalTimeMs / 1000).toFixed(2)),
+      });
       console.log('[EXPORT] COMPLETE');
 
       emitProgress('COMPLETED', 1.0, totalFrames, 'Export completed and verified successfully');
 
-      const totalTimeMs = Date.now() - startTime;
       const metadata = {
         format: options?.settings?.format || 'mp4',
         width: plan.width,

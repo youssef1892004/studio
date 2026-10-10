@@ -72,11 +72,135 @@ export function useExportActions(state: StudioState) {
     console.log("[Export] Starting export process...");
     setShowExportModal(false);
     setIsExporting(true);
-    const toastId = toast.loading("Initializing video export engine (WASM)...");
+    const toastId = toast.loading("Checking GPU hardware acceleration...");
 
     try {
-      // Dynamic import to load WASM module only on demand
-      // [Fix] Handle ChunkLoadError (version mismatch) by forcing reload
+      const startTime = Date.now();
+
+      // Resolve Settings & Preset
+      const currentPreset =
+        ASPECT_RATIO_PRESETS.find((p) => p.id === activePresetId) ||
+        ASPECT_RATIO_PRESETS[0];
+      const ratio = currentPreset.ratio;
+      const editorW = currentPreset.width;
+
+      const { width, height } = resolveExportDimensions(
+        settings.resolution,
+        nativeDimensions,
+        ratio,
+      );
+
+      // [Fix] Zoom/Scale Rebase: Calculate scale factor from Editor Space -> Export Space
+      const scaleFactor = width / editorW;
+      console.log(
+        `[Export] Rebase Factor: ${scaleFactor.toFixed(3)} (Editor: ${editorW}px -> Export: ${width}px)`,
+      );
+
+      // [Fix] Prepare Items for Export (Scale + Layer Order + Visibility)
+      const visualItemsForExport = buildVisualItemsForExport(
+        videoTrackItems,
+        layersStateRef.current,
+      );
+
+      // 1. Probe GPU Hardware Acceleration (WebCodecs + WebGPU)
+      const { ExportAccelerationDetector } = await import("@/lib/composition/acceleration-detector");
+      const capabilities = await ExportAccelerationDetector.detectCapabilities();
+      console.log("[Export] Detected Acceleration Capabilities:", capabilities);
+
+      const hasHardwareEncoder =
+        capabilities.hasWebCodecs &&
+        typeof (window as any).VideoEncoder !== "undefined";
+
+      if (hasHardwareEncoder) {
+        console.log("[Export] Selecting GPU-Accelerated Pipeline (WebCodecs + Canvas 2D Compositor + Mediabunny)...");
+        toast.loading(`GPU-accelerated rendering (${settings.resolution})...`, {
+          id: toastId,
+        });
+
+        const { TimelineNormalizer } = await import("@/lib/composition/normalizer");
+        const { auditCompositionForGpuExport } = await import("@/lib/composition/export-guardrail");
+        const { WebCodecsAcceleratedExporter } = await import("@/lib/composition/webcodecs-exporter");
+
+        const allItemsForComposition = [
+          ...visualItemsForExport,
+          ...videoTrackItems.filter((i) => i.type === "music" || i.type === "audio"),
+        ];
+
+        const targetFps = (settings.presetId && settings.presetId.includes("60")) ? 60 : 30;
+
+        const composition = TimelineNormalizer.normalize({
+          projectId: project?.id || "studio-project",
+          projectName: projectTitle,
+          timelineItems: allItemsForComposition,
+          voiceBlocks: cards,
+          preset: currentPreset,
+          customDimensions: { width, height },
+          canvasSettings,
+          fps: targetFps,
+        });
+
+        const audit = auditCompositionForGpuExport(composition);
+        if (!audit.isSupported) {
+          console.warn(
+            "[Export] Composition unsupported by GPU accelerated pipeline; falling back to CPU FFmpeg WASM:",
+            audit.reasons
+          );
+        } else {
+          try {
+            const isGpuProfileRequested =
+              typeof window !== "undefined" &&
+              (new URLSearchParams(window.location.search).get("gpu_profile") === "1" ||
+                localStorage?.getItem("gpu_profile") === "1" ||
+                (window as any).__GPU_EXPORT_PROFILING__ === true);
+
+            let lastToastTime = 0;
+            const exportResult = await WebCodecsAcceleratedExporter.exportComposition(composition, {
+              settings: {
+                width,
+                height,
+                fps: targetFps,
+                format: "mp4",
+              },
+              enableProfiling: isGpuProfileRequested,
+              onProgress: (ev) => {
+                const now = Date.now();
+                const isFinal = ev.progressFraction >= 0.999 || ev.stage === "COMPLETED";
+                if (isFinal || now - lastToastTime >= 150) {
+                  lastToastTime = now;
+                  const pct = Math.round(ev.progressFraction * 100);
+                  toast.loading(
+                    `GPU rendering (${settings.resolution}) ... ${pct}%`,
+                    { id: toastId },
+                  );
+                }
+              },
+            });
+
+            const endTime = Date.now();
+            const durationInSeconds = ((endTime - startTime) / 1000).toFixed(1);
+
+            downloadBlob(
+              exportResult.outputBlob,
+              `${projectTitle || "video"}_${settings.resolution}.mp4`,
+            );
+
+            toast.success(
+              `Video exported with GPU acceleration! (Took ${durationInSeconds}s)`,
+              { id: toastId },
+            );
+            return;
+          } catch (gpuError: any) {
+            console.error("[Export] WebCodecs GPU export encountered runtime error, falling back to FFmpeg WASM:", gpuError);
+          }
+        }
+      }
+
+      // 2. Fallback to CPU FFmpeg WASM if WebCodecs is not available in browser
+      console.warn("[Export] WebCodecs GPU acceleration not supported in this browser; falling back to CPU FFmpeg WASM.");
+      toast.loading(`Rendering video via CPU fallback (${settings.resolution})...`, {
+        id: toastId,
+      });
+
       let renderTimelineToVideo;
       try {
         const mod = await import("@/lib/ffmpeg-video");
@@ -94,76 +218,20 @@ export function useExportActions(state: StudioState) {
         throw err;
       }
 
-      // 1. Prepare Video Items
-      // Already compatible: videoTrackItems is TimelineItem[]
-
-      // 2. Prepare Audio Items
       const voiceItems = buildVoiceExportItems(cards);
       const musicItems = videoTrackItems.filter((i) => i.type === "music");
       const allAudioItems = [...voiceItems, ...musicItems];
 
-      // Visual items (exclude music) -> [Changed] Replaced by visualItemsForExport logic below
-      // const visualItems = videoTrackItems.filter(i => i.type !== 'music');
-
-      console.log("[Studio] Starting export process...", { settings });
-      toast.loading(`Rendering video (${settings.resolution})...`, {
-        id: toastId,
-      });
-
-      // Resolve Settings & Preset
-      const currentPreset =
-        ASPECT_RATIO_PRESETS.find((p) => p.id === activePresetId) ||
-        ASPECT_RATIO_PRESETS[0];
-      const ratio = currentPreset.ratio;
-      const editorW = currentPreset.width;
-      // const editorH = currentPreset.height;
-
-      const { width, height } = resolveExportDimensions(
-        settings.resolution,
-        nativeDimensions,
-        ratio,
-      );
-
-      // [Fix] Zoom/Scale Rebase: Calculate scale factor from Editor Space -> Export Space
-      // Both maintain the same Aspect Ratio, so width ratio is sufficient
-      const scaleFactor = width / editorW;
-      console.log(
-        `[Export] Rebase Factor: ${scaleFactor.toFixed(3)} (Editor: ${editorW}px -> Export: ${width}px)`,
-      );
-
-      // [Fix] Prepare Items for Export (Scale + Layer Order + Visibility)
-      const visualItemsForExport = buildVisualItemsForExport(
-        videoTrackItems,
-        layersStateRef.current,
-      );
-
-      // [Debug] Verify Export Items
-      console.log("[Export] Visual Items Table:");
-      console.table(
-        visualItemsForExport.map((i) => ({
-          id: i.id,
-          type: i.type,
-          start: i.start.toFixed(2),
-          dur: i.duration.toFixed(2),
-          layer: i.layerIndex,
-          scale: i.transform?.scale?.toFixed(2),
-          x: i.transform?.x,
-          y: i.transform?.y,
-        })),
-      );
-
-      // 3. Render
-      const startTime = Date.now();
       const blob = await renderTimelineToVideo(
         visualItemsForExport,
         allAudioItems,
         {
           width,
           height,
-          editorWidth: editorW, // [Fix] Pass editor width so ffmpeg can scale overlays correctly
-          presetId: settings.presetId, // New preset system
-          projectId: project?.id, // Required for resolving UUID-based asset URLs
-          canvasSettings, // Apply global canvas states
+          editorWidth: editorW,
+          presetId: settings.presetId,
+          projectId: project?.id,
+          canvasSettings,
           onProgress: (p) => {
             toast.loading(
               `Rendering video (${settings.resolution}) ... ${p}%`,
@@ -175,7 +243,6 @@ export function useExportActions(state: StudioState) {
       const endTime = Date.now();
       const durationInSeconds = ((endTime - startTime) / 1000).toFixed(1);
 
-      // 4. Download
       downloadBlob(
         blob,
         `${projectTitle || "video"}_${settings.resolution}.mp4`,

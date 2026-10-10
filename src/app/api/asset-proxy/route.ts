@@ -175,7 +175,8 @@ export async function GET(request: NextRequest) {
         // Forward Critical Streaming Headers
         if (response.ContentRange) headers['Content-Range'] = response.ContentRange;
         if (response.ContentLength) headers['Content-Length'] = response.ContentLength.toString();
-        if (response.AcceptRanges) headers['Accept-Ranges'] = response.AcceptRanges;
+        // Always advertise range support so browsers don't need a prior 200 probe
+        headers['Accept-Ranges'] = response.AcceptRanges || 'bytes';
         if (response.ETag) headers['ETag'] = response.ETag;
 
         return new NextResponse(stream, {
@@ -184,7 +185,50 @@ export async function GET(request: NextRequest) {
         });
 
     } catch (error: any) {
-        console.error("Proxy error:", error);
-        return NextResponse.json({ error: 'Failed to fetch file' }, { status: 500 });
+        // Classify S3 / Wasabi error codes so clients receive correct HTTP status
+        // instead of a blanket 500 that masks the real cause.
+        const s3Code: string = error?.Code || error?.name || '';
+        const s3Key: string = error?.Key || '';
+
+        if (s3Code === 'NoSuchKey' || s3Code === 'NotFound') {
+            console.error(`[asset-proxy] 404 NoSuchKey: key='${s3Key}'`, { requestId: error?.$metadata?.requestId });
+            return NextResponse.json(
+                { error: 'Asset not found', code: 'NO_SUCH_KEY', key: s3Key },
+                { status: 404 }
+            );
+        }
+
+        if (s3Code === 'NoSuchBucket') {
+            console.error(`[asset-proxy] 404 NoSuchBucket`, { requestId: error?.$metadata?.requestId });
+            return NextResponse.json(
+                { error: 'Storage bucket not found', code: 'NO_SUCH_BUCKET' },
+                { status: 404 }
+            );
+        }
+
+        if (s3Code === 'AccessDenied' || s3Code === 'Forbidden') {
+            console.error(`[asset-proxy] 403 AccessDenied: key='${s3Key}'`);
+            return NextResponse.json(
+                { error: 'Access denied to asset', code: 'ACCESS_DENIED', key: s3Key },
+                { status: 403 }
+            );
+        }
+
+        if (s3Code === 'InvalidRange' || s3Code === 'InvalidRangeRequest') {
+            console.error(`[asset-proxy] 416 InvalidRange: key='${s3Key}'`);
+            return NextResponse.json(
+                { error: 'Invalid range request', code: 'INVALID_RANGE' },
+                { status: 416 }
+            );
+        }
+
+        // Unknown error — log full details for diagnosis, return 500
+        console.error("[asset-proxy] Unhandled proxy error:", {
+            code: s3Code,
+            key: s3Key,
+            message: error?.message,
+            requestId: error?.$metadata?.requestId,
+        });
+        return NextResponse.json({ error: 'Failed to fetch file', code: s3Code || 'UNKNOWN' }, { status: 500 });
     }
 }

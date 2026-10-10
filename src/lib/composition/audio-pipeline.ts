@@ -24,7 +24,8 @@ export class AudioPipeline {
    */
   public static async mixAndEncodeAudio(
     plan: ExportRenderPlan,
-    trustedMuxer: TrustedMP4Muxer
+    trustedMuxer: TrustedMP4Muxer,
+    assetBlobCache?: Map<string, Blob>
   ): Promise<AudioMixerStats | null> {
     if (!plan.audioStreams || plan.audioStreams.length === 0) {
       return null;
@@ -54,8 +55,21 @@ export class AudioPipeline {
 
             try {
               const resolvedUrl = resolvePlayableMediaUrl(url);
-              const resp = await fetch(resolvedUrl);
-              const arrayBuf = await resp.arrayBuffer();
+              let arrayBuf: ArrayBuffer;
+
+              const cachedBlob = assetBlobCache?.get(url) || assetBlobCache?.get(resolvedUrl);
+              if (cachedBlob) {
+                console.log(`[AudioPipeline] Reusing preloaded media blob for audio: ${url} (${(cachedBlob.size / 1024 / 1024).toFixed(1)} MB)`);
+                arrayBuf = await cachedBlob.arrayBuffer();
+              } else {
+                console.log(`[AudioPipeline] Fetching audio stream over network: ${resolvedUrl}`);
+                const resp = await fetch(resolvedUrl);
+                if (!resp.ok) {
+                  throw new Error(`Failed to fetch audio stream: HTTP ${resp.status}`);
+                }
+                arrayBuf = await resp.arrayBuffer();
+              }
+
               const decoded = await decodeCtx.decodeAudioData(arrayBuf);
 
               const sourceNode = offlineCtx.createBufferSource();

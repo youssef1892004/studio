@@ -53,37 +53,34 @@ const nextConfig = {
           { key: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },
         ],
       },
-      // Studio route (COOP/COEP + CSP)
-      {
-        source: '/studio/:path*',
+      // Studio route (COOP/COEP + CSP) — covers bare /studio and all locale prefixes
+      // i18n router rewrites /ar/studio/:path* and /en/studio/:path* to the same page,
+      // so both source patterns MUST carry identical COOP/COEP headers or VideoEncoder
+      // and SharedArrayBuffer will be blocked by the browser security model.
+      ...['/studio/:path*', '/:locale(ar|en)/studio/:path*'].map((source) => ({
+        source,
         headers: [
           {
             key: 'Content-Security-Policy',
-          value: [
-              // Allow loading scripts from same origin, inline scripts, eval (for FFmpeg/wasm), and blob workers
+            value: [
               "script-src 'self' 'unsafe-eval' 'unsafe-inline' blob:",
-              // Allow web workers from same origin and blob:
               "worker-src 'self' blob:",
-              // Allow media from S3/Wasabi
               "media-src 'self' blob: data: https://voicestudio.s3.eu-south-1.wasabisys.com https://*.wasabisys.com https://*.amazonaws.com",
-              // Allow fetch/XHR to same origin and external services
               "connect-src 'self' blob: https://*.wasabisys.com https://*.amazonaws.com wss: ws: https://*.hasura.io https://*.ghaymah.systems https://cloud.umami.is https://us.i.posthog.com",
-              // Allow styles inline (needed by many libraries)
               "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-              // Allow Google Fonts
               "font-src 'self' https://fonts.gstatic.com data:",
             ].join('; '),
           },
           {
-            key: "Cross-Origin-Embedder-Policy",
-            value: "require-corp",
+            key: 'Cross-Origin-Embedder-Policy',
+            value: 'require-corp',
           },
           {
-            key: "Cross-Origin-Opener-Policy",
-            value: "same-origin",
+            key: 'Cross-Origin-Opener-Policy',
+            value: 'same-origin',
           },
         ],
-      },
+      })),
       // API routes serving assets
       {
         source: '/api/asset-proxy',

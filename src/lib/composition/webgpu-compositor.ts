@@ -16,6 +16,17 @@ import { CanonicalComposition, CanonicalLayer } from './types';
 import { FrameEvaluator, EvaluatedFrame, EvaluatedVisualLayer } from './evaluator';
 import { detectTextDirection } from '../subtitleSegmentation';
 import { formatSubtitleLinesWidthAware } from '../subtitleLayout';
+import { Input, ALL_FORMATS, BlobSource, VideoSampleSink, VideoSample } from 'mediabunny';
+import { SharedTextLayoutEngine, TextLayoutOptions, ComputedTextLayout } from './text-layout';
+import { VideoLayerStreamManager } from './video-stream-manager';
+
+export interface VideoSinkEntry {
+  input: Input;
+  track: any;
+  sink: VideoSampleSink;
+  firstTimestamp: number;
+  duration: number;
+}
 
 export interface WebGPUCompositorOptions {
   width: number;
@@ -24,11 +35,18 @@ export interface WebGPUCompositorOptions {
   onDeviceLost?: (reason: string) => void;
 }
 
+export interface CompositedFrameTiming {
+  decodeMs: number;
+  composeMs: number;
+  frameCreateMs: number;
+}
+
 export interface CompositedFrameResult {
   frameIndex: number;
   timestampUs: number;
   canvas: any;
   videoFrame?: any; // VideoFrame instance in browser
+  timings?: CompositedFrameTiming;
 }
 
 /**
@@ -77,11 +95,31 @@ export class WebGPUCompositor {
 
   // In-Memory Texture and Bitmap Cache (AssetId -> ImageBitmap / Canvas)
   private textureCache = new Map<string, any>();
-  private textRasterCache = new Map<string, any>();
+  private textRasterCache = new Map<string, { canvas: any; layout: ComputedTextLayout; endFrame: number }>();
+  private textLayoutCache = new Map<string, ComputedTextLayout>();
 
-  // Video Element Pool for Export (AssetId/URL -> HTMLVideoElement)
-  private videoElementPool = new Map<string, any>();
-  private videoLoadingPromises = new Map<string, Promise<any>>();
+  // Telemetry & Layer Auditing
+  private loggedLayersAtFirstFrame = new Set<string>();
+  private layersDrawnCount = new Map<string, number>();
+  private layersSkippedCount = new Map<string, { count: number; reason: string }>();
+
+  // Raw media blob cache shared between visual and audio pipelines
+  private rawAssetCache = new Map<string, Blob>();
+
+  // Mediabunny Demuxer & Sequential Frame-Accurate Video Sink Pool
+  private videoSinkPool = new Map<string, VideoSinkEntry>();
+  private videoSinkPromises = new Map<string, Promise<VideoSinkEntry | null>>();
+
+  // Sequential Multi-Layer Video Decoding Stream Manager with 1-frame lookahead
+  private streamManager = new VideoLayerStreamManager();
+
+  public getRawAssetCache(): Map<string, Blob> {
+    return this.rawAssetCache;
+  }
+
+  public async disposeStreams(): Promise<void> {
+    await this.streamManager.disposeAll();
+  }
 
   constructor(options: WebGPUCompositorOptions) {
     this.width = options.width;
@@ -110,6 +148,16 @@ export class WebGPUCompositor {
       this.ctx = this.canvas.getContext('2d');
     }
 
+    if (this.ctx) {
+      const ctxAttrs = typeof this.ctx.getContextAttributes === 'function' ? this.ctx.getContextAttributes() : null;
+      console.log('[WebGPUCompositor] Canvas 2D Surface initialized:', {
+        canvasType: this.canvas?.constructor?.name || 'OffscreenCanvas',
+        width: this.width,
+        height: this.height,
+        attributes: ctxAttrs || { willReadFrequently: false, alpha: true, desynchronized: false },
+      });
+    }
+
     // 2. Probe & Initialize WebGPU Device
     if (typeof navigator !== 'undefined' && 'gpu' in navigator) {
       try {
@@ -118,6 +166,16 @@ export class WebGPUCompositor {
         });
 
         if (this.adapter) {
+          const info = (await this.adapter.requestAdapterInfo?.()) || this.adapter.info || {};
+          const isFallback = Boolean(this.adapter.isFallbackAdapter);
+          console.log('[WebGPUCompositor] WebGPU Adapter initialized:', {
+            vendor: info.vendor,
+            architecture: info.architecture,
+            device: info.device,
+            description: info.description,
+            isFallbackAdapter: isFallback,
+          });
+
           this.device = await this.adapter.requestDevice();
 
           if (this.device && this.device.lost) {
@@ -138,172 +196,142 @@ export class WebGPUCompositor {
   }
 
   /**
+   * Preloads and decodes an image asset into GPU-ready ImageBitmap.
+   * Ensures imageOrientation is 'from-image' and fails early if decode fails.
+   */
+  public async preloadImageAsset(layerId: string, rawUrl: string, assetId?: string): Promise<void> {
+    if (this.textureCache.has(layerId) || (assetId && this.textureCache.has(assetId)) || this.textureCache.has(rawUrl)) {
+      return;
+    }
+
+    const resolvedUrl = resolvePlayableMediaUrl(rawUrl);
+    let blob: Blob;
+
+    if (this.rawAssetCache.has(layerId)) {
+      blob = this.rawAssetCache.get(layerId)!;
+    } else if (this.rawAssetCache.has(rawUrl)) {
+      blob = this.rawAssetCache.get(rawUrl)!;
+    } else if (this.rawAssetCache.has(resolvedUrl)) {
+      blob = this.rawAssetCache.get(resolvedUrl)!;
+    } else {
+      console.log(`[WebGPUCompositor] Fetching image asset for GPU preflight: ${resolvedUrl}`);
+      const res = await fetch(resolvedUrl);
+      if (!res.ok) {
+        throw new Error(`Failed to fetch image asset (${resolvedUrl}): HTTP ${res.status} ${res.statusText}`);
+      }
+      blob = await res.blob();
+      this.rawAssetCache.set(layerId, blob);
+      this.rawAssetCache.set(rawUrl, blob);
+      this.rawAssetCache.set(resolvedUrl, blob);
+    }
+
+    if (typeof createImageBitmap !== 'undefined') {
+      const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+      this.textureCache.set(layerId, bitmap);
+      if (assetId) this.textureCache.set(assetId, bitmap);
+      this.textureCache.set(rawUrl, bitmap);
+      console.log(`[WebGPUCompositor] Preloaded ImageBitmap for layer ${layerId} (${bitmap.width}x${bitmap.height})`);
+    } else {
+      throw new Error(`[WebGPUCompositor] createImageBitmap is not available in current environment`);
+    }
+  }
+
+  /**
    * Pre-caches and decodes image / text assets into GPU-ready ImageBitmaps.
    */
   public async preloadAsset(assetId: string, sourceBlobOrUrl: Blob | string): Promise<void> {
     if (this.textureCache.has(assetId)) return;
 
-    if (typeof window !== 'undefined' && typeof createImageBitmap !== 'undefined') {
-      try {
-        let blob: Blob;
-        if (typeof sourceBlobOrUrl === 'string') {
-          const resolved = resolvePlayableMediaUrl(sourceBlobOrUrl);
-          const res = await fetch(resolved);
-          blob = await res.blob();
-        } else {
-          blob = sourceBlobOrUrl;
-        }
-        const bitmap = await createImageBitmap(blob);
-        this.textureCache.set(assetId, bitmap);
-      } catch (e) {
-        console.warn(`[WebGPUCompositor] Failed to preload ImageBitmap for ${assetId}:`, e);
+    try {
+      let blob: Blob;
+      if (typeof sourceBlobOrUrl === 'string') {
+        const resolved = resolvePlayableMediaUrl(sourceBlobOrUrl);
+        const res = await fetch(resolved);
+        if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${resolved}`);
+        blob = await res.blob();
+      } else {
+        blob = sourceBlobOrUrl;
       }
+      if (typeof createImageBitmap !== 'undefined') {
+        const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+        this.textureCache.set(assetId, bitmap);
+      }
+    } catch (e) {
+      console.warn(`[WebGPUCompositor] Failed to preload ImageBitmap for ${assetId}:`, e);
+      throw e;
     }
   }
 
   /**
-   * Preloads a video asset into the dedicated VideoElementPool for frame-accurate seeking.
+   * Preloads a video asset into Mediabunny Input + VideoSampleSink for frame-accurate WebCodecs decoding.
    */
-  public async preloadVideoAsset(assetKey: string, rawUrl: string): Promise<any> {
-    if (typeof document === 'undefined') return null;
-
-    if (this.videoElementPool.has(assetKey)) {
-      return this.videoElementPool.get(assetKey);
+  public async preloadVideoAsset(assetKey: string, rawUrl: string): Promise<VideoSinkEntry | null> {
+    if (this.videoSinkPool.has(assetKey)) {
+      return this.videoSinkPool.get(assetKey)!;
     }
 
-    if (this.videoLoadingPromises.has(assetKey)) {
-      return this.videoLoadingPromises.get(assetKey);
+    if (this.videoSinkPromises.has(assetKey)) {
+      return this.videoSinkPromises.get(assetKey)!;
     }
 
-    const promise = (async () => {
+    const promise = (async (): Promise<VideoSinkEntry | null> => {
       try {
         const resolvedUrl = resolvePlayableMediaUrl(rawUrl);
-        const video = document.createElement('video');
-        video.crossOrigin = 'anonymous';
-        video.muted = true;
-        video.playsInline = true;
-        video.preload = 'auto';
-        video.src = resolvedUrl;
+        let blob: Blob;
 
-        await new Promise<void>((resolve) => {
-          let resolved = false;
-          const onReady = () => {
-            if (!resolved) {
-              resolved = true;
-              cleanup();
-              resolve();
-            }
-          };
-          const onError = (e: any) => {
-            if (!resolved) {
-              resolved = true;
-              cleanup();
-              console.warn(`[WebGPUCompositor] Video load error for ${assetKey}:`, e);
-              resolve();
-            }
-          };
-          const cleanup = () => {
-            video.removeEventListener('loadeddata', onReady);
-            video.removeEventListener('canplay', onReady);
-            video.removeEventListener('error', onError);
-          };
+        if (this.rawAssetCache.has(assetKey)) {
+          blob = this.rawAssetCache.get(assetKey)!;
+        } else if (this.rawAssetCache.has(rawUrl)) {
+          blob = this.rawAssetCache.get(rawUrl)!;
+        } else if (this.rawAssetCache.has(resolvedUrl)) {
+          blob = this.rawAssetCache.get(resolvedUrl)!;
+        } else {
+          console.log(`[WebGPUCompositor] Fetching video asset for Mediabunny decode: ${resolvedUrl}`);
+          const res = await fetch(resolvedUrl);
+          if (!res.ok) {
+            throw new Error(`Failed to fetch media asset: HTTP ${res.status} ${res.statusText}`);
+          }
+          blob = await res.blob();
+          this.rawAssetCache.set(assetKey, blob);
+          this.rawAssetCache.set(rawUrl, blob);
+          this.rawAssetCache.set(resolvedUrl, blob);
+        }
 
-          video.addEventListener('loadeddata', onReady);
-          video.addEventListener('canplay', onReady);
-          video.addEventListener('error', onError);
-
-          // Strict timeout of 3000ms ensures no deadlock
-          setTimeout(() => {
-            if (!resolved) {
-              resolved = true;
-              cleanup();
-              resolve();
-            }
-          }, 3000);
-
-          video.load();
+        const input = new Input({
+          formats: ALL_FORMATS,
+          source: new BlobSource(blob),
         });
 
-        this.videoElementPool.set(assetKey, video);
-        return video;
+        const track = await input.getPrimaryVideoTrack();
+        if (!track) {
+          throw new Error(`No primary video track found in asset ${assetKey}`);
+        }
+
+        const sink = new VideoSampleSink(track);
+        const firstTimestamp = (await track.getFirstTimestamp?.()) ?? 0;
+        const duration = (await input.computeDuration?.()) ?? 0;
+
+        const entry: VideoSinkEntry = {
+          input,
+          track,
+          sink,
+          firstTimestamp: Number.isFinite(firstTimestamp) ? firstTimestamp : 0,
+          duration: Number.isFinite(duration) ? duration : 0,
+        };
+
+        this.videoSinkPool.set(assetKey, entry);
+        if (rawUrl) this.videoSinkPool.set(rawUrl, entry);
+        if (resolvedUrl) this.videoSinkPool.set(resolvedUrl, entry);
+
+        return entry;
       } catch (err) {
-        console.warn(`[WebGPUCompositor] Could not preload video ${assetKey}:`, err);
-        return null;
+        console.error(`[WebGPUCompositor] Could not preload video asset ${assetKey} with Mediabunny:`, err);
+        throw err;
       }
     })();
 
-    this.videoLoadingPromises.set(assetKey, promise);
+    this.videoSinkPromises.set(assetKey, promise);
     return promise;
-  }
-
-  /**
-   * Performs deterministic, frame-accurate seeking on a video element with anti-deadlock guards.
-   */
-  private async seekVideoToTimestamp(video: any, targetSeconds: number, isFrameZero: boolean = false): Promise<void> {
-    if (!video || !Number.isFinite(targetSeconds)) return;
-
-    const safeTarget = video.duration && Number.isFinite(video.duration) && video.duration > 0
-      ? Math.min(Math.max(0, targetSeconds), Math.max(0, video.duration - 0.001))
-      : Math.max(0, targetSeconds);
-
-    if (isFrameZero) {
-      console.log('[FRAME 0] seek START, targetSourceTime:', targetSeconds, 'safeTarget:', safeTarget);
-      console.log('[FRAME 0] seek CURRENT TIME, currentTime:', video.currentTime);
-    }
-
-    // If already at target within a tiny tolerance, or if frame 0 and readyState >= 2 with currentTime ~ 0
-    if (Math.abs(video.currentTime - safeTarget) < 0.033 || (isFrameZero && safeTarget === 0 && video.readyState >= 2)) {
-      if (isFrameZero) {
-        console.log('[FRAME 0] seek skipped (already at target / ready at frame 0)');
-      }
-      return;
-    }
-
-    await new Promise<void>((resolve) => {
-      let resolved = false;
-      const onSeeked = () => {
-        if (!resolved) {
-          resolved = true;
-          video.removeEventListener('seeked', onSeeked);
-          video.removeEventListener('error', onError);
-          if (isFrameZero) {
-            console.log('[FRAME 0] seeked EVENT fired, actual currentTime:', video.currentTime);
-          }
-          resolve();
-        }
-      };
-
-      const onError = (e: any) => {
-        if (!resolved) {
-          resolved = true;
-          video.removeEventListener('seeked', onSeeked);
-          video.removeEventListener('error', onError);
-          if (isFrameZero) {
-            console.warn('[FRAME 0] seek error event:', e);
-          }
-          resolve();
-        }
-      };
-
-      // Register listener BEFORE assigning currentTime to eliminate race condition
-      video.addEventListener('seeked', onSeeked);
-      video.addEventListener('error', onError);
-
-      // Hard timeout of 350ms ensures no asynchronous wait can hang indefinitely
-      setTimeout(() => {
-        if (!resolved) {
-          resolved = true;
-          video.removeEventListener('seeked', onSeeked);
-          video.removeEventListener('error', onError);
-          if (isFrameZero) {
-            console.warn('[FRAME 0] TIMEOUT during seek wait, continuing safely. readyState:', video.readyState);
-          }
-          resolve();
-        }
-      }, 350);
-
-      video.currentTime = safeTarget;
-    });
   }
 
   /**
@@ -317,6 +345,9 @@ export class WebGPUCompositor {
     if (this.isDeviceLost) {
       throw new Error('WebGPU device lost during frame compositing');
     }
+
+    const tFrameStart = performance.now();
+    let decodeMs = 0;
 
     const isFrameZero = frameNumber === 0;
 
@@ -363,91 +394,110 @@ export class WebGPUCompositor {
         const drawY = -tf.height * (tf.anchorY ?? 0.5);
 
         if (layer.type === 'video' || layer.type === 'scene') {
-          if (isFrameZero) {
-            console.log('[FRAME 0] video asset resolution START, layerId:', layer.id, 'url:', layer.source?.url);
-          }
-
-          // 2a. Real Video Layer Ingestion
+          // 2a. Real Video Layer Demux & WebCodecs Decode via Mediabunny VideoSampleSink
           const assetKey = layer.id || layer.source?.assetId || layer.source?.url || '';
-          let video = this.videoElementPool.get(assetKey) || this.videoElementPool.get(layer.source?.assetId || '') || this.videoElementPool.get(layer.source?.url || '');
+          let entry = this.videoSinkPool.get(assetKey) ||
+            this.videoSinkPool.get(layer.source?.assetId || '') ||
+            this.videoSinkPool.get(layer.source?.url || '');
 
-          if (!video && layer.source?.url) {
-            video = await this.preloadVideoAsset(assetKey, layer.source.url);
+          if (!entry && layer.source?.url) {
+            entry = (await this.preloadVideoAsset(assetKey, layer.source.url)) || undefined;
           }
 
-          if (isFrameZero) {
-            console.log('[FRAME 0] video pool acquisition END');
-            console.log('[FRAME 0] metadata state:', {
-              readyState: video?.readyState,
-              networkState: video?.networkState,
-              videoWidth: video?.videoWidth,
-              videoHeight: video?.videoHeight,
-              duration: video?.duration,
-              currentTime: video?.currentTime,
-            });
+          if (!entry) {
+            throw new Error(`[WebGPUCompositor] Video asset could not be loaded for layer ${layer.id} (${layer.source?.url})`);
           }
 
-          if (video && (video.readyState >= 2 || video.videoWidth > 0)) {
-            const targetSec = Math.max(0, visual.sourceTimeSeconds);
-            await this.seekVideoToTimestamp(video, targetSec, isFrameZero);
+          const targetSec = Math.max(0, visual.sourceTimeSeconds);
+          const safeSec = Math.max(entry.firstTimestamp, targetSec);
 
-            if (isFrameZero) {
-              console.log('[FRAME 0] drawImage START');
-            }
+          let sample: VideoSample | null = null;
+          const tDecodeStart = performance.now();
+          try {
+            sample = await this.streamManager.getSample(layer, entry, composition, frameNumber);
+          } catch (streamErr) {
+            console.warn(`[WebGPUCompositor] Sequential stream decode failed at frame ${frameNumber}:`, streamErr);
+          }
 
+          // Fallback to getSample if sequential stream returned null
+          if (!sample) {
             try {
-              const vw = video.videoWidth || tf.width;
-              const vh = video.videoHeight || tf.height;
-              const vAspect = vw / vh;
-              const dAspect = tf.width / tf.height;
-              let sx = 0, sy = 0, sw = vw, sh = vh;
+              sample = await entry.sink.getSample(safeSec);
+            } catch (sinkErr) {
+              console.warn(`[WebGPUCompositor] sink.getSample fallback failed at ${safeSec}s:`, sinkErr);
+            }
+          }
 
-              if (tf.fit === 'cover' || tf.isBackground) {
-                if (vAspect > dAspect) {
-                  sw = vh * dAspect;
-                  sx = (vw - sw) / 2;
-                } else {
-                  sh = vw / dAspect;
-                  sy = (vh - sh) / 2;
-                }
-              } else if (tf.fit === 'contain') {
-                if (vAspect > dAspect) {
-                  sh = vh;
-                  sw = vh * dAspect;
-                } else {
-                  sw = vw;
-                  sh = vw / dAspect;
-                }
+          if (!sample && safeSec > entry.firstTimestamp) {
+            try {
+              sample = await entry.sink.getSample(entry.firstTimestamp);
+            } catch {}
+          }
+          decodeMs += (performance.now() - tDecodeStart);
+
+          if (!sample) {
+            // Strict guardrail: Do NOT silently render blue rectangle. Throw error to trigger clean fallback.
+            throw new Error(
+              `[WebGPUCompositor] Video decoder returned null sample at ${targetSec.toFixed(3)}s for layer ${layer.id} (firstTimestamp: ${entry.firstTimestamp}s, duration: ${entry.duration}s)`
+            );
+          }
+
+          try {
+            const vw = sample.displayWidth || tf.width;
+            const vh = sample.displayHeight || tf.height;
+            const vAspect = vw / vh;
+            const dAspect = tf.width / tf.height;
+            let sx = 0, sy = 0, sw = vw, sh = vh;
+
+            if (tf.fit === 'cover' || tf.isBackground) {
+              if (vAspect > dAspect) {
+                sw = vh * dAspect;
+                sx = (vw - sw) / 2;
+              } else {
+                sh = vw / dAspect;
+                sy = (vh - sh) / 2;
               }
-
-              this.ctx.drawImage(video, sx, sy, sw, sh, drawX, drawY, tf.width, tf.height);
-            } catch (err) {
-              console.warn('[WebGPUCompositor] drawImage failed on video element:', err);
+            } else if (tf.fit === 'contain') {
+              if (vAspect > dAspect) {
+                sh = vh;
+                sw = vh * dAspect;
+              } else {
+                sw = vw;
+                sh = vw / dAspect;
+              }
             }
 
-            if (isFrameZero) {
-              console.log('[FRAME 0] drawImage END');
-            }
-          } else {
-            // Fallback Image/Bitmap if video element not ready
-            const cachedBitmap = this.textureCache.get(layer.id) || this.textureCache.get(layer.source?.assetId || '');
-            if (cachedBitmap) {
-              this.ctx.drawImage(cachedBitmap, drawX, drawY, tf.width, tf.height);
-            } else {
-              // Final fallback only for genuinely unresolvable media
-              this.ctx.fillStyle = layer.type === 'video' ? '#2563EB' : '#4F46E5';
-              this.ctx.fillRect(drawX, drawY, tf.width, tf.height);
-            }
+            sample.draw(this.ctx, sx, sy, sw, sh, drawX, drawY, tf.width, tf.height);
+          } finally {
+            sample.close();
           }
         } else if (layer.type === 'image') {
-          // 2b. Static Image Layer with aspect ratio fit
-          const cachedBitmap = this.textureCache.get(layer.id) || this.textureCache.get(layer.source?.assetId || '');
-          if (cachedBitmap) {
+          // 2b. Static Image Layer — strict guardrail, contain/cover fit, adjustments filter
+          const cachedBitmap =
+            this.textureCache.get(layer.id) ||
+            this.textureCache.get(layer.source?.assetId || '') ||
+            this.textureCache.get(layer.source?.url || '');
+
+          if (!cachedBitmap) {
+            // Image was active at this frame but bitmap was never preloaded — fail loudly.
+            const skipEntry = this.layersSkippedCount.get(layer.id);
+            if (!skipEntry) {
+              this.layersSkippedCount.set(layer.id, { count: 1, reason: 'missing bitmap (not preloaded)' });
+              console.error(
+                `[WebGPUCompositor] MISSING IMAGE BITMAP for layer '${layer.id}' (${layer.source?.url}). ` +
+                `This layer will be skipped. Call preloadImageAsset() before the frame loop.`
+              );
+            } else {
+              skipEntry.count++;
+            }
+          } else {
             const bw = cachedBitmap.width || tf.width;
             const bh = cachedBitmap.height || tf.height;
             const bAspect = bw / bh;
             const dAspect = tf.width / tf.height;
             let sx = 0, sy = 0, sw = bw, sh = bh;
+            // Destination draw rect (offset for contain letterbox)
+            let destX = drawX, destY = drawY, destW = tf.width, destH = tf.height;
 
             if (tf.fit === 'cover' || tf.isBackground) {
               if (bAspect > dAspect) {
@@ -457,65 +507,116 @@ export class WebGPUCompositor {
                 sh = bw / dAspect;
                 sy = (bh - sh) / 2;
               }
+            } else if (tf.fit === 'contain') {
+              // Scale down so image fits fully inside the destination rectangle
+              if (bAspect > dAspect) {
+                destH = tf.width / bAspect;
+                destY = drawY + (tf.height - destH) / 2;
+              } else {
+                destW = tf.height * bAspect;
+                destX = drawX + (tf.width - destW) / 2;
+              }
             }
-            this.ctx.drawImage(cachedBitmap, sx, sy, sw, sh, drawX, drawY, tf.width, tf.height);
+            // else 'native' / unknown: draw 1-to-1 without scaling
+
+            // Apply image adjustments via canvas filter (brightness, contrast, saturate)
+            const adj = layer.adjustments;
+            let filterStr = 'none';
+            if (adj) {
+              const parts: string[] = [];
+              if (typeof adj.brightness === 'number' && adj.brightness !== 1) parts.push(`brightness(${adj.brightness})`);
+              if (typeof adj.contrast === 'number' && adj.contrast !== 1) parts.push(`contrast(${adj.contrast})`);
+              if (typeof adj.saturation === 'number' && adj.saturation !== 1) parts.push(`saturate(${adj.saturation})`);
+              if (parts.length) filterStr = parts.join(' ');
+            }
+            if (filterStr !== 'none') this.ctx.filter = filterStr;
+            this.ctx.drawImage(cachedBitmap, sx, sy, sw, sh, destX, destY, destW, destH);
+            if (filterStr !== 'none') this.ctx.filter = 'none';
+
+            // Telemetry (once per layer)
+            if (!this.loggedLayersAtFirstFrame.has(layer.id)) {
+              this.loggedLayersAtFirstFrame.add(layer.id);
+              console.log(
+                `[WebGPUCompositor] IMAGE layer '${layer.id}' FIRST DRAW: ` +
+                `bitmap=${bw}x${bh}, dest=${destW.toFixed(0)}x${destH.toFixed(0)}, ` +
+                `fit=${tf.fit || 'default'}, filter='${filterStr}'`
+              );
+            }
+            this.layersDrawnCount.set(layer.id, (this.layersDrawnCount.get(layer.id) || 0) + 1);
           }
         } else if (layer.type === 'text' || layer.type === 'subtitle') {
-          // 2c. High-Fidelity Arabic/English Subtitle & Text Rendering
+          // 2c. High-Fidelity Text/Subtitle via SharedTextLayoutEngine (parity with preview)
           const textData = layer.textData;
           if (textData && textData.content) {
-            const content = textData.content;
-            const isArabic = /[\u0600-\u06FF]/.test(content);
-            const isRTL = textData.direction === 'rtl' || (textData.direction !== 'ltr' && isArabic);
+            // Retrieve or compute layout (async — must be pre-warmed or computed here)
+            let layout: ComputedTextLayout | null = this.textLayoutCache.get(layer.id) || null;
 
-            const fontSize = textData.fontSize || 48;
-            const fontFamily = textData.fontFamily || 'Cairo, sans-serif';
-            const fontWeight = textData.fontWeight || 700;
-            const color = textData.color || (layer.type === 'subtitle' ? '#FACC15' : '#FFFFFF');
+            if (!layout) {
+              // Compute layout synchronously on first encounter (font load best-effort via cache)
+              const layoutOptions: TextLayoutOptions = {
+                content: textData.content,
+                isSubtitle: layer.type === 'subtitle',
+                fontFamily: textData.fontFamily || 'Cairo, sans-serif',
+                fontSize: textData.fontSize || (layer.type === 'subtitle' ? 36 : 48),
+                fontWeight: textData.fontWeight || 700,
+                fontStyle: textData.fontStyle || 'normal',
+                lineHeightMultiplier: textData.lineHeight || 1.25,
+                letterSpacing: textData.letterSpacing || 0,
+                direction: textData.direction,
+                containerWidth: tf.width,
+                containerHeight: tf.height,
+                backgroundColor: textData.backgroundColor,
+                backgroundOpacity: textData.backgroundOpacity,
+                color: textData.color || (layer.type === 'subtitle' ? '#FACC15' : '#FFFFFF'),
+                textShadow: textData.textShadow,
+                textStroke: textData.textStroke,
+              };
+              // computeLayout is async (font loading) — await it
+              layout = await SharedTextLayoutEngine.computeLayout(layoutOptions, this.ctx);
+              this.textLayoutCache.set(layer.id, layout);
 
-            // Format multi-line subtitles
-            const displayLines = layer.type === 'subtitle'
-              ? formatSubtitleLinesWidthAware(content)
-              : (content.includes('\n') ? content.split('\n') : [content]);
-
-            this.ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
-            this.ctx.textAlign = 'center';
-            this.ctx.textBaseline = 'middle';
-
-            // Optional background box
-            if (textData.backgroundColor && textData.backgroundColor !== 'transparent') {
-              this.ctx.save();
-              this.ctx.fillStyle = textData.backgroundColor;
-              this.ctx.globalAlpha = (textData.backgroundOpacity ?? 1.0) * this.ctx.globalAlpha;
-              this.ctx.fillRect(drawX, drawY, tf.width, tf.height);
-              this.ctx.restore();
+              // Telemetry logged once per text layer
+              if (!this.loggedLayersAtFirstFrame.has(layer.id)) {
+                this.loggedLayersAtFirstFrame.add(layer.id);
+                const fontCheckPassed = layout.isFontReady;
+                console.log(
+                  `[WebGPUCompositor] TEXT layer '${layer.id}' FIRST LAYOUT: ` +
+                  `font='${layout.fontString}', fontReady=${fontCheckPassed}, ` +
+                  `lines=${layout.displayLines.length}, ` +
+                  `maxLineWidth=${layout.maxLineWidth.toFixed(1)}px, ` +
+                  `boxW=${layout.boxWidth.toFixed(1)} boxH=${layout.boxHeight.toFixed(1)} ` +
+                  `(containerW=${tf.width} containerH=${tf.height})`
+                );
+                if (!fontCheckPassed) {
+                  console.warn(
+                    `[WebGPUCompositor] Font '${layout.fontString}' NOT READY for layer '${layer.id}'. ` +
+                    `Text may render with fallback font — ensure font is loaded before export.`
+                  );
+                }
+              }
             }
 
-            // Shadow
-            this.ctx.shadowColor = textData.textShadow?.color || 'rgba(0,0,0,0.85)';
-            this.ctx.shadowBlur = textData.textShadow?.blur ?? 8;
-            this.ctx.shadowOffsetX = textData.textShadow?.x ?? 0;
-            this.ctx.shadowOffsetY = textData.textShadow?.y ?? 2;
-
-            const lineHeight = fontSize * (textData.lineHeight || 1.25);
-            const totalTextHeight = displayLines.length * lineHeight;
-            const startY = drawY + (tf.height - totalTextHeight) / 2 + lineHeight / 2;
-
-            displayLines.forEach((line, lineIdx) => {
-              const currentLineY = startY + lineIdx * lineHeight;
-              const currentLineX = drawX + tf.width / 2;
-
-              // Stroke
-              if (textData.textStroke?.enabled) {
-                this.ctx.strokeStyle = textData.textStroke.color || '#000000';
-                this.ctx.lineWidth = textData.textStroke.width || 3;
-                this.ctx.strokeText(line, currentLineX, currentLineY);
-              }
-
-              // Text fill
-              this.ctx.fillStyle = color;
-              this.ctx.fillText(line, currentLineX, currentLineY);
+            // Render background box + text via shared engine
+            SharedTextLayoutEngine.renderToContext(this.ctx, layout, {
+              content: textData.content,
+              isSubtitle: layer.type === 'subtitle',
+              fontFamily: textData.fontFamily || 'Cairo, sans-serif',
+              fontSize: textData.fontSize || (layer.type === 'subtitle' ? 36 : 48),
+              fontWeight: textData.fontWeight || 700,
+              fontStyle: textData.fontStyle || 'normal',
+              lineHeightMultiplier: textData.lineHeight || 1.25,
+              letterSpacing: textData.letterSpacing || 0,
+              direction: textData.direction,
+              containerWidth: tf.width,
+              containerHeight: tf.height,
+              backgroundColor: textData.backgroundColor,
+              backgroundOpacity: textData.backgroundOpacity,
+              color: textData.color || (layer.type === 'subtitle' ? '#FACC15' : '#FFFFFF'),
+              textShadow: textData.textShadow,
+              textStroke: textData.textStroke,
             });
+
+            this.layersDrawnCount.set(layer.id, (this.layersDrawnCount.get(layer.id) || 0) + 1);
           }
         }
 
@@ -525,11 +626,13 @@ export class WebGPUCompositor {
 
     // 3. Create VideoFrame if available in runtime
     let videoFrame: any = null;
+    let frameCreateMs = 0;
     if (typeof (globalThis as any).VideoFrame !== 'undefined' && this.canvas) {
       if (isFrameZero) {
         console.log('[FRAME 0] VideoFrame CREATE START');
       }
 
+      const tCreateStart = performance.now();
       try {
         videoFrame = new (globalThis as any).VideoFrame(this.canvas, {
           timestamp: timestampUs,
@@ -538,11 +641,16 @@ export class WebGPUCompositor {
       } catch (err) {
         console.warn('[WebGPUCompositor] VideoFrame creation error:', err);
       }
+      frameCreateMs = performance.now() - tCreateStart;
 
       if (isFrameZero) {
         console.log('[FRAME 0] VideoFrame CREATE END');
       }
     }
+
+    const tFrameEnd = performance.now();
+    const totalFrameMs = tFrameEnd - tFrameStart;
+    const composeMs = Math.max(0, totalFrameMs - decodeMs - frameCreateMs);
 
     if (isFrameZero) {
       console.log('[FRAME 0] COMPLETE');
@@ -553,25 +661,45 @@ export class WebGPUCompositor {
       timestampUs,
       canvas: this.canvas,
       videoFrame,
+      timings: {
+        decodeMs,
+        composeMs,
+        frameCreateMs,
+      },
     };
+  }
+
+  /**
+   * Returns a summary of drawn vs skipped layer counts for diagnostic logging.
+   */
+  public getLayerAuditSummary(): { drawn: Record<string, number>; skipped: Record<string, { count: number; reason: string }> } {
+    const drawn: Record<string, number> = {};
+    const skipped: Record<string, { count: number; reason: string }> = {};
+    for (const [id, count] of this.layersDrawnCount.entries()) drawn[id] = count;
+    for (const [id, entry] of this.layersSkippedCount.entries()) skipped[id] = entry;
+    return { drawn, skipped };
   }
 
   /**
    * Destroys all GPU buffers, textures, canvas handles, and pooled video elements.
    */
   public destroy(): void {
-    // 1. Clean up pooled video elements
-    for (const [, video] of this.videoElementPool.entries()) {
+    // 0. Clean up sequential stream decoders
+    this.streamManager.disposeAll().catch((err) => {
+      console.warn('[WebGPUCompositor] Error disposing stream manager:', err);
+    });
+
+    // 1. Clean up Mediabunny video sinks and demuxers
+    for (const [, entry] of this.videoSinkPool.entries()) {
       try {
-        if (video) {
-          video.pause();
-          video.removeAttribute('src');
-          video.load();
+        if (entry.input && typeof (entry.input as any).dispose === 'function') {
+          (entry.input as any).dispose();
         }
       } catch {}
     }
-    this.videoElementPool.clear();
-    this.videoLoadingPromises.clear();
+    this.videoSinkPool.clear();
+    this.videoSinkPromises.clear();
+    this.rawAssetCache.clear();
 
     // 2. Clean up texture cache
     for (const [, bitmap] of this.textureCache.entries()) {
@@ -583,6 +711,10 @@ export class WebGPUCompositor {
     }
     this.textureCache.clear();
     this.textRasterCache.clear();
+    this.textLayoutCache.clear();
+    this.loggedLayersAtFirstFrame.clear();
+    this.layersDrawnCount.clear();
+    this.layersSkippedCount.clear();
 
     // 3. Clean up WebGPU device
     if (this.device) {

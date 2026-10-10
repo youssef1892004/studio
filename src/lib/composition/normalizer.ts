@@ -318,6 +318,12 @@ export class TimelineNormalizer {
       source,
       textData,
       audioData,
+      adjustments: item.adjustments ? {
+        brightness: item.adjustments.brightness,
+        contrast: item.adjustments.contrast,
+        saturation: item.adjustments.saturation,
+        opacity: item.adjustments.opacity,
+      } : undefined,
     };
   }
 
