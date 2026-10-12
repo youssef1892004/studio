@@ -3,14 +3,13 @@ import { DEFAULT_TRANSFORM } from "../constants";
 /** Normalizes a transform (fixes legacy 0,0 -> 50,50) and fills in defaults. */
 export const normalizeTransform = (t?: any) => {
   if (!t) {
-    return DEFAULT_TRANSFORM;
+    return { ...DEFAULT_TRANSFORM };
   }
   return {
-    scale: t.scale ?? 1,
-    rotation: t.rotation ?? 0,
-    x: t.x == null ? 50 : t.x,
-    y: t.y == null ? 50 : t.y,
-    ...(t.width ? { width: t.width } : {}),
-    ...(t.height ? { height: t.height } : {}),
+    ...t,
+    scale: typeof t.scale === "number" && !isNaN(t.scale) ? t.scale : 1,
+    rotation: typeof t.rotation === "number" && !isNaN(t.rotation) ? t.rotation : 0,
+    x: typeof t.x === "number" && !isNaN(t.x) ? t.x : 50,
+    y: typeof t.y === "number" && !isNaN(t.y) ? t.y : 50,
   };
 };

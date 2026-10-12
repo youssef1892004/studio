@@ -53,10 +53,13 @@ export function PropertiesPanelContainer({
       onApplyStyleToAllText={handleApplyStyleToAllText}
       onUpdateTransform={(newTransform: any) => {
         if (activeVideoId) {
-          setVideoTrackItems((prev) =>
+          handleVideoTrackUpdate((prev) =>
             prev.map((item) =>
               item.id === activeVideoId
-                ? { ...item, transform: newTransform }
+                ? {
+                    ...item,
+                    transform: { ...(item.transform || {}), ...newTransform },
+                  }
                 : item,
             ),
           );

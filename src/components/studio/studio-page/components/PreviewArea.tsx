@@ -88,7 +88,10 @@ export function PreviewArea({ studio }: PreviewAreaProps) {
             handleVideoTrackUpdate((prev) =>
               prev.map((item) =>
                 item.id === targetId
-                  ? { ...item, transform: newTransform }
+                  ? {
+                      ...item,
+                      transform: { ...(item.transform || {}), ...newTransform },
+                    }
                   : item,
               ),
             );

@@ -123,6 +123,7 @@ export function usePersistence(state: StudioState) {
             projectId: projectId,
             blocksJson: structuredData,
           }),
+          keepalive: true,
         });
 
         if (!res.ok) {
@@ -130,6 +131,7 @@ export function usePersistence(state: StudioState) {
           console.error("[Persistence] Timeline save failed:", res.status, errData);
           throw new Error(errData.error || `HTTP ${res.status}`);
         } else {
+          lastSavedTimelineState.current = JSON.stringify(itemsToSave);
           console.log("[Persistence] Timeline saved successfully!");
         }
       } catch (err: any) {
@@ -137,7 +139,7 @@ export function usePersistence(state: StudioState) {
         throw err;
       }
     },
-    [projectId, activePresetId, manualLayerCount, getAuthToken],
+    [projectId, activePresetId, manualLayerCount, getAuthToken, lastSavedTimelineState],
   );
 
   // Effect: Autosave Voice Blocks
@@ -157,27 +159,42 @@ export function usePersistence(state: StudioState) {
         saveVoiceBlocks(cards);
         lastSavedCardsState.current = currentCardsString;
       }
-    }, 1500);
+    }, 1000);
     return () => clearTimeout(handler);
-  }, [cards, saveVoiceBlocks, timelineLoaded]);
+  }, [cards, saveVoiceBlocks, timelineLoaded, lastSavedCardsState]);
 
-  // Effect: Autosave Timeline
+  // Effect: Autosave Timeline (Responsive 600ms debounce)
   useEffect(() => {
     if (!timelineLoaded) return; // Guard: Do not save if timeline not loaded (prevents wiping)
 
-    const handler = setTimeout(() => {
-      const currentItemsString = JSON.stringify(videoTrackItems);
+    const currentItemsString = JSON.stringify(videoTrackItems);
+    if (currentItemsString === lastSavedTimelineState.current) return;
 
-      if (currentItemsString !== lastSavedTimelineState.current) {
-        saveTimeline(videoTrackItems).catch((err) => {
-          console.error("[Autosave] Failed to autosave timeline:", err);
-        });
-        lastSavedTimelineState.current = currentItemsString;
-      }
-    }, 1500); // 1.5s debounce
+    const handler = setTimeout(() => {
+      saveTimeline(videoTrackItems).catch((err) => {
+        console.error("[Autosave] Failed to autosave timeline:", err);
+      });
+    }, 600); // 600ms debounce for quick persistence before reload
 
     return () => clearTimeout(handler);
-  }, [videoTrackItems, saveTimeline, timelineLoaded]);
+  }, [videoTrackItems, saveTimeline, timelineLoaded, lastSavedTimelineState]);
+
+  // Effect: Flush unsaved timeline changes on window reload/close
+  useEffect(() => {
+    if (!timelineLoaded) return;
+
+    const handleBeforeUnload = () => {
+      const currentItemsString = JSON.stringify(videoTrackItems);
+      if (currentItemsString !== lastSavedTimelineState.current && videoTrackItems.length > 0) {
+        saveTimeline(videoTrackItems, { force: true }).catch((err) => {
+          console.warn("[Persistence] Unload timeline save error:", err);
+        });
+      }
+    };
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [videoTrackItems, saveTimeline, timelineLoaded, lastSavedTimelineState]);
 
   const handleManualSave = useCallback(async () => {
     const toastId = toast.loading("جاري حفظ المشروع...");
