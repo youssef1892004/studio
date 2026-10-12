@@ -1,0 +1,71 @@
+import { NextRequest, NextResponse } from 'next/server';
+
+export const runtime = 'nodejs';
+
+const HASURA_GRAPHQL_URL = process.env.HASURA_GRAPHQL_URL || 'https://graphql.muejam.com/v1/graphql';
+const HASURA_ADMIN_SECRET = process.env.HASURA_ADMIN_SECRET;
+
+/**
+ * POST /api/graphql
+ * Reliable same-origin GraphQL proxy fallback for browser requests.
+ * Eliminates client-side CORS issues, ad-blocker blocks, and cross-origin fetch failures.
+ */
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const { query, variables } = body || {};
+
+    if (!query) {
+      return NextResponse.json({ errors: [{ message: 'Missing query parameter.' }] }, { status: 400 });
+    }
+
+    let authHeader = req.headers.get('Authorization');
+    if (!authHeader) {
+      const cookieStr = req.headers.get('cookie') || '';
+      const match = cookieStr.match(/(?:^|;\s*)token=([^;]+)/);
+      if (match) {
+        authHeader = `Bearer ${decodeURIComponent(match[1])}`;
+      }
+    }
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+
+    if (authHeader) {
+      headers['Authorization'] = authHeader;
+    } else if (HASURA_ADMIN_SECRET) {
+      headers['x-hasura-admin-secret'] = HASURA_ADMIN_SECRET;
+    }
+
+    let response: Response | undefined;
+    let attempts = 0;
+    while (attempts < 2) {
+      try {
+        response = await fetch(HASURA_GRAPHQL_URL, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ query, variables }),
+        });
+        break;
+      } catch (err) {
+        attempts++;
+        if (attempts >= 2) throw err;
+        await new Promise((r) => setTimeout(r, 500));
+      }
+    }
+
+    if (!response) {
+      return NextResponse.json({ errors: [{ message: 'Failed to connect to GraphQL backend' }] }, { status: 502 });
+    }
+
+    const data = await response.json();
+    return NextResponse.json(data, { status: response.status });
+  } catch (err: any) {
+    console.error('[/api/graphql] Proxy error:', err);
+    return NextResponse.json(
+      { errors: [{ message: err?.message || 'Internal GraphQL proxy error' }] },
+      { status: 500 }
+    );
+  }
+}

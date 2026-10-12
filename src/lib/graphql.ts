@@ -66,9 +66,8 @@ function normalizeBlockContent(raw: any) {
 async function fetchGraphQL<T>(query: string, variables: Record<string, any>, customHeaders?: Record<string, string>): Promise<GraphQLResponse<T>> {
   const { HASURA_GRAPHQL_URL } = getConfig();
 
-  if (!HASURA_GRAPHQL_URL) {
-    throw new Error("Required Hasura environment variable (NEXT_PUBLIC_HASURA_GRAPHQL_URL) is not set.");
-  }
+  const isClient = typeof window !== 'undefined';
+  const targetUrl = HASURA_GRAPHQL_URL || (isClient ? '/api/graphql' : 'https://graphql.muejam.com/v1/graphql');
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -76,27 +75,68 @@ async function fetchGraphQL<T>(query: string, variables: Record<string, any>, cu
   };
 
   // Only attach admin secret on the server side
-  const serverAdminSecret = typeof window === 'undefined' ? process.env.HASURA_ADMIN_SECRET : undefined;
+  const serverAdminSecret = !isClient ? process.env.HASURA_ADMIN_SECRET : undefined;
   if (serverAdminSecret) {
     headers['x-hasura-admin-secret'] = serverAdminSecret;
-  } else if (typeof window !== 'undefined' && !headers['Authorization']) {
+  } else if (isClient && !headers['Authorization']) {
     const token = getClientAuthToken();
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
   }
 
-  const response = await fetch(HASURA_GRAPHQL_URL, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ query, variables }),
-  });
+  let attempts = 0;
+  const maxAttempts = 3;
 
-  if (!response.ok) {
-    throw new Error(`Network error: ${response.status} ${response.statusText}`);
+  while (attempts < maxAttempts) {
+    attempts++;
+    try {
+      const response = await fetch(targetUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ query, variables }),
+      });
+
+      if (!response.ok) {
+        if (response.status >= 500 && attempts < maxAttempts) {
+          await new Promise((r) => setTimeout(r, attempts * 500));
+          continue;
+        }
+        throw new Error(`Network error: ${response.status} ${response.statusText}`);
+      }
+
+      return await response.json();
+    } catch (err: any) {
+      console.warn(`[fetchGraphQL] Attempt ${attempts} failed:`, err?.message || err);
+
+      // In browser, if direct fetch failed (e.g. CORS/Failed to fetch), fallback immediately to local /api/graphql proxy
+      if (isClient && targetUrl !== '/api/graphql' && attempts < maxAttempts) {
+        try {
+          console.info('[fetchGraphQL] Falling back to local /api/graphql proxy...');
+          const proxyRes = await fetch('/api/graphql', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(headers['Authorization'] ? { Authorization: headers['Authorization'] } : {}),
+            },
+            body: JSON.stringify({ query, variables }),
+          });
+          if (proxyRes.ok) {
+            return await proxyRes.json();
+          }
+        } catch (proxyErr) {
+          console.warn('[fetchGraphQL] Proxy fallback attempt failed:', proxyErr);
+        }
+      }
+
+      if (attempts >= maxAttempts) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, attempts * 600));
+    }
   }
 
-  return response.json();
+  throw new Error('Failed to fetch GraphQL data after multiple attempts.');
 }
 
 interface ExecuteGraphQLOptions {
@@ -169,6 +209,22 @@ export async function executeGraphQL<T>({ query, variables, headers = {} }: Exec
       break;
     } catch (err: any) {
       attempts++;
+      if (typeof window !== 'undefined') {
+        try {
+          const proxyRes = await fetch('/api/graphql', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(headers['Authorization'] ? { Authorization: headers['Authorization'] } : {}),
+            },
+            body: JSON.stringify({ query, variables }),
+          });
+          if (proxyRes.ok) {
+            response = proxyRes;
+            break;
+          }
+        } catch (_) {}
+      }
       if (attempts >= maxAttempts) throw err;
       console.warn(`[GraphQL Fetch] Retrying Hasura connection (attempt ${attempts + 1})...`, err?.message || err);
       await new Promise((resolve) => setTimeout(resolve, 1000));
