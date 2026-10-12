@@ -52,9 +52,11 @@ interface DynamicPanelProps {
         voiceName?: string;
     }) => void;
     onVideoTrackUpdate?: (newItems: any[]) => void;
+    onInsertAIStockClip?: (clip: any) => string | null;
+    onRemoveAIClip?: (itemId: string) => void;
 }
 
-const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice, activeBlock, onUpdateBlock, onDeleteBlock, onClearSelection, onAddGhostBlock, project, onAssetsUpdated, blockIndex, voices = [], onAddText, onAddImage, activeGlobalFilter, onUpdateGlobalFilter, onAddVideo, onAddSubtitles, videoTrackItems = [], onAddVoice, onAddAudio, onVideoTrackUpdate }) => {
+const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice, activeBlock, onUpdateBlock, onDeleteBlock, onClearSelection, onAddGhostBlock, project, onAssetsUpdated, blockIndex, voices = [], onAddText, onAddImage, activeGlobalFilter, onUpdateGlobalFilter, onAddVideo, onAddSubtitles, videoTrackItems = [], onAddVoice, onAddAudio, onVideoTrackUpdate, onInsertAIStockClip, onRemoveAIClip }) => {
     const handleAddEffectToTimeline = onAddAudio
         ? onAddAudio
         : onAddVoice
@@ -152,6 +154,9 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
                 <AIAuditPanel 
                     project={project} 
                     videoTrackItems={videoTrackItems} 
+                    onInsertAIStockClip={onInsertAIStockClip}
+                    onRemoveAIClip={onRemoveAIClip}
+                    onAssetsUpdated={onAssetsUpdated}
                 />
             </div>
             {/* AIAssistantPanel is ALWAYS mounted to preserve conversation state across tab switches */}

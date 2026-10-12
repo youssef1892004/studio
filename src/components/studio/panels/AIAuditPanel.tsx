@@ -20,9 +20,18 @@ import AIDirectorPlanPanel from './AIDirectorPlanPanel';
 interface AIAuditPanelProps {
   project?: any;
   videoTrackItems?: any[];
+  onInsertAIStockClip?: (clip: any) => string | null;
+  onRemoveAIClip?: (itemId: string) => void;
+  onAssetsUpdated?: (newAssets: any[]) => void;
 }
 
-export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditPanelProps) {
+export default function AIAuditPanel({ 
+  project, 
+  videoTrackItems = [], 
+  onInsertAIStockClip,
+  onRemoveAIClip,
+  onAssetsUpdated,
+}: AIAuditPanelProps) {
   const { token } = useAuth();
   const { locale } = useLanguage();
   const isRtl = locale === 'ar';
@@ -325,7 +334,13 @@ export default function AIAuditPanel({ project, videoTrackItems = [] }: AIAuditP
       <div className="p-4 space-y-4">
         {/* TAB 0: AI DIRECTOR EDIT PLAN (PHASE 1) */}
         {activeTab === 'director_plan' && (
-          <AIDirectorPlanPanel project={project} videoTrackItems={videoTrackItems} />
+          <AIDirectorPlanPanel 
+            project={project} 
+            videoTrackItems={videoTrackItems} 
+            onInsertAIStockClip={onInsertAIStockClip}
+            onRemoveAIClip={onRemoveAIClip}
+            onAssetsUpdated={onAssetsUpdated}
+          />
         )}
 
         {/* TAB 1: VERDICT */}

@@ -131,11 +131,17 @@ export function normalizeSuggestion(sug: any, segments: any[] = []): EditSuggest
 interface AIDirectorPlanPanelProps {
   project?: any;
   videoTrackItems?: any[];
+  onInsertAIStockClip?: (clip: any) => string | null;
+  onRemoveAIClip?: (itemId: string) => void;
+  onAssetsUpdated?: (newAssets: any[]) => void;
 }
 
 export default function AIDirectorPlanPanel({
   project,
   videoTrackItems = [],
+  onInsertAIStockClip,
+  onRemoveAIClip,
+  onAssetsUpdated,
 }: AIDirectorPlanPanelProps) {
   const { locale } = useLanguage();
   const isRtl = locale === 'ar';
@@ -162,7 +168,9 @@ export default function AIDirectorPlanPanel({
     mode: VisualPlacementMode;
   } | null>(null);
   const [isApplying, setIsApplying] = useState(false);
+  const [applyingSuggestionId, setApplyingSuggestionId] = useState<string | null>(null);
   const [appliedCandidateMap, setAppliedCandidateMap] = useState<Record<string, string>>({});
+  const [appliedTimelineItemMap, setAppliedTimelineItemMap] = useState<Record<string, string>>({});
   const [undoSnapshots, setUndoSnapshots] = useState<Record<string, any>>({});
 
   // Phase 3: Custom Placement State (Move & Scale)
@@ -442,6 +450,11 @@ export default function AIDirectorPlanPanel({
 
   /**
    * Phase 3: Transactional Timeline Apply Handler
+   * Flow:
+   * 1. Downloads Pixabay asset, uploads to Wasabi S3 & registers in Hasura Voice_Studio_Asset
+   * 2. Triggers instant UI Assets panel refresh (CustomEvent 'project-assets-updated' + onAssetsUpdated)
+   * 3. Inserts into frontend Timeline at the exact AI suggested time & non-colliding layer
+   * 4. Persists into project.blocks_json with full transactional undo snapshot support
    */
   const handleApplySuggestion = async (
     sug: EditSuggestion, 
@@ -454,18 +467,114 @@ export default function AIDirectorPlanPanel({
       return;
     }
 
+    const resolvedSug = normalizeSuggestion(sug);
     setIsApplying(true);
+    setApplyingSuggestionId(resolvedSug.id);
+
     try {
+      let finalAssetUrl = candidate.item.downloadUrl || candidate.item.previewUrl || '';
+      let dbAssetId: string | null = null;
+
+      // 1. Step 1: Save stock media to Wasabi S3 and register in Hasura Voice_Studio_Asset
+      const isStockSource = finalAssetUrl && !finalAssetUrl.includes('wasabisys.com');
+      if (isStockSource) {
+        const importRes = await fetch('/api/ai/editing/import-stock-asset', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            projectId: project.id,
+            candidate,
+          }),
+        });
+
+        const importData = await importRes.json();
+        if (!importRes.ok || !importData.success) {
+          throw new Error(importData.error || 'Failed to save stock media to Hasura');
+        }
+
+        finalAssetUrl = importData.url;
+        dbAssetId = importData.assetId || null;
+
+        // 2. Step 2: Refresh UI Assets panel immediately
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('project-assets-updated', {
+            detail: { projectId: project.id, assetId: dbAssetId, url: finalAssetUrl }
+          }));
+        }
+        if (onAssetsUpdated && finalAssetUrl) {
+          onAssetsUpdated([finalAssetUrl]);
+        }
+      }
+
+      // 3. Step 3: Insert into the Frontend Timeline with exact AI suggested timing & layer
+      const start = typeof resolvedSug.placement?.start === 'number' ? resolvedSug.placement.start : (resolvedSug.start || 0);
+      const duration = typeof resolvedSug.placement?.duration === 'number' ? resolvedSug.placement.duration : (resolvedSug.duration || 4.5);
+      const finalMode: VisualPlacementMode = mode || resolvedSug.placement?.mode || 'full_screen';
+
+      let transform: any = { x: 50, y: 50, scale: 1, rotation: 0, width: candidate.item.width || 1920, height: candidate.item.height || 1080 };
+      if (finalMode === 'picture_in_picture') {
+        const px = customOptions?.pos?.x ?? (resolvedSug.placement?.position?.x !== undefined ? resolvedSug.placement.position.x * 100 : 75);
+        const py = customOptions?.pos?.y ?? (resolvedSug.placement?.position?.y !== undefined ? resolvedSug.placement.position.y * 100 : 70);
+        const s = (customOptions?.scale ?? 35) / 100;
+        transform = { x: px, y: py, scale: s, rotation: 0, width: candidate.item.width || 1920, height: candidate.item.height || 1080 };
+      } else if (finalMode === 'split_screen') {
+        transform = { x: 75, y: 50, scale: 0.5, rotation: 0, width: (candidate.item.width || 1920) / 2, height: candidate.item.height || 1080 };
+      } else if (finalMode === 'overlay') {
+        transform = { x: 50, y: 50, scale: 0.8, rotation: 0, width: candidate.item.width || 1920, height: candidate.item.height || 1080 };
+      } else if (finalMode === 'custom') {
+        const cx = customOptions?.pos?.x ?? 50;
+        const cy = customOptions?.pos?.y ?? 50;
+        const cs = (customOptions?.scale ?? 75) / 100;
+        transform = { x: cx, y: cy, scale: cs, rotation: 0, width: candidate.item.width || 1920, height: candidate.item.height || 1080 };
+      }
+
+      const fit = (finalMode === 'picture_in_picture' || finalMode === 'overlay') ? 'contain' : 'cover';
+
+      let insertedTimelineItemId: string | null = null;
+      if (onInsertAIStockClip) {
+        insertedTimelineItemId = onInsertAIStockClip({
+          url: finalAssetUrl,
+          mediaType: candidate.item.mediaType === 'image' ? 'image' : 'video',
+          start,
+          duration,
+          name: candidate.item.title,
+          transform,
+          fit,
+          sourceDuration: candidate.item.duration,
+          assetId: dbAssetId,
+          meta: {
+            suggestionId: resolvedSug.id,
+            provider: candidate.item.provider,
+            providerAssetId: candidate.item.providerAssetId,
+            placementMode: finalMode,
+          },
+        });
+      }
+
+      if (insertedTimelineItemId) {
+        setAppliedTimelineItemMap(prev => ({ ...prev, [resolvedSug.id]: insertedTimelineItemId! }));
+      }
+
+      // 4. Step 4: Record Transactional Execution & Undo Snapshot in Project Blocks
+      const updatedCandidate: RankedStockCandidate = {
+        ...candidate,
+        item: {
+          ...candidate.item,
+          downloadUrl: finalAssetUrl,
+          previewUrl: finalAssetUrl,
+        },
+      };
+
       const payload: any = {
         projectId: project.id,
-        suggestion: sug,
-        candidate,
-        placementMode: mode,
+        suggestion: resolvedSug,
+        candidate: updatedCandidate,
+        placementMode: finalMode,
         project,
         existingItems: videoTrackItems,
       };
 
-      if (mode === 'custom' && customOptions?.pos) {
+      if (finalMode === 'custom' && customOptions?.pos) {
         payload.customTransform = {
           x: customOptions.pos.x,
           y: customOptions.pos.y,
@@ -494,12 +603,12 @@ export default function AIDirectorPlanPanel({
 
       // Record snapshot for undo
       if (data.snapshot) {
-        setUndoSnapshots(prev => ({ ...prev, [sug.id]: data.snapshot }));
+        setUndoSnapshots(prev => ({ ...prev, [resolvedSug.id]: data.snapshot }));
       }
 
       // Mark applied
-      setAppliedCandidateMap(prev => ({ ...prev, [sug.id]: candidate.item.id }));
-      setLocalStatuses(prev => ({ ...prev, [sug.id]: 'applied' }));
+      setAppliedCandidateMap(prev => ({ ...prev, [resolvedSug.id]: candidate.item.id }));
+      setLocalStatuses(prev => ({ ...prev, [resolvedSug.id]: 'applied' }));
 
       // Update project blocks state in memory
       if (data.updatedProject?.blocks_json && project) {
@@ -510,12 +619,12 @@ export default function AIDirectorPlanPanel({
 
       toast.success(
         (t) => (
-          <div className="flex items-center justify-between gap-3 min-w-[240px]">
-            <span>{isRtl ? 'تم تطبيق اللقطة على التايم لاين بنجاح!' : 'Applied to Timeline successfully!'}</span>
+          <div className="flex items-center justify-between gap-3 min-w-[260px]">
+            <span>{isRtl ? 'تم حفظ الأصل وإضافته للتايم لاين بنجاح!' : 'Saved to Assets & added to Timeline!'}</span>
             <button
               onClick={() => {
                 toast.dismiss(t.id);
-                handleUndoSuggestion(sug.id);
+                handleUndoSuggestion(resolvedSug.id);
               }}
               className="px-2 py-0.5 rounded bg-white/20 hover:bg-white/30 text-white font-bold text-[10px] flex items-center gap-1 transition-colors"
             >
@@ -531,6 +640,7 @@ export default function AIDirectorPlanPanel({
       toast.error(err.message || 'Error applying suggestion');
     } finally {
       setIsApplying(false);
+      setApplyingSuggestionId(null);
     }
   };
 
@@ -538,9 +648,21 @@ export default function AIDirectorPlanPanel({
    * Phase 3: Rollback / Undo Handler
    */
   const handleUndoSuggestion = async (sugId: string) => {
+    // 1. Remove from frontend timeline if present
+    const timelineItemId = appliedTimelineItemMap[sugId];
+    if (timelineItemId && onRemoveAIClip) {
+      onRemoveAIClip(timelineItemId);
+    }
+
     const snapshot = undoSnapshots[sugId];
     if (!snapshot || !project) {
-      toast.error(isRtl ? 'لا يوجد نقطة تراجع متاحة' : 'No undo snapshot available');
+      setAppliedCandidateMap(prev => {
+        const next = { ...prev };
+        delete next[sugId];
+        return next;
+      });
+      setLocalStatuses(prev => ({ ...prev, [sugId]: 'suggested' }));
+      toast.success(isRtl ? 'تمت إزالة اللقطة من التايم لاين' : 'Removed from timeline', { icon: '↩️' });
       return;
     }
 
@@ -564,6 +686,11 @@ export default function AIDirectorPlanPanel({
       }
 
       setAppliedCandidateMap(prev => {
+        const next = { ...prev };
+        delete next[sugId];
+        return next;
+      });
+      setAppliedTimelineItemMap(prev => {
         const next = { ...prev };
         delete next[sugId];
         return next;
@@ -1018,14 +1145,28 @@ export default function AIDirectorPlanPanel({
 
                                               <button
                                                 type="button"
-                                                onClick={() => handleOpenPlacementPreview(sug, candidate)}
+                                                disabled={isApplied || applyingSuggestionId === sug.id}
+                                                onClick={() => {
+                                                  if (isApplied || applyingSuggestionId === sug.id) return;
+                                                  const resolved = resolveTranscript(project);
+                                                  const normalized = normalizeSuggestion(sug, resolved.segments || []);
+                                                  const defaultMode: VisualPlacementMode = normalized.placement?.mode || 'full_screen';
+                                                  handleApplySuggestion(normalized, candidate, defaultMode);
+                                                }}
                                                 className={`px-2.5 py-0.5 text-[10px] font-semibold rounded transition-all flex items-center gap-1 ${
                                                   isApplied
                                                     ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                                                    : applyingSuggestionId === sug.id
+                                                    ? 'bg-[#00A6FB]/70 text-white cursor-wait'
                                                     : 'bg-[#00A6FB] hover:bg-[#0090DA] text-white'
                                                 }`}
                                               >
-                                                {isApplied ? (
+                                                {applyingSuggestionId === sug.id ? (
+                                                  <>
+                                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                                    {isRtl ? 'جاري الحفظ والتطبيق...' : 'Saving & Applying...'}
+                                                  </>
+                                                ) : isApplied ? (
                                                   <>
                                                     <Check className="w-3 h-3" />
                                                     {isRtl ? 'تم التطبيق على التايم لاين' : 'Applied to Timeline'}

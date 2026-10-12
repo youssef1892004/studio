@@ -507,6 +507,149 @@ export function useAddTimelineItems(
     [recordHistory],
   );
 
+  /**
+   * AI Director: insert a persisted stock clip (Pixabay -> Wasabi) at the exact
+   * time/placement the AI suggested. The clip is placed on a visual layer that sits
+   * directly ABOVE the main video and does not collide in time with other clips.
+   * If no such layer exists, a dedicated "AI B-Roll" layer is inserted right above the
+   * main video, and higher layers (e.g. subtitles) are shifted up so they stay on top.
+   */
+  const handleInsertAIStockClip = useCallback(
+    (clip: {
+      url: string;
+      mediaType: "image" | "video";
+      start: number;
+      duration: number;
+      name?: string;
+      transform: NonNullable<TimelineItem["transform"]> & { fit?: string };
+      fit?: string;
+      sourceDuration?: number;
+      assetId?: string | null;
+      meta?: Record<string, any>;
+    }): string | null => {
+      const start = Math.max(0, Number(clip.start) || 0);
+      const duration = Math.max(0.1, Number(clip.duration) || 4);
+      if (start + duration > MAX_TIMELINE_DURATION) {
+        toast.error(`Cannot add clip here. It would exceed ${MAX_TIMELINE_DURATION}s.`);
+        return null;
+      }
+
+      const newItemId = uuidv4();
+      const end = start + duration;
+
+      setVideoTrackItems((prev) => {
+        // 1. Determine the main video layer order (bottom-most video/scene clip)
+        const mainVideoOrders = prev
+          .filter((i) => i.type === "video" || i.type === "scene")
+          .map((i) => i.layerIndex ?? 0);
+        const mainOrder = mainVideoOrders.length > 0 ? Math.min(...mainVideoOrders) : -1;
+
+        const overlaps = (layerId: string, order: number) =>
+          prev.some((i) => {
+            const onLayer = i.layerId ? i.layerId === layerId : (i.layerIndex ?? 0) === order;
+            if (!onLayer) return false;
+            const iStart = i.start ?? 0;
+            const iEnd = iStart + (i.duration ?? 0);
+            return start < iEnd && end > iStart;
+          });
+
+        // 2. Try an existing visual layer above the main video with a free time slot
+        const freeLayer = [...layersState]
+          .filter((l) => l.type === "visual" && l.order > mainOrder && !l.isLocked)
+          .sort((a, b) => a.order - b.order)
+          .find((l) => !overlaps(l.id, l.order));
+
+        let layerId: string;
+        let layerIndex: number;
+        let baseItems = prev;
+
+        if (freeLayer) {
+          layerId = freeLayer.id;
+          layerIndex = freeLayer.order;
+        } else {
+          // 3. Insert a dedicated B-roll layer directly above the main video
+          const insertOrder = mainOrder + 1;
+          layerId = `visual-layer-ai-broll-${uuidv4().slice(0, 6)}`;
+          layerIndex = insertOrder;
+
+          const shiftedIds = new Set(
+            layersState.filter((l) => l.order >= insertOrder).map((l) => l.id),
+          );
+          setLayersState((prevLayers) => [
+            ...prevLayers.map((l) =>
+              l.order >= insertOrder ? { ...l, order: l.order + 1 } : l,
+            ),
+            {
+              id: layerId,
+              name: "AI B-Roll",
+              order: insertOrder,
+              isVisible: true,
+              isLocked: false,
+              type: "visual",
+              clips: [],
+            },
+          ]);
+          setManualLayerCount((c) => Math.max(c + 1, layersState.length + 1));
+
+          baseItems = prev.map((i) => {
+            const shouldShift = i.layerId
+              ? shiftedIds.has(i.layerId)
+              : (i.layerIndex ?? 0) >= insertOrder;
+            return shouldShift ? { ...i, layerIndex: (i.layerIndex ?? 0) + 1 } : i;
+          });
+        }
+
+        const isVideo = clip.mediaType === "video";
+        const newItem: TimelineItem = {
+          id: newItemId,
+          type: clip.mediaType,
+          start,
+          duration,
+          content: clip.url,
+          url: clip.url,
+          transform: { ...clip.transform },
+          opacity: 1,
+          layerId,
+          layerIndex,
+          sourceDuration: isVideo ? (clip.sourceDuration || duration) : undefined,
+          isDurationResolved: isVideo ? !!clip.sourceDuration : undefined,
+          volume: isVideo ? 0 : undefined,
+          isMuted: isVideo ? true : undefined,
+          ...({
+            name: clip.name,
+            fit: clip.fit || clip.transform.fit,
+            visible: true,
+            assetId: clip.assetId || undefined,
+            aiGenerated: true,
+            aiMeta: clip.meta,
+          } as any),
+        };
+
+        const next = [...baseItems, newItem];
+        recordHistory(undefined, next);
+        return next;
+      });
+
+      setSelectedItemIds([newItemId]);
+      return newItemId;
+    },
+    [layersState, recordHistory],
+  );
+
+  /** Removes an AI-inserted clip from the timeline (used by AI Director Undo). */
+  const handleRemoveAIClip = useCallback(
+    (itemId: string) => {
+      setVideoTrackItems((prev) => {
+        if (!prev.some((i) => i.id === itemId)) return prev;
+        const next = prev.filter((i) => i.id !== itemId);
+        recordHistory(undefined, next);
+        return next;
+      });
+      setSelectedItemIds((ids) => ids.filter((id) => id !== itemId));
+    },
+    [recordHistory],
+  );
+
   return {
     resolveTargetLayer,
     handleAddText,
@@ -515,6 +658,8 @@ export function useAddTimelineItems(
     handleAddAsset,
     handleAddTranscriptVideo,
     handleAddSubtitles,
+    handleInsertAIStockClip,
+    handleRemoveAIClip,
   };
 }
 

@@ -34,6 +34,8 @@ export function DynamicToolPanel({
     handleAddAsset,
     handleAddTranscriptVideo,
     handleAddSubtitles,
+    handleInsertAIStockClip,
+    handleRemoveAIClip,
   } = studio;
 
   return (
@@ -65,6 +67,8 @@ export function DynamicToolPanel({
         onAddAudio={handleAddAudio}
         videoTrackItems={videoTrackItems}
         onVideoTrackUpdate={setVideoTrackItems}
+        onInsertAIStockClip={handleInsertAIStockClip}
+        onRemoveAIClip={handleRemoveAIClip}
       />
     </div>
   );

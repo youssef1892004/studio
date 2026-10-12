@@ -74,6 +74,11 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({ title, description,
             }
         };
         fetchAssets();
+        const handleRefresh = () => fetchAssets();
+        window.addEventListener('project-assets-updated', handleRefresh);
+        return () => {
+            window.removeEventListener('project-assets-updated', handleRefresh);
+        };
     }, [projectId]);
 
     const items = [...initialItems, ...dbItems];
