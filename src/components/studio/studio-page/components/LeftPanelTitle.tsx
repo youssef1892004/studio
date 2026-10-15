@@ -7,6 +7,8 @@ import {
   Filter,
   Sparkles,
   FileText,
+  Image as ImageIcon,
+  Shuffle,
 } from "lucide-react";
 import type { StudioController } from "../hooks/useStudioController";
 
@@ -31,6 +33,16 @@ export function LeftPanelTitle({ studio }: LeftPanelTitleProps) {
               ? `${selectedItem.type.charAt(0).toUpperCase() + selectedItem.type.slice(1)}: ${(selectedItem as any).name || selectedItem.id.slice(0, 8)}`
               : "Selection"}
           </span>
+        </>
+      ) : activeLeftTool === "transitions" ? (
+        <>
+          <Shuffle className="w-4 h-4 text-[#00B4D8]" />
+          <span>Transitions</span>
+        </>
+      ) : activeLeftTool === "image" ? (
+        <>
+          <ImageIcon className="w-4 h-4 text-purple-400" />
+          <span>توليد الصور الذكي (AI Images)</span>
         </>
       ) : activeLeftTool === "media" || activeLeftTool === "library" ? (
         <>

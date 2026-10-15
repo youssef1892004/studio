@@ -49,13 +49,13 @@ export function useStudioController() {
   const toolbar = useToolbarActions(state);
   const layers = useLayerActions(state);
   const audio = useAudioControls(state, history);
-  const contextActions = useContextActions(state, history);
+  const splitting = useClipSplitting(state, history);
+  const contextActions = useContextActions(state, history, splitting.handleSplitAtPlayhead);
   const exportActions = useExportActions(state);
   const voiceBlocks = useVoiceBlockActions(state, persistence);
   const addItems = useAddTimelineItems(state, history);
   const quickUpload = useQuickUpload(state, addItems);
-  const splitting = useClipSplitting(state, history);
-  const textClip = useTextClipActions(state);
+  const textClip = useTextClipActions(state, history, persistence);
   const aiTools = useAiVideoTools(state);
   const mediaClip = useMediaClipActions(state);
   const derived = useStudioDerivedData(state);

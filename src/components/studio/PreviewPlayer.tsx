@@ -86,6 +86,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
             : undefined);
 
         return {
+          ...layer,
           id: layer.id || `layer-${index}`,
           type: layer.type || 'video',
           start: layer.start ?? 0,
@@ -96,10 +97,14 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
           mediaStartOffset: layer.mediaStartOffset ?? 0,
           volume: layer.volume ?? 1.0,
           transform: layer.id === activeId && activeTransform ? activeTransform : layer.transform,
-          textStyle: layer.textStyle || layer.style,
+          textStyle: layer.textStyle || (layer as any).style,
+          animation: layer.animation,
           visible: layer.visible ?? true,
           hidden: layer.hidden ?? false,
           locked: layer.locked ?? false,
+          transition: (layer as any).transition,
+          transitionIn: (layer as any).transitionIn,
+          transitionOut: (layer as any).transitionOut,
         };
       });
 

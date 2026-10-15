@@ -16,6 +16,7 @@ export function useAddTimelineItems(
 ) {
   const {
     cards,
+    videoTrackItems,
     setVideoTrackItems,
     activePresetId,
     setManualLayerCount,
@@ -415,7 +416,12 @@ export function useAddTimelineItems(
     ) => {
       if (!segments.length) return;
 
-      const offset = transcriptVideoStartRef.current;
+      let offset = transcriptVideoStartRef.current;
+      if (!offset) {
+        const mainVideo = videoTrackItems.find((i: TimelineItem) => i.type === 'video');
+        if (mainVideo) offset = mainVideo.start;
+      }
+
       const subtitleChunks = buildSubtitleSegments(segments, {
         minWordsPerSegment: 4,
         maxWordsPerSegment: 8,
@@ -423,24 +429,43 @@ export function useAddTimelineItems(
         maxCharsPerLine: 32,
       });
 
-      setVideoTrackItems((prev) => {
-        // Find the highest layerIndex in use → put subtitles one layer above
-        const maxExistingLayer = prev.reduce((max, item) => {
-          const li = Number.isFinite(item.layerIndex)
-            ? (item.layerIndex as number)
-            : 0;
-          return Math.max(max, li);
-        }, 0);
-        const subtitleLayer = maxExistingLayer + 1; // guaranteed empty layer
+      if (!subtitleChunks.length) {
+        toast.error('لم يتم العثور على مقاطع صالحة لإدراجها في التايم لاين');
+        return;
+      }
 
-        // Register the new layer in layersState so the Timeline row always exists
+      setVideoTrackItems((prev) => {
+        // Find existing subtitle text layer if one exists, otherwise place right above highest layer
+        const existingSubtitleItem = prev.find(item => 
+          item.type === 'text' && (item.layerId?.includes('subtitle') || item.layerIndex === 1)
+        );
+        
+        let subtitleLayer: number;
+        if (existingSubtitleItem && Number.isFinite(existingSubtitleItem.layerIndex)) {
+          subtitleLayer = existingSubtitleItem.layerIndex!;
+        } else {
+          const maxExistingLayer = prev.reduce((max, item) => {
+            const li = Number.isFinite(item.layerIndex) ? (item.layerIndex as number) : 0;
+            return Math.max(max, li);
+          }, 0);
+          subtitleLayer = maxExistingLayer > 0 ? maxExistingLayer + 1 : 1;
+        }
+
+        const subtitleLayerId = `subtitle-layer-${subtitleLayer}`;
+
+        // Clean out any previous subtitle items from this layer so we replace with the fresh corrected text
+        const cleanedPrev = prev.filter(item => 
+          !(item.type === 'text' && (item.layerIndex === subtitleLayer || item.layerId === subtitleLayerId))
+        );
+
+        // Register the layer in layersState so the Timeline row always exists
         setLayersState((layers) => {
           const alreadyExists = layers.some((l) => l.order === subtitleLayer);
           if (alreadyExists) return layers;
           return [
             ...layers,
             {
-              id: `subtitle-layer-${subtitleLayer}`,
+              id: subtitleLayerId,
               name: `Subtitles`,
               order: subtitleLayer,
               isVisible: true,
@@ -452,7 +477,7 @@ export function useAddTimelineItems(
         });
 
         // Bump manualLayerCount so the Timeline always renders this row
-        setManualLayerCount((prev) => Math.max(prev, subtitleLayer + 1));
+        setManualLayerCount((prevCount) => Math.max(prevCount, subtitleLayer + 1));
 
         const subtitleItems: TimelineItem[] = subtitleChunks.map((seg) => ({
           id: uuidv4(),
@@ -461,7 +486,7 @@ export function useAddTimelineItems(
           duration: Math.max(0.5, seg.end - seg.start),
           content: seg.lines.join("\n"),
           url: "",
-          layerId: `subtitle-layer-${subtitleLayer}`,
+          layerId: subtitleLayerId,
           transform: {
             x: 50,
             y: 82,
@@ -473,6 +498,7 @@ export function useAddTimelineItems(
           opacity: 1,
           visible: true,
           layerIndex: subtitleLayer,
+          words: seg.words,
           textStyle: {
             xPosition: 50,
             yPosition: 82,
@@ -492,16 +518,17 @@ export function useAddTimelineItems(
             },
             backgroundColor: "#000000",
             backgroundOpacity: 0.5,
+            words: seg.words,
           },
         }));
 
-        const next = [...prev, ...subtitleItems];
+        const next = [...cleanedPrev, ...subtitleItems];
         recordHistory(undefined, next);
         return next;
       });
 
       toast.success(
-        `${subtitleChunks.length} subtitle segments added to timeline! 🎉`,
+        `تم إدراج ${subtitleChunks.length} مقطع كابشن مصحح في التايم لاين بنجاح! 🎉`,
       );
     },
     [recordHistory],
@@ -517,14 +544,15 @@ export function useAddTimelineItems(
   const handleInsertAIStockClip = useCallback(
     (clip: {
       url: string;
-      mediaType: "image" | "video";
+      mediaType: "image" | "video" | "audio";
       start: number;
       duration: number;
       name?: string;
-      transform: NonNullable<TimelineItem["transform"]> & { fit?: string };
+      transform?: NonNullable<TimelineItem["transform"]> & { fit?: string };
       fit?: string;
       sourceDuration?: number;
       assetId?: string | null;
+      volume?: number;
       meta?: Record<string, any>;
     }): string | null => {
       const start = Math.max(0, Number(clip.start) || 0);
@@ -536,6 +564,42 @@ export function useAddTimelineItems(
 
       const newItemId = uuidv4();
       const end = start + duration;
+
+      // Handle Audio SFX insertion separately from Visual B-Roll
+      if (clip.mediaType === "audio") {
+        setVideoTrackItems((prev) => {
+          const { layerId, layerIndex } = resolveTargetLayer("audio", layersState);
+
+          const newItem: TimelineItem = {
+            id: newItemId,
+            type: "audio",
+            start,
+            duration,
+            content: clip.name || "Sound Effect",
+            url: clip.url,
+            audioUrl: clip.url,
+            layerId,
+            layerIndex,
+            volume: typeof clip.volume === "number" ? clip.volume : 0.25,
+            sourceDuration: clip.sourceDuration || duration,
+            isDurationResolved: true,
+            visible: true,
+            ...({
+              name: clip.name || "Sound Effect",
+              assetId: clip.assetId || undefined,
+              aiGenerated: true,
+              aiMeta: clip.meta,
+            } as any),
+          };
+
+          const next = [...prev, newItem];
+          recordHistory(undefined, next);
+          return next;
+        });
+
+        setSelectedItemIds([newItemId]);
+        return newItemId;
+      }
 
       setVideoTrackItems((prev) => {
         // 1. Determine the main video layer order (bottom-most video/scene clip)
@@ -607,7 +671,7 @@ export function useAddTimelineItems(
           duration,
           content: clip.url,
           url: clip.url,
-          transform: { ...clip.transform },
+          transform: clip.transform ? { ...clip.transform } : { x: 50, y: 50, scale: 1, rotation: 0 },
           opacity: 1,
           layerId,
           layerIndex,
@@ -617,7 +681,7 @@ export function useAddTimelineItems(
           isMuted: isVideo ? true : undefined,
           ...({
             name: clip.name,
-            fit: clip.fit || clip.transform.fit,
+            fit: clip.fit || clip.transform?.fit,
             visible: true,
             assetId: clip.assetId || undefined,
             aiGenerated: true,
@@ -633,7 +697,7 @@ export function useAddTimelineItems(
       setSelectedItemIds([newItemId]);
       return newItemId;
     },
-    [layersState, recordHistory],
+    [layersState, recordHistory, resolveTargetLayer],
   );
 
   /** Removes an AI-inserted clip from the timeline (used by AI Director Undo). */

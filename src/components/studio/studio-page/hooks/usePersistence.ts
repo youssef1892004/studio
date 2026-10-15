@@ -61,7 +61,10 @@ export function usePersistence(state: StudioState) {
 
   // 2. Timeline Persistence (videoTrackItems -> projects.blocks_json)
   const saveTimeline = useCallback(
-    async (itemsToSave: TimelineItem[], opts?: { force?: boolean }) => {
+    async (
+      itemsToSave: TimelineItem[],
+      opts?: { force?: boolean; keepalive?: boolean },
+    ) => {
       // [Safety Guard] Prevent Empty Saves (Wipe Protection) unless forced
       const force = !!opts?.force;
       if (
@@ -112,19 +115,31 @@ export function usePersistence(state: StudioState) {
       }
 
       const currentToken = getAuthToken();
+      const payloadString = JSON.stringify({
+        projectId: projectId,
+        blocksJson: structuredData,
+      });
+
+      // Browsers impose a strict 64KB limit on fetch requests with keepalive: true.
+      // If the payload exceeds 64KB, fetch immediately throws "TypeError: Failed to fetch".
+      // Therefore, keepalive is ONLY enabled when explicitly requested during unload AND payload <= 60KB.
+      const shouldKeepalive = Boolean(opts?.keepalive && payloadString.length < 60_000);
+
+      const fetchOptions: RequestInit = {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(currentToken ? { Authorization: `Bearer ${currentToken}` } : {}),
+        },
+        body: payloadString,
+      };
+
+      if (shouldKeepalive) {
+        fetchOptions.keepalive = true;
+      }
+
       try {
-        const res = await fetch(`/api/project/save-timeline`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(currentToken ? { Authorization: `Bearer ${currentToken}` } : {}),
-          },
-          body: JSON.stringify({
-            projectId: projectId,
-            blocksJson: structuredData,
-          }),
-          keepalive: true,
-        });
+        const res = await fetch(`/api/project/save-timeline`, fetchOptions);
 
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
@@ -186,7 +201,7 @@ export function usePersistence(state: StudioState) {
     const handleBeforeUnload = () => {
       const currentItemsString = JSON.stringify(videoTrackItems);
       if (currentItemsString !== lastSavedTimelineState.current && videoTrackItems.length > 0) {
-        saveTimeline(videoTrackItems, { force: true }).catch((err) => {
+        saveTimeline(videoTrackItems, { force: true, keepalive: true }).catch((err) => {
           console.warn("[Persistence] Unload timeline save error:", err);
         });
       }

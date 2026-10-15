@@ -1,27 +1,35 @@
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import toast from "react-hot-toast";
 import { StudioBlock, TimelineItem } from "@/lib/types";
-import { v4 as uuidv4 } from "uuid";
+import { TimelineSplitEngine } from "@/lib/timeline/split-engine";
 import type { StudioState } from "./useStudioState";
 import type { EditorHistory } from "./useEditorHistory";
 
 /**
- * Splitting clips and voice blocks at a given time or at the playhead.
+ * Authoritative clip and voice-block splitting hook for Muejam Studio.
+ * Uses the canonical TimelineSplitEngine with frame quantization, continuity invariants,
+ * and ref-safe undo/redo history recording.
  */
 export function useClipSplitting(state: StudioState, history: EditorHistory) {
   const {
     setCards,
-    cards,
-    videoTrackItems,
+    cardsRef,
+    videoRef,
     setVideoTrackItems,
     currentTime,
+    selectedItemIds,
     setSelectedItemIds,
     activeVideoId,
+    activeCardId,
+    setActiveCardId,
   } = state;
   const { recordHistory } = history;
 
+  /**
+   * Split a specific item by ID at splitTime on trackType.
+   */
   const handleSplit = useCallback(
-    (itemId: string, splitTime: number, trackType: string) => {
+    (itemId: string, splitTime: number, trackType?: string) => {
       if (trackType === "voice") {
         setCards((prevCards) => {
           const cardIndex = prevCards.findIndex(
@@ -31,48 +39,26 @@ export function useClipSplitting(state: StudioState, history: EditorHistory) {
 
           const card = prevCards[cardIndex];
 
-          let currentStart = 0;
+          let cardStartTime = 0;
           for (let i = 0; i < cardIndex; i++) {
-            currentStart += prevCards[i].duration || 0;
+            cardStartTime += prevCards[i].duration || 0;
           }
 
-          const splitPointInTimeline = splitTime - currentStart;
-          const cardDuration = card.duration || 0;
-
-          if (
-            splitPointInTimeline <= 0.1 ||
-            splitPointInTimeline >= cardDuration - 0.1
-          ) {
-            toast.error("Split point too close to edge.");
+          const res = TimelineSplitEngine.splitStudioBlock(card, cardStartTime, splitTime, { fps: 30 });
+          if (!res.success || !res.left || !res.right) {
+            toast.error(res.message || "Split point invalid.");
             return prevCards;
           }
 
-          const playbackRate = card.playbackRate || 1;
-          const mediaTimeConsumed = splitPointInTimeline * playbackRate;
-
-          const firstPart: StudioBlock = {
-            ...card,
-            duration: splitPointInTimeline,
-            fadeOut: undefined,
-          };
-
-          const secondPart: StudioBlock = {
-            ...card,
-            id: uuidv4(),
-            created_at: new Date().toISOString(),
-            duration: cardDuration - splitPointInTimeline,
-            trimStart: (card.trimStart || 0) + mediaTimeConsumed,
-            fadeIn: undefined,
-          };
-
           const newCards = [...prevCards];
-          newCards.splice(cardIndex, 1, firstPart, secondPart);
+          newCards.splice(cardIndex, 1, res.left, res.right);
           newCards.forEach((c, i) => (c.block_index = i.toString()));
 
-          // [FIX] Record history asynchronously or outside if possible, but safely inside setter for now
-          setTimeout(() => recordHistory(newCards, videoTrackItems), 0);
-          setTimeout(() => toast.success("Audio block split successfully."), 0);
+          // Ref-safe history recording: pass undefined for items so recordHistory reads videoRef.current
+          recordHistory(newCards, undefined);
+          setActiveCardId(res.right.id);
 
+          setTimeout(() => toast.success("Audio block split successfully."), 0);
           return newCards;
         });
       } else {
@@ -81,116 +67,170 @@ export function useClipSplitting(state: StudioState, history: EditorHistory) {
           if (itemIndex === -1) return prevItems;
 
           const itemToSplit = prevItems[itemIndex];
-          const splitPointInTimeline = splitTime - itemToSplit.start;
+          const res = TimelineSplitEngine.splitTimelineItem(itemToSplit, splitTime, { fps: 30 });
 
-          if (
-            splitPointInTimeline <= 0.1 ||
-            splitPointInTimeline >= itemToSplit.duration - 0.1
-          ) {
-            toast.error("Split point too close to edge.");
+          if (!res.success || !res.left || !res.right) {
+            toast.error(res.message || "Split point invalid.");
             return prevItems;
           }
 
-          const playbackRate = itemToSplit.playbackRate || 1;
-          const mediaTimeConsumed = splitPointInTimeline * playbackRate;
-
-          const firstPart: TimelineItem = {
-            ...itemToSplit,
-            duration: splitPointInTimeline,
-            fadeOut: undefined,
-            animation: itemToSplit.animation
-              ? {
-                  in: itemToSplit.animation.in,
-                  out: undefined,
-                }
-              : undefined,
-          };
-
-          const currentOffset =
-            typeof itemToSplit.mediaStartOffset === "number"
-              ? itemToSplit.mediaStartOffset
-              : 0;
-          const newOffset = currentOffset + mediaTimeConsumed;
-
-          const secondPart: TimelineItem = {
-            ...itemToSplit,
-            id: uuidv4(),
-            start: splitTime,
-            duration: itemToSplit.duration - splitPointInTimeline,
-            mediaStartOffset:
-              itemToSplit.type === "video" ||
-              itemToSplit.type === "audio" ||
-              itemToSplit.type === "music"
-                ? newOffset
-                : undefined,
-            layerIndex: itemToSplit.layerIndex ?? 0,
-            fadeIn: undefined,
-            animation: itemToSplit.animation
-              ? {
-                  in: undefined,
-                  out: itemToSplit.animation.out,
-                }
-              : undefined,
-          };
-
-          console.log(
-            `[DEBUG_SPLIT] Split Time: ${splitTime}, Item Start: ${itemToSplit.start}`,
-          );
-          console.log(`[DEBUG_SPLIT] Part 1: dur=${firstPart.duration}`);
-          console.log(
-            `[DEBUG_SPLIT] Part 2: start=${secondPart.start}, dur=${secondPart.duration}, offset=${secondPart.mediaStartOffset}`,
-          );
-
           const newItems = [...prevItems];
-          newItems.splice(itemIndex, 1, firstPart, secondPart);
+          newItems.splice(itemIndex, 1, res.left, res.right);
 
-          // Clear selection
-          setTimeout(() => setSelectedItemIds([]), 0);
-          setTimeout(() => recordHistory(cards, newItems), 0);
+          // Ref-safe history recording: pass undefined for cards so recordHistory reads cardsRef.current
+          recordHistory(undefined, newItems);
 
-          if (
-            itemToSplit.type === "video" ||
-            itemToSplit.type === "audio" ||
-            itemToSplit.type === "music"
-          ) {
-            setTimeout(
-              () =>
-                toast.success(
-                  `Media split correctly. (Offset: ${newOffset.toFixed(2)}s)`,
-                ),
-              0,
-            );
-          } else {
-            setTimeout(
-              () => toast.success(`${itemToSplit.type} element split.`),
-              0,
-            );
-          }
+          // Select the newly created right-hand clip for immediate visual feedback and continuity
+          const rightId = res.right.id;
+          setTimeout(() => setSelectedItemIds([rightId]), 0);
 
+          const typeName =
+            itemToSplit.type === "video"
+              ? "Video"
+              : itemToSplit.type === "audio" || itemToSplit.type === "music"
+              ? "Audio"
+              : "Clip";
+
+          setTimeout(() => toast.success(`${typeName} split successfully at ${res.splitTime?.toFixed(2)}s`), 0);
           return newItems;
         });
       }
     },
-    [cards, videoTrackItems, recordHistory],
+    [recordHistory, setActiveCardId, setSelectedItemIds, setCards, setVideoTrackItems],
   );
 
-  const handleSplitAtPlayhead = useCallback(() => {
-    if (!activeVideoId) {
-      toast.error("Select a clip to split.");
-      return;
+  /**
+   * Evaluates whether there is any valid clip under the playhead that can be split.
+   */
+  const canSplitAtPlayhead = useMemo(() => {
+    const time = currentTime;
+    const items = videoRef.current.length > 0 ? videoRef.current : [];
+    const cards = cardsRef.current.length > 0 ? cardsRef.current : [];
+
+    // Check selected items first
+    if (selectedItemIds.length > 0) {
+      const selected = items.filter((i) => selectedItemIds.includes(i.id));
+      const hasValid = selected.some((i) => time > i.start + 0.1 && time < i.start + i.duration - 0.1);
+      if (hasValid) return true;
     }
-    const item = videoTrackItems.find((i) => i.id === activeVideoId);
-    if (!item) return;
-    if (
-      currentTime <= item.start ||
-      currentTime >= item.start + item.duration
-    ) {
-      toast.error("Playhead is outside the selected clip.");
-      return;
+
+    // Check active card
+    if (activeCardId) {
+      let cumulative = 0;
+      for (const c of cards) {
+        const start = cumulative;
+        const dur = c.duration || 0;
+        cumulative += dur;
+        if (c.id === activeCardId && time > start + 0.1 && time < start + dur - 0.1) {
+          return true;
+        }
+      }
     }
-    handleSplit(activeVideoId, currentTime, "video");
-    toast.success("Clip split at playhead.");
-  }, [activeVideoId, videoTrackItems, currentTime, handleSplit]);
+
+    // Check any item under playhead
+    const hasAnyVideoItem = items.some(
+      (i) => time > i.start + 0.1 && time < i.start + i.duration - 0.1
+    );
+    if (hasAnyVideoItem) return true;
+
+    let cumulative = 0;
+    for (const c of cards) {
+      const start = cumulative;
+      const dur = c.duration || 0;
+      cumulative += dur;
+      if (time > start + 0.1 && time < start + dur - 0.1) return true;
+    }
+
+    return false;
+  }, [currentTime, selectedItemIds, activeCardId, videoRef, cardsRef]);
+
+  /**
+   * Canonical split action invoked by button, shortcut (S), context menu, and timelineRef.
+   */
+  const handleSplitAtPlayhead = useCallback(
+    (targetId?: string) => {
+      const time = currentTime;
+      const currentItems = videoRef.current;
+      const currentCards = cardsRef.current;
+
+      // 1. Explicit target ID provided
+      if (targetId) {
+        const videoItem = currentItems.find((i) => i.id === targetId);
+        if (videoItem) {
+          handleSplit(videoItem.id, time, videoItem.type);
+          return;
+        }
+        const cardItem = currentCards.find((c) => c.id === targetId);
+        if (cardItem) {
+          handleSplit(cardItem.id, time, "voice");
+          return;
+        }
+      }
+
+      // 2. Check if any selected items enclose playhead
+      if (selectedItemIds.length > 0) {
+        const enclosingSelected = currentItems.filter(
+          (i) => selectedItemIds.includes(i.id) && time >= i.start && time <= i.start + i.duration
+        );
+        if (enclosingSelected.length > 0) {
+          enclosingSelected.forEach((item) => {
+            handleSplit(item.id, time, item.type);
+          });
+          return;
+        }
+      }
+
+      // 3. Check activeCardId
+      if (activeCardId) {
+        let cumulative = 0;
+        for (const c of currentCards) {
+          const start = cumulative;
+          const dur = c.duration || 0;
+          cumulative += dur;
+          if (c.id === activeCardId && time >= start && time <= start + dur) {
+            handleSplit(c.id, time, "voice");
+            return;
+          }
+        }
+      }
+
+      // 4. Check activeVideoId
+      if (activeVideoId) {
+        const item = currentItems.find((i) => i.id === activeVideoId);
+        if (item && time >= item.start && time <= item.start + item.duration) {
+          handleSplit(item.id, time, item.type);
+          return;
+        }
+      }
+
+      // 5. Auto-detect top-most item under playhead
+      const candidates = currentItems.filter(
+        (i) => time >= i.start && time <= i.start + i.duration
+      );
+
+      if (candidates.length > 0) {
+        // Sort by visual priority (top layer has highest layerIndex)
+        const topItem = candidates.sort((a, b) => (b.layerIndex || 0) - (a.layerIndex || 0))[0];
+        handleSplit(topItem.id, time, topItem.type);
+        return;
+      }
+
+      // 6. Check voice cards under playhead
+      let cumulativeTime = 0;
+      for (const card of currentCards) {
+        const start = cumulativeTime;
+        const dur = card.duration || 0;
+        cumulativeTime += dur;
+        if (time >= start && time <= start + dur) {
+          handleSplit(card.id, time, "voice");
+          return;
+        }
+      }
+
+      toast.error("Playhead is outside any clip.");
+    },
+    [currentTime, selectedItemIds, activeCardId, activeVideoId, handleSplit, videoRef, cardsRef],
+  );
 
   const handleAutoRemoveSilence = useCallback(() => {
     toast("AI Silence Removal — coming soon!", { icon: "✂️" });
@@ -199,6 +239,7 @@ export function useClipSplitting(state: StudioState, history: EditorHistory) {
   return {
     handleSplit,
     handleSplitAtPlayhead,
+    canSplitAtPlayhead,
     handleAutoRemoveSilence,
   };
 }

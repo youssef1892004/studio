@@ -90,6 +90,21 @@ export interface CanonicalTextData {
     readonly color: string;
     readonly width: number;
   };
+  readonly emphasis?: readonly {
+    readonly words: readonly string[];
+    readonly color?: string;
+    readonly backgroundColor?: string;
+    readonly fontWeight?: number | string;
+  }[];
+  readonly captionTemplate?: string;
+  readonly templateConfig?: any;
+  readonly borderRadius?: number;
+  readonly padding?: string | { readonly x: number; readonly y: number };
+  readonly words?: readonly {
+    readonly word: string;
+    readonly start: number;
+    readonly end: number;
+  }[];
 }
 
 /**
@@ -154,6 +169,40 @@ export interface CanonicalLayer {
   readonly audioData?: CanonicalAudioData;
   /** Visual adjustments (brightness, contrast, saturation) */
   readonly adjustments?: CanonicalAdjustments;
+  /** Entrance and exit animations */
+  readonly animation?: {
+    readonly in?: {
+      readonly type: 'none' | 'fade' | 'slide' | 'scale' | 'pop';
+      readonly direction?: 'up' | 'down' | 'left' | 'right';
+      readonly duration: number;
+      readonly easing?: 'easeOut' | 'easeIn' | 'linear';
+    };
+    readonly out?: {
+      readonly type: 'none' | 'fade' | 'slide' | 'scale' | 'pop';
+      readonly direction?: 'up' | 'down' | 'left' | 'right';
+      readonly duration: number;
+      readonly easing?: 'easeOut' | 'easeIn' | 'linear';
+    };
+  };
+  /** Transition template configuration */
+  readonly transition?: {
+    readonly id: string;
+    readonly presetId: string;
+    readonly duration: number;
+    readonly fromClipId?: string;
+    readonly toClipId?: string;
+    readonly direction?: any;
+    readonly params?: Record<string, any>;
+    readonly role?: 'in' | 'out';
+    readonly boundaryFrame?: number;
+    readonly transitionStartFrame?: number;
+    readonly transitionEndFrame?: number;
+  };
+  /** Transitions for dual in/out boundary handling */
+  readonly transitions?: {
+    readonly in?: CanonicalLayer['transition'];
+    readonly out?: CanonicalLayer['transition'];
+  };
 }
 
 export interface CanonicalAdjustments {

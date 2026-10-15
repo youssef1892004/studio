@@ -5,20 +5,24 @@ import {
   SilenceInterval,
   VisualConceptCoverage,
   VisualTreatmentType,
-  VisualAssetSource
+  VisualAssetSource,
+  TemporalConcept,
+  TemporalConceptMention
 } from '../editing-intelligence.types';
 import { SemanticVisualClassifier } from '../signals/SemanticVisualClassifier';
 import { PlacementCalculator } from '../execution/PlacementCalculator';
 
+export interface CreativeEvaluationResult {
+  suggestions: EditSuggestion[];
+  temporalConceptMap: TemporalConcept[];
+}
+
 /**
- * Creative Intent Engine (V2 - Multi-Factor Intelligence)
- * 
- * Implements the holistic reasoning model:
- * Semantic Visualizability + Narrative Importance + Current Visual Coverage + Topic Novelty + Existing Visual Relevance
- * = B-roll Opportunity
+ * Creative Intent Engine (Full-Video Grounded Architecture)
  * 
  * Guiding principle: "Helpful Editing, NOT Maximum Editing.
- * If there is no strong reason to edit, DO NOTHING."
+ * If there is no strong reason to edit, DO NOTHING.
+ * Every edit must be strictly grounded to the exact timestamp where the concept is spoken."
  */
 export class CreativeIntentEngine {
   public static evaluate(
@@ -26,6 +30,15 @@ export class CreativeIntentEngine {
     scenes: SemanticScene[],
     density: 'minimal' | 'balanced' | 'dynamic' = 'balanced'
   ): EditSuggestion[] {
+    const result = this.evaluateWithConcepts(signals, scenes, density);
+    return result.suggestions;
+  }
+
+  public static evaluateWithConcepts(
+    signals: ProjectSignals,
+    scenes: SemanticScene[],
+    density: 'minimal' | 'balanced' | 'dynamic' = 'balanced'
+  ): CreativeEvaluationResult {
     const suggestions: EditSuggestion[] = [];
 
     // Configuration thresholds based on editorial density
@@ -53,7 +66,6 @@ export class CreativeIntentEngine {
     let lastEditTime = -999;
     let sfxCount = 0;
     const maxSFX = density === 'minimal' ? 2 : density === 'balanced' ? 4 : 8;
-    const recentVisualConcepts: { concept: string; time: number }[] = [];
     
     // Concept Coverage Tracking & Diversity State
     const conceptCoverageMap = new Map<string, VisualConceptCoverage>();
@@ -61,11 +73,56 @@ export class CreativeIntentEngine {
     let lastTransitionTime = -999;
 
     // -------------------------------------------------------------------------
-    // 1. Evaluate Dead Air Silences for Pacing Cuts
+    // Phase 1: Build Authoritative Full-Transcript Temporal Concept Map
     // -------------------------------------------------------------------------
-    // Strictly applies ONLY when true awkward silence exists without active timeline media
+    const temporalConceptMap = this.buildTemporalConceptMap(signals);
+
+    // -------------------------------------------------------------------------
+    // Phase 2: Evaluate Long Gaps & Pauses (Safe, Non-Destructive Review Model)
+    // -------------------------------------------------------------------------
     signals.silences.forEach((silence, idx) => {
-      if (silence.category === 'dead_air' && silence.duration >= 2.5 && silence.duration <= 8.0) {
+      // Intentional demonstrations, screen walks, or background music MUST NEVER be cut!
+      if (
+        silence.category === 'intentional_visual_demo_candidate' ||
+        silence.category === 'audio_present_no_speech' ||
+        silence.category === 'natural_pause' ||
+        silence.category === 'micro_pause'
+      ) {
+        return; // Preserved safely
+      }
+
+      // 1. Unverified Long Gap (> 2.5s) -> Non-destructive review suggestion
+      if (silence.category === 'unverified_long_gap' && silence.duration >= 2.5) {
+        suggestions.push({
+          id: `review_gap_${idx + 1}_${Math.round(silence.start)}`,
+          type: 'pacing_cut',
+          start: Number(silence.start.toFixed(2)),
+          duration: Number(silence.duration.toFixed(2)),
+          intent: `مراجعة فاصل زمني محتمل (${silence.duration.toFixed(1)} ثانية) قبل اتخاذ قرار بالقص أو الإبقاء كعرض توضيحي`,
+          reason: silence.assessment || `لم يتم رصد كلمات منطوقة في هذا الفاصل (${silence.duration.toFixed(1)}s). يوصى بالمعاينة أولاً للتأكد من عدم وجود عرض توضيحي للشاشة.`,
+          evidence: {
+            start: Number(silence.start.toFixed(2)),
+            end: Number(silence.end.toFixed(2)),
+            text: 'فاصل زمني بدون كلمات مسجلة في التفريغ الصوتي (Unverified Long Gap)',
+            matchedConcept: 'unverified_long_gap',
+          },
+          placement: {
+            start: Number(silence.start.toFixed(2)),
+            duration: Number(silence.duration.toFixed(2)),
+            mode: 'full_screen',
+          },
+          search: {
+            queries: [],
+            mediaType: 'video',
+          },
+          confidence: 0.65, // Reflects uncertainty without pretending certainty
+          priority: 'medium',
+          status: 'suggested',
+          requiresConfirmation: true,
+        });
+      }
+      // 2. Probable Dead Air or Explicit Dead Air (Clean sentence boundary, moderate pause 2.5s-8.0s, no media)
+      else if ((silence.category === 'dead_air' || silence.category === 'probable_dead_air') && silence.duration >= 2.5 && silence.duration <= 8.0) {
         suggestions.push({
           id: `cut_${idx + 1}_${Math.round(silence.start)}`,
           type: 'pacing_cut',
@@ -91,22 +148,61 @@ export class CreativeIntentEngine {
           confidence: 0.95,
           priority: 'critical',
           status: 'suggested',
+          requiresConfirmation: true,
+        });
+      }
+      // 3. Large missing transcript gap (> 8.0s or boundary)
+      else if (silence.category === 'transcript_missing_or_uncertain' && silence.duration >= 3.0) {
+        suggestions.push({
+          id: `review_untranscribed_${idx + 1}_${Math.round(silence.start)}`,
+          type: 'pacing_cut',
+          start: Number(silence.start.toFixed(2)),
+          duration: Number(silence.duration.toFixed(2)),
+          intent: `مراجعة مقطع بدون تفريغ صوتي (${silence.duration.toFixed(1)} ثانية)`,
+          reason: silence.assessment || `فاصل زمني بدون نص تفريغ (${silence.duration.toFixed(1)}s). قد يحتوي على لقطات صامتة أو تسجيل شاشة يحتاج مراجعة يدوية.`,
+          evidence: {
+            start: Number(silence.start.toFixed(2)),
+            end: Number(silence.end.toFixed(2)),
+            text: 'مقطع زمني غير مفرغ صوتياً (Transcript Missing / Uncertain)',
+            matchedConcept: 'transcript_missing_or_uncertain',
+          },
+          placement: {
+            start: Number(silence.start.toFixed(2)),
+            duration: Number(silence.duration.toFixed(2)),
+            mode: 'full_screen',
+          },
+          search: {
+            queries: [],
+            mediaType: 'video',
+          },
+          confidence: 0.60,
+          priority: 'low',
+          status: 'suggested',
+          requiresConfirmation: true,
         });
       }
     });
 
     // -------------------------------------------------------------------------
-    // 2. Multi-Factor Visual B-Roll & Text Emphasis Evaluation with Diversity Gate
+    // Phase 3: Multi-Factor Visual B-Roll & Text Emphasis with Strict Temporal Grounding
     // -------------------------------------------------------------------------
     scenes.forEach((scene, sceneIdx) => {
       const sceneDuration = scene.end - scene.start;
       if (sceneDuration < 2.0) return; // Too brief for editing event
 
-      // Prioritize words actually spoken in this scene window to avoid premature global topic bias
-      const spokenWords = signals.words
-        .filter(w => w.start >= scene.start - 0.2 && w.end <= scene.end + 0.2)
-        .map(w => w.word)
-        .join(' ');
+      const hasWordTimings = signals.words && signals.words.length > 0;
+      const spokenWords = hasWordTimings
+        ? signals.words
+            .filter(w => w.start >= scene.start - 0.2 && w.end <= scene.end + 0.2)
+            .map(w => w.word)
+            .join(' ')
+        : '';
+
+      // If project has real word timings, and this scene has NO spoken words:
+      // only evaluate if it's an explicit hook or cta
+      if (hasWordTimings && !spokenWords && scene.stage !== 'hook' && scene.stage !== 'cta') {
+        return; // Speech-free section; do not hallucinate unrelated suggestions
+      }
 
       const sceneText = (spokenWords && spokenWords.length > 5)
         ? `${spokenWords} ${scene.visualOpportunities.join(' ')}`
@@ -115,7 +211,6 @@ export class CreativeIntentEngine {
       const visualAnalysis = SemanticVisualClassifier.analyze(sceneText, scene.visualOpportunities);
 
       // RULE 1: Conversational filler phrases NEVER generate B-roll
-      // e.g. "خلينا نرجع خطوة للخلف", "ممكن تسأل نفسك", "وبس", "زي ما شفت"
       if (visualAnalysis.isConversationalFiller) return;
 
       const conceptId = visualAnalysis.conceptId || 'generic_visual';
@@ -133,9 +228,7 @@ export class CreativeIntentEngine {
         coverage.lastMention = Math.max(coverage.lastMention, scene.end);
       }
 
-      // -----------------------------------------------------------------------
-      // Concept Deduplication & Visual Treatment Diversity Selection Layer
-      // -----------------------------------------------------------------------
+      // Deduplication & Treatment Diversity Gate
       const hasBeenVisualized = coverage.visualizedAt.length > 0;
       let selectedTreatment: VisualTreatmentType = visualAnalysis.treatmentType || 'abstract_visual';
       let isMateriallyDifferent = false;
@@ -147,16 +240,14 @@ export class CreativeIntentEngine {
         const unusedTreatments = available.filter(t => !coverage!.visualTreatmentTypes.includes(t));
 
         if (timeSinceLast < 60.0) {
-          // Strict Concept Deduplication: Do NOT generate duplicate B-roll for the same concept within 60s
+          // Do not generate duplicate B-roll for the same concept within 60s
           return;
         } else {
-          // Re-appeared after 60.0s (in a later narrative section): pick an alternate treatment
           if (unusedTreatments.length > 0) {
             selectedTreatment = unusedTreatments[0];
           }
         }
       } else {
-        // First time visualization: choose treatment that contrasts with recent treatments
         const available = visualAnalysis.availableTreatments || [selectedTreatment];
         if (available.length > 1 && recentTreatments.length > 0) {
           const lastTreatment = recentTreatments[recentTreatments.length - 1];
@@ -186,17 +277,16 @@ export class CreativeIntentEngine {
 
       let sCov = 0.60;
       if (scene.currentVisualDensity <= 0.15) {
-        sCov = 0.95; // Urgent visual need (audio-only / bare timeline)
+        sCov = 0.95;
       } else if (scene.currentVisualDensity <= 0.50) {
-        sCov = 0.80; // Moderate coverage, high cutaway opportunity
+        sCov = 0.80;
       } else if (hasOverlayBrollAlready) {
-        sCov = 0.15; // Already has custom B-roll on top; avoid stacking
+        sCov = 0.15;
       } else {
-        sCov = 0.50; // Dense talking-head baseline (layer 0)
+        sCov = 0.50;
       }
 
       // Factor 4: Topic Novelty (0.0 to 1.0)
-      const conceptKey = visualAnalysis.primaryConcept || scene.topic.slice(0, 20);
       let sNov = 1.0;
       if (hasBeenVisualized) {
         sNov = isMateriallyDifferent ? 0.75 : 0.20;
@@ -205,7 +295,7 @@ export class CreativeIntentEngine {
       // Factor 5: Existing Visual Relevance (0.0 to 1.0)
       const sRel = hasOverlayBrollAlready ? 0.85 : 0.15;
 
-      // Composite Multi-Factor B-Roll Opportunity Score
+      // Composite B-Roll Opportunity Score
       const brollScore = Number((
         0.40 * sVis +
         0.25 * sNarr +
@@ -215,15 +305,23 @@ export class CreativeIntentEngine {
       ).toFixed(2));
 
       // ---------------------------------------------------------------------
-      // Phase 3: Evidence Grounding and Placement Window Calculation
+      // Strict Temporal Evidence Grounding Gate
       // ---------------------------------------------------------------------
       const triggers = visualAnalysis.matchedTriggers || scene.visualOpportunities;
       const evidence = PlacementCalculator.extractEvidenceSpan(
         signals,
         triggers,
         visualAnalysis.primaryConcept || scene.topic,
-        { start: scene.start, end: scene.end, text: spokenWords || scene.topic }
+        { start: scene.start, end: scene.end, text: spokenWords || scene.topic },
+        { strictWindow: hasWordTimings }
       );
+
+      // TEMPORAL GROUNDING VALIDATION:
+      // If the project has real word timings and the concept trigger was NOT spoken in this scene window,
+      // REJECT generating a suggestion for this concept here!
+      if (hasWordTimings && (evidence.start < scene.start - 2.0 || evidence.end > scene.end + 2.0)) {
+        return;
+      }
 
       // Deterministic Safe Placement Window Calculation
       const placement = PlacementCalculator.calculatePlacement(evidence, {
@@ -235,17 +333,14 @@ export class CreativeIntentEngine {
         minSpacing: config.minSpacing,
       });
 
-      // Timing Validation Gate (recalculates or corrects if drifting significantly before evidence)
+      // Timing Validation Gate
       const timingVal = PlacementCalculator.validateTiming(placement, evidence);
       const finalPlacement = timingVal.valid ? placement : (timingVal.correctedPlacement || placement);
 
       const isSpacingAdequate = (finalPlacement.start - lastEditTime) >= config.minSpacing;
 
-      // Decision Gate: Score exceeds density threshold AND spacing is respected
+      // Decision Gate
       if (brollScore >= config.minBrollScore && isSpacingAdequate && !hasOverlayBrollAlready) {
-        // ---------------------------------------------------------------------
-        // Sponsor / Brand Mentions vs Stock Visual Resolution
-        // ---------------------------------------------------------------------
         let assetSource: VisualAssetSource = visualAnalysis.assetSource || 'stock_visual';
         let searchQueries = visualAnalysis.searchQueries.length > 0
           ? [...visualAnalysis.searchQueries]
@@ -254,7 +349,6 @@ export class CreativeIntentEngine {
         let reasonText = visualAnalysis.reason;
 
         if (conceptId === 'sponsor_brand') {
-          // Check if matching logo exists in project existing clips or media layers
           const matchingAsset = signals.existingClips.find(c => 
             c.type === 'image' && 
             c.name && 
@@ -268,26 +362,25 @@ export class CreativeIntentEngine {
             reasonText = 'Matching sponsor logo asset found in project. Using existing project media.';
           } else {
             assetSource = 'brand_asset';
-            intentTitle = 'Add sponsor logo/visual: Hilali company brand asset (avoid generic stock media)';
+            intentTitle = 'Insert official sponsor logo (شركة هلالي)';
             searchQueries = [];
-            reasonText = 'Sponsor/brand mention detected. Requires official company brand asset rather than stock video.';
+            reasonText = 'Sponsor visual identity detected. Official brand asset required (stock search bypassed).';
           }
         }
 
-        const isStaticMedia = selectedTreatment === 'diagram' || selectedTreatment === 'brand_logo' || assetSource === 'brand_asset';
-
+        const brollId = `broll_${sceneIdx + 1}_${Math.round(finalPlacement.start)}`;
         suggestions.push({
-          id: `broll_${scene.id}_${Math.round(finalPlacement.start)}`,
+          id: brollId,
           type: 'visual_broll',
           start: finalPlacement.start,
           duration: finalPlacement.duration,
-          evidence,
-          placement: finalPlacement,
           intent: intentTitle,
           reason: reasonText,
+          evidence,
+          placement: finalPlacement,
           search: {
             queries: searchQueries,
-            mediaType: isStaticMedia ? 'image' : 'video',
+            mediaType: 'video',
             orientation: signals.aspectRatio === '9:16' ? 'vertical' : 'horizontal',
             targetDuration: finalPlacement.duration,
           },
@@ -295,193 +388,181 @@ export class CreativeIntentEngine {
           treatmentType: selectedTreatment,
           visualTreatment: selectedTreatment,
           conceptId,
-          confidence: brollScore,
-          priority: (scene.stage === 'hook' || brollScore >= 0.85) ? 'critical' : 'high',
+          sceneId: scene.id,
+          confidence: Number(Math.min(0.98, brollScore + 0.05).toFixed(2)),
+          priority: brollScore >= 0.85 ? 'high' : 'medium',
           status: 'suggested',
         });
 
-        // Update Coverage & Treatment History
         coverage.visualizedAt.push(finalPlacement.start);
         coverage.visualTreatmentTypes.push(selectedTreatment);
         recentTreatments.push({ type: selectedTreatment, time: finalPlacement.start });
-        recentVisualConcepts.push({ concept: conceptKey, time: finalPlacement.start });
         lastEditTime = finalPlacement.start + finalPlacement.duration;
+
+        // Mark concept as visualized in temporal map
+        const temporalEntry = temporalConceptMap.find(tc => tc.conceptId === conceptId);
+        if (temporalEntry) {
+          temporalEntry.hasVisualTreatment = true;
+          temporalEntry.treatmentType = selectedTreatment;
+        }
+
+        // ---------------------------------------------------------------------
+        // Narrative SFX Hook Integration
+        // ---------------------------------------------------------------------
+        if (sfxCount < maxSFX && (scene.stage === 'hook' || brollScore >= 0.82)) {
+          const sfxStart = finalPlacement.start;
+          if (sfxStart - lastEditTime >= 2.0 || sfxCount === 0) {
+            const isWhoosh = selectedTreatment === 'abstract_visual' || selectedTreatment === 'diagram';
+            const sfxQuery = isWhoosh ? 'cinematic whoosh transition' : 'digital tech notification';
+
+            suggestions.push({
+              id: `sfx_${sceneIdx + 1}_${Math.round(sfxStart)}`,
+              type: 'sound_effect',
+              start: Number(sfxStart.toFixed(2)),
+              duration: 1.5,
+              intent: `Subtle SFX emphasis (${isWhoosh ? 'whoosh' : 'tech chime'}) for ${intentTitle.slice(0, 30)}`,
+              reason: 'Audio punctuation to emphasize visual cutaway and anchor viewer attention.',
+              evidence,
+              placement: {
+                start: Number(sfxStart.toFixed(2)),
+                duration: 1.5,
+                mode: 'overlay',
+              },
+              search: {
+                queries: [sfxQuery],
+                mediaType: 'audio',
+                targetDuration: 1.5,
+              },
+              confidence: 0.80,
+              priority: 'low',
+              status: 'suggested',
+            });
+            sfxCount++;
+          }
+        }
       }
 
-      // Rule: Hook Text Emphasis
-      if (scene.stage === 'hook' && scene.entities.length > 0 && density !== 'minimal') {
-        const textDuration = 2.0;
-        const textStart = Number((scene.start + 0.3).toFixed(2));
-        suggestions.push({
-          id: `text_emphasis_${scene.id}`,
-          type: 'text_emphasis',
-          start: textStart,
-          duration: textDuration,
-          evidence: {
+      // -----------------------------------------------------------------------
+      // Scene Transition Evaluation at Topic Boundaries
+      // -----------------------------------------------------------------------
+      const prevScene = sceneIdx > 0 ? scenes[sceneIdx - 1] : null;
+      const isNarrativeShift = Boolean(prevScene && (
+        prevScene.stage !== scene.stage ||
+        prevScene.topic.toLowerCase() !== scene.topic.toLowerCase()
+      ));
+
+      if (
+        config.enableTransitions && 
+        isNarrativeShift &&
+        sceneIdx > 0 && 
+        scene.start - lastTransitionTime >= 8.0
+      ) {
+        const transSilence = signals.silences.find(s => 
+          (s.category === 'topic_transition' || s.category === 'natural_pause' || s.category === 'micro_pause') && 
+          Math.abs(s.start - scene.start) <= 1.5
+        );
+
+        if (transSilence) {
+          // Select context-aware transition template based on scene topic and rhythm
+          const topicLower = (scene.topic || '').toLowerCase();
+          let presetId = 'cross_dissolve';
+          let presetName = 'Cross Dissolve';
+          let duration = 0.5;
+          let direction = 'left';
+
+          if (topicLower.includes('server') || topicLower.includes('code') || topicLower.includes('software') || topicLower.includes('tech') || topicLower.includes('system')) {
+            presetId = 'push_left';
+            presetName = 'Smooth Push Left';
+            duration = 0.4;
+            direction = 'left';
+          } else if (topicLower.includes('data') || topicLower.includes('ai') || topicLower.includes('cloud')) {
+            presetId = 'whip_pan_left';
+            presetName = 'Whip Pan Left';
+            duration = 0.35;
+            direction = 'left';
+          } else if (topicLower.includes('future') || topicLower.includes('intro') || topicLower.includes('vision') || topicLower.includes('summary')) {
+            presetId = 'cinematic_dissolve';
+            presetName = 'Cinematic Dissolve';
+            duration = 0.65;
+          } else if (topicLower.includes('deep') || topicLower.includes('detail') || topicLower.includes('focus')) {
+            presetId = 'zoom_in';
+            presetName = 'Smooth Zoom In';
+            duration = 0.45;
+          }
+
+          suggestions.push({
+            id: `trans_${sceneIdx + 1}_${Math.round(scene.start)}`,
+            type: 'transition',
             start: Number(scene.start.toFixed(2)),
-            end: Number((scene.start + textDuration).toFixed(2)),
-            text: scene.entities[0],
-            matchedConcept: 'text_hook',
-          },
-          placement: {
-            start: textStart,
-            duration: textDuration,
-            mode: 'overlay',
-            position: { x: 0.1, y: 0.75 },
-            size: { width: 0.8, height: 0.15 },
-            fit: 'contain',
-          },
-          intent: `Display bold key subject anchor "${scene.entities[0]}" to hook viewer immediately.`,
-          reason: `Early retention hook benefits from immediate on-screen textual anchor for the subject "${scene.entities[0]}".`,
-          search: {
-            queries: [scene.entities[0]],
-            mediaType: 'image',
-          },
-          confidence: 0.84,
-          priority: 'medium',
-          status: 'suggested',
+            duration,
+            intent: `${presetName} (${scene.topic.slice(0, 30)})`,
+            reason: `Topic shift at ${scene.start.toFixed(1)}s aligned with natural narrative boundary.`,
+            evidence: {
+              start: transSilence.start,
+              end: transSilence.end,
+              text: transSilence.reason || 'Topic boundary transition',
+              matchedConcept: 'topic_transition',
+            },
+            placement: {
+              start: Number(scene.start.toFixed(2)),
+              duration,
+              mode: 'overlay',
+            },
+            search: {
+              queries: [`${presetName.toLowerCase()} transition`],
+              mediaType: 'video',
+              targetDuration: duration,
+            },
+            transitionPreset: {
+              presetId,
+              name: presetName,
+              duration,
+              direction,
+            },
+            confidence: 0.82,
+            priority: 'low',
+            status: 'suggested',
+          });
+          lastTransitionTime = scene.start;
+        }
+      }
+    });
+
+    return { suggestions, temporalConceptMap };
+  }
+
+  /**
+   * Builds an authoritative, timestamped Temporal Concept Map across the entire transcript.
+   * Maps every concrete concept to its exact spoken evidence spans without global topic drift.
+   */
+  public static buildTemporalConceptMap(signals: ProjectSignals): TemporalConcept[] {
+    const conceptMap: TemporalConcept[] = [];
+    const domainRules = SemanticVisualClassifier.getDomainRules ? SemanticVisualClassifier.getDomainRules() : [];
+
+    // For each known domain rule, find all actual mentions across full video
+    domainRules.forEach(rule => {
+      const triggers = [...rule.triggersAr, ...rule.triggersEn];
+      const spans = PlacementCalculator.findMentionSpans(signals, triggers, rule.conceptEn);
+
+      if (spans.length > 0) {
+        const mentions: TemporalConceptMention[] = spans.map(s => ({
+          start: s.start,
+          end: s.end,
+          text: s.text,
+        }));
+
+        conceptMap.push({
+          conceptId: rule.id,
+          concept: rule.conceptEn,
+          mentions,
+          entities: [rule.conceptEn],
+          treatmentType: rule.treatmentType,
+          hasVisualTreatment: false,
+          confidence: Number(rule.weight.toFixed(2)),
         });
       }
     });
 
-    // -------------------------------------------------------------------------
-    // 3. Evaluate Intro Sound Design & Subtle Acoustic Accents
-    // -------------------------------------------------------------------------
-    if (sfxCount < maxSFX) {
-      // Intro impact sound for the hook if video starts from 0
-      if (scenes.length > 0 && scenes[0].stage === 'hook' && density !== 'minimal') {
-        suggestions.push({
-          id: `sfx_intro_0`,
-          type: 'sound_effect',
-          start: 0.1,
-          duration: 1.0,
-          evidence: {
-            start: 0.1,
-            end: 1.1,
-            text: 'Intro acoustic accent',
-            matchedConcept: 'sound_effect',
-          },
-          placement: {
-            start: 0.1,
-            duration: 1.0,
-            mode: 'overlay',
-          },
-          intent: 'Intro acoustic riser/whoosh to capture immediate audio attention.',
-          reason: 'Beginning of the video benefits from subtle sound design to accentuate the opening visual.',
-          search: {
-            queries: ['subtle whoosh', 'cinematic riser', 'modern impact'],
-            mediaType: 'audio',
-            targetDuration: 1.0,
-          },
-          confidence: 0.88,
-          priority: 'medium',
-          status: 'suggested',
-        });
-        sfxCount++;
-      }
-
-      signals.silences.forEach((silence, idx) => {
-        if (sfxCount >= maxSFX) return;
-
-        if (silence.category === 'dramatic_pause' && (silence.start - lastEditTime) >= config.minSpacing) {
-          const confidence = 0.84;
-          if (confidence >= config.minConfidence) {
-            suggestions.push({
-              id: `sfx_${idx + 1}_${Math.round(silence.start)}`,
-              type: 'sound_effect',
-              start: Number(silence.start.toFixed(2)),
-              duration: 1.2,
-              evidence: {
-                start: Number(silence.start.toFixed(2)),
-                end: Number(silence.end.toFixed(2)),
-                text: silence.reason || 'Dramatic pause acoustic accent',
-                matchedConcept: 'sound_effect',
-              },
-              placement: {
-                start: Number(silence.start.toFixed(2)),
-                duration: 1.2,
-                mode: 'overlay',
-              },
-              intent: 'Add subtle acoustic punctuation to accentuate dramatic reveal.',
-              reason: silence.reason || 'Dramatic pause following significant statement or key figure.',
-              search: {
-                queries: ['deep impact', 'subtle whoosh', 'cinematic riser'],
-                mediaType: 'audio',
-                targetDuration: 1.2,
-              },
-              confidence,
-              priority: 'medium',
-              status: 'suggested',
-            });
-
-            sfxCount++;
-            lastEditTime = silence.start;
-          }
-        }
-      });
-    }
-
-    // -------------------------------------------------------------------------
-    // 4. Evaluate Justified Topic Transitions
-    // -------------------------------------------------------------------------
-    if (config.enableTransitions && scenes.length >= 2) {
-      for (let i = 0; i < scenes.length - 1; i++) {
-        const sceneA = scenes[i];
-        const sceneB = scenes[i + 1];
-        const boundaryTime = sceneA.end;
-
-        const isNarrativeShift = 
-          (sceneA.stage !== sceneB.stage) ||
-          sceneB.topic.toLowerCase().includes('sponsor') ||
-          sceneB.topic.toLowerCase().includes('شكر') ||
-          sceneB.topic.toLowerCase().includes('راعي') ||
-          sceneA.stage === 'hook' ||
-          sceneB.stage === 'cta';
-
-        // Check if there is a silence interval near this boundary
-        const matchingSilence = signals.silences.find(s => 
-          Math.abs(s.start - boundaryTime) < 1.5 && s.category === 'topic_transition' && s.duration >= 0.8
-        );
-
-        if (isNarrativeShift && matchingSilence && (boundaryTime - lastTransitionTime) >= config.minSpacing) {
-          const confidence = 0.80;
-          if (confidence >= config.minConfidence) {
-            suggestions.push({
-              id: `trans_${i + 1}_${Math.round(boundaryTime)}`,
-              type: 'transition',
-              start: Number(Math.max(0, boundaryTime - 0.3).toFixed(2)),
-              duration: 0.6,
-              evidence: {
-                start: Number(boundaryTime.toFixed(2)),
-                end: Number((boundaryTime + 0.6).toFixed(2)),
-                text: `Transition between "${sceneA.topic.slice(0, 25)}" and "${sceneB.topic.slice(0, 25)}"`,
-                matchedConcept: 'topic_transition',
-              },
-              placement: {
-                start: Number(Math.max(0, boundaryTime - 0.3).toFixed(2)),
-                duration: 0.6,
-                mode: 'full_screen',
-                fit: 'cover',
-              },
-              intent: `Smooth transition between "${sceneA.topic.slice(0, 25)}" and "${sceneB.topic.slice(0, 25)}".`,
-              reason: `Narrative boundary shift from ${sceneA.stage} to ${sceneB.stage} with a natural thought pause (${matchingSilence.duration.toFixed(2)}s).`,
-              search: {
-                queries: ['glitch transition', 'smooth whip pan', 'cross dissolve'],
-                mediaType: 'video',
-                targetDuration: 0.6,
-              },
-              confidence,
-              priority: 'low',
-              status: 'suggested',
-            });
-
-            lastTransitionTime = boundaryTime;
-          }
-        }
-      }
-    }
-
-    // 5. Final Sort by Start Time
-    return suggestions.sort((a, b) => a.start - b.start);
+    return conceptMap;
   }
 }

@@ -45,6 +45,7 @@ export interface RenderNode {
     zIndex: number;
     fit?: 'cover' | 'contain';
     operations: RenderOperation[];
+    transition?: any;
 }
 
 export interface RenderLayer {
@@ -88,7 +89,7 @@ export function buildRenderGraph(manifest: ExportManifest): RenderGraph {
         capabilities: {
             text: false,
             opacity: true,
-            transitions: false,
+            transitions: true,
             masks: false,
             speed: true,
             transforms: true,
@@ -156,7 +157,8 @@ export function buildRenderGraph(manifest: ExportManifest): RenderGraph {
             sourceDuration: v.duration * v.playbackRate,
             zIndex: v.zOrder,
             fit: v.fit,
-            operations: buildVideoOperations(v)
+            operations: buildVideoOperations(v),
+            transition: (v as any).transition,
         };
 
         graph.videoNodes.push(node);

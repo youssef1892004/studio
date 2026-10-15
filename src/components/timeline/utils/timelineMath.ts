@@ -23,6 +23,11 @@ export const normalizeTime = (time: number): number => {
     return Math.round(time * 1000) / 1000;
 };
 
+export const quantizeToFrame = (time: number, fps: number = 30): number => {
+    if (!Number.isFinite(time) || time <= 0) return 0;
+    return Math.round(time * fps) / fps;
+};
+
 export const snapThreshold = (zoomLevel: number, thresholdPx: number = 15): number => {
     return thresholdPx / zoomLevel;
 };

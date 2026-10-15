@@ -41,6 +41,7 @@ interface StudioToolbarProps {
   canRedo: boolean;
   onDelete: () => void;
   onSplit: () => void; // Trigger split action (if cursor is set)
+  canSplit?: boolean;
 
   // Layers
   onAddLayer: () => void;
@@ -88,7 +89,8 @@ const StudioToolbar: React.FC<StudioToolbarProps> = ({
   canUndo,
   canRedo,
   onDelete,
-  onSplit, // Added onSplit here
+  onSplit,
+  canSplit,
   onAddLayer,
   currentTime,
 
@@ -134,8 +136,9 @@ const StudioToolbar: React.FC<StudioToolbarProps> = ({
         <div className="flex items-center bg-studio-bg rounded-xl p-1 border border-studio-border shadow-sm">
           <button
             onClick={onSplit}
-            className="p-2 text-studio-text hover:text-studio-accent hover:bg-studio-accent/10 rounded-lg transition-all"
-            title="Split (S)"
+            disabled={canSplit !== undefined ? !canSplit : false}
+            className="p-2 text-studio-text hover:text-studio-accent hover:bg-studio-accent/10 rounded-lg transition-all disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-not-allowed"
+            title={canSplit === false ? "حدد عنصراً أو ضع المؤشر فوق العنصر للتقسيم" : "قص / تقسيم عند المؤشر (Split) [S]"}
           >
             <Scissors size={18} />
           </button>

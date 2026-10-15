@@ -190,7 +190,7 @@ export type TrackType = 'image' | 'video' | 'scene' | 'effect' | 'text' | 'music
 
 export interface TimelineItem {
   id: string;
-  type: 'video' | 'image' | 'text' | 'audio' | 'scene' | 'voice' | 'effect' | 'music';
+  type: 'video' | 'image' | 'text' | 'subtitle' | 'audio' | 'scene' | 'voice' | 'effect' | 'music';
   // Layer Logic
   layerIndex?: number; // @deprecated in V2 (UI only, derived from Layer.order)
   layerId?: string;    // Link to Parent Layer
@@ -278,6 +278,17 @@ export interface TimelineItem {
     };
     yPosition?: number; // % from top
     xPosition?: number; // % from left
+    emphasis?: {
+      words: string[];
+      color?: string;
+      backgroundColor?: string;
+      fontWeight?: string | number;
+    }[];
+    captionTemplate?: string;
+    templateConfig?: any;
+    borderRadius?: number;
+    padding?: string;
+    words?: { word: string; start: number; end: number; confidence?: number }[];
   };
 
   // Animations (Phase 5)
@@ -296,11 +307,16 @@ export interface TimelineItem {
     };
   };
 
+  // Transitions (Boundary and Entrance/Exit)
+  transition?: any;
+  transitionIn?: any;
+  transitionOut?: any;
+
   // Linkage
   blockId?: string; // Link to Voice Block
   isGenerating?: boolean; // UI State
   visible?: boolean;
-
+  words?: { word: string; start: number; end: number; confidence?: number }[];
 }
 
 export interface TimelineLayer {

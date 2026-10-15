@@ -13,65 +13,89 @@ export function structureTimelineData(
     activePresetId: string,
     existingLayers: TimelineLayer[] = []
 ): ProjectDataV2 {
+    const isAudioType = (t: string) => t === 'audio' || t === 'voice' || t === 'music';
+    const visualItems = items.filter(i => !isAudioType(i.type));
+    const audioItems = items.filter(i => isAudioType(i.type));
 
-    // [FIX] Group ALL items (including text) by their real layerIndex.
-    // Previous code moved all text items to a single order=-1 layer, destroying
-    // their individual layerIndex values and making them invisible after reload.
-    const layerGroups = new Map<number, TimelineItem[]>();
-
-    // Initialize groups based on manual count to ensure empty layers exist
+    // 1. Group visual and text items by their visual layerIndex
+    const visualGroups = new Map<number, TimelineItem[]>();
     for (let i = 0; i < manualLayerCount; i++) {
-        layerGroups.set(i, []);
+        visualGroups.set(i, []);
     }
-
-    // Distribute ALL items by their real layerIndex
-    items.forEach(item => {
+    visualItems.forEach(item => {
         const idx = item.layerIndex ?? 0;
-        if (!layerGroups.has(idx)) {
-            layerGroups.set(idx, []);
+        if (!visualGroups.has(idx)) {
+            visualGroups.set(idx, []);
         }
-        layerGroups.get(idx)?.push(item);
+        visualGroups.get(idx)!.push(item);
     });
 
-    // Create Layer Objects
     const layers: TimelineLayer[] = [];
-    const sortedIndices = Array.from(layerGroups.keys()).sort((a, b) => a - b);
+    const sortedVisualIndices = Array.from(visualGroups.keys()).sort((a, b) => a - b);
 
-    sortedIndices.forEach((originalIndex) => {
-        const groupItems = layerGroups.get(originalIndex) || [];
+    // Existing visual layers (ignore any audio layers)
+    const existingVisualLayers = existingLayers.filter(l => l.type !== 'audio');
 
-        // Try to find existing layer by Order
-        const existingLayer = existingLayers.find(l => l.order === originalIndex);
+    sortedVisualIndices.forEach((vIndex) => {
+        const groupItems = visualGroups.get(vIndex) || [];
+        const existingLayer = existingVisualLayers.find(l => l.order === vIndex);
 
-        // Auto-name: subtitle layers get "Subtitles", others get "Layer N"
-        const hasTextItems = groupItems.some(i => i.type === 'text');
-        const hasAudioItems = groupItems.some(i => i.type === 'audio' || i.type === 'voice' || i.type === 'music');
-        
-        let layerType: 'text' | 'visual' | 'audio' = 'visual';
-        if (hasTextItems) layerType = 'text';
-        else if (hasAudioItems && !groupItems.some(i => i.type === 'video' || i.type === 'image' || i.type === 'scene')) {
-            layerType = 'audio';
-        }
+        const hasTextItems = groupItems.some(i => i.type === 'text' || i.type === 'subtitle');
+        const hasVisualItems = groupItems.some(i => i.type === 'video' || i.type === 'image' || i.type === 'scene');
+        const layerType: 'text' | 'visual' = (hasTextItems && !hasVisualItems) ? 'text' : 'visual';
 
-        const autoName = hasTextItems ? 'Subtitles' : (layerType === 'audio' ? `Audio ${originalIndex + 1}` : `Layer ${originalIndex + 1}`);
+        const autoName = layerType === 'text' ? 'Subtitles' : `Layer ${vIndex + 1}`;
+        const layerId = existingLayer ? existingLayer.id : `visual-layer-${vIndex}-${uuidv4().slice(0, 8)}`;
 
-        const layerId = existingLayer ? existingLayer.id : `layer-${originalIndex}-${uuidv4().slice(0, 8)}`;
-
-        // Clean up items for storage — KEEP layerIndex so we can restore exactly on load
         const cleanedClips = groupItems.map(item => ({
             ...item,
-            layerId: layerId,
-            // [CRITICAL] Keep layerIndex in storage so flattenTimelineData can restore it
-            layerIndex: originalIndex,
+            layerId,
+            layerIndex: vIndex,
         }));
 
         layers.push({
             id: layerId,
             type: layerType,
-            order: originalIndex, // Preserve original index
+            order: vIndex,
             name: existingLayer?.name || autoName,
             isLocked: existingLayer?.isLocked || false,
             isVisible: existingLayer?.isVisible ?? true,
+            clips: cleanedClips
+        });
+    });
+
+    // 2. Group audio items into dedicated audio layers
+    const audioGroups = new Map<number, TimelineItem[]>();
+    audioItems.forEach(item => {
+        const idx = item.layerIndex ?? 0;
+        if (!audioGroups.has(idx)) {
+            audioGroups.set(idx, []);
+        }
+        audioGroups.get(idx)!.push(item);
+    });
+
+    const existingAudioLayers = existingLayers.filter(l => l.type === 'audio');
+    const sortedAudioIndices = Array.from(audioGroups.keys()).sort((a, b) => a - b);
+
+    sortedAudioIndices.forEach((aIndex) => {
+        const groupItems = audioGroups.get(aIndex) || [];
+        const existingAudioLayer = existingAudioLayers.find(l => l.order === aIndex) || existingAudioLayers[aIndex];
+        const audioLayerId = existingAudioLayer ? existingAudioLayer.id : `audio-layer-${aIndex}-${uuidv4().slice(0, 8)}`;
+        const autoName = aIndex === 0 ? 'Voice / Audio' : `Audio / SFX ${aIndex + 1}`;
+
+        const cleanedClips = groupItems.map(item => ({
+            ...item,
+            layerId: audioLayerId,
+            layerIndex: aIndex,
+        }));
+
+        layers.push({
+            id: audioLayerId,
+            type: 'audio',
+            order: aIndex,
+            name: existingAudioLayer?.name || autoName,
+            isLocked: existingAudioLayer?.isLocked || false,
+            isVisible: existingAudioLayer?.isVisible ?? true,
             clips: cleanedClips
         });
     });
@@ -95,34 +119,32 @@ export function flattenTimelineData(data: ProjectDataV2): { items: TimelineItem[
 
     const flatItems: TimelineItem[] = [];
 
-    // Sort all layers by order
-    const sortedLayers = [...data.layers].sort((a, b) => a.order - b.order);
-
-    sortedLayers.forEach(layer => {
-        if (!layer.clips) return;
+    data.layers.forEach(layer => {
+        if (!layer.clips) {
+            if ((layer as any).type && (layer as any).start !== undefined) {
+                flatItems.push(layer as any);
+            }
+            return;
+        }
 
         layer.clips.forEach(clip => {
             flatItems.push({
                 ...clip,
-                // [CRITICAL FIX] Restore layerIndex from the stored value in the clip.
-                // If clip has a stored layerIndex, use it. Otherwise fall back to layer.order.
-                // This preserves subtitle clips on their correct rows (e.g. layer 2, 3...).
-                layerIndex: clip.layerIndex ?? layer.order,
+                layerIndex: clip.layerIndex ?? layer.order ?? 0,
                 layerId: layer.id
             });
         });
     });
 
-    // Count only layers with non-negative order for manualLayerCount
-    const nonNegativeLayers = sortedLayers.filter(l => l.order >= 0);
-    const maxOrder = nonNegativeLayers.length > 0
-        ? Math.max(...nonNegativeLayers.map(l => l.order))
+    const visualLayers = data.layers.filter(l => l.type !== 'audio');
+    const maxVisualOrder = visualLayers.length > 0
+        ? Math.max(...visualLayers.map(l => l.order ?? 0))
         : 1;
 
     return {
         items: flatItems,
-        layerCount: Math.max(maxOrder + 1, 2), // Ensure at least 2 layers
-        layers: sortedLayers,
+        layerCount: Math.max(maxVisualOrder + 1, 2),
+        layers: data.layers,
         settings: data.settings
     };
 }

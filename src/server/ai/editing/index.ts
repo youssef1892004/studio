@@ -19,3 +19,9 @@ export * from './search/stock-candidate.types';
 export * from './search/AssetRankingEngine';
 export * from './search/AssetSearchEngine';
 export * from './execution/PlacementCalculator';
+
+// Audio SFX Integration Exports
+export * from '../../providers/sfx/ISfxProvider';
+export * from '../../providers/sfx/SFXMintProvider';
+export * from './search/SfxRankingEngine';
+export * from './search/SfxSearchEngine';

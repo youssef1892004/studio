@@ -374,24 +374,397 @@ export class WebGPUCompositor {
         const tf = layer.transform;
         const opacity = visual.effectiveOpacity * tf.opacity;
 
-        if (opacity <= 0.001) continue;
+        let effectiveOpacity = opacity;
+        let transTranslateX = 0;
+        let transTranslateY = 0;
+        let transScale = 1;
+        let flashColor: string | null = null;
+        let flashOpacity = 0;
+        let transFilter: string | null = null;
+        let transClip: ((ctx: CanvasRenderingContext2D, w: number, h: number) => void) | null = null;
+
+        const transIn = (layer as any).transitions?.in;
+        const transOut = (layer as any).transitions?.out;
+        let activeTransition = layer.transition;
+
+        if (transIn || transOut) {
+          const currentFrame = layer.startFrame + visual.localFrame;
+          if (transIn && currentFrame >= transIn.transitionStartFrame && currentFrame <= transIn.transitionEndFrame) {
+            activeTransition = transIn;
+          } else if (transOut && currentFrame >= transOut.transitionStartFrame && currentFrame <= transOut.transitionEndFrame) {
+            activeTransition = transOut;
+          } else {
+            activeTransition = transIn || transOut;
+          }
+        }
+
+        if (activeTransition) {
+          const isIncoming = activeTransition.role !== 'out';
+          let inTransition = false;
+          let p = 0;
+
+          if (
+            typeof activeTransition.transitionStartFrame === 'number' &&
+            typeof activeTransition.transitionEndFrame === 'number'
+          ) {
+            const currentFrame = layer.startFrame + visual.localFrame;
+            if (
+              currentFrame >= activeTransition.transitionStartFrame &&
+              currentFrame <= activeTransition.transitionEndFrame
+            ) {
+              inTransition = true;
+              const totalFrames = Math.max(1, activeTransition.transitionEndFrame - activeTransition.transitionStartFrame);
+              p = Math.max(0, Math.min(1, (currentFrame - activeTransition.transitionStartFrame) / totalFrames));
+            }
+          } else {
+            const transDuration = activeTransition.duration || 0.5;
+            const localTime = visual.localTimeSeconds ?? 0;
+            if (localTime >= 0 && localTime < transDuration) {
+              inTransition = true;
+              p = Math.max(0, Math.min(1, localTime / Math.max(0.001, transDuration)));
+            }
+          }
+
+          if (inTransition) {
+            const presetId = activeTransition.presetId;
+            const params = activeTransition.params || {};
+
+            switch (presetId) {
+              case 'cross_dissolve':
+                if (isIncoming) {
+                  effectiveOpacity *= p;
+                }
+                break;
+              case 'smooth_opacity': {
+                const eased = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+                if (isIncoming) {
+                  effectiveOpacity *= eased;
+                }
+                break;
+              }
+              case 'hard_cut':
+                if (isIncoming ? p < 0.5 : p >= 0.5) effectiveOpacity = 0;
+                break;
+              case 'fade_black':
+              case 'fade_white':
+              case 'dip_to_color':
+                if (p <= 0.5) {
+                  if (isIncoming) {
+                    effectiveOpacity = 0;
+                  } else {
+                    effectiveOpacity *= (0.5 - p) * 2;
+                  }
+                  flashColor = presetId === 'fade_white' ? '#ffffff' : (params.color || '#000000');
+                  flashOpacity = p * 2;
+                } else {
+                  if (isIncoming) {
+                    effectiveOpacity *= (p - 0.5) * 2;
+                  } else {
+                    effectiveOpacity = 0;
+                  }
+                  flashColor = presetId === 'fade_white' ? '#ffffff' : (params.color || '#000000');
+                  flashOpacity = (1 - p) * 2;
+                }
+                break;
+              case 'blur_dissolve':
+              case 'soft_blur': {
+                effectiveOpacity *= isIncoming ? p : (1 - p);
+                const maxBlur = typeof params.blurAmount === 'number' ? params.blurAmount : (presetId === 'soft_blur' ? 24 : 16);
+                const blur = Math.sin(p * Math.PI) * maxBlur;
+                if (blur > 0.5) transFilter = `blur(${blur.toFixed(1)}px)`;
+                break;
+              }
+              case 'push_left':
+              case 'slide_left':
+              case 'reveal_left':
+                if (isIncoming) {
+                  transTranslateX += tf.width * (1 - p);
+                } else {
+                  transTranslateX -= tf.width * p;
+                }
+                break;
+              case 'push_right':
+              case 'slide_right':
+              case 'reveal_right':
+                if (isIncoming) {
+                  transTranslateX -= tf.width * (1 - p);
+                } else {
+                  transTranslateX += tf.width * p;
+                }
+                break;
+              case 'push_up':
+              case 'slide_up':
+                if (isIncoming) {
+                  transTranslateY += tf.height * (1 - p);
+                } else {
+                  transTranslateY -= tf.height * p;
+                }
+                break;
+              case 'push_down':
+              case 'slide_down':
+                if (isIncoming) {
+                  transTranslateY -= tf.height * (1 - p);
+                } else {
+                  transTranslateY += tf.height * p;
+                }
+                break;
+              case 'whip_pan_left': {
+                if (isIncoming) {
+                  transTranslateX += tf.width * (1 - p);
+                } else {
+                  transTranslateX -= tf.width * p;
+                }
+                const maxBlur = typeof params.blurAmount === 'number' ? params.blurAmount : 20;
+                const blur = Math.sin(p * Math.PI) * maxBlur;
+                if (blur > 0.5) transFilter = `blur(${blur.toFixed(1)}px)`;
+                break;
+              }
+              case 'whip_pan_right': {
+                if (isIncoming) {
+                  transTranslateX -= tf.width * (1 - p);
+                } else {
+                  transTranslateX += tf.width * p;
+                }
+                const maxBlur = typeof params.blurAmount === 'number' ? params.blurAmount : 20;
+                const blur = Math.sin(p * Math.PI) * maxBlur;
+                if (blur > 0.5) transFilter = `blur(${blur.toFixed(1)}px)`;
+                break;
+              }
+              case 'zoom_in':
+                if (isIncoming) {
+                  transScale *= (0.2 + 0.8 * p);
+                  effectiveOpacity *= Math.min(1, p * 1.5);
+                } else {
+                  transScale *= (1.0 + 0.8 * p);
+                  effectiveOpacity *= Math.max(0, 1 - p * 1.5);
+                }
+                break;
+              case 'zoom_through':
+                if (p < 0.5) {
+                  effectiveOpacity = isIncoming ? 0 : (0.5 - p) * 2;
+                } else {
+                  const p2 = (p - 0.5) * 2;
+                  if (isIncoming) {
+                    transScale *= (0.2 + 0.8 * p2);
+                    effectiveOpacity *= p2;
+                  } else {
+                    effectiveOpacity = 0;
+                  }
+                }
+                break;
+              case 'zoom_out':
+              case 'center_zoom':
+                if (isIncoming) {
+                  transScale *= (1.5 - 0.5 * p);
+                  effectiveOpacity *= p;
+                } else {
+                  transScale *= (1.0 - 0.5 * p);
+                  effectiveOpacity *= (1 - p);
+                }
+                break;
+              case 'smooth_scale':
+                if (isIncoming) {
+                  transScale *= (0.85 + 0.15 * p);
+                  effectiveOpacity *= p;
+                } else {
+                  transScale *= (1.0 + 0.15 * p);
+                  effectiveOpacity *= (1 - p);
+                }
+                break;
+              case 'zoom_blur': {
+                if (isIncoming) {
+                  transScale *= (0.85 + 0.15 * p);
+                  effectiveOpacity *= p;
+                } else {
+                  transScale *= (1.0 - 0.15 * p);
+                  effectiveOpacity *= (1 - p);
+                }
+                const maxBlur = typeof params.blurAmount === 'number' ? params.blurAmount : 18;
+                const blur = Math.sin(p * Math.PI) * maxBlur;
+                if (blur > 0.5) transFilter = `blur(${blur.toFixed(1)}px)`;
+                break;
+              }
+              case 'cinematic_dissolve':
+                effectiveOpacity *= isIncoming ? (p * p * (3 - 2 * p)) : (1 - (p * p * (3 - 2 * p)));
+                break;
+              case 'film_fade':
+                if (p <= 0.5) {
+                  if (isIncoming) {
+                    effectiveOpacity = 0;
+                  } else {
+                    effectiveOpacity *= (0.5 - p) * 2;
+                  }
+                  flashColor = '#100b08';
+                  flashOpacity = p * 2;
+                } else {
+                  if (isIncoming) {
+                    effectiveOpacity *= (p - 0.5) * 2;
+                  } else {
+                    effectiveOpacity = 0;
+                  }
+                  flashColor = '#100b08';
+                  flashOpacity = (1 - p) * 2;
+                }
+                break;
+              case 'light_leak':
+              case 'film_burn':
+                effectiveOpacity *= isIncoming ? p : (1 - p);
+                flashColor = presetId === 'light_leak' ? '#ff9933' : '#ff4400';
+                flashOpacity = Math.sin(p * Math.PI) * (typeof params.intensity === 'number' ? params.intensity : (presetId === 'light_leak' ? 0.85 : 0.9));
+                break;
+              case 'white_flash':
+              case 'soft_flash':
+              case 'exposure_flash':
+              case 'brightness_dip':
+                effectiveOpacity *= isIncoming ? p : (1 - p);
+                flashColor = '#ffffff';
+                flashOpacity = Math.sin(p * Math.PI) * (typeof params.intensity === 'number' ? params.intensity : 0.9);
+                break;
+              case 'color_flash':
+                effectiveOpacity *= isIncoming ? p : (1 - p);
+                flashColor = params.color || '#3b82f6';
+                flashOpacity = Math.sin(p * Math.PI) * (typeof params.intensity === 'number' ? params.intensity : 0.85);
+                break;
+              case 'circular_wipe':
+              case 'iris_open': {
+                if (isIncoming) {
+                  transClip = (ctx, w, h) => {
+                    const maxR = Math.hypot(w, h);
+                    ctx.beginPath();
+                    ctx.arc(0, 0, p * maxR, 0, Math.PI * 2);
+                    ctx.clip();
+                  };
+                }
+                break;
+              }
+              case 'iris_close': {
+                if (isIncoming) {
+                  transClip = (ctx, w, h) => {
+                    const maxR = Math.hypot(w, h);
+                    ctx.beginPath();
+                    ctx.arc(0, 0, Math.max(0, 1 - p) * maxR, 0, Math.PI * 2);
+                    ctx.clip();
+                  };
+                }
+                break;
+              }
+              case 'diagonal_wipe': {
+                if (isIncoming) {
+                  transClip = (ctx, w, h) => {
+                    const maxDist = w + h;
+                    const d = p * maxDist;
+                    const dX = -w * 0.5;
+                    const dY = -h * 0.5;
+                    ctx.beginPath();
+                    ctx.moveTo(dX, dY);
+                    ctx.lineTo(dX + d, dY);
+                    ctx.lineTo(dX, dY + d);
+                    ctx.closePath();
+                    ctx.clip();
+                  };
+                }
+                break;
+              }
+              case 'geometric_wipe': {
+                if (isIncoming) {
+                  transClip = (ctx, w, h) => {
+                    const maxD = Math.max(w, h) * 1.5;
+                    const d = p * maxD;
+                    ctx.beginPath();
+                    ctx.moveTo(0, -d);
+                    ctx.lineTo(d, 0);
+                    ctx.lineTo(0, d);
+                    ctx.lineTo(-d, 0);
+                    ctx.closePath();
+                    ctx.clip();
+                  };
+                }
+                break;
+              }
+              case 'soft_mask_reveal': {
+                if (isIncoming) {
+                  transClip = (ctx, w, h) => {
+                    const splitW = p * w;
+                    const dX = -w * 0.5;
+                    const dY = -h * 0.5;
+                    ctx.beginPath();
+                    ctx.rect(dX, dY, splitW, h);
+                    ctx.clip();
+                  };
+                }
+                break;
+              }
+              case 'radial_reveal': {
+                if (isIncoming) {
+                  transClip = (ctx, w, h) => {
+                    const radius = Math.hypot(w, h);
+                    ctx.beginPath();
+                    ctx.moveTo(0, 0);
+                    ctx.arc(0, 0, radius, -Math.PI / 2, -Math.PI / 2 + p * Math.PI * 2);
+                    ctx.closePath();
+                    ctx.clip();
+                  };
+                }
+                break;
+              }
+              case 'rgb_split': {
+                effectiveOpacity *= isIncoming ? p : (1 - p);
+                const intensity = Math.sin(p * Math.PI) * (typeof params.intensity === 'number' ? params.intensity : 1.0);
+                if (intensity > 0.05) {
+                  flashColor = '#00ffff';
+                  flashOpacity = intensity * 0.25;
+                }
+                break;
+              }
+              case 'digital_glitch':
+              case 'horizontal_glitch':
+              case 'signal_distortion': {
+                effectiveOpacity *= isIncoming ? p : (1 - p);
+                const intensity = Math.sin(p * Math.PI) * (typeof params.intensity === 'number' ? params.intensity : 1.0);
+                if (intensity > 0.05) {
+                  flashColor = '#ffffff';
+                  flashOpacity = intensity * 0.2;
+                }
+                break;
+              }
+              case 'pixel_dissolve':
+                effectiveOpacity *= isIncoming ? p : (1 - p);
+                break;
+              default:
+                effectiveOpacity *= isIncoming ? p : (1 - p);
+                break;
+            }
+          }
+        }
+
+        if (effectiveOpacity <= 0.001) continue;
 
         this.ctx.save();
-        this.ctx.globalAlpha = Math.max(0, Math.min(1, opacity));
+        this.ctx.globalAlpha = Math.max(0, Math.min(1, effectiveOpacity));
 
         // Coordinate Translation to Layer Anchor Point
         // In CanonicalTransform, (tf.x, tf.y) specifies the exact canvas pixel coordinate where the anchor sits
-        const posX = tf.x;
-        const posY = tf.y;
+        const posX = tf.x + transTranslateX;
+        const posY = tf.y + transTranslateY;
 
         this.ctx.translate(posX, posY);
         if (tf.rotation !== 0) {
           this.ctx.rotate((tf.rotation * Math.PI) / 180);
         }
-        this.ctx.scale(tf.scaleX ?? 1, tf.scaleY ?? 1);
+        this.ctx.scale((tf.scaleX ?? 1) * transScale, (tf.scaleY ?? 1) * transScale);
 
         const drawX = -tf.width * (tf.anchorX ?? 0.5);
         const drawY = -tf.height * (tf.anchorY ?? 0.5);
+
+        // Apply transition clipping inside saved context
+        if (transClip) {
+          transClip(this.ctx, tf.width, tf.height);
+        }
+
+        // Apply transition filter (blur, etc.) if applicable
+        if (transFilter && typeof (this.ctx as any).filter !== 'undefined') {
+          this.ctx.filter = transFilter;
+        }
 
         if (layer.type === 'video' || layer.type === 'scene') {
           // 2a. Real Video Layer Demux & WebCodecs Decode via Mediabunny VideoSampleSink
@@ -570,6 +943,9 @@ export class WebGPUCompositor {
                 color: textData.color || (layer.type === 'subtitle' ? '#FACC15' : '#FFFFFF'),
                 textShadow: textData.textShadow,
                 textStroke: textData.textStroke,
+                captionTemplate: textData.captionTemplate,
+                templateConfig: textData.templateConfig,
+                borderRadius: textData.borderRadius,
               };
               // computeLayout is async (font loading) — await it
               layout = await SharedTextLayoutEngine.computeLayout(layoutOptions, this.ctx);
@@ -596,7 +972,7 @@ export class WebGPUCompositor {
               }
             }
 
-            // Render background box + text via shared engine
+            // Render background box + text via shared engine with full word-sync parity
             SharedTextLayoutEngine.renderToContext(this.ctx, layout, {
               content: textData.content,
               isSubtitle: layer.type === 'subtitle',
@@ -614,10 +990,26 @@ export class WebGPUCompositor {
               color: textData.color || (layer.type === 'subtitle' ? '#FACC15' : '#FFFFFF'),
               textShadow: textData.textShadow,
               textStroke: textData.textStroke,
+              captionTemplate: textData.captionTemplate,
+              templateConfig: textData.templateConfig,
+              borderRadius: textData.borderRadius,
+              localTimeSeconds: visual.localTimeSeconds ?? 0,
+              clipDuration: (layer.durationFrames || 30) / fps,
+              clipStartSeconds: (layer.startFrame || 0) / fps,
+              words: textData.words,
+              emphasis: textData.emphasis,
             });
 
             this.layersDrawnCount.set(layer.id, (this.layersDrawnCount.get(layer.id) || 0) + 1);
           }
+        }
+
+        if (flashColor && flashOpacity > 0.01) {
+          this.ctx.save();
+          this.ctx.globalAlpha = Math.min(1, flashOpacity);
+          this.ctx.fillStyle = flashColor;
+          this.ctx.fillRect(drawX, drawY, tf.width, tf.height);
+          this.ctx.restore();
         }
 
         this.ctx.restore();

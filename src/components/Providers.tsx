@@ -6,6 +6,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { useEffect } from 'react'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { getEnv } from '@/lib/env'
+import { pageview } from '@/lib/meta-pixel'
 
 // Init moved to PHProvider to avoid hydration mismatch by injecting scripts during render
 
@@ -22,6 +23,7 @@ export function PostHogPageview(): JSX.Element {
             posthog.capture("$pageview", {
                 $current_url: url,
             });
+            pageview();
         }
     }, [pathname, searchParams]);
 

@@ -13,6 +13,7 @@ import AIAssistantPanel from './panels/AIAssistantPanel';
 import VoiceStudioPanel from './VoiceStudioPanel';
 import AIAuditPanel from './panels/AIAuditPanel';
 import AIReviewPanel from './panels/AIReviewPanel';
+import TransitionsPanel from './panels/TransitionsPanel';
 
 interface DynamicPanelProps {
     activeTool: string;
@@ -54,9 +55,43 @@ interface DynamicPanelProps {
     onVideoTrackUpdate?: (newItems: any[]) => void;
     onInsertAIStockClip?: (clip: any) => string | null;
     onRemoveAIClip?: (itemId: string) => void;
+    onApplyCaptionDesignPlan?: (plan: any, selectedIds?: string[]) => void;
+    selectedItem?: any;
+    onUpdateText?: (content: string, style: any) => void;
+    onSeek?: (time: number) => void;
+    onSelectItem?: (id: string) => void;
 }
 
-const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice, activeBlock, onUpdateBlock, onDeleteBlock, onClearSelection, onAddGhostBlock, project, onAssetsUpdated, blockIndex, voices = [], onAddText, onAddImage, activeGlobalFilter, onUpdateGlobalFilter, onAddVideo, onAddSubtitles, videoTrackItems = [], onAddVoice, onAddAudio, onVideoTrackUpdate, onInsertAIStockClip, onRemoveAIClip }) => {
+const DynamicPanel: React.FC<DynamicPanelProps> = ({ 
+    activeTool, 
+    onGenerateVoice, 
+    activeBlock, 
+    onUpdateBlock, 
+    onDeleteBlock, 
+    onClearSelection, 
+    onAddGhostBlock, 
+    project, 
+    onAssetsUpdated, 
+    blockIndex, 
+    voices = [], 
+    onAddText, 
+    onAddImage, 
+    activeGlobalFilter, 
+    onUpdateGlobalFilter, 
+    onAddVideo, 
+    onAddSubtitles, 
+    videoTrackItems = [], 
+    onAddVoice, 
+    onAddAudio, 
+    onVideoTrackUpdate, 
+    onInsertAIStockClip, 
+    onRemoveAIClip,
+    onApplyCaptionDesignPlan,
+    selectedItem,
+    onUpdateText,
+    onSeek,
+    onSelectItem,
+}) => {
     const handleAddEffectToTimeline = onAddAudio
         ? onAddAudio
         : onAddVoice
@@ -75,9 +110,9 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
     const renderPanel = () => {
         switch (activeTool) {
             case 'image':
-                return <ImageGenerationPanel />;
+                return null; // ImageGenerationPanel rendered persistently outside switch
             case 'text':
-                return <TextPanel onAddText={onAddText} />;
+                return null; // TextPanel rendered persistently outside switch
             case 'scenes':
                 return <SceneBuilderPanel />;
             case 'characters':
@@ -101,6 +136,14 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
                 return <AIReviewPanel project={project} videoTrackItems={videoTrackItems} onVideoTrackUpdate={onVideoTrackUpdate as any} />;
             case 'transcript':
                 return null; // TranscriptPanel rendered persistently outside switch
+            case 'transitions':
+                return (
+                    <TransitionsPanel
+                        timelineItems={videoTrackItems}
+                        onUpdateTimelineItems={onVideoTrackUpdate}
+                        onSeek={onSeek}
+                    />
+                );
             case 'voice':
                 return <VoiceStudioPanel project={project} projectId={project?.id} onAddToTimeline={onAddVoice || (() => {})} videoTrackItems={videoTrackItems} />;
 
@@ -138,6 +181,27 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
 
     return (
         <div className="flex-1 border-t border-border overflow-hidden h-full flex flex-col min-h-0 relative bg-studio-panel">
+            {/* TextPanel is ALWAYS mounted to preserve AI caption designer, generation state, and form inputs across tab switches */}
+            <div style={{ display: activeTool === 'text' ? 'flex' : 'none' }} className="h-full flex-1 min-h-0 flex flex-col overflow-hidden">
+                <TextPanel
+                    onAddText={onAddText}
+                    projectId={project?.id}
+                    videoTrackItems={videoTrackItems}
+                    onApplyCaptionDesignPlan={onApplyCaptionDesignPlan}
+                    selectedItem={selectedItem}
+                    onUpdateText={onUpdateText}
+                    onSeek={onSeek}
+                    onSelectItem={onSelectItem}
+                />
+            </div>
+            {/* ImageGenerationPanel is ALWAYS mounted to preserve AI image generation state across tab switches */}
+            <div style={{ display: activeTool === 'image' ? 'flex' : 'none' }} className="h-full flex-1 min-h-0 flex flex-col overflow-hidden">
+                <ImageGenerationPanel
+                    project={project}
+                    onAddImage={onAddImage}
+                    onAssetsUpdated={onAssetsUpdated}
+                />
+            </div>
             {/* TranscriptPanel is ALWAYS mounted to preserve upload/polling state across tab switches */}
             <div style={{ display: activeTool === 'transcript' ? 'flex' : 'none' }} className="h-full flex-1 min-h-0 flex flex-col overflow-hidden">
                 <TranscriptPanel
@@ -147,6 +211,7 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
                     onAddVideo={onAddVideo}
                     onAddSubtitles={onAddSubtitles}
                     videoTrackItems={videoTrackItems}
+                    onApplyCaptionDesignPlan={onApplyCaptionDesignPlan}
                 />
             </div>
             {/* AIAuditPanel is ALWAYS mounted to preserve AI background analysis & loaded results across tab switches */}
@@ -167,7 +232,7 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({ activeTool, onGenerateVoice
                 />
             </div>
             {/* Other panels render normally */}
-            {activeTool !== 'transcript' && activeTool !== 'ai_audit' && activeTool !== 'ai_assistant' && renderPanel()}
+            {activeTool !== 'text' && activeTool !== 'image' && activeTool !== 'transcript' && activeTool !== 'ai_audit' && activeTool !== 'ai_assistant' && renderPanel()}
         </div>
     );
 };

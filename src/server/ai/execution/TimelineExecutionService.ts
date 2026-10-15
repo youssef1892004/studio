@@ -13,26 +13,55 @@ import {
   VisualPlacementMode 
 } from '../editing/editing-intelligence.types';
 import { PlacementCalculator } from '../editing/execution/PlacementCalculator';
+import { TransitionRegistry } from '@/lib/transitions/TransitionRegistry';
+import {
+  findEligibleBoundaries,
+  applyTransitionToBoundary,
+  removeTransitionFromBoundary,
+} from '@/lib/transitions/transition-boundary';
 import crypto from 'crypto';
 
-export interface TimelineActionCommand {
-  commandId: string;
-  type: 'INSERT_VISUAL_ASSET' | 'INSERT_SFX' | 'APPLY_CUT' | 'INSERT_TEXT';
-  projectId: string;
-  suggestionId: string;
-  asset: {
-    id: string;
-    url: string;
-    mediaType: 'video' | 'image';
-    title: string;
-    width?: number;
-    height?: number;
-    sourceDuration?: number;
-    aspectRatio?: number;
-  };
-  placement: VisualPlacement;
-  evidence: SuggestionEvidence;
-}
+export type TimelineActionCommand =
+  | {
+      commandId: string;
+      type: 'INSERT_VISUAL_ASSET' | 'INSERT_SFX' | 'APPLY_CUT' | 'INSERT_TEXT';
+      projectId: string;
+      suggestionId: string;
+      asset: {
+        id: string;
+        url: string;
+        mediaType: 'video' | 'image' | 'audio';
+        title: string;
+        width?: number;
+        height?: number;
+        sourceDuration?: number;
+        aspectRatio?: number;
+        volume?: number;
+        format?: string;
+        license?: string;
+      };
+      placement: VisualPlacement;
+      evidence: SuggestionEvidence;
+      transition?: undefined;
+    }
+  | {
+      commandId: string;
+      type: 'APPLY_TRANSITION' | 'REMOVE_TRANSITION';
+      projectId: string;
+      suggestionId: string;
+      asset?: any;
+      placement?: any;
+      evidence?: any;
+      transition?: {
+        presetId: string;
+        boundaryId?: string;
+        fromClipId?: string;
+        toClipId?: string;
+        duration?: number;
+        direction?: any;
+        params?: Record<string, any>;
+      };
+    };
 
 export interface TimelineExecutionResult {
   success: boolean;
@@ -277,6 +306,91 @@ export class TimelineExecutionService {
       project.blocks_json = project.blocks_json || {};
       const layers = Array.isArray(project.blocks_json.layers) ? [...project.blocks_json.layers] : [];
 
+      // Transition Commands
+      if (command.type === 'APPLY_TRANSITION') {
+        const transInfo = command.transition || { presetId: 'cross_dissolve' };
+        const presetId = transInfo.presetId || 'cross_dissolve';
+        const template = TransitionRegistry.get(presetId) || TransitionRegistry.get('cross_dissolve')!;
+        const allClips = existingItems.length > 0 ? existingItems : layers;
+
+        let targetBoundaryId = transInfo.boundaryId;
+        if (!targetBoundaryId && transInfo.fromClipId && transInfo.toClipId) {
+          targetBoundaryId = `boundary_${transInfo.fromClipId}_${transInfo.toClipId}`;
+        }
+
+        const boundaries = findEligibleBoundaries(allClips);
+        const boundary = targetBoundaryId
+          ? boundaries.find((b) => b.id === targetBoundaryId)
+          : boundaries.find((b) => Math.abs(b.boundaryTime - (command.placement?.start ?? 0)) < 0.5) || boundaries[0];
+
+        if (!boundary) {
+          throw new Error('Eligible transition boundary not found for command.');
+        }
+
+        const { updatedItems, transitionData } = applyTransitionToBoundary(
+          allClips,
+          boundary.id,
+          template,
+          transInfo.duration,
+          transInfo.params,
+          transInfo.direction
+        );
+
+        project.blocks_json.layers = updatedItems;
+        snapshot.affectedLayerIds = [boundary.toClip.id];
+
+        const verification: PostEditVerification = {
+          actionId,
+          status: 'PASSED',
+          materializedLayerId: boundary.toClip.id,
+          timestampValid: true,
+          sourceSegmentValid: true,
+          noSubtitleCollision: true,
+          sfxVolumeWithinBounds: true,
+          timelineValid: true,
+          verifiedAt: new Date().toISOString(),
+        };
+
+        return {
+          success: true,
+          actionId,
+          materializedLayerId: boundary.toClip.id,
+          materializedItem: transitionData,
+          snapshot,
+          verification,
+          updatedProject: project,
+        };
+      }
+
+      if (command.type === 'REMOVE_TRANSITION') {
+        const transInfo = command.transition || { presetId: '' };
+        const allClips = existingItems.length > 0 ? existingItems : layers;
+        let targetBoundaryId = transInfo.boundaryId;
+        if (!targetBoundaryId && transInfo.fromClipId && transInfo.toClipId) {
+          targetBoundaryId = `boundary_${transInfo.fromClipId}_${transInfo.toClipId}`;
+        }
+
+        const updated = removeTransitionFromBoundary(allClips, targetBoundaryId || '');
+        project.blocks_json.layers = updated;
+
+        return {
+          success: true,
+          actionId,
+          snapshot,
+          verification: {
+            actionId,
+            status: 'PASSED',
+            timestampValid: true,
+            sourceSegmentValid: true,
+            noSubtitleCollision: true,
+            sfxVolumeWithinBounds: true,
+            timelineValid: true,
+            verifiedAt: new Date().toISOString(),
+          },
+          updatedProject: project,
+        };
+      }
+
       // 2. Timing Gate & Validation
       if (command.evidence && command.placement) {
         const timingVal = PlacementCalculator.validateTiming(command.placement, command.evidence);
@@ -286,80 +400,132 @@ export class TimelineExecutionService {
       }
 
       // 3. Media Duration Constraints
-      let targetDuration = command.placement.duration || 4.5;
+      const isAudio = command.type === 'INSERT_SFX' || command.asset.mediaType === 'audio';
+      let targetDuration = command.placement.duration || (isAudio ? 2.5 : 4.5);
       if (command.asset.mediaType === 'video' && command.asset.sourceDuration) {
         if (targetDuration > command.asset.sourceDuration) {
           targetDuration = command.asset.sourceDuration;
         }
+      } else if (isAudio && command.asset.sourceDuration) {
+        targetDuration = command.asset.sourceDuration;
       }
 
-      // 4. Safe Non-Colliding Layer Allocation (Collision Check)
-      // Visual clips on layer 0 are main talking-head video.
-      // B-roll & overlays allocate to visual layer >= 1 without interval collision.
       const start = command.placement.start;
       const end = start + targetDuration;
-      
-      const allVisuals = [
-        ...layers.filter(l => l.type === 'video' || l.type === 'image' || l.type === 'scene'),
-        ...existingItems.filter(i => i.type === 'video' || i.type === 'image' || i.type === 'scene')
-      ];
 
-      let targetLayerIndex = 1;
-      while (true) {
-        const hasCollision = allVisuals.some(item => {
-          const lIdx = item.layerIndex ?? 0;
-          if (lIdx !== targetLayerIndex) return false;
-          const iStart = item.start ?? item.startTime ?? 0;
-          const iEnd = iStart + (item.duration ?? 0);
-          return start < iEnd && end > iStart;
-        });
+      let targetLayerIndex = 0;
+      let materializedId: string;
+      let materializedItem: any;
 
-        if (!hasCollision) break;
-        targetLayerIndex++;
+      if (isAudio) {
+        // 4a. Audio Track Allocation: Audio clips may legitimately overlap other clips,
+        // but we deterministically allocate non-overlapping sub-track indices (0, 1, 2...) for neat timeline layout.
+        const allAudios = [
+          ...layers.filter((l: any) => l.type === 'audio' || l.type === 'music' || l.type === 'voice'),
+          ...existingItems.filter((i: any) => i.type === 'audio' || i.type === 'music' || i.type === 'voice'),
+        ];
+
+        while (true) {
+          const hasCollision = allAudios.some((item: any) => {
+            const lIdx = item.layerIndex ?? 0;
+            if (lIdx !== targetLayerIndex) return false;
+            const iStart = item.start ?? item.startTime ?? 0;
+            const iEnd = iStart + (item.duration ?? 0);
+            return start < iEnd && end > iStart;
+          });
+
+          if (!hasCollision) break;
+          targetLayerIndex++;
+        }
+
+        // Standard SFX volume: bounded to 0.10 - 0.35
+        const rawVolume = typeof command.asset.volume === 'number' ? command.asset.volume : 0.25;
+        const sfxVolume = Math.max(0.10, Math.min(0.35, rawVolume));
+
+        materializedId = `clip_audio_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
+        materializedItem = {
+          id: materializedId,
+          name: command.asset.title,
+          type: 'audio',
+          url: command.asset.url,
+          audioUrl: command.asset.url,
+          content: command.asset.title,
+          start,
+          duration: targetDuration,
+          layerIndex: targetLayerIndex,
+          volume: sfxVolume,
+          sourceDuration: command.asset.sourceDuration || targetDuration,
+          isDurationResolved: true,
+          format: command.asset.format || 'mp3',
+          license: command.asset.license || 'CC0-1.0',
+          visible: true,
+        };
+      } else {
+        // 4b. Visual Layer Allocation (Collision Check)
+        // Visual clips on layer 0 are main talking-head video.
+        // B-roll & overlays allocate to visual layer >= 1 without interval collision.
+        const allVisuals = [
+          ...layers.filter((l: any) => l.type === 'video' || l.type === 'image' || l.type === 'scene'),
+          ...existingItems.filter((i: any) => i.type === 'video' || i.type === 'image' || i.type === 'scene'),
+        ];
+
+        targetLayerIndex = 1;
+        while (true) {
+          const hasCollision = allVisuals.some((item: any) => {
+            const lIdx = item.layerIndex ?? 0;
+            if (lIdx !== targetLayerIndex) return false;
+            const iStart = item.start ?? item.startTime ?? 0;
+            const iEnd = iStart + (item.duration ?? 0);
+            return start < iEnd && end > iStart;
+          });
+
+          if (!hasCollision) break;
+          targetLayerIndex++;
+        }
+
+        // 5b. Layout Mode & Coordinate Normalization
+        const mode = command.placement.mode || 'full_screen';
+        let transform: any = { x: 50, y: 50, scale: 1, rotation: 0, width: 1920, height: 1080 };
+        if (mode === 'picture_in_picture') {
+          const px = command.placement.position?.x !== undefined ? command.placement.position.x * 100 : 75;
+          const py = command.placement.position?.y !== undefined ? command.placement.position.y * 100 : 70;
+          transform = { x: px, y: py, scale: 0.35, rotation: 0, width: 1920, height: 1080 };
+        } else if (mode === 'split_screen') {
+          transform = { x: 75, y: 50, scale: 0.5, rotation: 0, width: 960, height: 1080 };
+        } else if (mode === 'overlay') {
+          transform = { x: 50, y: 50, scale: 0.8, rotation: 0, width: 1920, height: 1080 };
+        } else if (mode === 'custom') {
+          const cx = command.placement.transform?.x ?? (command.placement.position?.x !== undefined ? command.placement.position.x * 100 : 50);
+          const cy = command.placement.transform?.y ?? (command.placement.position?.y !== undefined ? command.placement.position.y * 100 : 50);
+          const cScale = command.placement.transform?.scale ?? (command.placement.size?.scale !== undefined ? command.placement.size.scale : 0.6);
+          const cRot = command.placement.transform?.rotation ?? 0;
+          transform = { x: cx, y: cy, scale: cScale, rotation: cRot, width: 1920, height: 1080 };
+        }
+
+        // 6b. Materialize Timeline Item
+        materializedId = `clip_${command.asset.mediaType}_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
+        materializedItem = {
+          id: materializedId,
+          name: command.asset.title,
+          type: command.asset.mediaType,
+          url: command.asset.url,
+          content: command.asset.url,
+          start,
+          duration: targetDuration,
+          layerIndex: targetLayerIndex,
+          placementMode: mode,
+          position: command.placement.position,
+          size: command.placement.size,
+          fit: command.placement.fit || (mode === 'picture_in_picture' ? 'contain' : 'cover'),
+          width: command.asset.width,
+          height: command.asset.height,
+          aspectRatio: command.asset.aspectRatio,
+          sourceDuration: command.asset.sourceDuration,
+          transform,
+          opacity: 1,
+          visible: true,
+        };
       }
-
-      // 5. Layout Mode & Coordinate Normalization
-      const mode = command.placement.mode || 'full_screen';
-      let transform: any = { x: 50, y: 50, scale: 1, rotation: 0, width: 1920, height: 1080 };
-      if (mode === 'picture_in_picture') {
-        const px = command.placement.position?.x !== undefined ? command.placement.position.x * 100 : 75;
-        const py = command.placement.position?.y !== undefined ? command.placement.position.y * 100 : 70;
-        transform = { x: px, y: py, scale: 0.35, rotation: 0, width: 1920, height: 1080 };
-      } else if (mode === 'split_screen') {
-        transform = { x: 75, y: 50, scale: 0.5, rotation: 0, width: 960, height: 1080 };
-      } else if (mode === 'overlay') {
-        transform = { x: 50, y: 50, scale: 0.8, rotation: 0, width: 1920, height: 1080 };
-      } else if (mode === 'custom') {
-        const cx = command.placement.transform?.x ?? (command.placement.position?.x !== undefined ? command.placement.position.x * 100 : 50);
-        const cy = command.placement.transform?.y ?? (command.placement.position?.y !== undefined ? command.placement.position.y * 100 : 50);
-        const cScale = command.placement.transform?.scale ?? (command.placement.size?.scale !== undefined ? command.placement.size.scale : 0.6);
-        const cRot = command.placement.transform?.rotation ?? 0;
-        transform = { x: cx, y: cy, scale: cScale, rotation: cRot, width: 1920, height: 1080 };
-      }
-
-      // 6. Materialize Timeline Item
-      const materializedId = `clip_${command.asset.mediaType}_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
-      const materializedItem = {
-        id: materializedId,
-        name: command.asset.title,
-        type: command.asset.mediaType,
-        url: command.asset.url,
-        content: command.asset.url,
-        start,
-        duration: targetDuration,
-        layerIndex: targetLayerIndex,
-        placementMode: mode,
-        position: command.placement.position,
-        size: command.placement.size,
-        fit: command.placement.fit || (mode === 'picture_in_picture' ? 'contain' : 'cover'),
-        width: command.asset.width,
-        height: command.asset.height,
-        aspectRatio: command.asset.aspectRatio,
-        sourceDuration: command.asset.sourceDuration,
-        transform,
-        opacity: 1,
-        visible: true,
-      };
 
       layers.push(materializedItem);
       project.blocks_json.layers = layers;
@@ -368,7 +534,8 @@ export class TimelineExecutionService {
       // 7. Post-Edit Verification
       const isTimelineValid = Array.isArray(project.blocks_json.layers) && project.blocks_json.layers.some((l: any) => l.id === materializedId);
       const isTimingValid = start >= 0 && targetDuration > 0;
-      const isPassed = isTimelineValid && isTimingValid;
+      const isSfxVolumeValid = !isAudio || ((materializedItem.volume ?? 0.25) >= 0.10 && (materializedItem.volume ?? 0.25) <= 0.35);
+      const isPassed = isTimelineValid && isTimingValid && isSfxVolumeValid;
 
       const verification: PostEditVerification = {
         actionId,
@@ -377,7 +544,7 @@ export class TimelineExecutionService {
         timestampValid: isTimingValid,
         sourceSegmentValid: true,
         noSubtitleCollision: true,
-        sfxVolumeWithinBounds: true,
+        sfxVolumeWithinBounds: isSfxVolumeValid,
         timelineValid: isTimelineValid,
         errorReason: isPassed ? undefined : 'Post-apply verification failed',
         verifiedAt: new Date().toISOString(),

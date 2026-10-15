@@ -32,6 +32,9 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   onUpdateCanvasSettings,
   activePresetId = "tiktok",
   onUpdatePreset,
+  projectId,
+  contextItems,
+  onApplyCaptionDesignPlan,
 }) => {
   const [animationTab, setAnimationTab] = React.useState<"in" | "out">("in");
   const [openSections, setOpenSections] = React.useState<string[]>([
@@ -94,13 +97,16 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
       {/* Content */}
       <div className="flex-1 overflow-y-auto custom-scrollbar pb-8">
         {/* 1. TEXT CONTROLS */}
-        {selectedItem.type === "text" && onUpdateText && (
+        {(selectedItem.type === "text" || selectedItem.type === "subtitle") && onUpdateText && (
           <TextControls
             selectedItem={selectedItem}
             onUpdateText={onUpdateText}
             onApplyStyleToAllText={onApplyStyleToAllText}
             openSections={openSections}
             toggleSection={toggleSection}
+            projectId={projectId}
+            contextItems={contextItems}
+            onApplyCaptionDesignPlan={onApplyCaptionDesignPlan}
           />
         )}
 

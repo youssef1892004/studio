@@ -1,7 +1,7 @@
 export interface PropertiesPanelProps {
     selectedItem: {
         id: string;
-        type: 'video' | 'voice' | 'image' | 'text' | 'scene' | 'music';
+        type: 'video' | 'voice' | 'image' | 'text' | 'subtitle' | 'scene' | 'music';
         volume?: number;
         playbackRate?: number;
         name?: string;
@@ -78,6 +78,9 @@ export interface PropertiesPanelProps {
     onUpdateCanvasSettings?: (settings: any) => void;
     activePresetId?: string;
     onUpdatePreset?: (presetId: string) => void;
+    projectId?: string;
+    contextItems?: any[];
+    onApplyCaptionDesignPlan?: (plan: any, selectedIds?: string[]) => void;
 }
 
 export type SelectedItem = NonNullable<PropertiesPanelProps['selectedItem']>;

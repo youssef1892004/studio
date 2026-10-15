@@ -14,7 +14,7 @@ export enum FrameRoundingPolicy {
   ROUND_CEIL = 'ROUND_CEIL',
 }
 
-const EPSILON = 1e-6;
+const EPSILON = 1e-4;
 
 export class FrameTime {
   /**

@@ -15,6 +15,7 @@ interface UseKeyboardShortcutsProps {
     onPaste?: () => void;
     onUndo?: () => void;
     onRedo?: () => void;
+    onSplit?: () => void;
 }
 
 export const useKeyboardShortcuts = ({
@@ -30,7 +31,8 @@ export const useKeyboardShortcuts = ({
     onCopy,
     onPaste,
     onUndo,
-    onRedo
+    onRedo,
+    onSplit
 }: UseKeyboardShortcutsProps) => {
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
@@ -74,6 +76,12 @@ export const useKeyboardShortcuts = ({
                         onSelectAll?.();
                     }
                     break;
+                case 'KeyS':
+                    if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+                        e.preventDefault();
+                        onSplit?.();
+                    }
+                    break;
                 case 'Space':
                     e.preventDefault();
                     handlePlayPause();
@@ -88,8 +96,7 @@ export const useKeyboardShortcuts = ({
                 case 'Backspace':
                     if (selectedItemIds.length > 0) {
                         onDeleteMultiple?.();
-                    }
-                    if (activeBlockId && onDelete) {
+                    } else if (activeBlockId && onDelete) {
                         onDelete();
                     }
                     break;
@@ -111,6 +118,7 @@ export const useKeyboardShortcuts = ({
         onCopy,
         onPaste,
         onUndo,
-        onRedo
+        onRedo,
+        onSplit
     ]);
 };

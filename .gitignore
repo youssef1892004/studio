@@ -57,6 +57,7 @@ video_to_text/pkg/whisper.cpp/bindings/java/bin/
 *.key
 *.pem
 .tmp_forensic/
+.tmp_*/
 debug/
 debug_real_ui/
 debug_real_ui_13/

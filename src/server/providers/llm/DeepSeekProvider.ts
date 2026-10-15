@@ -10,9 +10,12 @@ export class DeepSeekProvider implements ILLMProvider {
     
     this.openai = new OpenAI({
       apiKey: rawKey,
-      baseURL: "https://api.deepseek.com/v1" // Official OpenAI-compatible DeepSeek endpoint
+      baseURL: "https://api.deepseek.com/v1", // Official OpenAI-compatible DeepSeek endpoint
+      timeout: 25000, // 25s safety timeout to prevent hanging requests
+      maxRetries: 0,
     });
-    this.model = process.env.DEEPSEEK_MODEL || 'deepseek-v4-pro';
+    const configuredModel = process.env.DEEPSEEK_MODEL || 'deepseek-chat';
+    this.model = configuredModel === 'deepseek-v4-pro' ? 'deepseek-chat' : configuredModel;
   }
 
   async generateCompletionWithUsage(messages: LLMMessage[], jsonMode: boolean = false): Promise<LLMCompletionResult> {

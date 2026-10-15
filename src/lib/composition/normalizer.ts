@@ -215,10 +215,10 @@ export class TimelineNormalizer {
     const durSec = Math.max(0, item.duration || 5.0);
     const trimSec = Math.max(0, item.mediaStartOffset || 0);
 
-    const startFrame = FrameTime.secondsToFrame(startSec, fps, FrameRoundingPolicy.ROUND_FLOOR);
+    const startFrame = FrameTime.secondsToFrame(startSec, fps, FrameRoundingPolicy.ROUND_NEAREST);
     const durationFrames = FrameTime.secondsToFrame(durSec, fps, FrameRoundingPolicy.ROUND_NEAREST);
     const endFrame = startFrame + durationFrames;
-    const sourceStartFrame = FrameTime.secondsToFrame(trimSec, fps, FrameRoundingPolicy.ROUND_FLOOR);
+    const sourceStartFrame = FrameTime.secondsToFrame(trimSec, fps, FrameRoundingPolicy.ROUND_NEAREST);
 
     const isBg = !!itemAny.isBackground || (
       (item.layerIndex ?? 0) === minLayerIndex && (type === 'video' || type === 'scene')
@@ -282,6 +282,12 @@ export class TimelineNormalizer {
         letterSpacing: style.letterSpacing || 0,
         textShadow: style.textShadow,
         textStroke: style.textStroke,
+        emphasis: style.emphasis,
+        captionTemplate: style.captionTemplate,
+        templateConfig: style.templateConfig,
+        borderRadius: style.borderRadius,
+        padding: style.padding,
+        words: item.words || style.words,
       };
     }
 
@@ -302,15 +308,82 @@ export class TimelineNormalizer {
     const isHidden = (item as any).hidden === true || item.visible === false;
     const isLocked = (item as any).locked === true;
 
+    // Resolve Transition and Centered Transition Intervals
+    let layerStartFrame = startFrame;
+    let layerEndFrame = endFrame;
+    let layerSourceStartFrame = sourceStartFrame;
+
+    const rawTrans = (item as any).transition;
+    const transitionIn = (item as any).transitionIn || (rawTrans?.role === 'in' ? rawTrans : !rawTrans?.role && !(item as any).transitionOut ? rawTrans : undefined);
+    const transitionOut = (item as any).transitionOut || (rawTrans?.role === 'out' ? rawTrans : undefined);
+
+    let canonicalTransIn: any = undefined;
+    let canonicalTransOut: any = undefined;
+
+    if (transitionIn && transitionIn.duration > 0) {
+      const dur = transitionIn.duration || 0.5;
+      const halfDFrames = FrameTime.secondsToFrame(dur / 2, fps, FrameRoundingPolicy.ROUND_NEAREST);
+      const boundaryFrame = startFrame;
+      const transStartFrame = Math.max(0, boundaryFrame - halfDFrames);
+      const transEndFrame = boundaryFrame + halfDFrames;
+
+      // Extend incoming clip backward so both outgoing and incoming are rendered during transition
+      layerStartFrame = transStartFrame;
+      const playbackRate = item.playbackRate || 1.0;
+      layerSourceStartFrame = Math.max(0, sourceStartFrame - Math.round(halfDFrames * playbackRate));
+
+      canonicalTransIn = {
+        id: transitionIn.id || `trans_in_${item.id}`,
+        presetId: transitionIn.presetId || 'cross_dissolve',
+        duration: dur,
+        fromClipId: transitionIn.fromClipId,
+        toClipId: transitionIn.toClipId || item.id,
+        direction: transitionIn.direction,
+        params: transitionIn.params,
+        role: 'in' as const,
+        boundaryFrame,
+        transitionStartFrame: transStartFrame,
+        transitionEndFrame: transEndFrame,
+      };
+    }
+
+    if (transitionOut && transitionOut.duration > 0) {
+      const dur = transitionOut.duration || 0.5;
+      const halfDFrames = FrameTime.secondsToFrame(dur / 2, fps, FrameRoundingPolicy.ROUND_NEAREST);
+      const boundaryFrame = endFrame;
+      const transStartFrame = Math.max(0, boundaryFrame - halfDFrames);
+      const transEndFrame = boundaryFrame + halfDFrames;
+
+      // Extend outgoing clip forward so it remains rendered beneath incoming clip during transition
+      layerEndFrame = transEndFrame;
+
+      canonicalTransOut = {
+        id: transitionOut.id || `trans_out_${item.id}`,
+        presetId: transitionOut.presetId || 'cross_dissolve',
+        duration: dur,
+        fromClipId: transitionOut.fromClipId || item.id,
+        toClipId: transitionOut.toClipId,
+        direction: transitionOut.direction,
+        params: transitionOut.params,
+        role: 'out' as const,
+        boundaryFrame,
+        transitionStartFrame: transStartFrame,
+        transitionEndFrame: transEndFrame,
+      };
+    }
+
+    const zBase = item.layerIndex ?? (index + 10);
+    const zIndex = canonicalTransIn ? zBase + 0.1 : zBase;
+
     return {
       id: item.id,
       name: displayName,
       type,
-      startFrame,
-      endFrame,
-      durationFrames,
-      sourceStartFrame,
-      zIndex: item.layerIndex ?? (index + 10),
+      startFrame: layerStartFrame,
+      endFrame: layerEndFrame,
+      durationFrames: layerEndFrame - layerStartFrame,
+      sourceStartFrame: layerSourceStartFrame,
+      zIndex,
       visible: !isHidden,
       hidden: isHidden,
       locked: isLocked,
@@ -318,6 +391,11 @@ export class TimelineNormalizer {
       source,
       textData,
       audioData,
+      transition: canonicalTransIn || canonicalTransOut,
+      transitions: {
+        in: canonicalTransIn,
+        out: canonicalTransOut,
+      },
       adjustments: item.adjustments ? {
         brightness: item.adjustments.brightness,
         contrast: item.adjustments.contrast,

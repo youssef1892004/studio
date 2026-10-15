@@ -23,8 +23,11 @@ export const usePlaybackClock = ({
     const lastRenderTimeRef = useRef<number>(0);
 
     const setTime = useCallback((time: number) => {
-        currentTimeRef.current = time;
-        setCurrentTime(time);
+        if (!Number.isFinite(time)) return;
+        const clamped = Math.max(0, time);
+        if (Math.abs(currentTimeRef.current - clamped) < 0.001) return;
+        currentTimeRef.current = clamped;
+        setCurrentTime(clamped);
         lastRenderTimeRef.current = performance.now();
     }, []);
 
@@ -45,11 +48,12 @@ export const usePlaybackClock = ({
             const prevTime = currentTimeRef.current;
             const newTime = prevTime + clampedDelta;
             
-            if (newTime >= maxTime) {
-                currentTimeRef.current = maxTime;
-                setCurrentTime(maxTime);
-                onTick(maxTime);
-                return; // Let the other effect handle the 'end' event
+            if (maxTime > 0 && newTime >= maxTime) {
+                currentTimeRef.current = 0;
+                setCurrentTime(0);
+                onTick(0);
+                onEnd();
+                return;
             }
 
             currentTimeRef.current = newTime;
@@ -57,8 +61,8 @@ export const usePlaybackClock = ({
             // Fire external 60fps listeners (auto-scroll)
             onTick(newTime);
 
-            // Throttle React renders to ~15fps (every 66ms) to prevent UI jank
-            if (timestamp - lastRenderTimeRef.current > 66) {
+            // Update React state at ~30fps (every 32ms) to ensure smooth preview video cadence without UI jank
+            if (timestamp - lastRenderTimeRef.current >= 32) {
                 setCurrentTime(newTime);
                 lastRenderTimeRef.current = timestamp;
             }
@@ -74,15 +78,7 @@ export const usePlaybackClock = ({
         return () => {
             if (animationFrame) cancelAnimationFrame(animationFrame);
         };
-    }, [isPlaying, playbackRate, maxTime, onTick]);
-
-    // Handle end of playback
-    useEffect(() => {
-        if (isPlaying && currentTime >= maxTime && maxTime > 0) {
-            onEnd();
-            setTime(0);
-        }
-    }, [currentTime, isPlaying, maxTime, onEnd, setTime]);
+    }, [isPlaying, playbackRate, maxTime, onTick, onEnd]);
 
     return {
         currentTime,

@@ -2,38 +2,50 @@ import crypto from 'crypto';
 import { 
   EditPlan, 
   EditSuggestion, 
-  AnalyzePlanRequest 
+  AnalyzePlanRequest,
+  AnalysisCoverageReport,
+  TemporalConcept
 } from '../editing-intelligence.types';
 import { SignalAggregator } from '../signals/SignalAggregator';
 import { SceneAnalyzer } from '../signals/SceneAnalyzer';
 import { CreativeIntentEngine } from './CreativeIntentEngine';
-
 import { PlacementCalculator } from '../execution/PlacementCalculator';
 
 /**
- * Edit Plan Generator
- * Orchestrates the Phase 1 & Phase 3 AI Editing Intelligence pipeline:
- * Signals -> Silence Classification -> Scene Analysis -> Creative Intent -> Timing Drift Gate -> Validated EditPlan.
+ * Edit Plan Generator (Full-Video Intelligence Upgrade)
+ * 
+ * Orchestrates full-video editing analysis:
+ * 1. Deterministic Signal Aggregation (Audio/video tracks, word timestamps, silences, boundary gaps).
+ * 2. Full-Video Chunked Scene Analysis (0 to duration, no slice truncation, retry & fallback).
+ * 3. Grounded Creative Intent with Temporal Concept Map.
+ * 4. Timing Drift Gate (Strict evidence-to-placement bounds).
+ * 5. Deterministic Coverage & Completeness Diagnostics.
  */
 export class EditPlanGenerator {
   public static async generatePlan(request: AnalyzePlanRequest): Promise<EditPlan> {
     const { project, videoTrackItems = [], density = 'balanced' } = request;
     const projectId = request.projectId || project?.id || 'proj_unknown';
 
-    // 1. Signal Aggregation (Deterministic speech timing, clips, silences)
+    // 1. Signal Aggregation (Deterministic speech timing, clips, silences, boundary gaps)
     const signals = SignalAggregator.aggregate({
       project,
       videoTrackItems,
       transcriptSegments: request.transcriptSegments,
       transcriptText: request.transcriptText,
+      transcriptWords: request.transcriptWords,
     });
 
-    // 2. Semantic Scene Analysis (LLM narrative extraction + deterministic fallback)
-    const scenes = await SceneAnalyzer.analyze(signals);
+    // 2. Semantic Scene Analysis with Full-Video Diagnostics
+    const sceneDiagnostics = await SceneAnalyzer.analyzeWithDiagnostics(signals);
+    const scenes = sceneDiagnostics.scenes;
     signals.scenes = scenes;
 
-    // 3. Creative Intent Evaluation (Conservative suggestions)
-    const rawSuggestions = CreativeIntentEngine.evaluate(signals, scenes, density);
+    // 3. Creative Intent Evaluation & Temporal Concept Mapping
+    const { suggestions: rawSuggestions, temporalConceptMap } = CreativeIntentEngine.evaluateWithConcepts(
+      signals, 
+      scenes, 
+      density
+    );
 
     // 4. Validate & Sanitize Suggestions with Timing Drift Gate
     const validSuggestions: EditSuggestion[] = [];
@@ -71,10 +83,15 @@ export class EditPlanGenerator {
       validSuggestions.push(s);
     }
 
-    // 5. Generate Summary Statistics
+    // 5. Build Deterministic Coverage Report (Distinguishes transcript coverage vs visual density)
+    const coverageReport = this.buildCoverageReport(signals, sceneDiagnostics);
+
+    // 6. Generate Summary Statistics
     const brollCount = validSuggestions.filter(s => s.type === 'visual_broll').length;
     const sfxCount = validSuggestions.filter(s => s.type === 'sound_effect').length;
     const transitionCount = validSuggestions.filter(s => s.type === 'transition').length;
+    const pacingCutCount = validSuggestions.filter(s => s.type === 'pacing_cut').length;
+    const unverifiedGapsCount = signals.silences.filter(s => s.category === 'unverified_long_gap').length;
     const otherCount = validSuggestions.length - (brollCount + sfxCount + transitionCount);
 
     const planId = `plan_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
@@ -88,13 +105,117 @@ export class EditPlanGenerator {
       density,
       scenes,
       suggestions: validSuggestions,
+      coverageReport,
+      temporalConceptMap,
       summary: {
         totalSuggestions: validSuggestions.length,
         brollCount,
         sfxCount,
         transitionCount,
+        pacingCutCount,
         otherCount,
+        estimatedCoverage: signals.visualCoverage,
+        silencePointsIdentified: signals.silences.length,
+        unverifiedGapsCount,
       },
+    };
+  }
+
+  /**
+   * Constructs the deterministic AnalysisCoverageReport.
+   * Differentiates transcript coverage, unprocessed intervals, and speech-free sections.
+   */
+  private static buildCoverageReport(
+    signals: ReturnType<typeof SignalAggregator.aggregate>,
+    diagnostics: {
+      scenes: any[];
+      windowsCount: number;
+      windowsProcessed: number;
+      failedWindows: number;
+      isFullCoverage: boolean;
+    }
+  ): AnalysisCoverageReport {
+    const { duration, transcriptSegments, words, silences, visualCoverage } = signals;
+
+    const segmentCount = transcriptSegments.length;
+    const wordCount = words.length;
+
+    let earliest = 0;
+    let latest = duration;
+
+    if (words.length > 0) {
+      earliest = words[0].start;
+      latest = words[words.length - 1].end;
+    } else if (transcriptSegments.length > 0) {
+      earliest = transcriptSegments[0].start;
+      latest = transcriptSegments[transcriptSegments.length - 1].end;
+    }
+
+    // Calculate total speech duration vs untranscribed intervals
+    let totalSpeechDuration = 0;
+    transcriptSegments.forEach(s => {
+      totalSpeechDuration += Math.max(0, s.end - s.start);
+    });
+    totalSpeechDuration = Number(Math.min(duration, totalSpeechDuration).toFixed(2));
+    const untranscribedDuration = Number(Math.max(0, duration - totalSpeechDuration).toFixed(2));
+
+    // Identify any unanalyzed time ranges in scenes
+    const uncoveredRanges: { start: number; end: number; reason: string }[] = [];
+
+    // Check leading gap
+    if (earliest >= 3.0) {
+      uncoveredRanges.push({
+        start: 0,
+        end: earliest,
+        reason: 'Leading interval prior to first transcribed speech (Intro / silent / music)',
+      });
+    }
+
+    // Check trailing gap
+    if (duration - latest >= 3.0 && duration > 0) {
+      uncoveredRanges.push({
+        start: latest,
+        end: duration,
+        reason: 'Trailing interval after last transcribed word (Outro / demonstration / media)',
+      });
+    }
+
+    // Determine overall completeness status
+    let completenessStatus: 'complete' | 'partial' | 'failed' = 'complete';
+    if (diagnostics.failedWindows > 0 && diagnostics.windowsProcessed === 0) {
+      completenessStatus = 'failed';
+    } else if (diagnostics.failedWindows > 0 || (uncoveredRanges.length > 0 && segmentCount === 0)) {
+      completenessStatus = 'partial';
+    }
+
+    // Determine sections coverage (Opening, Middle, Tail)
+    const startCovered = earliest <= Math.max(25, duration * 0.35);
+    const endCovered = latest >= Math.min(duration - 25, duration * 0.65);
+    const middleCovered = transcriptSegments.length > 0 && transcriptSegments.some(
+      s => (s.start >= duration * 0.2 && s.end <= duration * 0.85) || (s.start <= duration * 0.5 && s.end >= duration * 0.5)
+    );
+
+    return {
+      videoDuration: duration,
+      transcriptSegmentCount: segmentCount,
+      transcriptWordCount: wordCount,
+      earliestTranscriptTimestamp: Number(earliest.toFixed(2)),
+      latestTranscriptTimestamp: Number(latest.toFixed(2)),
+      segmentsProcessed: segmentCount,
+      analysisWindowsCount: diagnostics.windowsCount,
+      analysisWindowsProcessed: diagnostics.windowsProcessed,
+      failedOrSkippedWindows: diagnostics.failedWindows,
+      completenessStatus,
+      status: completenessStatus,
+      sections: {
+        start: { covered: startCovered },
+        middle: { covered: middleCovered },
+        end: { covered: endCovered },
+      },
+      uncoveredTimeRanges: uncoveredRanges,
+      speechDuration: totalSpeechDuration,
+      untranscribedDuration,
+      visualCoverageRatio: visualCoverage,
     };
   }
 }

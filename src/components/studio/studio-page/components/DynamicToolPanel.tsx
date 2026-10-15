@@ -69,6 +69,14 @@ export function DynamicToolPanel({
         onVideoTrackUpdate={setVideoTrackItems}
         onInsertAIStockClip={handleInsertAIStockClip}
         onRemoveAIClip={handleRemoveAIClip}
+        onApplyCaptionDesignPlan={studio.handleApplyCaptionDesignPlan}
+        selectedItem={studio.selectedItem}
+        onUpdateText={studio.handleUpdateText}
+        onSeek={(time: number) => {
+          studio.timelineRef.current?.seek(time);
+          studio.setCurrentTime(time);
+        }}
+        onSelectItem={(id: string) => studio.setSelectedItemIds([id])}
       />
     </div>
   );

@@ -13,12 +13,13 @@ import { isCollidableVisual, resolveResizeCollision } from './timeline/utils/col
 import { useTimelineDrag } from './timeline/hooks/useTimelineDrag';
 import { useTimelineResize } from './timeline/hooks/useTimelineResize';
 import dynamic from 'next/dynamic';
-import { Play, Pause, ZoomIn, ZoomOut, Volume2, VolumeX, Eye, EyeOff, Lock, Unlock, Scissors, ChevronRight, ChevronLeft, Settings, SkipBack, SkipForward, Plus, Wand2, Trash2, Undo2, Redo2, MousePointer2, Layers, Activity } from 'lucide-react';
+import { Play, Pause, ZoomIn, ZoomOut, Volume2, VolumeX, Eye, EyeOff, Lock, Unlock, Scissors, ChevronRight, ChevronLeft, Settings, SkipBack, SkipForward, Plus, Wand2, Trash2, Undo2, Redo2, MousePointer2, Layers, Activity, Sparkles } from 'lucide-react';
 import { useKeyboardShortcuts } from './timeline/hooks/useKeyboardShortcuts';
 import { useViewportEngine } from './timeline/hooks/useViewportEngine';
 import { getVisibleItems } from './timeline/utils/viewportEngine';
 import { useTimelineSelection, TrackLayout } from './timeline/hooks/useTimelineSelection';
 import { usePlaybackClock } from './timeline/hooks/usePlaybackClock';
+import { findEligibleBoundaries, removeTransitionFromBoundary, updateTransitionDuration, type TimelineBoundary } from '@/lib/transitions/transition-boundary';
 
 // --- Timeline Audio Player Component ---
 const TimelineAudioPlayer = React.memo(({ item, currentTime, isPlaying, playbackRate, masterVolume }: any) => {
@@ -418,31 +419,64 @@ const TimeRuler = ({
     const rulerRef = useRef<HTMLDivElement>(null);
 
     const isDraggingRef = useRef(false);
+    const rafIdRef = useRef<number | null>(null);
+    const lastMouseXRef = useRef<number | null>(null);
+    const lastSeekTimeRef = useRef<number>(-1);
+    const cleanupDragRef = useRef<(() => void) | null>(null);
+
+    useEffect(() => {
+        return () => {
+            if (rafIdRef.current !== null) {
+                cancelAnimationFrame(rafIdRef.current);
+                rafIdRef.current = null;
+            }
+            cleanupDragRef.current?.();
+        };
+    }, []);
 
     const handleSeekAtMouse = useCallback((clientX: number) => {
         if (!rulerRef.current) return;
         const rect = rulerRef.current.getBoundingClientRect();
         const x = clientX - rect.left;
-        const newTime = x / zoomLevel;
-        onSeek(Math.max(0, Math.min(duration, newTime)));
+        const newTime = Math.max(0, Math.min(duration, x / zoomLevel));
+        if (Math.abs(lastSeekTimeRef.current - newTime) < 0.001) return;
+        lastSeekTimeRef.current = newTime;
+        onSeek(newTime);
     }, [zoomLevel, duration, onSeek]);
 
     const handleMouseDown = (e: React.MouseEvent) => {
+        cleanupDragRef.current?.();
         isDraggingRef.current = true;
         handleSeekAtMouse(e.clientX);
 
         const handleMouseMove = (ev: MouseEvent) => {
-            if (isDraggingRef.current) {
-                handleSeekAtMouse(ev.clientX);
+            if (!isDraggingRef.current) return;
+            lastMouseXRef.current = ev.clientX;
+            if (rafIdRef.current === null) {
+                rafIdRef.current = requestAnimationFrame(() => {
+                    rafIdRef.current = null;
+                    if (isDraggingRef.current && lastMouseXRef.current !== null) {
+                        handleSeekAtMouse(lastMouseXRef.current);
+                    }
+                });
             }
         };
         const handleMouseUp = () => {
             isDraggingRef.current = false;
-            window.removeEventListener('mousemove', handleMouseMove);
-            window.removeEventListener('mouseup', handleMouseUp);
+            if (rafIdRef.current !== null) {
+                cancelAnimationFrame(rafIdRef.current);
+                rafIdRef.current = null;
+            }
+            cleanupDragRef.current?.();
         };
+
         window.addEventListener('mousemove', handleMouseMove);
         window.addEventListener('mouseup', handleMouseUp);
+        cleanupDragRef.current = () => {
+            window.removeEventListener('mousemove', handleMouseMove);
+            window.removeEventListener('mouseup', handleMouseUp);
+            cleanupDragRef.current = null;
+        };
     };
 
     // [PERF-005] Memoize ticks generation
@@ -672,6 +706,7 @@ interface TimelineProps {
     onMultiSelect?: (ids: string[]) => void;
     activeTool?: 'select' | 'razor';
     onSplit?: (itemId: string, splitTime: number, trackType: TrackType) => void;
+    onSplitAtPlayhead?: () => void;
     onToolChange?: (tool: 'select' | 'razor') => void;
     onDelete?: () => void;
     onUndo?: () => void;
@@ -707,7 +742,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     onAddBlock, videoTrackItems = [], onVideoTrackUpdate,
     activeBlockId, onActiveMediaChange, onTimeUpdate, onIsPlayingChange, onTrackVolumeChange, masterVolume = 1,
     selectedItemIds = [], onVideoClick, onMultiSelect, onPlaybackRateChange, activeTool,
-    onSplit, onToolChange, onDelete, onUndo, onRedo, canUndo, canRedo,
+    onSplit, onSplitAtPlayhead, onToolChange, onDelete, onUndo, onRedo, canUndo, canRedo,
     zoomLevel = 50, manualLayerCount = 2, layers, onLayerUpdate, onRequestAddLayer, onLayerReorder,
     onDeleteLayer, onClearLayer, onDuplicateLayer, onItemAdded,
     // [CREATOR MODE]
@@ -839,15 +874,16 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         };
     }, []);
 
-    // --- Data Sanitization (Self-Healing) ---
+    // --- Data Sanitization (Self-Healing) & Stability Engine ---
+    const durationCheckCacheRef = useRef<Map<string, string>>(new Map());
+    const resolvingDurationsRef = useRef<Set<string>>(new Set());
+
     useEffect(() => {
         if (!videoTrackItems || !onVideoTrackUpdate) return;
 
-        // [FIX] Build batch of sync fixes to avoid N updates
         const patchById = new Map<string, Partial<TimelineItem>>();
 
         for (const item of videoTrackItems) {
-            // [FIX] Only video/scene/music/voice/audio can have resolvable media duration
             const isDurationResolvable =
                 (item.type === 'video' || item.type === 'scene' || item.type === 'music' || item.type === 'voice' || item.type === 'audio') &&
                 !MediaClassifier.isImage(item);
@@ -859,8 +895,17 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 !Number.isFinite(item.sourceDuration) ||
                 (item.sourceDuration ?? 0) <= 0;
 
+            const url = getMediaUrl(item);
+
+            // Compute stability signature
+            const itemSig = `${item.id}:${url || ''}:${item.duration}:${item.sourceDuration}:${item.isDurationResolved}`;
+            if (durationCheckCacheRef.current.get(item.id) === itemSig) {
+                continue;
+            }
+
             // For non-resolvable types: sync patch only
             if (!isDurationResolvable && (brokenDuration || needsResolve)) {
+                durationCheckCacheRef.current.set(item.id, itemSig);
                 const safeDur =
                     Number.isFinite(item.duration) && (item.duration ?? 0) > 0 && (item.duration ?? 0) < 36000
                         ? (item.duration as number)
@@ -869,14 +914,14 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 continue;
             }
 
-            // Skip non-resolvable that don't need fixing
-            if (!isDurationResolvable) continue;
-
-            const url = getMediaUrl(item);
-            const kind = getKind(item);
+            if (!isDurationResolvable) {
+                durationCheckCacheRef.current.set(item.id, itemSig);
+                continue;
+            }
 
             // If no url: sync patch only
             if (!url && (brokenDuration || needsResolve)) {
+                durationCheckCacheRef.current.set(item.id, itemSig);
                 const safeDur =
                     Number.isFinite(item.duration) && (item.duration ?? 0) > 0 && (item.duration ?? 0) < 36000
                         ? (item.duration as number)
@@ -885,42 +930,50 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 continue;
             }
 
-            if (!url) continue;
+            if (!url) {
+                durationCheckCacheRef.current.set(item.id, itemSig);
+                continue;
+            }
 
-            // 1) Use centralized cache helper
-            // If already resolved/cached, this returns immediately.
-            // If pending, it returns the existing promise.
-            // If new, it starts a resolve.
-            getDurationCached(url, kind).then((dur) => {
+            // If already resolved and duration is valid, cache signature and continue
+            if (item.isDurationResolved && !brokenDuration && Number.isFinite(item.sourceDuration) && (item.sourceDuration ?? 0) > 0) {
+                durationCheckCacheRef.current.set(item.id, itemSig);
+                continue;
+            }
+
+            if (resolvingDurationsRef.current.has(item.id)) {
+                continue;
+            }
+
+            resolvingDurationsRef.current.add(item.id);
+            durationCheckCacheRef.current.set(item.id, itemSig);
+
+            const kind = getKind(item);
+            getDurationCached(url, kind).then((resolvedDur) => {
+                resolvingDurationsRef.current.delete(item.id);
+                const validDur = Number.isFinite(resolvedDur) && resolvedDur > 0 ? resolvedDur : (item.duration || 5);
+
                 onVideoTrackUpdate(prev => {
                     const current = prev.find(i => i.id === item.id);
-                    if (!current) return prev; // Item removed
+                    if (!current) return prev;
 
-                    // Update if duration changed or was not resolved
-                    // [Fix] Respect trimmed duration!
-                    // If not resolved: set duration = full source duration
-                    // If resolved: only update sourceDuration if it changed (don't touch duration)
                     if (!current.isDurationResolved) {
-                        return prev.map(i => i.id === item.id ? { ...i, duration: dur, sourceDuration: dur, isDurationResolved: true } : i);
-                    } else if (current.sourceDuration !== dur) {
-                        return prev.map(i => i.id === item.id ? { ...i, sourceDuration: dur } : i);
+                        return prev.map(i => i.id === item.id ? { ...i, duration: validDur, sourceDuration: validDur, isDurationResolved: true } : i);
+                    } else if (current.sourceDuration !== validDur) {
+                        return prev.map(i => i.id === item.id ? { ...i, sourceDuration: validDur } : i);
                     }
                     return prev;
                 });
+            }).catch(() => {
+                resolvingDurationsRef.current.delete(item.id);
             });
-            // We don't need complex token/url checks here because getDurationCached handles the promise stability
-            // and the setState functional update checks if item still exists.
-            continue;
-
         }
 
-        // [FIX] Apply batched sync fixes in one update
-        if (patchById.size) {
+        if (patchById.size > 0) {
             onVideoTrackUpdate(prev =>
                 prev.map(i => (patchById.has(i.id) ? { ...i, ...patchById.get(i.id)! } : i))
             );
         }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [videoTrackItems]);
 
     // --- Layer Context Menu ---
@@ -946,6 +999,63 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         });
     };
 
+    const handleCloseGapsOnTrack = useCallback((trackId: string) => {
+        if (!onVideoTrackUpdate) return;
+        const isVideo = trackId.startsWith('t-video-');
+        const isMusic = trackId.startsWith('t-music-');
+        if (!isVideo && !isMusic) return;
+
+        const layerIndex = parseInt(trackId.replace(isVideo ? 't-video-' : 't-music-', ''), 10);
+        if (isNaN(layerIndex)) return;
+
+        const trackItems = videoTrackItems.filter(i => {
+            const itemLayer = i.layerIndex ?? 0;
+            if (itemLayer !== layerIndex) return false;
+            if (isVideo) return i.type === 'image' || i.type === 'scene' || i.type === 'video' || i.type === 'text';
+            if (isMusic) return i.type === 'music' || i.type === 'audio' || i.type === 'voice';
+            return false;
+        });
+
+        if (trackItems.length <= 1) {
+            toast('لا توجد مسافات كافية لإغلاقها في هذا المسار', { icon: 'ℹ️' });
+            return;
+        }
+
+        const sorted = [...trackItems].sort((a, b) => a.start - b.start);
+        let currentPosition = sorted[0].start;
+        const newStarts = new Map<string, number>();
+        let hasGaps = false;
+
+        for (let idx = 0; idx < sorted.length; idx++) {
+            const item = sorted[idx];
+            if (idx > 0) {
+                if (Math.abs(item.start - currentPosition) > 0.005) {
+                    hasGaps = true;
+                }
+                newStarts.set(item.id, currentPosition);
+                currentPosition += item.duration;
+            } else {
+                newStarts.set(item.id, item.start);
+                currentPosition = item.start + item.duration;
+            }
+        }
+
+        if (!hasGaps) {
+            toast('لا توجد مسافات بين العناصر في هذا المسار', { icon: 'ℹ️' });
+            return;
+        }
+
+        const before = { videoTrackItems };
+        onVideoTrackUpdate(prev => prev.map(item => {
+            if (newStarts.has(item.id)) {
+                return { ...item, start: newStarts.get(item.id)! };
+            }
+            return item;
+        }), { action: 'MOVE_ITEMS', before });
+
+        toast.success('تم إغلاق جميع المسافات بين العناصر بنجاح');
+    }, [videoTrackItems, onVideoTrackUpdate]);
+
     const { settings } = usePerformance();
     const [waveformStyle, setWaveformStyle] = useState<'bars' | 'smooth' | 'cyber'>('bars');
 
@@ -967,6 +1077,8 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
     // Resizing State
     const [mouseTime, setMouseTime] = useState(0); // For razor cursor
+    const [selectedTransitionId, setSelectedTransitionId] = useState<string | null>(null);
+    const [resizingTransition, setResizingTransition] = useState<{ id: string; edge: 'start' | 'end'; initialDuration: number; initialX: number; maxDuration: number } | null>(null);
 
     // --- State & Refs ---
     const beforeSnapshotRef = useRef<any>(null);
@@ -987,6 +1099,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     const lastActiveItemIdRef = useRef<string | null>(null);
     const lastActiveVolumeRef = useRef<number | undefined>(undefined);
     const lastTimestampRef = useRef<number>(0);
+    const lastSyncedTimeRef = useRef<number>(-1);
 
     // [CONC-001] Avoid stale closures — handled internally by usePlaybackClock
     // const [manualLayerCount, setManualLayerCount] = useState(2); // Lifted
@@ -1034,17 +1147,18 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     // Tracks configuration
     // Tracks configuration
     const tracks: Track[] = useMemo(() => {
-        // [PERF-001] Pre-filter items to avoid repeating the filter inside loops
-        const visualItems = videoTrackItems.filter(i => i.type === 'image' || i.type === 'scene' || i.type === 'video' || i.type === 'text' || i.type === 'voice');
+        // [PERF-001] Strict media classification
+        const visualItems = videoTrackItems.filter(i =>
+            i.type === 'image' || i.type === 'scene' || i.type === 'video' || i.type === 'text'
+        );
 
-        let maxLayer = 0;
-        visualItems.forEach(i => maxLayer = Math.max(maxLayer, i.layerIndex || 0));
+        let maxVisualLayer = 0;
+        visualItems.forEach(i => maxVisualLayer = Math.max(maxVisualLayer, i.layerIndex || 0));
 
-        // Ensure at least manual count, or cover all existing items
-        const layerCount = Math.max(maxLayer + 1, manualLayerCount);
+        // Use only visual layers from layersState
+        const visualLayers = layers?.filter(l => l.type !== 'audio') || [];
+        const layerCount = Math.max(maxVisualLayer + 1, visualLayers.length, manualLayerCount);
 
-        // [PERF-002] O(n) pre-grouping replaces the prior O(n × layers) filter loop.
-        // Previously: for each layer → filter all visualItems. Now: single pass builds Map.
         const visualByLayer = new Map<number, TimelineItem[]>();
         for (const item of visualItems) {
             const l = item.layerIndex ?? 0;
@@ -1052,25 +1166,27 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             visualByLayer.get(l)!.push(item);
         }
 
-        const musicItems = videoTrackItems.filter(i => i.type === 'music' || i.type === 'audio');
-        const musicByLayer = new Map<number, TimelineItem[]>();
-        for (const item of musicItems) {
+        // Audio items: SFX (audio), voiceover (voice), music (music)
+        const audioItems = videoTrackItems.filter(i =>
+            i.type === 'music' || i.type === 'audio' || i.type === 'voice'
+        );
+        const audioByLayer = new Map<number, TimelineItem[]>();
+        for (const item of audioItems) {
             const l = item.layerIndex ?? 0;
-            if (!musicByLayer.has(l)) musicByLayer.set(l, []);
-            musicByLayer.get(l)!.push(item);
+            if (!audioByLayer.has(l)) audioByLayer.set(l, []);
+            audioByLayer.get(l)!.push(item);
         }
 
-        let maxMusicLayer = 0;
-        musicItems.forEach(i => maxMusicLayer = Math.max(maxMusicLayer, i.layerIndex || 0));
-        const audioLayerCount = Math.max(2, maxMusicLayer + 2);
+        let maxAudioLayer = 0;
+        audioItems.forEach(i => maxAudioLayer = Math.max(maxAudioLayer, i.layerIndex || 0));
+        const audioLayerCount = Math.max(2, maxAudioLayer + 1);
 
         const videoTracks: Track[] = [];
         for (let i = 0; i < layerCount; i++) {
-            const layer = layers?.find(l => l.order === i);
-            const isLayerAudio = layer?.type === 'audio' || layer?.name?.toLowerCase().includes('audio');
+            const layer = visualLayers.find(l => l.order === i);
             videoTracks.push({
                 id: `t-video-${i}`,
-                type: (isLayerAudio ? 'music' : 'video') as TrackType,
+                type: 'video' as TrackType,
                 name: layer?.name || `Video ${i + 1}`,
                 isLocked: layer?.isLocked,
                 isHidden: layer ? !layer.isVisible : false,
@@ -1083,8 +1199,8 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             musicTracks.push({
                 id: `t-music-${i}`,
                 type: 'music',
-                name: `Audio / SFX ${i + 1}`,
-                items: musicByLayer.get(i) ?? []
+                name: i === 0 ? 'Voice / Audio' : `Audio / SFX ${i + 1}`,
+                items: audioByLayer.get(i) ?? []
             });
         }
 
@@ -1093,6 +1209,21 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             ...musicTracks
         ];
     }, [videoTrackItems, manualLayerCount, layers]);
+
+    const boundariesWithTransitions = useMemo(() => {
+        const boundaries = findEligibleBoundaries(videoTrackItems);
+        return boundaries.filter(b => !!b.existingTransition);
+    }, [videoTrackItems]);
+
+    const transitionsByTrack = useMemo(() => {
+        const map = new Map<string, TimelineBoundary[]>();
+        boundariesWithTransitions.forEach(b => {
+            const trackId = `t-video-${b.layerIndex}`;
+            if (!map.has(trackId)) map.set(trackId, []);
+            map.get(trackId)!.push(b);
+        });
+        return map;
+    }, [boundariesWithTransitions]);
 
     // --- Drag and Drop Handlers ---
     // --- Drag and Drop Handlers ---
@@ -1412,16 +1543,20 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             if (isAudio && onVideoTrackUpdate) {
                 const soundName = data.name || (data.url ? decodeURIComponent(data.url.split('/').pop()?.split('?')[0] || '') : 'Audio') || 'Audio';
                 const audioDur = (data.duration && data.duration > 0) ? data.duration : (estimatedDuration || 5);
+                const soundType: TimelineItem['type'] = data.type === 'voice' ? 'voice' : (data.type === 'audio' ? 'audio' : 'music');
+                const targetAudioLayer = trackId?.startsWith('t-music-') ? parseInt(trackId.replace('t-music-', ''), 10) : 0;
+                const safeAudioLayer = isNaN(targetAudioLayer) || targetAudioLayer < 0 ? 0 : targetAudioLayer;
+
                 const newItem: TimelineItem = {
                     id: uuidv4(),
                     start: dropAt,
                     duration: audioDur,
-                    type: 'music',
+                    type: soundType,
                     audioUrl: data.url,
                     url: data.url,
                     content: soundName,
-                    volume: 1,
-                    layerIndex: targetLayer,
+                    volume: typeof data.volume === 'number' ? data.volume : 1,
+                    layerIndex: safeAudioLayer,
                     isDurationResolved: !!data.duration,
                     sourceDuration: audioDur
                 };
@@ -1448,22 +1583,31 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             const movingItems = videoTrackItems.filter(i => movingIdsSet.has(i.id));
             const primaryItem = movingItems.find(i => i.id === primaryId);
 
-            console.log("MOVING ITEM", {
-                id: primaryItem?.id,
-                layerId: primaryItem?.layerId,
-                layerIndex: primaryItem?.layerIndex
-            });
-
             if (primaryItem && movingItems.length > 0) {
+                const isPrimaryAudio = primaryItem.type === 'audio' || primaryItem.type === 'voice' || primaryItem.type === 'music';
                 const isTargetMusic = trackId?.startsWith('t-music-') || trackId === 't-music';
+                const isTargetVideo = trackId?.startsWith('t-video-');
+
+                // Enforce strict media-to-track compatibility
+                if (isPrimaryAudio && isTargetVideo) {
+                    toast.error('لا يمكن نقل عنصر صوتي إلى مسار مرئي / Cannot move audio to a visual track');
+                    return;
+                }
+                if (!isPrimaryAudio && isTargetMusic) {
+                    toast.error('لا يمكن نقل عنصر مرئي أو نص إلى مسار صوتي / Cannot move visual or text to an audio track');
+                    return;
+                }
+
                 let targetLayer = primaryItem.layerIndex || 0;
                 let targetLayerId = primaryItem.layerId;
 
-                if (trackId?.startsWith('t-video-')) {
+                if (isTargetVideo && trackId) {
                     targetLayer = parseInt(trackId.replace('t-video-', ''), 10);
-                    targetLayerId = layers?.find(l => l.order === targetLayer)?.id;
-                } else if (trackId?.startsWith('t-music-')) {
+                    if (isNaN(targetLayer) || targetLayer < 0) targetLayer = 0;
+                    targetLayerId = layers?.find(l => l.order === targetLayer && l.type !== 'audio')?.id;
+                } else if (isTargetMusic && trackId) {
                     targetLayer = parseInt(trackId.replace('t-music-', ''), 10);
+                    if (isNaN(targetLayer) || targetLayer < 0) targetLayer = 0;
                 }
 
                 // Calculate offsets based on primary item
@@ -1481,65 +1625,65 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     return;
                 }
 
-                // Strict Collective Collision Check
-                let hasCollision = false;
+                // Strict Collective Collision Check (visual items only)
+                if (!isPrimaryAudio) {
+                    let hasCollision = false;
 
-                for (const item of movingItems) {
-                    const newStart = item.start + timeOffset;
-                    const newLayer = isTargetMusic ? 0 : (item.layerIndex || 0) + layerOffset;
-                    const newIsMusic = isTargetMusic ? true : item.type === 'music';
+                    for (const item of movingItems) {
+                        if (!isCollidableVisual(item.type)) continue;
 
-                    // If moving TO music, skip collision check because music tracks overlap
-                    if (newIsMusic) continue;
+                        const newStart = item.start + timeOffset;
+                        const newLayer = (item.layerIndex || 0) + layerOffset;
 
-                    if (!isCollidableVisual(item.type)) continue;
+                        // Get non-moving visual items on the target layer
+                        const layerItems = videoTrackItems.filter(i => {
+                            const iLayer = i.layerIndex || 0;
+                            return isCollidableVisual(i.type) && iLayer === newLayer && !movingIdsSet.has(i.id);
+                        });
 
-                    // Get non-moving items on the target layer
-                    const layerItems = videoTrackItems.filter(i => {
-                        const iLayer = i.layerIndex || 0;
-                        const isVisual = isCollidableVisual(i.type);
-                        return isVisual && iLayer === newLayer && !movingIdsSet.has(i.id);
-                    });
+                        // Check overlap with 5ms epsilon tolerance so abutting/snapped clips don't collide
+                        const EPSILON = 0.005;
+                        const collides = layerItems.some(staticItem => {
+                            const staticEnd = staticItem.start + staticItem.duration;
+                            const thisEnd = newStart + item.duration;
+                            return (newStart < (staticEnd - EPSILON) && thisEnd > (staticItem.start + EPSILON));
+                        });
 
-                    // Check overlap
-                    const collides = layerItems.some(staticItem => {
-                        const staticEnd = staticItem.start + staticItem.duration;
-                        const thisEnd = newStart + item.duration;
-                        return (newStart < staticEnd && thisEnd > staticItem.start);
-                    });
+                        if (collides) {
+                            hasCollision = true;
+                            break;
+                        }
 
-                    if (collides) {
-                        hasCollision = true;
-                        break;
-                    }
-
-                    // Track Lock Check
-                    if (layers && !newIsMusic) {
-                        const targetTrackLayer = layers.find(l => l.order === newLayer);
-                        if (targetTrackLayer && targetTrackLayer.isLocked) {
-                            toast.error('Cannot move items to a locked track');
-                            return;
+                        // Track Lock Check
+                        if (layers) {
+                            const targetTrackLayer = layers.find(l => l.order === newLayer && l.type !== 'audio');
+                            if (targetTrackLayer && targetTrackLayer.isLocked) {
+                                toast.error('Cannot move items to a locked track');
+                                return;
+                            }
                         }
                     }
+
+                    if (hasCollision) {
+                        toast.error('Cannot overlap clips. Move rejected.');
+                        return;
+                    }
                 }
 
-            if (hasCollision) {
-                    toast.error('Cannot overlap clips. Move rejected.');
-                    return;
-                }
-
-                // Apply Updates via functional update with History
+                // Apply Updates via functional update with History, preserving semantic types
                 onVideoTrackUpdate(prev => prev.map(i => {
                     if (movingIdsSet.has(i.id)) {
-                        const newLayerIndex = i.type === 'music' ? 0 : (i.layerIndex || 0) + layerOffset;
-                        const newLayerId = i.type === 'music' ? undefined : (layers?.find(l => l.order === newLayerIndex)?.id || targetLayerId);
-                        
+                        const newLayerIndex = Math.max(0, (i.layerIndex || 0) + layerOffset);
+                        const newLayerId = isPrimaryAudio
+                            ? undefined
+                            : (layers?.find(l => l.order === newLayerIndex && l.type !== 'audio')?.id || targetLayerId || i.layerId);
+
                         return {
                             ...i,
                             start: Math.max(0, i.start + timeOffset),
                             layerIndex: newLayerIndex,
                             layerId: newLayerId,
-                            type: (isTargetMusic && i.type !== 'music') ? 'music' as TrackType : i.type
+                            type: i.type // Strictly preserve semantic media type!
                         };
                     }
                     return i;
@@ -1680,8 +1824,11 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             }
         }
 
-        // Sync Time
-        onTimeUpdate?.(currentTime);
+        // Sync Time (throttle minor fluctuations to prevent parent update cascades)
+        if (Math.abs(lastSyncedTimeRef.current - currentTime) >= 0.016) {
+            lastSyncedTimeRef.current = currentTime;
+            onTimeUpdate?.(currentTime);
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [currentTime]);
 
@@ -1708,28 +1855,9 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     };
 
     const handleContainerClick = (e: React.MouseEvent) => {
-        if (activeTool === 'razor' && onSplit) {
-            if (!timelineScrollRef.current) return;
-            const rect = timelineScrollRef.current.getBoundingClientRect();
-            const x = e.clientX - rect.left + scrollLeftRef.current; // [FIX] Use ref
-            const clickTime = Math.max(0, x / zoomLevel);
-
-            // Find which item was clicked
-            for (const track of videoTrackItems ? [{ id: 'music', type: 'music', items: videoTrackItems.filter(i => i.type === 'music') }, ...layers?.map(l => ({ id: `layer-${l.id}`, type: 'video', items: videoTrackItems.filter(i => i.layerIndex === l.order && i.type !== 'music') })) || []] : []) {
-                // @ts-ignore
-                for (const item of track.items) {
-                    if (clickTime >= item.start && clickTime <= item.start + item.duration) {
-                        // Only split if the item is currently selected
-                        const isSelected = selectedItemIds.includes(item.id);
-
-                        if (isSelected) {
-                            onSplit(item.id, clickTime, track.type as any);
-                            onToolChange?.('select'); // [FIX] Auto-revert to select
-                            return;
-                        }
-                    }
-                }
-            }
+        // Clicking on an empty timeline area deselects clips if select tool is active
+        if (activeTool === 'select') {
+            onMultiSelect?.([]);
         }
     };
 
@@ -1744,10 +1872,11 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     }, [isPlaying]);
 
     const handleSeek = useCallback((time: number) => {
+        setIsPlaying(false);
         setCurrentTime(time);
 
         // Removed setCurrentCardIndex as it was local state and not used
-    }, []);
+    }, [setCurrentTime]);
 
 
     const handleTrim = useCallback((segmentId: string, startTime: number, endTime: number) => {
@@ -1788,7 +1917,8 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         }
 
         onVideoTrackUpdate(prev => prev.filter(i => i.id !== itemId), { action: 'DELETE_ITEMS', before: { videoTrackItems } });
-    }, [onVideoTrackUpdate, videoTrackItems]);
+        onMultiSelect?.((selectedItemIds || []).filter(id => id !== itemId));
+    }, [onVideoTrackUpdate, videoTrackItems, onMultiSelect, selectedItemIds]);
 
     const handleDurationLoad = useCallback((blockId: string, duration: number) => {
         if (!onCardsUpdate) return;
@@ -1850,13 +1980,68 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         toast.success(`Pasted ${newItems.length} clips`);
     }, [currentTimeRef, onVideoTrackUpdate, onMultiSelect, videoTrackItems]);
 
+    const handleDeleteTransition = useCallback((boundaryId: string) => {
+        const before = { videoTrackItems };
+        const updated = removeTransitionFromBoundary(videoTrackItems, boundaryId);
+        onVideoTrackUpdate?.(updated, { action: 'DELETE_ITEMS', before });
+        if (selectedTransitionId === boundaryId) {
+            setSelectedTransitionId(null);
+        }
+        toast.success('Transition removed');
+    }, [videoTrackItems, onVideoTrackUpdate, selectedTransitionId]);
+
     const handleDeleteMultiple = useCallback(() => {
+        if (selectedTransitionId) {
+            handleDeleteTransition(selectedTransitionId);
+            return;
+        }
         if (selectedItemIds.length === 0) return;
         const before = { videoTrackItems };
         const selectedSet = new Set(selectedItemIds);
         onVideoTrackUpdate?.(prev => prev.filter(i => !selectedSet.has(i.id)), { action: 'DELETE_ITEMS', before });
         onMultiSelect?.([]);
-    }, [selectedItemIds, onVideoTrackUpdate, videoTrackItems, onMultiSelect]);
+    }, [selectedTransitionId, selectedItemIds, onVideoTrackUpdate, videoTrackItems, onMultiSelect, handleDeleteTransition]);
+
+    const handleTransitionResizeStart = useCallback((e: React.MouseEvent, boundary: TimelineBoundary, edge: 'start' | 'end') => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (!boundary.existingTransition) return;
+        setResizingTransition({
+            id: boundary.existingTransition.id || boundary.id,
+            edge,
+            initialDuration: boundary.existingTransition.duration || 0.5,
+            initialX: e.clientX,
+            maxDuration: boundary.maxSafeDuration || 2.5,
+        });
+    }, []);
+
+    useEffect(() => {
+        if (!resizingTransition) return;
+
+        const handleMouseMove = (e: MouseEvent) => {
+            const dx = (e.clientX - resizingTransition.initialX) / zoomLevel;
+            const deltaDuration = resizingTransition.edge === 'end' ? dx * 2 : -dx * 2;
+            const newDuration = Math.max(0.1, Math.min(resizingTransition.maxDuration, resizingTransition.initialDuration + deltaDuration));
+            onVideoTrackUpdate?.(prev => updateTransitionDuration(prev, resizingTransition.id, newDuration));
+        };
+
+        const handleMouseUp = (e: MouseEvent) => {
+            const dx = (e.clientX - resizingTransition.initialX) / zoomLevel;
+            const deltaDuration = resizingTransition.edge === 'end' ? dx * 2 : -dx * 2;
+            const newDuration = Math.max(0.1, Math.min(resizingTransition.maxDuration, resizingTransition.initialDuration + deltaDuration));
+            const before = { videoTrackItems };
+            const updated = updateTransitionDuration(videoTrackItems, resizingTransition.id, newDuration);
+            onVideoTrackUpdate?.(updated, { action: 'TRIM_ITEMS', before });
+            setResizingTransition(null);
+        };
+
+        window.addEventListener('mousemove', handleMouseMove);
+        window.addEventListener('mouseup', handleMouseUp);
+        return () => {
+            window.removeEventListener('mousemove', handleMouseMove);
+            window.removeEventListener('mouseup', handleMouseUp);
+        };
+    }, [resizingTransition, zoomLevel, videoTrackItems, onVideoTrackUpdate]);
 
     useKeyboardShortcuts({
         handlePlayPause,
@@ -1871,7 +2056,8 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         onCopy: handleCopy,
         onPaste: handlePaste,
         onUndo,
-        onRedo
+        onRedo,
+        onSplit: onSplitAtPlayhead
     });
 
 
@@ -1943,11 +2129,12 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         seek: (time) => handleSeek(time),
         togglePlayPause: () => setIsPlaying(prev => !prev),
         split: () => {
-            // Logic to split active item at current time
+            if (onSplitAtPlayhead) {
+                onSplitAtPlayhead();
+                onToolChange?.('select');
+                return;
+            }
             const time = currentTimeRef.current;
-
-
-            // 2. Check Video/Other Tracks
             if (selectedItemIds.length > 0) {
                 const id = selectedItemIds[0];
                 const item = videoTrackItems.find(i => i.id === id);
@@ -2052,10 +2239,21 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             {/* Context Menu */}
             {contextMenu && (
                 <div
-                    className="fixed z-50 bg-[var(--popover)] border border-[var(--border)] rounded shadow-2xl py-1 min-w-[160px] flex flex-col"
+                    className="fixed z-50 bg-[var(--popover)] border border-[var(--border)] rounded shadow-2xl py-1 min-w-[200px] flex flex-col"
                     style={{ left: contextMenu.x, top: contextMenu.y }}
                     onClick={(e) => e.stopPropagation()}
                 >
+                    <button
+                        className="px-4 py-2 text-left text-sm hover:bg-emerald-500/20 text-emerald-400 hover:text-emerald-300 font-medium transition-colors flex items-center justify-between gap-3"
+                        onClick={() => {
+                            handleCloseGapsOnTrack(contextMenu.trackId);
+                            setContextMenu(null);
+                        }}
+                    >
+                        <span>إغلاق المسافات (حذف الفراغات)</span>
+                        <span className="text-[11px] text-muted-foreground opacity-75">Close Gaps</span>
+                    </button>
+                    <div className="h-px bg-white/10 my-1" />
                     <button
                         className="px-4 py-2 text-left text-sm hover:bg-white/10 text-gray-200 transition-colors"
                         onClick={() => {
@@ -2315,6 +2513,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                     key={track.id}
                                     className={`border-b border-[var(--timeline-grid-strong)] relative bg-[var(--timeline-grid)] hover:bg-[var(--timeline-grid-strong)] transition-colors group overflow-hidden ${activeTool === 'razor' ? 'cursor-crosshair' : ''}`}
                                     style={{ height: TRACK_HEIGHT }}
+                                    onContextMenu={(e) => handleHeaderContextMenu(e, track.id)}
                                     onDragEnter={() => console.log("[DROP ZONE] onDragEnter", track.id)}
                                     onDragOver={(e) => {
                                         if (Math.random() < 0.05) {
@@ -2482,6 +2681,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                                         onDelete={(id) => {
                                                                             const before = { videoTrackItems };
                                                                             onVideoTrackUpdate?.(prev => prev.filter(x => x.id !== id), { action: 'DELETE_ITEMS', before });
+                                                                            onMultiSelect?.((selectedItemIds || []).filter(x => x !== id));
                                                                         }}
                                                                         segmentId={item.id} // Use item.id for music
                                                                         onClick={(e) => onVideoClick?.(item.id, e)}
@@ -2594,6 +2794,82 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                         </>
                                                     )}
 
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+
+                                    {/* Visible Transition Blocks */}
+                                    {transitionsByTrack.get(track.id)?.map(boundary => {
+                                        const trans = boundary.existingTransition;
+                                        if (!trans) return null;
+                                        const duration = trans.duration || 0.5;
+                                        const startTime = Math.max(0, boundary.boundaryTime - duration / 2);
+                                        const left = startTime * zoomLevel;
+                                        const width = Math.max(24, duration * zoomLevel);
+                                        const isSelected = selectedTransitionId === (trans.id || boundary.id);
+                                        const presetName = trans.presetId?.replace(/_/g, ' ') || 'Transition';
+
+                                        return (
+                                            <div
+                                                key={`trans-${boundary.id}`}
+                                                className={`absolute top-2 bottom-2 z-30 flex items-center justify-between rounded px-1.5 cursor-pointer select-none group/trans transition-all ${
+                                                    isSelected
+                                                        ? 'ring-2 ring-amber-400 bg-amber-500/40 border border-amber-300 shadow-lg shadow-amber-500/30'
+                                                        : 'bg-gradient-to-r from-amber-600/30 via-amber-500/40 to-amber-600/30 border border-amber-400/50 hover:border-amber-300 hover:bg-amber-500/35 shadow-sm'
+                                                }`}
+                                                style={{ left: `${left}px`, width: `${width}px` }}
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setSelectedTransitionId(trans.id || boundary.id);
+                                                    onMultiSelect?.([]);
+                                                }}
+                                                title={`${presetName} (${duration.toFixed(2)}s)`}
+                                            >
+                                                {/* Left Drag Resize Handle */}
+                                                <div
+                                                    className="absolute -left-1 top-0 bottom-0 w-3 cursor-ew-resize hover:bg-amber-300/50 flex items-center justify-center opacity-0 group-hover/trans:opacity-100 transition-opacity z-40"
+                                                    onMouseDown={(e) => handleTransitionResizeStart(e, boundary, 'start')}
+                                                    title="Drag to resize transition duration"
+                                                >
+                                                    <div className="w-1 h-3 bg-white/80 rounded-full pointer-events-none" />
+                                                </div>
+
+                                                {/* Transition Visual Label */}
+                                                <div className="flex items-center gap-1 min-w-0 overflow-hidden pointer-events-none mx-auto">
+                                                    <Sparkles size={11} className="text-amber-300 shrink-0" />
+                                                    {width >= 65 && (
+                                                        <span className="text-[10px] font-medium text-amber-100 truncate capitalize">
+                                                            {presetName}
+                                                        </span>
+                                                    )}
+                                                    {width >= 105 && (
+                                                        <span className="text-[9px] font-mono text-amber-200/80 shrink-0">
+                                                            {duration.toFixed(1)}s
+                                                        </span>
+                                                    )}
+                                                </div>
+
+                                                {/* Delete Button */}
+                                                <button
+                                                    type="button"
+                                                    className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-red-600 hover:bg-red-500 text-white flex items-center justify-center opacity-0 group-hover/trans:opacity-100 transition-opacity z-40 shadow pointer-events-auto"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        handleDeleteTransition(boundary.id);
+                                                    }}
+                                                    title="Delete Transition"
+                                                >
+                                                    <Trash2 size={9} />
+                                                </button>
+
+                                                {/* Right Drag Resize Handle */}
+                                                <div
+                                                    className="absolute -right-1 top-0 bottom-0 w-3 cursor-ew-resize hover:bg-amber-300/50 flex items-center justify-center opacity-0 group-hover/trans:opacity-100 transition-opacity z-40"
+                                                    onMouseDown={(e) => handleTransitionResizeStart(e, boundary, 'end')}
+                                                    title="Drag to resize transition duration"
+                                                >
+                                                    <div className="w-1 h-3 bg-white/80 rounded-full pointer-events-none" />
                                                 </div>
                                             </div>
                                         );

@@ -61,6 +61,8 @@ export function TimelineArea({ studio }: TimelineAreaProps) {
     handleClearLayer,
     handleDuplicateLayer,
     handleSplit,
+    handleSplitAtPlayhead,
+    canSplitAtPlayhead,
   } = studio;
 
   return (
@@ -91,7 +93,8 @@ export function TimelineArea({ studio }: TimelineAreaProps) {
         canUndo={canUndo}
         canRedo={canRedo}
         onDelete={handleDeleteSelection}
-        onSplit={() => timelineRef.current?.split()}
+        onSplit={handleSplitAtPlayhead}
+        canSplit={canSplitAtPlayhead}
         onAddLayer={handleAddLayer}
         currentTime={currentTime}
         isCreatorMode={isCreatorMode}
@@ -119,6 +122,7 @@ export function TimelineArea({ studio }: TimelineAreaProps) {
           onTimeUpdate={setCurrentTime}
           onIsPlayingChange={setIsPlaying}
           selectedItemIds={selectedItemIds}
+          onMultiSelect={setSelectedItemIds}
           onVideoClick={(id) => {
             handleVideoClick(id);
             setActiveLeftTool("properties");
@@ -126,6 +130,7 @@ export function TimelineArea({ studio }: TimelineAreaProps) {
           onPlaybackRateChange={setPlaybackRate}
           activeTool={activeTool as "select" | "razor"}
           onSplit={handleSplit}
+          onSplitAtPlayhead={handleSplitAtPlayhead}
           onToolChange={setActiveTool as any}
           onDelete={handleDeleteSelection}
           onUndo={handleUndo}

@@ -2,17 +2,19 @@ import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   Film, Sparkles, Volume2, ArrowRightLeft, Scissors, Type, 
-  Check, X, Loader2, Play, Sliders, ShieldCheck, Clock, 
+  Check, X, Loader2, Play, Pause, Music, Sliders, ShieldCheck, Clock, 
   Layers, AlertCircle, Info, RefreshCw, Search, ChevronDown, 
   ChevronUp, ExternalLink, CheckCircle2, Shield, Eye,
   Maximize2, Columns, Layout, Undo2, Image as ImageIcon, Video,
-  Move, ZoomIn, ZoomOut, RotateCcw
+  Move, ZoomIn, ZoomOut, RotateCcw, Shuffle
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { resolveTranscript } from '@/lib/project-state';
 import { EditPlan, EditSuggestion, VisualPlacementMode } from '@/server/ai/editing/editing-intelligence.types';
 import { RankedStockCandidate } from '@/server/ai/editing/search/stock-candidate.types';
+import { SfxCandidate } from '@/server/providers/sfx/ISfxProvider';
+import { SfxSearchEngine } from '@/server/ai/editing/search/SfxSearchEngine';
 import { resolvePlayableMediaUrl } from '@/components/studio/preview/VideoLayerRenderer';
 
 export function formatAspectRatio(ratio: number, width?: number, height?: number): string {
@@ -161,6 +163,25 @@ export default function AIDirectorPlanPanel({
   // Phase 3: Media Type Filter ('video' | 'image')
   const [mediaTypeFilter, setMediaTypeFilter] = useState<Record<string, 'video' | 'image'>>({});
 
+  // Audio SFX Integration State (SFXMint)
+  const [sfxCandidatesMap, setSfxCandidatesMap] = useState<Record<string, SfxCandidate[]>>({});
+  const [loadingSfxCandidates, setLoadingSfxCandidates] = useState<Record<string, boolean>>({});
+  const [expandedSfxCandidates, setExpandedSfxCandidates] = useState<Record<string, boolean>>({});
+  const [selectedSfxCandidateMap, setSelectedSfxCandidateMap] = useState<Record<string, string>>({});
+  const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
+  const [generatingAiImageSugId, setGeneratingAiImageSugId] = useState<string | null>(null);
+  const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
+
+  // Audio preview cleanup on unmount
+  useEffect(() => {
+    return () => {
+      if (audioPlayerRef.current) {
+        audioPlayerRef.current.pause();
+        audioPlayerRef.current = null;
+      }
+    };
+  }, []);
+
   // Phase 3: Visual Placement Preview & Timeline Apply
   const [placementPreview, setPlacementPreview] = useState<{
     candidate: RankedStockCandidate;
@@ -172,6 +193,8 @@ export default function AIDirectorPlanPanel({
   const [appliedCandidateMap, setAppliedCandidateMap] = useState<Record<string, string>>({});
   const [appliedTimelineItemMap, setAppliedTimelineItemMap] = useState<Record<string, string>>({});
   const [undoSnapshots, setUndoSnapshots] = useState<Record<string, any>>({});
+  const [analysisStageText, setAnalysisStageText] = useState<string>('');
+  const [trimConfirmSug, setTrimConfirmSug] = useState<EditSuggestion | null>(null);
 
   // Phase 3: Custom Placement State (Move & Scale)
   const [customPos, setCustomPos] = useState<{ x: number; y: number }>({ x: 50, y: 50 });
@@ -181,6 +204,12 @@ export default function AIDirectorPlanPanel({
   const dragStartRef = useRef<{ clientX: number; clientY: number; startX: number; startY: number } | null>(null);
 
   const mainVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  const handleSeekToSection = (time: number) => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('studio-seek-time', { detail: { time } }));
+    }
+  };
 
   // Synchronize background video to relevant scene window & prevent unbounded full-file downloads
   useEffect(() => {
@@ -287,11 +316,14 @@ export default function AIDirectorPlanPanel({
     }
 
     setIsLoading(true);
+    setAnalysisStageText(isRtl ? 'تحميل كامل التفريغ الصوتي وفحص الطوابع الزمنية...' : 'Loading complete transcript & validating timestamps...');
     try {
-      const resolved = resolveTranscript(project);
+      const resolved = resolveTranscript(project, videoTrackItems);
       const transcriptText = resolved.segments && resolved.segments.length > 0
         ? resolved.segments.map((s: any) => s.text).join(' ')
         : (project.script_text || '');
+
+      setAnalysisStageText(isRtl ? 'تحليل النوافذ السردية والمشاهد عبر كامل مدة الفيديو...' : 'Analyzing narrative scenes across full video duration...');
 
       const res = await fetch('/api/ai/editing/analyze-plan', {
         method: 'POST',
@@ -312,6 +344,8 @@ export default function AIDirectorPlanPanel({
         throw new Error(data.error || 'Failed to analyze project editing plan');
       }
 
+      setAnalysisStageText(isRtl ? 'بناء خريطة المفاهيم الزمنية وتثبيت الأدلة...' : 'Constructing temporal concept map & grounding evidence...');
+
       const normalizedPlan = {
         ...data.plan,
         suggestions: data.plan.suggestions.map((s: any) => normalizeSuggestion(s, resolved.segments || []))
@@ -321,7 +355,15 @@ export default function AIDirectorPlanPanel({
       setCandidatesMap({});
       setExpandedCandidates({});
       setSelectedCandidateMap({});
+      setSfxCandidatesMap({});
+      setExpandedSfxCandidates({});
+      setSelectedSfxCandidateMap({});
       setBrandNotices({});
+      if (audioPlayerRef.current) {
+        audioPlayerRef.current.pause();
+        audioPlayerRef.current = null;
+      }
+      setPlayingAudioId(null);
 
       if (typeof window !== 'undefined') {
         localStorage.setItem(`muejam_edit_plan_${project.id}`, JSON.stringify(normalizedPlan));
@@ -428,6 +470,317 @@ export default function AIDirectorPlanPanel({
   };
 
   /**
+   * Sound Effects (SFXMint) Handlers
+   */
+  const handleFetchSfxCandidates = async (sug: EditSuggestion) => {
+    setLoadingSfxCandidates(prev => ({ ...prev, [sug.id]: true }));
+    try {
+      const res = await fetch('/api/ai/editing/search-sfx', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          suggestion: sug,
+          previouslyUsedAssetIds: Object.values(selectedSfxCandidateMap),
+          maxCandidates: 6,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to search SFX candidates');
+      }
+
+      if (data.isBrandAsset) {
+        setBrandNotices(prev => ({ ...prev, [sug.id]: data.brandAssetNotice }));
+      } else {
+        const candidates = data.candidates || [];
+        setSfxCandidatesMap(prev => ({ ...prev, [sug.id]: candidates }));
+        if (candidates.length > 0) {
+          setSelectedSfxCandidateMap(prev => ({ ...prev, [sug.id]: candidates[0].id }));
+        }
+      }
+    } catch (err: any) {
+      console.error('[AIDirectorPlanPanel] Error finding SFX candidates:', err);
+      toast.error(err.message || 'Error finding SFX candidates');
+    } finally {
+      setLoadingSfxCandidates(prev => ({ ...prev, [sug.id]: false }));
+    }
+  };
+
+  const handleToggleSfxCandidates = async (sug: EditSuggestion) => {
+    const isCurrentlyExpanded = expandedSfxCandidates[sug.id];
+    if (isCurrentlyExpanded) {
+      setExpandedSfxCandidates(prev => ({ ...prev, [sug.id]: false }));
+      if (playingAudioId) {
+        if (audioPlayerRef.current) {
+          audioPlayerRef.current.pause();
+        }
+        setPlayingAudioId(null);
+      }
+      return;
+    }
+
+    setExpandedSfxCandidates(prev => ({ ...prev, [sug.id]: true }));
+
+    if (sfxCandidatesMap[sug.id] || brandNotices[sug.id]) {
+      return;
+    }
+
+    await handleFetchSfxCandidates(sug);
+  };
+
+  const handleGenerateAiImageForSuggestion = async (sug: EditSuggestion) => {
+    if (!project?.id) {
+      toast.error(isRtl ? 'مشروع غير محدد' : 'No active project');
+      return;
+    }
+
+    const promptText = sug.search?.queries?.[0] || sug.reason || sug.intent || 'Cinematic visual scene';
+    setGeneratingAiImageSugId(sug.id);
+    const toastId = toast.loading(isRtl ? 'جاري توليد صورة عبر DeepInfra (FLUX.2 Klein 4B)...' : 'Generating image via DeepInfra (FLUX.2)...');
+
+    try {
+      const res = await fetch('/api/ai/editing/generate-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: project.id,
+          prompt: promptText,
+          aspectRatio: '16:9',
+          style: 'photorealistic',
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to generate image');
+      }
+
+      toast.success(isRtl ? 'تم توليد الصورة وحفظها بنجاح!' : 'AI Image generated and saved successfully!', { id: toastId });
+
+      const aiCandidate: RankedStockCandidate = {
+        item: {
+          id: data.assetId || `ai_img_${Date.now()}`,
+          provider: 'deepinfra' as any,
+          providerAssetId: data.key || `flux2_${Date.now()}`,
+          mediaType: 'image',
+          title: `AI Generated: ${promptText.slice(0, 35)}...`,
+          previewUrl: data.url,
+          downloadUrl: data.url,
+          thumbnailUrl: data.url,
+          sourcePageUrl: 'https://deepinfra.com/models/black-forest-labs/FLUX-2-klein-4b',
+          width: data.width || 1344,
+          height: data.height || 768,
+          duration: 0,
+          aspectRatio: (data.width && data.height) ? data.width / data.height : 1.778,
+          tags: ['ai_generated', 'flux2', 'deepinfra'],
+        },
+        score: 99,
+        compositeRatio: 0.99,
+        rank: 1,
+        matchReasons: ['AI Generated via FLUX.2 Klein 4B ($0.014)', 'Directly aligned with script intent'],
+        aspectRatioMatch: true,
+        durationFitScore: 100,
+        semanticScore: 99,
+        treatmentScore: 95,
+        qualityScore: 99,
+        noveltyScore: 100,
+      };
+
+      setCandidatesMap(prev => ({
+        ...prev,
+        [sug.id]: [aiCandidate, ...(prev[sug.id] || [])],
+      }));
+      setExpandedCandidates(prev => ({ ...prev, [sug.id]: true }));
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('project-assets-updated', {
+          detail: { projectId: project.id, assetId: data.assetId, url: data.url }
+        }));
+      }
+      if (onAssetsUpdated && data.url) {
+        onAssetsUpdated([data.url]);
+      }
+    } catch (err: any) {
+      console.error('[AIDirectorPlanPanel] Generate AI image error:', err);
+      toast.error(err.message || 'Failed to generate AI image', { id: toastId });
+    } finally {
+      setGeneratingAiImageSugId(null);
+    }
+  };
+
+  const handleToggleAudioPlay = (candidate: SfxCandidate) => {
+    if (playingAudioId === candidate.id) {
+      if (audioPlayerRef.current) {
+        audioPlayerRef.current.pause();
+      }
+      setPlayingAudioId(null);
+    } else {
+      if (audioPlayerRef.current) {
+        audioPlayerRef.current.pause();
+      }
+      const rawUrl = candidate.previewUrl || candidate.downloadUrl;
+      const audioUrl = rawUrl.startsWith('http') && typeof window !== 'undefined' && !rawUrl.startsWith(window.location.origin)
+        ? `/api/ai/editing/preview-sfx?url=${encodeURIComponent(rawUrl)}`
+        : rawUrl;
+      const audio = new Audio(audioUrl);
+      audio.crossOrigin = 'anonymous';
+      audio.volume = 0.5;
+      audioPlayerRef.current = audio;
+      setPlayingAudioId(candidate.id);
+      audio.play().catch((e) => {
+        console.warn('Audio preview playback blocked or failed', e);
+        setPlayingAudioId(null);
+      });
+      audio.onended = () => {
+        setPlayingAudioId(null);
+      };
+      audio.onerror = () => {
+        toast.error(isRtl ? 'تعذر تشغيل المعاينة الصوتية' : 'Could not play audio preview');
+        setPlayingAudioId(null);
+      };
+    }
+  };
+
+  const handleApplySfxSuggestion = async (sug: EditSuggestion, candidate: SfxCandidate) => {
+    if (!project?.id) {
+      toast.error(isRtl ? 'مشروع غير محدد' : 'No active project');
+      return;
+    }
+
+    if (audioPlayerRef.current) {
+      audioPlayerRef.current.pause();
+      setPlayingAudioId(null);
+    }
+
+    const resolvedSug = normalizeSuggestion(sug);
+    setIsApplying(true);
+    setApplyingSuggestionId(resolvedSug.id);
+
+    try {
+      // 1. Download from SFXMint, validate, upload to Wasabi & register in Voice_Studio_Asset
+      const importRes = await fetch('/api/ai/editing/import-sfx-asset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: project.id,
+          candidate,
+        }),
+      });
+
+      const importData = await importRes.json();
+      if (!importRes.ok || !importData.success) {
+        throw new Error(importData.error || 'Failed to save sound effect to assets');
+      }
+
+      const finalAssetUrl = importData.url;
+      const dbAssetId = importData.assetId || null;
+
+      // 2. Refresh UI Assets panel
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('project-assets-updated', {
+          detail: { projectId: project.id, assetId: dbAssetId, url: finalAssetUrl }
+        }));
+      }
+      if (onAssetsUpdated && finalAssetUrl) {
+        onAssetsUpdated([finalAssetUrl]);
+      }
+
+      // 3. Insert into Frontend Timeline
+      const start = typeof resolvedSug.placement?.start === 'number'
+        ? resolvedSug.placement.start
+        : (resolvedSug.start || 0);
+      const duration = candidate.duration || resolvedSug.placement?.duration || resolvedSug.duration || 2.5;
+
+      let insertedTimelineItemId: string | null = null;
+      if (onInsertAIStockClip) {
+        insertedTimelineItemId = onInsertAIStockClip({
+          url: finalAssetUrl,
+          mediaType: 'audio',
+          start,
+          duration,
+          name: candidate.title,
+          assetId: dbAssetId,
+          volume: 0.25,
+          meta: {
+            suggestionId: resolvedSug.id,
+            provider: candidate.provider,
+            providerAssetId: candidate.providerAssetId,
+            license: candidate.license,
+            format: candidate.format,
+          },
+        });
+      }
+
+      if (insertedTimelineItemId) {
+        setAppliedTimelineItemMap(prev => ({ ...prev, [resolvedSug.id]: insertedTimelineItemId! }));
+      }
+
+      // 4. Record Transactional Execution in project blocks via apply-suggestion
+      const updatedCandidate: SfxCandidate = {
+        ...candidate,
+        downloadUrl: finalAssetUrl,
+        previewUrl: finalAssetUrl,
+      };
+
+      const payload: any = {
+        projectId: project.id,
+        suggestion: resolvedSug,
+        candidate: updatedCandidate,
+        project,
+        existingItems: videoTrackItems,
+      };
+
+      const res = await fetch('/api/ai/editing/apply-suggestion', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to apply SFX to timeline');
+      }
+
+      if (data.snapshot) {
+        setUndoSnapshots(prev => ({ ...prev, [resolvedSug.id]: data.snapshot }));
+      }
+
+      setAppliedCandidateMap(prev => ({ ...prev, [resolvedSug.id]: candidate.id }));
+      setLocalStatuses(prev => ({ ...prev, [resolvedSug.id]: 'applied' }));
+
+      if (data.updatedProject?.blocks_json && project) {
+        project.blocks_json = data.updatedProject.blocks_json;
+      }
+
+      toast.success(
+        (t) => (
+          <div className="flex items-center justify-between gap-3 min-w-[260px]">
+            <span>{isRtl ? 'تم حفظ المؤثر الصوتي وإضافته للتايم لاين بنجاح!' : 'SFX saved to Assets & added to Timeline!'}</span>
+            <button
+              onClick={() => {
+                toast.dismiss(t.id);
+                handleUndoSuggestion(resolvedSug.id);
+              }}
+              className="px-2 py-0.5 rounded bg-white/20 hover:bg-white/30 text-white font-bold text-[10px] flex items-center gap-1 transition-colors"
+            >
+              <Undo2 className="w-3 h-3" />
+              {isRtl ? 'تراجع' : 'Undo'}
+            </button>
+          </div>
+        ),
+        { duration: 6000 }
+      );
+    } catch (err: any) {
+      console.error('[AIDirectorPlanPanel] Error applying SFX suggestion:', err);
+      toast.error(err.message || 'Error applying SFX suggestion');
+    } finally {
+      setIsApplying(false);
+      setApplyingSuggestionId(null);
+    }
+  };
+
+  /**
    * Phase 3: Open Placement Preview Modal
    */
   const handleOpenPlacementPreview = (sug: EditSuggestion, candidate: RankedStockCandidate) => {
@@ -445,6 +798,40 @@ export default function AIDirectorPlanPanel({
     } else {
       setCustomPos({ x: 50, y: 50 });
       setCustomScale(75);
+    }
+  };
+
+  const handleApplyTransitionSuggestion = async (sug: EditSuggestion) => {
+    if (!project?.id) {
+      toast.error(isRtl ? 'مشروع غير محدد' : 'No active project');
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/ai/editing/apply-suggestion', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: project.id,
+          suggestion: sug,
+          project,
+          existingItems: videoTrackItems,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to apply transition');
+      }
+
+      setLocalStatuses(prev => ({ ...prev, [sug.id]: 'applied' }));
+      toast.success(
+        isRtl
+          ? `تم تطبيق الانتقال (${sug.transitionPreset?.name || 'Cross Dissolve'}) بنجاح`
+          : `Transition (${sug.transitionPreset?.name || 'Cross Dissolve'}) applied successfully!`
+      );
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to apply transition');
     }
   };
 
@@ -793,12 +1180,12 @@ export default function AIDirectorPlanPanel({
           {isLoading ? (
             <>
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>{isRtl ? 'جاري فحص السرد واللقطات...' : 'Analyzing narrative & footage...'}</span>
+              <span>{analysisStageText || (isRtl ? 'جاري فحص السرد واللقطات عبر كامل الفيديو...' : 'Analyzing full-video narrative & footage...')}</span>
             </>
           ) : (
             <>
               <RefreshCw className="w-3.5 h-3.5" />
-              <span>{isRtl ? 'توليد خطة إخراجية ذكية' : 'Generate AI Editing Plan'}</span>
+              <span>{isRtl ? 'توليد خطة إخراجية ذكية (كامل الفيديو)' : 'Generate AI Editing Plan (Full Video)'}</span>
             </>
           )}
         </button>
@@ -823,17 +1210,54 @@ export default function AIDirectorPlanPanel({
             </div>
           </div>
 
-          {/* Silence & Pacing Banner */}
-          {(plan.summary.silencePointsIdentified ?? 0) > 0 && (
-            <div className="bg-amber-500/10 border border-amber-500/20 rounded-lg p-2.5 flex items-center justify-between text-xs text-amber-300">
-              <div className="flex items-center gap-2">
-                <Scissors className="w-4 h-4 text-amber-400" />
-                <span>
-                  {isRtl 
-                    ? `تم رصد ${plan.summary.silencePointsIdentified} نقطة صمت يمكن تهذيبها لتحسين وتيرة الفيديو` 
-                    : `Detected ${plan.summary.silencePointsIdentified} pause points for pacing optimization`}
+          {/* Full-Video Coverage Diagnostics Banner */}
+          {plan.coverageReport && (
+            <div className="bg-studio-panel border border-studio-border rounded-xl p-3 flex flex-col gap-2 shadow-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-studio-text flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                  {isRtl ? 'تقرير شمولية التحرير (Full-Video Coverage)' : 'Full-Video Analysis Coverage'}
+                </span>
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                  plan.coverageReport.completenessStatus === 'complete'
+                    ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                    : 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                }`}>
+                  {plan.coverageReport.completenessStatus === 'complete' 
+                    ? (isRtl ? '✓ مكتمل 100%' : '100% Complete') 
+                    : (isRtl ? 'تحليل جزئي' : 'Partial Analysis')}
                 </span>
               </div>
+
+              <div className="grid grid-cols-2 gap-2 text-[10px] font-mono text-studio-text-muted pt-1 border-t border-studio-border/50">
+                <div>
+                  <span className="text-studio-text font-semibold">{isRtl ? 'نطاق الفيديو:' : 'Video Range:'}</span>{' '}
+                  0.0s → {plan.coverageReport.videoDuration}s
+                </div>
+                <div>
+                  <span className="text-studio-text font-semibold">{isRtl ? 'مقاطع التفريغ:' : 'Segments:'}</span>{' '}
+                  {plan.coverageReport.segmentsProcessed} / {plan.coverageReport.transcriptSegmentCount}
+                </div>
+                <div>
+                  <span className="text-studio-text font-semibold">{isRtl ? 'نوافذ التحليل:' : 'Windows:'}</span>{' '}
+                  {plan.coverageReport.analysisWindowsProcessed} / {plan.coverageReport.analysisWindowsCount}
+                </div>
+                <div>
+                  <span className="text-studio-text font-semibold">{isRtl ? 'مدة الكلام:' : 'Speech Duration:'}</span>{' '}
+                  {plan.coverageReport.speechDuration}s ({Math.round((plan.coverageReport.speechDuration / Math.max(1, plan.coverageReport.videoDuration)) * 100)}%)
+                </div>
+              </div>
+
+              {(plan.summary.unverifiedGapsCount ?? 0) > 0 && (
+                <div className="mt-1 p-2 rounded-lg bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-300 flex items-start gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    {isRtl 
+                      ? `تم رصد ${plan.summary.unverifiedGapsCount} فواصل زمنية غير مؤكدة بدون كلمات منطوقة تتطلب مراجعة المستخدم قبل أي إجراء قص للحفاظ على عروض الشاشة التوضيحية.`
+                      : `Detected ${plan.summary.unverifiedGapsCount} unverified speech gaps requiring review before trimming to protect screen demos.`}
+                  </span>
+                </div>
+              )}
             </div>
           )}
 
@@ -905,6 +1329,50 @@ export default function AIDirectorPlanPanel({
                     </p>
                   </div>
 
+                  {/* Special Safe Gap Review Action Card */}
+                  {sug.type === 'pacing_cut' && (
+                    <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 flex flex-col gap-2 mt-0.5">
+                      <div className="flex items-center justify-between text-[11px] text-amber-300">
+                        <span className="font-semibold flex items-center gap-1.5">
+                          <AlertCircle className="w-3.5 h-3.5 text-amber-400" />
+                          {isRtl ? 'إجراءات مراجعة الفاصل الزمني بأمان' : 'Safe Gap Review Actions'}
+                        </span>
+                        <span className="text-[10px] font-mono text-amber-400/80">
+                          {sug.start.toFixed(1)}s → {(sug.start + sug.duration).toFixed(1)}s ({sug.duration.toFixed(1)}s)
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-amber-500/20">
+                        <button
+                          type="button"
+                          onClick={() => handleSeekToSection(sug.start)}
+                          className="px-2.5 py-1 text-[10px] font-bold rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 flex items-center gap-1 transition-all"
+                        >
+                          <Play className="w-3 h-3 text-amber-400" />
+                          {isRtl ? 'معاينة المقطع' : 'Preview Section'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLocalStatuses(prev => ({ ...prev, [sug.id]: 'accepted' }));
+                            toast.success(isRtl ? 'تم اعتماد المقطع كعرض توضيحي مقصود وإبقاؤه' : 'Marked as intentional demo and kept');
+                          }}
+                          className="px-2.5 py-1 text-[10px] font-medium rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10 flex items-center gap-1 transition-all"
+                        >
+                          <Check className="w-3 h-3 text-emerald-400" />
+                          {isRtl ? 'إبقاء كعرض توضيحي' : 'Keep Section'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTrimConfirmSug(sug)}
+                          className="px-2.5 py-1 text-[10px] font-bold rounded-lg bg-red-600/20 hover:bg-red-600/30 text-red-300 border border-red-500/40 flex items-center gap-1 transition-all ml-auto"
+                        >
+                          <Scissors className="w-3 h-3 text-red-400" />
+                          {isRtl ? 'قص بعد المراجعة...' : 'Trim After Review...'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Search Concepts Tags */}
                   {sug.search?.queries && sug.search.queries.length > 0 && (
                     <div className="flex flex-wrap gap-1 mt-0.5">
@@ -952,6 +1420,43 @@ export default function AIDirectorPlanPanel({
                       </div>
                     );
                   })()}
+
+                  {/* Transition Suggestion Card */}
+                  {sug.type === 'transition' && (
+                    <div className="mt-1 p-3 rounded-xl bg-[#00B4D8]/10 border border-[#00B4D8]/25 flex flex-col gap-2">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Shuffle className="w-4 h-4 text-[#00B4D8]" />
+                          <span className="font-semibold text-xs text-white">
+                            {sug.transitionPreset?.name || 'Cross Dissolve'} ({sug.transitionPreset?.duration || sug.duration || 0.5}s)
+                          </span>
+                        </div>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#00B4D8]/20 text-[#00B4D8] font-mono">
+                          Topic Shift
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-white/70">
+                        {sug.reason}
+                      </p>
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleApplyTransitionSuggestion(sug)}
+                          className="px-3 py-1.5 rounded-lg bg-[#00B4D8] hover:bg-[#0096B4] text-black font-semibold text-xs transition-colors flex items-center gap-1.5 shadow"
+                        >
+                          <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                          <span>{isRtl ? 'تطبيق الانتقال' : 'Apply Transition'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLocalStatuses(prev => ({ ...prev, [sug.id]: 'rejected' }))}
+                          className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/60 text-xs transition-colors"
+                        >
+                          <span>{isRtl ? 'تخطي' : 'Dismiss'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Phase 2B & Phase 3: Candidate Presentation / Sponsor Asset Notice */}
                   {sug.type === 'visual_broll' && (
@@ -1016,6 +1521,20 @@ export default function AIDirectorPlanPanel({
                                   >
                                     <ImageIcon className="w-3 h-3" />
                                     {isRtl ? 'صور' : 'Images'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={generatingAiImageSugId === sug.id}
+                                    onClick={() => handleGenerateAiImageForSuggestion(sug)}
+                                    className="px-2 py-0.5 rounded text-[10px] font-medium flex items-center gap-1 transition-colors bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/30 ml-auto"
+                                    title="Generate image using DeepInfra FLUX.2 Klein 4B"
+                                  >
+                                    {generatingAiImageSugId === sug.id ? (
+                                      <Loader2 className="w-3 h-3 animate-spin text-purple-300" />
+                                    ) : (
+                                      <Sparkles className="w-3 h-3 text-purple-400" />
+                                    )}
+                                    <span>{isRtl ? 'توليد بالذكاء الاصطناعي (FLUX.2)' : 'AI Generate (FLUX.2)'}</span>
                                   </button>
                                 </div>
                               </div>
@@ -1188,6 +1707,183 @@ export default function AIDirectorPlanPanel({
                                             {candidate.matchReasons.join(' • ')}
                                           </div>
                                         )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Audio SFX Integration (SFXMint): Candidate Presentation & Audio Preview */}
+                  {SfxSearchEngine.isAudioSuggestion(sug) && (
+                    <div className="mt-1 flex flex-col gap-1.5">
+                      {sug.assetSource === 'brand_asset' || sug.assetSource === 'existing_project_asset' ? (
+                        <div className="bg-amber-500/10 border border-amber-500/25 rounded-lg p-2 flex items-center gap-2 text-[11px] text-amber-300">
+                          <Shield className="w-4 h-4 text-amber-400 shrink-0" />
+                          <div>
+                            <span className="font-semibold block">{isRtl ? 'أصل صوتي خاص بالعلامة التجارية' : 'Brand Audio Identity'}</span>
+                            <span className="text-[10px] text-amber-300/80 block">
+                              {isRtl 
+                                ? 'يتم استخدام الصوت الرسمي للعلامة التجارية (تم تخطي البحث في ستوك SFX تلقائياً)' 
+                                : 'Uses official brand sound from project assets (stock SFX search skipped).'}
+                            </span>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleSfxCandidates(sug)}
+                            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-studio-bg hover:bg-studio-panel-header border border-amber-500/30 text-[11px] text-amber-400 hover:text-amber-300 transition-colors"
+                          >
+                            <span className="flex items-center gap-1.5 font-medium">
+                              <Volume2 className="w-3.5 h-3.5 text-amber-400" />
+                              {isRtl ? 'عرض المؤثرات الصوتية المقترحة (SFXMint)' : 'Sound Effects Candidates (SFXMint)'}
+                              {sfxCandidatesMap[sug.id]?.length > 0 && (
+                                <span className="px-1.5 py-0.2 rounded-full bg-amber-500/20 text-amber-400 text-[9px] font-bold">
+                                  {sfxCandidatesMap[sug.id].length}
+                                </span>
+                              )}
+                            </span>
+                            {expandedSfxCandidates[sug.id] ? <ChevronUp className="w-3.5 h-3.5 text-amber-400" /> : <ChevronDown className="w-3.5 h-3.5 text-amber-400" />}
+                          </button>
+
+                          {expandedSfxCandidates[sug.id] && (
+                            <div className="flex flex-col gap-2 p-2 bg-studio-bg/60 rounded-xl border border-amber-500/30">
+                              {loadingSfxCandidates[sug.id] ? (
+                                <div className="flex items-center justify-center py-4 gap-2 text-xs text-studio-text-muted">
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                                  <span>{isRtl ? 'جاري جلب وترتيب أفضل المؤثرات الصوتية من SFXMint...' : 'Searching and ranking SFXMint sound effects...'}</span>
+                                </div>
+                              ) : brandNotices[sug.id] ? (
+                                <div className="text-[11px] text-amber-300 p-2 bg-amber-500/10 rounded-lg border border-amber-500/20">
+                                  {brandNotices[sug.id]}
+                                </div>
+                              ) : (sfxCandidatesMap[sug.id] || []).length === 0 ? (
+                                <div className="text-center py-3 text-[11px] text-studio-text-muted">
+                                  {isRtl ? 'لم يتم العثور على مؤثرات صوتية مطابقة.' : 'No SFX candidates found.'}
+                                </div>
+                              ) : (
+                                <div className="flex flex-col gap-2">
+                                  {sfxCandidatesMap[sug.id].map((candidate) => {
+                                    const isSelected = selectedSfxCandidateMap[sug.id] === candidate.id;
+                                    const isApplied = appliedCandidateMap[sug.id] === candidate.id;
+                                    const isPlaying = playingAudioId === candidate.id;
+
+                                    return (
+                                      <div
+                                        key={candidate.id}
+                                        className={`rounded-lg border p-2.5 flex flex-col gap-2 transition-all ${
+                                          isApplied
+                                            ? 'bg-emerald-500/10 border-emerald-500/50'
+                                            : isSelected
+                                            ? 'bg-amber-500/10 border-amber-500 ring-1 ring-amber-500/40'
+                                            : 'bg-studio-panel border-studio-border hover:border-amber-500/30'
+                                        }`}
+                                      >
+                                        {/* Sound Header: Title, Category, Score */}
+                                        <div className="flex items-center justify-between gap-2">
+                                          <div className="flex items-center gap-2 min-w-0">
+                                            <div className={`p-1.5 rounded-md ${isPlaying ? 'bg-amber-500 text-black animate-pulse' : 'bg-amber-500/15 text-amber-400'}`}>
+                                              <Volume2 className="w-3.5 h-3.5" />
+                                            </div>
+                                            <div className="min-w-0">
+                                              <div className="text-[11px] font-bold text-studio-text truncate">
+                                                {candidate.title}
+                                              </div>
+                                              <div className="flex items-center gap-1.5 text-[9px] text-studio-text-muted">
+                                                <span className="font-mono text-amber-400 font-semibold">{candidate.duration}s</span>
+                                                <span>•</span>
+                                                <span className="uppercase font-mono">{candidate.format}</span>
+                                                <span>•</span>
+                                                <span className="text-emerald-400/90 font-mono">CC0</span>
+                                                {candidate.category && (
+                                                  <>
+                                                    <span>•</span>
+                                                    <span className="capitalize">{candidate.category}</span>
+                                                  </>
+                                                )}
+                                              </div>
+                                            </div>
+                                          </div>
+
+                                          {/* Score Badge */}
+                                          {candidate.score !== undefined && (
+                                            <span className="text-[10px] font-extrabold text-amber-400 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20 shrink-0">
+                                              Score: {candidate.score}
+                                            </span>
+                                          )}
+                                        </div>
+
+                                        {/* Match Reasons */}
+                                        {candidate.matchReasons.length > 0 && (
+                                          <div className="text-[9px] text-studio-text-muted/90 bg-studio-bg px-2 py-1 rounded border border-studio-border/40 italic">
+                                            {candidate.matchReasons.join(' • ')}
+                                          </div>
+                                        )}
+
+                                        {/* Action Buttons: Preview Audio Player & Apply Button */}
+                                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-studio-border/30">
+                                          {/* Play / Pause Preview Button */}
+                                          <button
+                                            type="button"
+                                            onClick={() => handleToggleAudioPlay(candidate)}
+                                            className={`px-2.5 py-1 rounded text-[10px] font-medium flex items-center gap-1.5 transition-all ${
+                                              isPlaying
+                                                ? 'bg-amber-500 text-black shadow-sm font-bold'
+                                                : 'bg-studio-bg hover:bg-studio-panel-header text-studio-text-muted hover:text-white border border-studio-border'
+                                            }`}
+                                          >
+                                            {isPlaying ? (
+                                              <>
+                                                <Pause className="w-3 h-3 text-black" />
+                                                <span>{isRtl ? 'إيقاف مؤقت' : 'Pause'}</span>
+                                              </>
+                                            ) : (
+                                              <>
+                                                <Play className="w-3 h-3 text-amber-400" />
+                                                <span>{isRtl ? 'استمع للمؤثر' : 'Preview Audio'}</span>
+                                              </>
+                                            )}
+                                          </button>
+
+                                          {/* Apply SFX to Timeline Button */}
+                                          <button
+                                            type="button"
+                                            disabled={isApplying || isApplied}
+                                            onClick={() => {
+                                              setSelectedSfxCandidateMap(prev => ({ ...prev, [sug.id]: candidate.id }));
+                                              handleApplySfxSuggestion(sug, candidate);
+                                            }}
+                                            className={`px-3 py-1 rounded text-[10px] font-bold flex items-center gap-1.5 transition-all ${
+                                              isApplied
+                                                ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 cursor-default'
+                                                : 'bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-black shadow-sm active:scale-95'
+                                            }`}
+                                          >
+                                            {isApplying && applyingSuggestionId === sug.id && selectedSfxCandidateMap[sug.id] === candidate.id ? (
+                                              <>
+                                                <Loader2 className="w-3 h-3 animate-spin text-black" />
+                                                <span>{isRtl ? 'جاري الحفظ...' : 'Saving...'}</span>
+                                              </>
+                                            ) : isApplied ? (
+                                              <>
+                                                <Check className="w-3 h-3 text-emerald-400" />
+                                                <span>{isRtl ? 'تم التطبيق' : 'Applied'}</span>
+                                              </>
+                                            ) : (
+                                              <>
+                                                <Check className="w-3 h-3 text-black" />
+                                                <span>{isRtl ? 'استخدم هذا الصوت' : 'Use This Sound'}</span>
+                                              </>
+                                            )}
+                                          </button>
+                                        </div>
                                       </div>
                                     );
                                   })}
@@ -1760,6 +2456,62 @@ export default function AIDirectorPlanPanel({
                   </button>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Safe Trim Confirmation Modal */}
+      {trimConfirmSug && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-[9999999] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
+          <div dir={isRtl ? 'rtl' : 'ltr'} className="w-full max-w-md bg-[#0F1117] border border-amber-500/40 rounded-2xl p-5 shadow-2xl flex flex-col gap-4">
+            <div className="flex items-center gap-2.5 text-amber-400">
+              <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
+                <Scissors className="w-5 h-5 text-amber-400" />
+              </div>
+              <div>
+                <h4 className="text-sm font-bold text-white">
+                  {isRtl ? 'تأكيد مراجعة وقص الفاصل الزمني' : 'Confirm Gap Trim After Review'}
+                </h4>
+                <span className="text-[11px] text-amber-300/80 font-mono">
+                  {trimConfirmSug.start.toFixed(1)}s → {(trimConfirmSug.start + trimConfirmSug.duration).toFixed(1)}s ({trimConfirmSug.duration.toFixed(1)}s)
+                </span>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200 leading-relaxed">
+              <p>
+                {isRtl
+                  ? 'تنبيه أمان التحرير: تأكد من أن هذا الفاصل لا يحتوي على شرح صامت، أو أوامر ترمينال، أو عرض للشاشة قبل التأكيد.'
+                  : 'Editorial Safety Guard: Ensure this interval does not contain silent terminal commands, screen demonstration, or visual explanation before trimming.'}
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+              <button
+                type="button"
+                onClick={() => setTrimConfirmSug(null)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-gray-300 hover:text-white bg-white/5 hover:bg-white/10 transition-colors"
+              >
+                {isRtl ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLocalStatuses(prev => ({ ...prev, [trimConfirmSug.id]: 'accepted' }));
+                  toast.success(
+                    isRtl 
+                      ? 'تم تسجيل طلب القص (المرحلة 1: ذكاء إخراجي — يتم التنفيذ عبر أمر التايم لاين)' 
+                      : 'Trim request registered (Phase 1 intelligence — transactional command)'
+                  );
+                  setTrimConfirmSug(null);
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-red-600 hover:bg-red-500 shadow-lg flex items-center gap-1.5 transition-colors"
+              >
+                <Scissors className="w-3.5 h-3.5" />
+                <span>{isRtl ? 'تأكيد القص' : 'Confirm Trim'}</span>
+              </button>
             </div>
           </div>
         </div>,

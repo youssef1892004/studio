@@ -51,6 +51,9 @@ export function PropertiesPanelContainer({
       onDelete={handleDeleteSelection}
       onUpdateText={handleUpdateText}
       onApplyStyleToAllText={handleApplyStyleToAllText}
+      projectId={studio.project?.id}
+      contextItems={studio.videoTrackItems}
+      onApplyCaptionDesignPlan={studio.handleApplyCaptionDesignPlan}
       onUpdateTransform={(newTransform: any) => {
         if (activeVideoId) {
           handleVideoTrackUpdate((prev) =>

@@ -88,6 +88,7 @@ const ContextMenu: React.FC<ContextMenuProps> = ({ x, y, visible, type, onClose,
                 </div>
             )}
             <MenuItem icon={Copy} label="Copy" action="copy" />
+            <MenuItem icon={Scissors} label="Split at Playhead" action="split-playhead" />
             <MenuItem icon={Scissors} label="Cut" action="cut" />
             <MenuItem icon={ClipboardPaste} label="Paste" action="paste" />
             <MenuItem icon={CopyPlus} label="Duplicate" action="duplicate" />

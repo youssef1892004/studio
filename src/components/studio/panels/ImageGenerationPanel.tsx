@@ -1,130 +1,338 @@
-import React, { useState } from 'react';
-import { Image, Wand2, Sparkles } from 'lucide-react';
+import React, { useState, useMemo } from 'react';
+import { Image, Wand2, Sparkles, Plus, Loader2, CheckCircle2, DollarSign, Layers } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { resolvePlayableMediaUrl } from '../preview/VideoLayerRenderer';
 
 interface ImageGenerationPanelProps {
-    onGenerate?: (prompt: string, model: string, aspectRatio: string, count: number) => void;
+  project?: any;
+  onAddImage?: (file: { url: string; width?: number; height?: number; type: string }) => void;
+  onAssetsUpdated?: (newAssets: any[]) => void;
+  onGenerate?: (prompt: string, model: string, aspectRatio: string, count: number) => void;
 }
 
-const ImageGenerationPanel: React.FC<ImageGenerationPanelProps> = ({ onGenerate }) => {
-    const [prompt, setPrompt] = useState('');
-    const [model, setModel] = useState('stable-diffusion');
-    const [aspectRatio, setAspectRatio] = useState('16:9');
-    const [imageCount, setImageCount] = useState(1);
-    const [isGenerating, setIsGenerating] = useState(false);
+interface AspectRatioConfig {
+  value: string;
+  label: string;
+  width: number;
+  height: number;
+}
 
-    const models = [
-        { id: 'stable-diffusion', name: 'Stable Diffusion XL' },
-        { id: 'midjourney',       name: 'Midjourney Style' },
-        { id: 'dall-e',           name: 'DALL-E 3' },
-    ];
+const ASPECT_RATIOS: AspectRatioConfig[] = [
+  { value: '16:9', label: 'Landscape (16:9)', width: 1344, height: 768 },
+  { value: '9:16', label: 'Portrait (9:16)', width: 768, height: 1344 },
+  { value: '1:1',  label: 'Square (1:1)',     width: 1024, height: 1024 },
+  { value: '4:3',  label: 'Standard (4:3)',   width: 1152, height: 864 },
+  { value: '21:9', label: 'Cinematic (21:9)', width: 1536, height: 640 },
+];
 
-    const aspectRatios = [
-        { value: '1:1',  label: 'Square (1:1)' },
-        { value: '16:9', label: 'Landscape (16:9)' },
-        { value: '9:16', label: 'Portrait (9:16)' },
-        { value: '4:3',  label: 'Standard (4:3)' },
-    ];
+const STYLES = [
+  { id: 'photorealistic', name: 'Photorealistic' },
+  { id: 'cinematic',      name: 'Cinematic' },
+  { id: '3d_render',      name: '3D Render' },
+  { id: 'illustration',   name: 'Illustration' },
+  { id: 'minimal',        name: 'Minimalist' },
+  { id: 'raw',            name: 'Raw / Direct' },
+];
 
-    const inputBase = "w-full px-4 py-3 rounded-xl focus:outline-none focus:ring-1 focus:ring-studio-ui-border bg-studio-bg border border-studio-ui-border text-white placeholder-white/30";
-    const labelBase = "block text-sm font-semibold text-white mb-2";
+interface GeneratedImageState {
+  url: string;
+  assetId?: string;
+  width: number;
+  height: number;
+  aspectRatio: string;
+  costUsd: number;
+  sizeBytes?: number;
+  prompt: string;
+}
 
-    return (
-        <div className="h-full flex flex-col p-6 space-y-6 overflow-y-auto custom-scrollbar bg-studio-panel text-white">
+const ImageGenerationPanel: React.FC<ImageGenerationPanelProps> = ({
+  project,
+  onAddImage,
+  onAssetsUpdated,
+}) => {
+  const [prompt, setPrompt] = useState('');
+  const [aspectRatio, setAspectRatio] = useState('16:9');
+  const [style, setStyle] = useState('photorealistic');
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [lastGenerated, setLastGenerated] = useState<GeneratedImageState | null>(null);
 
-            {/* Header */}
-            <div className="flex items-center gap-3">
-                <div className="p-2.5 rounded-xl bg-studio-bg border border-studio-ui-border">
-                    <Image className="w-6 h-6 text-white" />
-                </div>
-                <div>
-                    <h2 className="text-xl font-bold text-white">Image Generation</h2>
-                    <p className="text-sm text-white/45">Create professional images from a description</p>
-                </div>
-            </div>
+  // Selected dimensions and pricing formula: $0.014 * (width / 1024) * (height / 1024)
+  const currentPreset = useMemo(() => {
+    return ASPECT_RATIOS.find((r) => r.value === aspectRatio) || ASPECT_RATIOS[0];
+  }, [aspectRatio]);
 
-            {/* Prompt */}
-            <div className="space-y-2">
-                <label className={labelBase}>Prompt</label>
-                <textarea
-                    value={prompt}
-                    onChange={(e) => setPrompt(e.target.value)}
-                    placeholder="e.g. A stunning snowy mountain landscape at sunset..."
-                    className={`${inputBase} h-32 resize-none`}
-                />
-                <div className="flex items-center gap-2 text-xs text-white/45">
-                    <Wand2 className="w-3.5 h-3.5" />
-                    <span>The more detailed the description, the better the result</span>
-                </div>
-            </div>
+  const expectedCost = useMemo(() => {
+    const cost = 0.014 * (currentPreset.width / 1024) * (currentPreset.height / 1024);
+    return Math.round(cost * 100000) / 100000;
+  }, [currentPreset]);
 
-            {/* Model */}
-            <div className="space-y-2">
-                <label className={labelBase}>AI Model</label>
-                <select
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    className={`${inputBase} cursor-pointer`}
-                >
-                    {models.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-                </select>
-            </div>
+  const inputBase =
+    'w-full px-4 py-3 rounded-xl focus:outline-none focus:ring-1 focus:ring-studio-ui-border bg-studio-bg border border-studio-ui-border text-white placeholder-white/30 text-sm';
+  const labelBase = 'block text-sm font-semibold text-white mb-2';
 
-            {/* Aspect Ratio */}
-            <div className="space-y-2">
-                <label className={labelBase}>Aspect Ratio</label>
-                <div className="grid grid-cols-2 gap-2">
-                    {aspectRatios.map((ratio) => (
-                        <button
-                            key={ratio.value}
-                            onClick={() => setAspectRatio(ratio.value)}
-                            className={[
-                                'px-4 py-2.5 rounded-xl transition-all font-medium text-sm text-white border',
-                                aspectRatio === ratio.value
-                                    ? 'bg-studio-panel border-white/70'
-                                    : 'bg-studio-bg border-studio-ui-border hover:border-white/50',
-                            ].join(' ')}
-                        >
-                            {ratio.label}
-                        </button>
-                    ))}
-                </div>
-            </div>
+  const handleGenerate = async () => {
+    const trimmed = prompt.trim();
+    if (!trimmed) {
+      toast.error('يرجى كتابة وصف الصورة أولاً (Please enter a prompt)');
+      return;
+    }
 
-            {/* Image Count */}
-            <div className="space-y-2">
-                <label className={labelBase}>Number of Images ({imageCount})</label>
-                <input
-                    type="range" min="1" max="4" value={imageCount}
-                    onChange={(e) => setImageCount(Number(e.target.value))}
-                    className="w-full h-2 rounded-lg appearance-none cursor-pointer accent-white bg-white/20"
-                />
-                <div className="flex justify-between text-xs text-white/45">
-                    <span>1</span><span>4</span>
-                </div>
-            </div>
+    if (!project?.id) {
+      toast.error('لم يتم تحديد المشروع الحالي (Project ID missing)');
+      return;
+    }
 
-            {/* Reference Image */}
-            <div className="space-y-2">
-                <label className={labelBase}>Reference Image (optional)</label>
-                <div className="border-2 border-dashed border-studio-ui-border rounded-xl p-6 flex flex-col items-center justify-center text-center cursor-pointer bg-studio-bg hover:border-white/50 transition-colors">
-                    <p className="text-xs text-white/45">Click to upload an image</p>
-                </div>
-            </div>
+    setIsGenerating(true);
+    const toastId = toast.loading('جاري توليد الصورة عبر DeepInfra (FLUX.2 Klein 4B)...');
 
-            {/* Generate Button */}
-            <button
-                onClick={() => alert('Coming Soon: Image Generation is currently under development.')}
-                disabled={!prompt.trim() || isGenerating}
-                className="w-full flex items-center justify-center gap-2 px-6 py-4 font-bold rounded-xl transition-all duration-300 mt-auto text-white bg-studio-bg border border-studio-ui-border hover:border-white/70 disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-                {isGenerating ? (
-                    <><svg className="animate-spin h-5 w-5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" /></svg> Generating...</>
-                ) : (
-                    <><Sparkles className="w-5 h-5" /> Generate Images</>
-                )}
-            </button>
+    try {
+      const res = await fetch('/api/ai/editing/generate-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: project.id,
+          prompt: trimmed,
+          aspectRatio,
+          style,
+          width: currentPreset.width,
+          height: currentPreset.height,
+        }),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Failed to generate image');
+      }
+
+      toast.success('تم إنشاء الصورة وحفظها في المشروع بنجاح!', { id: toastId });
+
+      const newImage: GeneratedImageState = {
+        url: data.url,
+        assetId: data.assetId,
+        width: data.width || currentPreset.width,
+        height: data.height || currentPreset.height,
+        aspectRatio: data.aspectRatio || aspectRatio,
+        costUsd: data.costUsd || expectedCost,
+        sizeBytes: data.sizeBytes,
+        prompt: trimmed,
+      };
+
+      setLastGenerated(newImage);
+
+      // Trigger asset updates so the new Wasabi asset appears under Media/Assets
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('project-assets-updated', {
+            detail: { projectId: project.id, assetId: data.assetId, url: data.url },
+          })
+        );
+      }
+      if (onAssetsUpdated && data.url) {
+        onAssetsUpdated([data.url]);
+      }
+    } catch (err: any) {
+      console.error('[ImageGenerationPanel] Error:', err);
+      toast.error(err.message || 'فشل توليد الصورة', { id: toastId });
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleAddToTimeline = () => {
+    if (!lastGenerated) return;
+
+    if (onAddImage) {
+      onAddImage({
+        url: lastGenerated.url,
+        width: lastGenerated.width,
+        height: lastGenerated.height,
+        type: 'image',
+      });
+      toast.success('تمت إضافة الصورة إلى التايملاين!');
+    } else {
+      toast.error('لا يمكن إضافة الصورة مباشرة إلى التايملاين');
+    }
+  };
+
+  return (
+    <div className="h-full flex flex-col p-6 space-y-6 overflow-y-auto custom-scrollbar bg-studio-panel text-white">
+      {/* Header */}
+      <div className="flex items-center gap-3">
+        <div className="p-2.5 rounded-xl bg-studio-bg border border-studio-ui-border">
+          <Image className="w-6 h-6 text-white" />
         </div>
-    );
+        <div className="flex-1">
+          <div className="flex items-center gap-2">
+            <h2 className="text-xl font-bold text-white">توليد الصور الذكي</h2>
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 font-mono">
+              FLUX.2 Klein 4B
+            </span>
+          </div>
+          <p className="text-xs text-white/50">توليد فوري للصور الاحترافية عبر DeepInfra وحفظها في التخزين السحابي</p>
+        </div>
+      </div>
+
+      {/* Model & Provider Info */}
+      <div className="p-3 rounded-xl bg-studio-bg/60 border border-studio-ui-border/60 text-xs flex items-center justify-between">
+        <div className="flex items-center gap-2 text-white/70">
+          <Sparkles className="w-4 h-4 text-purple-400" />
+          <span>المزود: <strong>DeepInfra</strong></span>
+          <span className="text-white/30">•</span>
+          <span>النموذج: <strong>FLUX.2 Klein 4B</strong></span>
+        </div>
+        <div className="flex items-center gap-1 text-emerald-400 font-mono">
+          <DollarSign className="w-3.5 h-3.5" />
+          <span>التكلفة المتوقعة: ${expectedCost.toFixed(4)}</span>
+        </div>
+      </div>
+
+      {/* Prompt Input */}
+      <div className="space-y-2">
+        <label className={labelBase}>وصف الصورة (Prompt)</label>
+        <textarea
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          placeholder="مثال: A cinematic software developer workspace in neon ambient light, realistic 8k..."
+          className={`${inputBase} h-28 resize-none`}
+          disabled={isGenerating}
+        />
+        <div className="flex items-center gap-2 text-xs text-white/45">
+          <Wand2 className="w-3.5 h-3.5" />
+          <span>كلما كان الوصف دقيقاً ومفصلاً بالإنجليزية، كلما كانت النتيجة أعلى جودة</span>
+        </div>
+      </div>
+
+      {/* Style Preset */}
+      <div className="space-y-2">
+        <label className={labelBase}>النمط الفني (Style)</label>
+        <div className="grid grid-cols-3 gap-2">
+          {STYLES.map((s) => (
+            <button
+              key={s.id}
+              onClick={() => setStyle(s.id)}
+              disabled={isGenerating}
+              className={[
+                'px-3 py-2 rounded-lg text-xs font-medium transition-all border text-center',
+                style === s.id
+                  ? 'bg-purple-600/30 border-purple-500 text-white'
+                  : 'bg-studio-bg border-studio-ui-border text-white/70 hover:border-white/40',
+              ].join(' ')}
+            >
+              {s.name}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Aspect Ratio */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <label className={labelBase}>نسبة الأبعاد (Aspect Ratio)</label>
+          <span className="text-xs text-white/50 font-mono">
+            {currentPreset.width} × {currentPreset.height} px
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          {ASPECT_RATIOS.map((ratio) => (
+            <button
+              key={ratio.value}
+              onClick={() => setAspectRatio(ratio.value)}
+              disabled={isGenerating}
+              className={[
+                'px-3 py-2.5 rounded-xl transition-all font-medium text-xs text-white border flex items-center justify-between',
+                aspectRatio === ratio.value
+                  ? 'bg-studio-panel border-purple-500 shadow-sm'
+                  : 'bg-studio-bg border-studio-ui-border hover:border-white/50',
+              ].join(' ')}
+            >
+              <span>{ratio.label}</span>
+              <span className="text-[10px] text-white/40 font-mono">
+                ${(0.014 * (ratio.width / 1024) * (ratio.height / 1024)).toFixed(4)}
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Latest Generated Image Preview */}
+      {lastGenerated && (
+        <div className="space-y-3 p-4 rounded-xl bg-studio-bg border border-purple-500/30 animate-in fade-in">
+          <div className="flex items-center justify-between text-xs text-white/70">
+            <span className="flex items-center gap-1.5 text-emerald-400 font-medium">
+              <CheckCircle2 className="w-4 h-4" /> تم التوليد بنجاح
+            </span>
+            <span className="font-mono text-white/50">
+              {lastGenerated.width} × {lastGenerated.height} • ${lastGenerated.costUsd.toFixed(4)}
+            </span>
+          </div>
+
+          <div
+            draggable={true}
+            onDragStart={(e) => {
+              const payload = JSON.stringify({
+                action: "add",
+                url: lastGenerated.url,
+                name: lastGenerated.prompt.slice(0, 30) || 'AI Generated Image',
+                type: 'image',
+                width: lastGenerated.width,
+                height: lastGenerated.height,
+              });
+              e.dataTransfer.setData("application/json", payload);
+              e.dataTransfer.setData("text/plain", payload);
+              e.dataTransfer.effectAllowed = "copy";
+            }}
+            className="relative rounded-lg overflow-hidden border border-studio-ui-border bg-black/40 aspect-video flex items-center justify-center cursor-grab active:cursor-grabbing hover:border-purple-500/50 transition-colors group select-none"
+            title="اسحب وأفلت في التايملاين (Drag & Drop to Timeline)"
+          >
+            <img
+              src={resolvePlayableMediaUrl(lastGenerated.url)}
+              alt={lastGenerated.prompt}
+              className="max-h-60 w-full object-contain pointer-events-none"
+              onError={(e) => {
+                const target = e.currentTarget;
+                if (!target.src.includes('/api/asset-proxy')) {
+                  target.src = `/api/asset-proxy?url=${encodeURIComponent(lastGenerated.url)}`;
+                }
+              }}
+            />
+            <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-xs font-semibold text-white pointer-events-none">
+              <span className="bg-black/75 px-3 py-1.5 rounded-full border border-white/20 shadow">
+                اسحب إلى التايملاين ✋ (Drag to Timeline)
+              </span>
+            </div>
+          </div>
+
+          <button
+            onClick={handleAddToTimeline}
+            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs transition-colors shadow cursor-pointer active:scale-[0.99]"
+          >
+            <Plus className="w-4 h-4" />
+            إضافة إلى التايملاين (Add to Timeline)
+          </button>
+        </div>
+      )}
+
+      {/* Generate Button */}
+      <button
+        onClick={handleGenerate}
+        disabled={!prompt.trim() || isGenerating}
+        className="w-full flex items-center justify-center gap-2 px-6 py-4 font-bold rounded-xl transition-all duration-300 mt-auto text-white bg-purple-600 hover:bg-purple-500 disabled:opacity-40 disabled:cursor-not-allowed shadow-lg"
+      >
+        {isGenerating ? (
+          <>
+            <Loader2 className="animate-spin w-5 h-5 text-white" />
+            <span>جاري التوليد عبر FLUX.2 Klein 4B...</span>
+          </>
+        ) : (
+          <>
+            <Sparkles className="w-5 h-5" />
+            <span>توليد الصورة (${expectedCost.toFixed(4)})</span>
+          </>
+        )}
+      </button>
+    </div>
+  );
 };
 
 export default ImageGenerationPanel;

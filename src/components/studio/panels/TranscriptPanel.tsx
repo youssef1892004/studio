@@ -65,6 +65,7 @@ interface TranscriptPanelProps {
   onAddVideo?: (file: { url: string; type: string; duration?: number }) => void;
   onAddSubtitles?: (segments: Segment[]) => void;
   videoTrackItems?: any[];
+  onApplyCaptionDesignPlan?: (plan: any, selectedIds?: string[]) => void;
 }
 
 const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
@@ -74,6 +75,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   onAddVideo,
   onAddSubtitles,
   videoTrackItems = [],
+  onApplyCaptionDesignPlan,
 }) => {
   const { token } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -87,6 +89,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [results, setResults] = useState<TranscriptResult[]>([]);
   const [resultsLoaded, setResultsLoaded] = useState(false);
+  const [correctingUploadId, setCorrectingUploadId] = useState<string | null>(null);
+  const [correctionReport, setCorrectionReport] = useState<Record<string, { correctedCount: number; highlights: string[] }>>({});
 
   // Pro Mode State Machine & Timer
   const [proStage, setProStage] = useState<ProStage>('idle');
@@ -511,9 +515,152 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   };
 
   const handleAddToTimeline = (r: TranscriptResult) => {
-    if (r.transcriptSegments?.length && onAddSubtitles) {
-      onAddSubtitles(r.transcriptSegments);
-      toast.success('Subtitles added to timeline!');
+    // 1. Always retrieve latest item from results state to prevent stale closures
+    const currentItem = results.find((item) => item.uploadId === r.uploadId) || r;
+    if (currentItem.transcriptSegments?.length && onAddSubtitles) {
+      let segmentsToInsert = currentItem.transcriptSegments;
+
+      // 2. If user edited the transcriptText in the textarea, synchronize into segmentsToInsert
+      if (
+        currentItem.transcriptText &&
+        currentItem.transcriptText.trim() !==
+          currentItem.transcriptSegments.map((s) => s.text).join(' ').trim()
+      ) {
+        const editedWords = currentItem.transcriptText.trim().split(/\s+/).filter(Boolean);
+        if (segmentsToInsert.length === 1) {
+          segmentsToInsert = [
+            {
+              ...segmentsToInsert[0],
+              text: currentItem.transcriptText.trim(),
+            },
+          ];
+        } else if (editedWords.length > 0) {
+          const totalDur = segmentsToInsert.reduce(
+            (sum, s) => sum + Math.max(0.2, s.end - s.start),
+            0
+          );
+          let wPointer = 0;
+          segmentsToInsert = segmentsToInsert.map((seg, idx) => {
+            const segDur = Math.max(0.2, seg.end - seg.start);
+            const proportion = segDur / Math.max(0.1, totalDur);
+            const isLast = idx === segmentsToInsert.length - 1;
+            const count = isLast
+              ? editedWords.length - wPointer
+              : Math.max(1, Math.round(editedWords.length * proportion));
+            const allocated = editedWords.slice(wPointer, wPointer + count);
+            wPointer += count;
+            return {
+              ...seg,
+              text: allocated.join(' '),
+            };
+          });
+        }
+      }
+
+      onAddSubtitles(segmentsToInsert);
+      toast.success('تم إدراج نصوص الكابشن في التايملاين بنجاح!');
+    }
+  };
+
+  const handleCorrectTranscript = async (r: TranscriptResult) => {
+    if (!r.transcriptSegments || r.transcriptSegments.length === 0) {
+      toast.error('لا توجد مقاطع تفريغ صوتي لتدقيقها');
+      return;
+    }
+
+    setCorrectingUploadId(r.uploadId);
+    const abortController = new AbortController();
+    const timeoutId = setTimeout(() => abortController.abort(), 120000);
+
+    try {
+      const formattedSegments = r.transcriptSegments.map((s, idx) => ({
+        index: idx,
+        text: s.text,
+        start: s.start,
+        end: s.end,
+      }));
+
+      const res = await fetch('/api/ai/editing/text/correct-transcript', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: abortController.signal,
+        body: JSON.stringify({
+          projectId,
+          segments: formattedSegments,
+          language: r.language || 'ar',
+        }),
+      });
+
+      clearTimeout(timeoutId);
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'فشل تدقيق وتصحيح التفريغ');
+      }
+
+      // Update transcriptSegments in state
+      const correctedList = (data.correctedSegments || []) as { index: number; text: string; originalText: string }[];
+      const newSegments = r.transcriptSegments.map((origSeg, idx) => {
+        const item = correctedList.find((c) => c.index === idx);
+        const correctedText = item?.text?.trim() || origSeg.text;
+
+        // If AI corrected the text, regenerate words array so buildSubtitleSegments uses the new corrected words
+        if (item && item.text && item.text !== origSeg.text) {
+          const wordsArr = correctedText.split(/\s+/).filter(Boolean);
+          const totalDur = Math.max(0.3, origSeg.end - origSeg.start);
+          const timePerWord = totalDur / Math.max(1, wordsArr.length);
+          const newWords = wordsArr.map((w, wIdx) => ({
+            word: w,
+            start: origSeg.start + wIdx * timePerWord,
+            end: origSeg.start + (wIdx + 1) * timePerWord,
+          }));
+          return {
+            ...origSeg,
+            text: correctedText,
+            words: newWords,
+          };
+        }
+
+        return origSeg;
+      });
+
+      const newFullText = newSegments.map((s) => s.text).join(' ');
+
+      setResults((prev) =>
+        prev.map((item) =>
+          item.uploadId === r.uploadId
+            ? {
+                ...item,
+                transcriptText: newFullText,
+                transcriptSegments: newSegments,
+              }
+            : item
+        )
+      );
+
+      setCorrectionReport((prev) => ({
+        ...prev,
+        [r.uploadId]: {
+          correctedCount: data.summary?.correctedCount || 0,
+          highlights: data.summary?.highlights || [],
+        },
+      }));
+
+      if ((data.summary?.correctedCount || 0) > 0) {
+        toast.success(`✨ تم تصحيح ${data.summary.correctedCount} خطأ في التفريغ دون تغيير كلام المتحدث!`);
+      } else {
+        toast.success('✨ التفريغ دقيق وسليم بنسبة 100%!');
+      }
+    } catch (err: any) {
+      clearTimeout(timeoutId);
+      console.error('[TranscriptPanel] Correction error:', err);
+      if (err.name === 'AbortError') {
+        toast.error('استغرق التدقيق وقتاً أطول من المتوقع، تم إلغاء العملية للحفاظ على استجابة النظام. يرجى المحاولة مجدداً.');
+      } else {
+        toast.error(err.message || 'حدث خطأ أثناء تدقيق التفريغ');
+      }
+    } finally {
+      setCorrectingUploadId(null);
     }
   };
 
@@ -890,14 +1037,58 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                       </details>
                     )}
 
-                    {/* Timeline Insert Button */}
-                    {(r.transcriptSegments?.length ?? 0) > 0 && onAddSubtitles && (
-                      <button
-                        onClick={() => handleAddToTimeline(r)}
-                        className="w-full mt-2 py-2 text-xs bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-lg transition-colors font-bold flex justify-center items-center gap-1.5"
-                      >
-                        <Plus className="w-4 h-4" /> إدراج كنصوص في التايم لاين
-                      </button>
+                    {/* AI Transcript Proofreader & Correction Button */}
+                    {(r.transcriptSegments?.length ?? 0) > 0 && (
+                      <div className="space-y-2 mt-2.5">
+                        <button
+                          type="button"
+                          onClick={() => handleCorrectTranscript(r)}
+                          disabled={correctingUploadId === r.uploadId}
+                          className="w-full py-2 px-3 text-xs bg-gradient-to-r from-purple-900/40 via-indigo-900/30 to-purple-900/40 hover:from-purple-900/60 hover:to-indigo-900/50 text-purple-200 border border-purple-500/40 rounded-lg transition-all font-semibold flex justify-center items-center gap-1.5 shadow-sm disabled:opacity-50 cursor-pointer"
+                        >
+                          {correctingUploadId === r.uploadId ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-purple-400" />
+                              <span>جاري تدقيق وتصحيح التفريغ بالذكاء الاصطناعي...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
+                              <span>تدقيق وتصحيح أخطاء التفريغ بالـ AI ✨</span>
+                            </>
+                          )}
+                        </button>
+
+                        {/* Correction report banner */}
+                        {correctionReport[r.uploadId] && (
+                          <div className="text-[11px] p-2 bg-emerald-950/40 border border-emerald-500/30 text-emerald-300 rounded-lg flex items-center gap-1.5" dir="rtl">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            <span>
+                              {correctionReport[r.uploadId].correctedCount > 0
+                                ? `تم تصحيح ${correctionReport[r.uploadId].correctedCount} خطأ سمعي/إملائي مع الحفاظ التام على كلام المتحدث الأصلي.`
+                                : 'تم فحص التفريغ: النص دقيق ومضبوط بنسبة 100% دون أخطاء.'}
+                            </span>
+                          </div>
+                        )}
+
+                        {/* Timeline Insert Button */}
+                        {onAddSubtitles && (
+                          <button
+                            type="button"
+                            onClick={() => handleAddToTimeline(r)}
+                            className={`w-full py-2.5 text-xs rounded-lg transition-all font-bold flex justify-center items-center gap-1.5 shadow-md cursor-pointer ${
+                              correctionReport[r.uploadId]
+                                ? 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-emerald-950/40'
+                                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                            }`}
+                          >
+                            <Plus className="w-4 h-4" />
+                            {correctionReport[r.uploadId]
+                              ? 'إدراج النصوص المصححة بالـ AI في التايم لاين ✨'
+                              : 'إدراج كنصوص في التايم لاين'}
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}

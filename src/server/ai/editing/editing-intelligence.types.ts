@@ -1,5 +1,10 @@
 import { Segment, TranscriptWord } from '../../transcription/ITranscriptProvider';
 import { ProjectCreativeContext } from '../director-types';
+import type { TimelineActionCommand } from '../execution/TimelineExecutionService';
+import type { GapClassificationOptions } from './signals/SilenceClassifier';
+
+export type { Segment as TranscriptSegment, TranscriptWord };
+export type { TimelineActionCommand, GapClassificationOptions };
 
 /**
  * Muejam Studio — AI Editing Intelligence Engine (Phase 1)
@@ -10,6 +15,12 @@ export type SilenceCategory =
   | 'micro_pause'
   | 'topic_transition'
   | 'dramatic_pause'
+  | 'natural_pause'
+  | 'intentional_visual_demo_candidate'
+  | 'audio_present_no_speech'
+  | 'probable_dead_air'
+  | 'transcript_missing_or_uncertain'
+  | 'unverified_long_gap'
   | 'dead_air';
 
 export interface SilenceInterval {
@@ -20,6 +31,10 @@ export interface SilenceInterval {
   precedingText?: string;
   followingText?: string;
   reason?: string;
+  hasActiveTimelineMedia?: boolean;
+  hasAudioTrackMedia?: boolean;
+  requiresReview?: boolean;
+  assessment?: string;
 }
 
 export type NarrativeStage =
@@ -167,6 +182,54 @@ export interface EditSuggestion {
   confidence: number; // 0.0 - 1.0
   priority: SuggestionPriority;
   status: SuggestionStatus;
+  requiresConfirmation?: boolean;
+  transitionPreset?: {
+    presetId: string;
+    name: string;
+    duration: number;
+    direction?: string;
+  };
+}
+
+export interface AnalysisCoverageReport {
+  videoDuration: number;
+  transcriptSegmentCount: number;
+  transcriptWordCount: number;
+  earliestTranscriptTimestamp: number;
+  latestTranscriptTimestamp: number;
+  segmentsProcessed: number;
+  analysisWindowsCount: number;
+  analysisWindowsProcessed: number;
+  failedOrSkippedWindows: number;
+  completenessStatus: 'complete' | 'partial' | 'failed';
+  status: 'complete' | 'partial' | 'failed';
+  sections: {
+    start: { covered: boolean };
+    middle: { covered: boolean };
+    end: { covered: boolean };
+  };
+  uncoveredTimeRanges: { start: number; end: number; reason: string }[];
+  speechDuration: number;
+  untranscribedDuration: number;
+  visualCoverageRatio: number;
+}
+
+export interface TemporalConceptMention {
+  start: number;
+  end: number;
+  text: string;
+  sceneId?: string;
+}
+
+export interface TemporalConcept {
+  conceptId: string;
+  concept: string;
+  mentions: TemporalConceptMention[];
+  entities: string[];
+  narrativeRole?: string;
+  treatmentType?: VisualTreatmentType;
+  hasVisualTreatment: boolean;
+  confidence: number;
 }
 
 export interface EditPlan {
@@ -178,14 +241,18 @@ export interface EditPlan {
   density: 'minimal' | 'balanced' | 'dynamic';
   scenes: SemanticScene[];
   suggestions: EditSuggestion[];
+  coverageReport?: AnalysisCoverageReport;
+  temporalConceptMap?: TemporalConcept[];
   summary: {
     totalSuggestions: number;
     brollCount: number;
     sfxCount: number;
     transitionCount: number;
+    pacingCutCount?: number;
     otherCount: number;
     estimatedCoverage?: number;
     silencePointsIdentified?: number;
+    unverifiedGapsCount?: number;
   };
 }
 
@@ -197,6 +264,7 @@ export interface AnalyzePlanRequest {
   videoTrackItems?: any[];
   transcriptText?: string;
   transcriptSegments?: any[];
+  transcriptWords?: TranscriptWord[];
 }
 
 export interface AnalyzePlanResponse {

@@ -58,7 +58,7 @@ export function useStudioDerivedData(state: StudioState) {
     return videoTrackItems
       .filter(
         (item) =>
-          item.type === "text" &&
+          (item.type === "text" || item.type === "subtitle") &&
           currentTime >= item.start &&
           currentTime < item.start + item.duration,
       )

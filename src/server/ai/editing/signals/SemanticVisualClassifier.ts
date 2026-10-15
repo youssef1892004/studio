@@ -299,8 +299,18 @@ export class SemanticVisualClassifier {
     const sortedRules = [...this.DOMAIN_RULES].sort((a, b) => b.priority - a.priority);
 
     for (const rule of sortedRules) {
-      const matchAr = rule.triggersAr.some(t => cleanText.includes(t.toLowerCase()));
-      const matchEn = rule.triggersEn.some(t => cleanText.includes(t.toLowerCase()));
+      const matchTrigger = (t: string) => {
+        const lower = t.toLowerCase();
+        if (lower.length <= 4 && /^[a-z0-9/_-]+$/i.test(lower)) {
+          const escaped = lower.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
+          const regex = new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, 'i');
+          return regex.test(cleanText);
+        }
+        return cleanText.includes(lower);
+      };
+
+      const matchAr = rule.triggersAr.some(matchTrigger);
+      const matchEn = rule.triggersEn.some(matchTrigger);
 
       if (matchAr || matchEn) {
         return {
@@ -454,6 +464,10 @@ export class SemanticVisualClassifier {
     }
 
     return results;
+  }
+
+  public static getDomainRules(): DomainVisualRule[] {
+    return this.DOMAIN_RULES;
   }
 }
 

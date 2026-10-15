@@ -12,6 +12,7 @@ import {
 import { TEXT_COLORS } from '@/lib/constants';
 import type { PropertiesPanelProps, SelectedItem } from './types';
 import { AccordionItem } from './AccordionItem';
+import { AITextAssistant } from './AITextAssistant';
 
 interface TextControlsProps {
     selectedItem: SelectedItem;
@@ -19,6 +20,9 @@ interface TextControlsProps {
     onApplyStyleToAllText: PropertiesPanelProps['onApplyStyleToAllText'];
     openSections: string[];
     toggleSection: (section: string) => void;
+    projectId?: string;
+    contextItems?: any[];
+    onApplyCaptionDesignPlan?: (plan: any, selectedIds?: string[]) => void;
 }
 
 /** Content, typography and effects of a text clip. */
@@ -28,6 +32,9 @@ export function TextControls({
     onApplyStyleToAllText,
     openSections,
     toggleSection,
+    projectId,
+    contextItems,
+    onApplyCaptionDesignPlan,
 }: TextControlsProps) {
     const ts = selectedItem.textStyle || {};
     const upd = (patch: any) =>
@@ -49,6 +56,14 @@ export function TextControls({
                     rows={3}
                     placeholder="Edit text content..."
                     dir={ts.direction || 'rtl'}
+                />
+
+                <AITextAssistant
+                    projectId={projectId}
+                    selectedItem={selectedItem}
+                    onUpdateText={onUpdateText}
+                    contextItems={contextItems}
+                    onApplyCaptionDesignPlan={onApplyCaptionDesignPlan}
                 />
             </AccordionItem>
 

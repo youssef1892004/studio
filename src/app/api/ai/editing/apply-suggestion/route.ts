@@ -47,11 +47,82 @@ export async function POST(req: NextRequest) {
     }
 
     const sug = suggestion as EditSuggestion;
-    const cand = candidate as RankedStockCandidate;
+    // Handle Transition Suggestion
+    if (sug.type === 'transition') {
+      const transPreset = sug.transitionPreset || {
+        presetId: 'cross_dissolve',
+        name: 'Cross Dissolve',
+        duration: sug.duration || 0.5,
+      };
+
+      const commandId = `cmd_trans_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+      const command: TimelineActionCommand = {
+        commandId,
+        type: 'APPLY_TRANSITION',
+        projectId,
+        suggestionId: sug.id,
+        transition: {
+          presetId: transPreset.presetId,
+          duration: transPreset.duration || sug.duration || 0.5,
+          direction: transPreset.direction || 'left',
+          params: {},
+        },
+        placement: {
+          start: sug.start,
+          duration: transPreset.duration || sug.duration || 0.5,
+          mode: 'overlay',
+        },
+      };
+
+      const execResult = await TimelineExecutionService.executeTimelineCommand(
+        project,
+        command,
+        existingItems
+      );
+
+      return NextResponse.json({
+        success: execResult.success,
+        actionId: execResult.actionId,
+        materializedLayerId: execResult.materializedLayerId,
+        materializedItem: execResult.materializedItem,
+        snapshot: execResult.snapshot,
+        verification: execResult.verification,
+        updatedProject: execResult.updatedProject,
+        error: execResult.error,
+      });
+    }
+
+    const isAudio = (candidate as any).provider === 'sfxmint' || 
+      (candidate as any).item?.mediaType === 'audio' || 
+      (candidate as any).format !== undefined ||
+      sug.type === 'sound_effect';
 
     // 1. Prepare asset details
-    const mediaType = cand.item.mediaType === 'image' ? 'image' : 'video';
-    const assetUrl = cand.item.downloadUrl || cand.item.previewUrl;
+    let mediaType: 'image' | 'video' | 'audio' = 'video';
+    let assetUrl = '';
+    let assetTitle = '';
+    let sourceDuration: number | undefined;
+    let assetId = '';
+    let format = 'mp3';
+    let license = 'CC0-1.0';
+
+    if (isAudio) {
+      mediaType = 'audio';
+      assetUrl = (candidate as any).downloadUrl || (candidate as any).previewUrl || (candidate as any).item?.downloadUrl || (candidate as any).item?.previewUrl || '';
+      assetTitle = (candidate as any).title || (candidate as any).item?.title || 'Sound Effect';
+      sourceDuration = (candidate as any).duration || (candidate as any).item?.duration || 2.5;
+      assetId = (candidate as any).id || (candidate as any).item?.id || `sfx_${Date.now()}`;
+      format = (candidate as any).format || 'mp3';
+      license = (candidate as any).license || 'CC0-1.0';
+    } else {
+      const cand = candidate as RankedStockCandidate;
+      mediaType = cand.item.mediaType === 'image' ? 'image' : 'video';
+      assetUrl = cand.item.downloadUrl || cand.item.previewUrl || '';
+      assetTitle = cand.item.title;
+      sourceDuration = cand.item.duration;
+      assetId = cand.item.id;
+    }
+
     if (!assetUrl) {
       return NextResponse.json(
         { success: false, error: 'Candidate has no valid media URL.' },
@@ -64,9 +135,10 @@ export async function POST(req: NextRequest) {
     const placement: VisualPlacement = {
       ...(sug.placement || {
         start: sug.start,
-        duration: sug.duration,
+        duration: isAudio ? (sourceDuration || sug.duration || 2.5) : sug.duration,
         mode: finalMode,
       }),
+      duration: isAudio ? (sourceDuration || sug.placement?.duration || sug.duration || 2.5) : (sug.placement?.duration || sug.duration || 4.5),
       mode: finalMode,
       ...(body.customTransform ? { transform: body.customTransform } : {}),
       ...(body.position ? { position: body.position } : {}),
@@ -77,23 +149,26 @@ export async function POST(req: NextRequest) {
     const commandId = `cmd_apply_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     const command: TimelineActionCommand = {
       commandId,
-      type: 'INSERT_VISUAL_ASSET',
+      type: isAudio ? 'INSERT_SFX' : 'INSERT_VISUAL_ASSET',
       projectId,
       suggestionId: sug.id,
       asset: {
-        id: cand.item.id,
+        id: assetId,
         url: assetUrl,
         mediaType,
-        title: cand.item.title,
-        width: cand.item.width || 1920,
-        height: cand.item.height || 1080,
-        sourceDuration: cand.item.duration,
-        aspectRatio: cand.item.aspectRatio || 1.778,
+        title: assetTitle,
+        width: !isAudio ? ((candidate as any).item?.width || 1920) : undefined,
+        height: !isAudio ? ((candidate as any).item?.height || 1080) : undefined,
+        sourceDuration,
+        aspectRatio: !isAudio ? ((candidate as any).item?.aspectRatio || 1.778) : undefined,
+        volume: isAudio ? 0.25 : undefined,
+        format,
+        license,
       },
       placement,
       evidence: sug.evidence || {
         start: sug.start,
-        end: sug.start + sug.duration,
+        end: sug.start + (placement.duration || 2.5),
         text: sug.intent,
         matchedConcept: sug.intent,
       },

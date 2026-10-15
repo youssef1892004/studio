@@ -19,6 +19,7 @@ export class SignalAggregator {
     videoTrackItems?: any[];
     transcriptSegments?: Segment[];
     transcriptText?: string;
+    transcriptWords?: TranscriptWord[];
   }): ProjectSignals {
     const { project, videoTrackItems = [] } = params;
 
@@ -80,28 +81,38 @@ export class SignalAggregator {
       }
     }
 
-    // 3. Extract or Synthesize Word Timestamps
+    // 3. Extract or Synthesize Word Timestamps (Authoritative Real Words First!)
     const words: TranscriptWord[] = [];
-    rawSegments.sort((a, b) => a.start - b.start);
-    rawSegments.forEach(seg => {
-      if (seg.words && seg.words.length > 0) {
-        seg.words.forEach(w => words.push(w));
-      } else if (seg.text && seg.end > seg.start) {
-        // Synthesize word timings proportionally if provider only gave segment bounds
-        const tokens = seg.text.trim().split(/\s+/).filter(Boolean);
-        if (tokens.length > 0) {
-          const segDuration = seg.end - seg.start;
-          const wordDuration = segDuration / tokens.length;
-          tokens.forEach((token, idx) => {
-            words.push({
-              word: token,
-              start: Number((seg.start + idx * wordDuration).toFixed(3)),
-              end: Number((seg.start + (idx + 1) * wordDuration).toFixed(3)),
+    const sourceWords: TranscriptWord[] = 
+      params.transcriptWords || 
+      blocksJson.transcript?.words || 
+      project?.metadata?.transcriptWords || 
+      [];
+
+    if (sourceWords.length > 0) {
+      sourceWords.forEach(w => words.push({ ...w }));
+    } else {
+      rawSegments.sort((a, b) => a.start - b.start);
+      rawSegments.forEach(seg => {
+        if (seg.words && seg.words.length > 0) {
+          seg.words.forEach(w => words.push(w));
+        } else if (seg.text && seg.end > seg.start) {
+          // Synthesize word timings proportionally if provider only gave segment bounds
+          const tokens = seg.text.trim().split(/\s+/).filter(Boolean);
+          if (tokens.length > 0) {
+            const segDuration = seg.end - seg.start;
+            const wordDuration = segDuration / tokens.length;
+            tokens.forEach((token, idx) => {
+              words.push({
+                word: token,
+                start: Number((seg.start + idx * wordDuration).toFixed(3)),
+                end: Number((seg.start + (idx + 1) * wordDuration).toFixed(3)),
+              });
             });
-          });
+          }
         }
-      }
-    });
+      });
+    }
 
     // Ensure words are monotonically sorted by start time
     words.sort((a, b) => a.start - b.start);
@@ -160,8 +171,48 @@ export class SignalAggregator {
     });
     const duration = maxTimestamp > 0 ? Number(maxTimestamp.toFixed(2)) : 0;
 
-    // 6. Calculate Silence Intervals with timeline awareness
+    // 6. Calculate Silence and Gap Intervals with timeline and track awareness
     const silences: SilenceInterval[] = [];
+
+    // Helper to extract track and overlay media active during interval [start, end]
+    const getGapMediaOptions = (start: number, end: number, isStart = false, isEnd = false) => {
+      const hasActiveTimelineMedia = existingClips.some(c => 
+        (c.start < end && (c.start + c.duration) > start)
+      );
+      const hasActiveOverlayMedia = existingClips.some(c => 
+        c.layerIndex > 0 &&
+        (c.type === 'video' || c.type === 'image' || c.type === 'scene') &&
+        (c.start < end && (c.start + c.duration) > start)
+      );
+      const hasAudioTrackMedia = existingClips.some(c => 
+        (c.type === 'music' || c.type === 'audio') &&
+        (c.start < end && (c.start + c.duration) > start)
+      );
+      return {
+        hasActiveTimelineMedia,
+        hasActiveOverlayMedia,
+        hasAudioTrackMedia,
+        isStartOfVideo: isStart,
+        isEndOfTranscript: isEnd,
+      };
+    };
+
+    // 6a. Check Leading Gap (before first word)
+    if (words.length > 0 && words[0].start >= 2.0) {
+      const leadingGap = Number(words[0].start.toFixed(3));
+      const followingSlice = words.slice(0, Math.min(words.length, 5)).map(w => w.word).join(' ');
+      const classified = SilenceClassifier.classifySingleGap(
+        leadingGap,
+        '',
+        followingSlice,
+        getGapMediaOptions(0, leadingGap, true, false)
+      );
+      classified.start = 0;
+      classified.end = leadingGap;
+      silences.push(classified);
+    }
+
+    // 6b. Check Inter-Word Gaps
     if (words.length >= 2) {
       for (let i = 0; i < words.length - 1; i++) {
         const prev = words[i];
@@ -172,24 +223,40 @@ export class SignalAggregator {
             const silenceStart = prev.end;
             const silenceEnd = next.start;
 
-            // Check if active visual media or audio/music exists on the timeline during this interval
-            const hasActiveTimelineMedia = existingClips.some(c => 
-              (c.start < silenceEnd && (c.start + c.duration) > silenceStart)
-            );
-
             const precedingSlice = words.slice(Math.max(0, i - 4), i + 1).map(w => w.word).join(' ');
             const followingSlice = words.slice(i + 1, Math.min(words.length, i + 6)).map(w => w.word).join(' ');
+            const mediaOpts = getGapMediaOptions(silenceStart, silenceEnd, false, false);
+
             const classified = SilenceClassifier.classifySingleGap(
               gap, 
               precedingSlice, 
               followingSlice, 
-              hasActiveTimelineMedia
+              mediaOpts
             );
             classified.start = silenceStart;
             classified.end = silenceEnd;
             silences.push(classified);
           }
         }
+      }
+    }
+
+    // 6c. Check Trailing Gap (after last word to video end)
+    if (words.length > 0 && duration > 0) {
+      const lastWord = words[words.length - 1];
+      if (lastWord.end !== undefined && duration - lastWord.end >= 2.0) {
+        const trailingGap = Number((duration - lastWord.end).toFixed(3));
+        const trailingStart = lastWord.end;
+        const precedingSlice = words.slice(Math.max(0, words.length - 5)).map(w => w.word).join(' ');
+        const classified = SilenceClassifier.classifySingleGap(
+          trailingGap,
+          precedingSlice,
+          '',
+          getGapMediaOptions(trailingStart, duration, false, true)
+        );
+        classified.start = trailingStart;
+        classified.end = duration;
+        silences.push(classified);
       }
     }
 

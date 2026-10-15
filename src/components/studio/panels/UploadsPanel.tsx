@@ -101,15 +101,22 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
 
   // --- HELPER: Resolve Stable URL ---
   const resolveAssetUrl = useCallback(
-    (asset: Asset) => {
+    (asset?: Asset | null) => {
+      if (!asset) return "";
+
       // 1. Optimistic/Fallback Local (V4 Fix: If local exists, use it!)
-      if (asset.localUrl) {
+      if (asset.localUrl && typeof asset.localUrl === "string") {
         return asset.localUrl;
       }
 
+      const rawUrl = typeof asset.url === "string" ? asset.url : "";
+      if (!rawUrl) {
+        return "";
+      }
+
       // 2. Already Full URL (HTTP/Blob) - IMPORTANT: Check this before S3 logic
-      if (asset.url.startsWith("http") || asset.url.startsWith("blob:")) {
-        return asset.url;
+      if (rawUrl.startsWith("http") || rawUrl.startsWith("blob:")) {
+        return rawUrl;
       }
 
       // 3. S3 Base Check (V3 Fix: Prevent broken relative URLs)
@@ -121,7 +128,7 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
       // 4. S3 Relative Key -> Full URL
       // Note: The S3 key might already include the path structure
       // Just prepend the base endpoint + bucket
-      return `${s3Base}/${asset.url}`;
+      return `${s3Base}/${rawUrl.replace(/^\/+/, "")}`;
     },
     [s3Base],
   );
@@ -275,27 +282,29 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
 
   // 2. Fallback Sync: project.image_url
   const serverSig = useMemo(() => {
-    const arr = project?.image_url || [];
-    //  Uncomment this after testing {BATOL}
-
-    return arr.map((x: any) => x.id || x.url).join("|");
+    const arr = Array.isArray(project?.image_url) ? project.image_url : [];
+    return arr.map((x: any) => (typeof x === "string" ? x : (x?.id || x?.url || ""))).join("|");
   }, [project?.image_url]);
 
   useEffect(() => {
     if (!project?.image_url) return;
-    const rawList = project.image_url as any[];
+    const rawList = Array.isArray(project.image_url) ? (project.image_url as any[]) : [];
 
-    //  Uncomment this after testing {BATOL}
-    const fallbackAssets = rawList.map((item) => ({
-      clientId: item.id || item.url,
-      id: item.id,
-      url: item.url,
-      name: item.name,
-      type: item.type,
-      size: item.size,
-      created_at: item.created_at,
-      status: "ready" as const,
-    }));
+    const fallbackAssets: Asset[] = rawList.map((item) => {
+      const url = typeof item === "string" ? item : (item?.url || "");
+      const name = (typeof item === "object" && item?.name) || (url ? url.split("/").pop() || "Asset" : "Asset");
+      const type = (typeof item === "object" && item?.type) || (url.match(/\.(mp4|mov|webm)$/i) ? "video" : url.match(/\.(mp3|wav|ogg)$/i) ? "audio" : "image");
+      return {
+        clientId: (typeof item === "object" && item?.id) || url || String(Math.random()),
+        id: typeof item === "object" ? item?.id : undefined,
+        url: url,
+        name: name,
+        type: type,
+        size: typeof item === "object" ? item?.size : undefined,
+        created_at: typeof item === "object" ? item?.created_at : undefined,
+        status: "ready" as const,
+      };
+    }).filter((a) => Boolean(a.url));
 
     setAssets((prev) => mergeAssets(prev, fallbackAssets));
   }, [serverSig, s3Base, project?.id]);
@@ -303,13 +312,13 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
   const [previewAsset, setPreviewAsset] = useState<Asset | null>(null);
 
   // Helpers
-  const getFileIcon = (mimeType: string) => {
-    if (!mimeType) return <File className="w-5 h-5 text-gray-400" />;
-    if (mimeType.startsWith("image/"))
+  const getFileIcon = (mimeType?: string) => {
+    if (!mimeType || typeof mimeType !== "string") return <File className="w-5 h-5 text-gray-400" />;
+    if (mimeType.startsWith("image"))
       return <ImageIcon className="w-5 h-5 text-blue-400" />;
-    if (mimeType.startsWith("video/"))
+    if (mimeType.startsWith("video"))
       return <Video className="w-5 h-5 text-purple-400" />;
-    if (mimeType.startsWith("audio/"))
+    if (mimeType.startsWith("audio"))
       return <Music className="w-5 h-5 text-green-400" />;
     return <File className="w-5 h-5 text-gray-400" />;
   };
@@ -747,13 +756,15 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
                             onClick={(e) => {
                               e.stopPropagation();
                               if (
-                                file.type?.startsWith("image/") &&
+                                file.type?.startsWith("image") &&
                                 onAddAsset
                               ) {
                                 const img = new Image();
-                                const src = fullUrl.startsWith("blob:")
+                                const src = fullUrl?.startsWith("blob:")
                                   ? fullUrl
-                                  : `/api/asset-proxy?url=${encodeURIComponent(fullUrl)}`;
+                                  : fullUrl
+                                  ? `/api/asset-proxy?url=${encodeURIComponent(fullUrl)}`
+                                  : "";
                                 img.src = src;
                                 img.onload = () =>
                                   onAddAsset({
@@ -866,11 +877,13 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
               <div className="p-8 flex-1 overflow-auto flex items-center justify-center bg-black/5 dark:bg-black/20 min-h-[400px]">
                 {(() => {
                   const url = resolveAssetUrl(previewAsset);
-                  const proxyUrl = url.startsWith("blob:")
+                  const proxyUrl = url?.startsWith("blob:")
                     ? url
-                    : `/api/asset-proxy?url=${encodeURIComponent(url)}`;
+                    : url
+                    ? `/api/asset-proxy?url=${encodeURIComponent(url)}`
+                    : "";
 
-                  if (previewAsset.type?.startsWith("image/")) {
+                  if (previewAsset.type?.startsWith("image")) {
                     return (
                       <img
                         src={proxyUrl}
@@ -879,7 +892,7 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
                       />
                     );
                   }
-                  if (previewAsset.type?.startsWith("video/")) {
+                  if (previewAsset.type?.startsWith("video")) {
                     return (
                       <video
                         src={proxyUrl}
@@ -888,7 +901,7 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
                       />
                     );
                   }
-                  if (previewAsset.type?.startsWith("audio/")) {
+                  if (previewAsset.type?.startsWith("audio")) {
                     return (
                       <div className="w-full max-w-md flex flex-col items-center gap-4">
                         <div className="w-20 h-20 bg-purple-500/20 rounded-full flex items-center justify-center">

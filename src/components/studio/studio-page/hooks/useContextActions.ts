@@ -7,7 +7,11 @@ import type { EditorHistory } from "./useEditorHistory";
 /**
  * Delete / copy / cut / paste / duplicate / info actions used by the context menu and delete shortcuts.
  */
-export function useContextActions(state: StudioState, history: EditorHistory) {
+export function useContextActions(
+  state: StudioState,
+  history: EditorHistory,
+  onSplitAtPlayhead?: (id?: string) => void,
+) {
   const {
     projectTitle,
     setCards,
@@ -32,6 +36,18 @@ export function useContextActions(state: StudioState, history: EditorHistory) {
 
   const handleContextAction = (action: string, value?: any) => {
     switch (action) {
+      case "split-playhead":
+      case "split":
+        if (onSplitAtPlayhead) {
+          if (activeVideoId) {
+            onSplitAtPlayhead(activeVideoId);
+          } else if (activeCardId) {
+            onSplitAtPlayhead(activeCardId);
+          } else {
+            onSplitAtPlayhead();
+          }
+        }
+        break;
       case "volume":
         if (typeof value === "number") {
           if (activeVideoId) {
@@ -50,7 +66,33 @@ export function useContextActions(state: StudioState, history: EditorHistory) {
         }
         break;
       case "delete":
-        if (activeCardId) {
+        if (selectedItemIds.length > 0) {
+          const idsToDelete = new Set(selectedItemIds);
+          // Revoke any blob URLs if audio
+          selectedItemIds.forEach((id) => {
+            const item = videoTrackItems.find((i) => i.id === id);
+            if (item?.type === "audio" && item.audioUrl?.startsWith("blob:")) {
+              try {
+                URL.revokeObjectURL(item.audioUrl);
+              } catch {}
+            }
+          });
+          setVideoTrackItems((prev) => {
+            const next = prev.filter((i) => !idsToDelete.has(i.id));
+            recordHistory(cards, next);
+            return next;
+          });
+          setSelectedItemIds([]);
+          toast.success(`Deleted ${selectedItemIds.length} items`);
+        } else if (activeVideoId) {
+          setVideoTrackItems((prev) => {
+            const next = prev.filter((i) => i.id !== activeVideoId);
+            recordHistory(cards, next);
+            return next;
+          });
+          setSelectedItemIds([]);
+          toast.success("Deleted item");
+        } else if (activeCardId) {
           const idToDelete = activeCardId;
 
           // Optimistic UI Update
@@ -76,14 +118,6 @@ export function useContextActions(state: StudioState, history: EditorHistory) {
               toast.error("فشل الحذف");
               // Ideally revert UI here, but complex with history
             });
-        } else if (selectedItemIds.length > 0) {
-          setVideoTrackItems((prev) => {
-            const next = prev.filter((i) => !selectedItemIds.includes(i.id));
-            recordHistory(cards, next);
-            return next;
-          });
-          setSelectedItemIds([]);
-          toast.success(`Deleted ${selectedItemIds.length} items`);
         }
         break;
       case "copy":

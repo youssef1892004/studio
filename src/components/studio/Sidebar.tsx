@@ -17,6 +17,8 @@ import {
   FileText,
   Layers,
   Stethoscope,
+  Image as ImageIcon,
+  Shuffle,
 } from "lucide-react";
 import toast from "react-hot-toast";
 
@@ -28,7 +30,9 @@ interface SidebarItem {
 
 const sidebarItems: SidebarItem[] = [
   { id: "media", label: "Media", icon: Cloud },
+  { id: "image", label: "AI Image", icon: ImageIcon },
   { id: "text", label: "Text", icon: Type },
+  { id: "transitions", label: "Transitions", icon: Shuffle },
   { id: "voice", label: "Voice", icon: Mic },
   { id: "properties", label: "Properties", icon: SlidersHorizontal },
   { id: "filter", label: "Filter", icon: Filter },

@@ -120,6 +120,11 @@ export async function compileRenderGraph(graph: RenderGraph, assetMap: Record<st
         if (opacityOp) {
             vFilters.push(`colorchannelmixer=aa=${opacityOp.params.alpha}`);
         }
+
+        if (clip.transition) {
+            const transDur = clip.transition.duration || 0.5;
+            vFilters.push(`fade=t=in:st=0:d=${transDur}`);
+        }
         
         vFilters.push('setsar=1');
         

@@ -64,13 +64,15 @@ export class FrameEvaluator {
         const sourceFrame = layer.sourceStartFrame + Math.floor(localFrame * playbackRate);
         const sourceTimeSeconds = FrameTime.frameToSeconds(sourceFrame, composition.fps);
 
+        const effectiveOpacity = layer.transform.opacity;
+
         activeVisual.push({
           layer,
           localFrame,
           localTimeSeconds,
           sourceFrame,
           sourceTimeSeconds,
-          effectiveOpacity: layer.transform.opacity,
+          effectiveOpacity,
         });
       }
     });

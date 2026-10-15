@@ -44,8 +44,10 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
   evaluated,
   isPlaying,
   playbackRate,
+  videoPool,
 }) => {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const videoElementRef = useRef<HTMLVideoElement | null>(null);
   const rawUrl = layer.source?.url || '';
   const resolvedUrl = useMemo(() => resolvePlayableMediaUrl(rawUrl), [rawUrl]);
 
@@ -53,15 +55,53 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
   const baseVolume = isMuted ? 0 : (layer.audioData?.volume ?? 1.0);
   const volume = Math.max(0, Math.min(1, baseVolume));
 
-  // Synchronize playhead, volume, mute & playback rate with frame-accuracy
+  const fitMode = layer.transform.fit || 'contain';
+  const objectFitValue = fitMode === 'native' ? 'none' : fitMode;
+
+  // 1. Acquire or reuse persistent video element from videoPool to preserve decoder across splits
   useEffect(() => {
-    const video = videoRef.current;
+    if (!resolvedUrl || !containerRef.current) return;
+
+    let video: HTMLVideoElement;
+    const poolKey = `${resolvedUrl}__${layer.id}`;
+
+    if (videoPool && videoPool.has(poolKey)) {
+      video = videoPool.get(poolKey)!;
+    } else {
+      video = document.createElement('video');
+      video.src = resolvedUrl;
+      video.playsInline = true;
+      video.preload = 'auto';
+      video.muted = isMuted;
+      video.crossOrigin = 'anonymous';
+      if (videoPool) {
+        videoPool.set(poolKey, video);
+      }
+    }
+
+    video.style.objectFit = objectFitValue as string;
+    video.style.display = 'block';
+    video.style.width = '100%';
+    video.style.height = '100%';
+    video.style.pointerEvents = 'none';
+
+    videoElementRef.current = video;
+
+    // Attach to DOM container
+    if (containerRef.current && containerRef.current.firstChild !== video) {
+      containerRef.current.replaceChildren(video);
+    }
+  }, [resolvedUrl, videoPool, objectFitValue, isMuted, layer.id]);
+
+  // 2. Synchronize playhead, volume, mute & playback rate with frame-accuracy
+  useEffect(() => {
+    const video = videoElementRef.current;
     if (!video || !resolvedUrl) return;
 
     const targetTime = Math.max(0, evaluated.sourceTimeSeconds);
     const syncOpts = DEFAULT_PLAYBACK_SYNC_OPTIONS;
 
-    // 1. Sync Audio Volume & Mute State
+    // Sync Audio Volume & Mute State
     if (video.muted !== isMuted) {
       video.muted = isMuted;
     }
@@ -69,42 +109,53 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
       video.volume = volume;
     }
 
-    // 2. Safety: ensure video duration is respected if metadata is loaded
-    const safeTargetTime =
-      video.duration && Number.isFinite(video.duration) && video.duration > 0
-        ? Math.min(targetTime, Math.max(0, video.duration - 0.001))
-        : targetTime;
+    const applySeek = () => {
+      const safeTargetTime =
+        video.duration && Number.isFinite(video.duration) && video.duration > 0
+          ? Math.min(targetTime, Math.max(0, video.duration - 0.001))
+          : targetTime;
 
-    // 3. Sync Playback
-    if (isPlaying) {
-      const drift = Math.abs(video.currentTime - safeTargetTime);
+      if (isPlaying) {
+        const drift = Math.abs(video.currentTime - safeTargetTime);
 
-      if (drift > syncOpts.hardSeekThreshold) {
-        video.currentTime = safeTargetTime;
-        video.playbackRate = playbackRate;
-      } else if (drift > syncOpts.toleranceThreshold) {
-        const driftSign = video.currentTime < safeTargetTime ? 1 : -1;
-        video.playbackRate = playbackRate * (1 + driftSign * 0.05);
-      } else {
-        if (video.playbackRate !== playbackRate) {
+        if (drift > syncOpts.hardSeekThreshold) {
+          video.currentTime = safeTargetTime;
           video.playbackRate = playbackRate;
+        } else if (drift > syncOpts.toleranceThreshold) {
+          const driftSign = video.currentTime < safeTargetTime ? 1 : -1;
+          video.playbackRate = playbackRate * (1 + driftSign * 0.05);
+        } else {
+          if (video.playbackRate !== playbackRate) {
+            video.playbackRate = playbackRate;
+          }
+        }
+
+        if (video.paused) {
+          video.play().catch(() => {});
+        }
+      } else {
+        if (!video.paused) {
+          video.pause();
+        }
+
+        const drift = Math.abs(video.currentTime - safeTargetTime);
+        if (drift > 0.02) {
+          video.currentTime = safeTargetTime;
         }
       }
+    };
 
-      if (video.paused) {
-        video.play().catch(() => {
-          // Autoplay policy or user interaction pending
-        });
-      }
+    if (video.readyState >= 1) {
+      applySeek();
     } else {
-      if (!video.paused) {
-        video.pause();
-      }
-
-      const drift = Math.abs(video.currentTime - safeTargetTime);
-      if (drift > 0.02) {
-        video.currentTime = safeTargetTime;
-      }
+      const onReady = () => {
+        applySeek();
+        video.removeEventListener('loadedmetadata', onReady);
+      };
+      video.addEventListener('loadedmetadata', onReady);
+      return () => {
+        video.removeEventListener('loadedmetadata', onReady);
+      };
     }
   }, [isPlaying, playbackRate, evaluated.sourceTimeSeconds, resolvedUrl, isMuted, volume]);
 
@@ -116,36 +167,10 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
     );
   }
 
-  const fitMode = layer.transform.fit || 'contain';
-  const objectFitValue = fitMode === 'native' ? 'none' : fitMode;
-
   return (
-    <div className="w-full h-full pointer-events-none relative overflow-hidden bg-black/20">
-      <video
-        ref={videoRef}
-        src={resolvedUrl}
-        muted={isMuted}
-        playsInline
-        preload="auto"
-        onLoadedMetadata={(e) => {
-          const video = e.currentTarget;
-          const targetTime = Math.max(0, evaluated.sourceTimeSeconds);
-          video.muted = isMuted;
-          video.volume = volume;
-          if (video.duration && Number.isFinite(video.duration) && video.duration > 0) {
-            video.currentTime = Math.min(targetTime, Math.max(0, video.duration - 0.001));
-          } else {
-            video.currentTime = targetTime;
-          }
-        }}
-        className="w-full h-full pointer-events-none"
-        style={{
-          objectFit: objectFitValue as any,
-          display: 'block',
-          width: '100%',
-          height: '100%',
-        }}
-      />
-    </div>
+    <div
+      ref={containerRef}
+      className="w-full h-full pointer-events-none relative overflow-hidden bg-black/20"
+    />
   );
 };

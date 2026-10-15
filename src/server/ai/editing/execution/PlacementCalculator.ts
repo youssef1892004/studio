@@ -201,21 +201,116 @@ export class PlacementCalculator {
   }
 
   /**
+   * Helper that checks evidence alignment given numeric start and duration.
+   */
+  public static validateEvidenceAlignment(
+    start: number,
+    duration: number,
+    evidence: SuggestionEvidence,
+    maxAllowedPreRoll: number = 0.8
+  ): TimingValidationResult {
+    const placement: VisualPlacement = { start, duration, mode: 'full_screen' };
+    return this.validateTiming(placement, evidence, maxAllowedPreRoll);
+  }
+
+  /**
    * Extracts exact transcript evidence span for a concept within spoken words or transcript segments.
+   * Strictly prioritizes words and segments within the target scene window to prevent temporal drift.
    */
   public static extractEvidenceSpan(
     signals: ProjectSignals,
     triggerPhrases: string[],
     conceptName: string,
-    fallbackWindow: { start: number; end: number; text?: string }
+    fallbackWindow: { start: number; end: number; text?: string },
+    options: { strictWindow?: boolean } = {}
   ): SuggestionEvidence {
     const cleanTriggers = triggerPhrases
       .map(t => t.toLowerCase().trim())
       .filter(t => t.length > 1);
 
-    // 1. Try matching spoken words with timestamps
+    // 1. Try matching spoken words specifically within or adjacent to fallbackWindow first!
     if (signals.words && signals.words.length > 0) {
-      // Find within or near fallback window (e.g. scene window) first, or anywhere in transcript
+      const windowMin = Math.max(0, fallbackWindow.start - 1.2);
+      const windowMax = fallbackWindow.end + 1.2;
+
+      const localWords = signals.words.filter(w => w.start >= windowMin && w.end <= windowMax);
+      if (localWords.length > 0) {
+        for (const trigger of cleanTriggers) {
+          const match = this.matchWordsSequence(localWords, trigger);
+          if (match) {
+            return {
+              start: match.start,
+              end: match.end,
+              text: match.text,
+              matchedConcept: conceptName,
+            };
+          }
+        }
+      }
+    }
+
+    // 2. Try matching transcript segments that intersect fallbackWindow
+    if (signals.transcriptSegments && signals.transcriptSegments.length > 0) {
+      const localSegments = signals.transcriptSegments.filter(s => 
+        (s.start <= fallbackWindow.end + 1.0) && (s.end >= fallbackWindow.start - 1.0)
+      );
+
+      for (const seg of localSegments) {
+        const segText = (seg.text || '').toLowerCase();
+        for (const trigger of cleanTriggers) {
+          if (segText.includes(trigger)) {
+            return {
+              start: Number(seg.start.toFixed(2)),
+              end: Number(seg.end.toFixed(2)),
+              text: seg.text.trim(),
+              matchedConcept: conceptName,
+            };
+          }
+        }
+      }
+    }
+
+    // 3. If strictWindow is false and not found locally, allow searching global words
+    if (!options.strictWindow && signals.words && signals.words.length > 0) {
+      for (const trigger of cleanTriggers) {
+        const match = this.matchWordsSequence(signals.words, trigger);
+        if (match) {
+          return {
+            start: match.start,
+            end: match.end,
+            text: match.text,
+            matchedConcept: conceptName,
+          };
+        }
+      }
+    }
+
+    // 4. Fallback to provided window
+    return {
+      start: Number(fallbackWindow.start.toFixed(2)),
+      end: Number(fallbackWindow.end.toFixed(2)),
+      text: fallbackWindow.text || conceptName,
+      matchedConcept: conceptName,
+    };
+  }
+
+  /**
+   * Discovers all timestamped mention spans for a concept across the entire transcript.
+   * Used to construct the authoritative Temporal Concept Map.
+   */
+  public static findMentionSpans(
+    signals: ProjectSignals,
+    triggerPhrases: string[],
+    conceptName: string
+  ): SuggestionEvidence[] {
+    const cleanTriggers = triggerPhrases
+      .map(t => t.toLowerCase().trim())
+      .filter(t => t.length > 1);
+
+    const mentions: SuggestionEvidence[] = [];
+
+    // Scan words for exact token sequence matches
+    if (signals.words && signals.words.length > 0) {
       const words = signals.words;
       for (const trigger of cleanTriggers) {
         const triggerTokens = trigger.split(/\s+/).filter(Boolean);
@@ -238,41 +333,70 @@ export class PlacementCalculator {
             const end = Number(matchedWords[matchedWords.length - 1].end.toFixed(2));
             const text = matchedWords.map(w => w.word).join(' ');
 
-            return {
-              start,
-              end,
-              text,
-              matchedConcept: conceptName,
-            };
+            // Avoid duplicate overlapping mentions
+            if (!mentions.some(m => Math.abs(m.start - start) < 1.0)) {
+              mentions.push({
+                start,
+                end,
+                text,
+                matchedConcept: conceptName,
+              });
+            }
           }
         }
       }
     }
 
-    // 2. Try matching transcript segments with timestamps
-    if (signals.transcriptSegments && signals.transcriptSegments.length > 0) {
+    // Also scan segments if words were sparse
+    if (mentions.length === 0 && signals.transcriptSegments) {
       for (const seg of signals.transcriptSegments) {
         const segText = (seg.text || '').toLowerCase();
         for (const trigger of cleanTriggers) {
           if (segText.includes(trigger)) {
-            // Found in segment
-            return {
-              start: Number(seg.start.toFixed(2)),
-              end: Number(seg.end.toFixed(2)),
-              text: seg.text.trim(),
-              matchedConcept: conceptName,
-            };
+            if (!mentions.some(m => Math.abs(m.start - seg.start) < 1.0)) {
+              mentions.push({
+                start: Number(seg.start.toFixed(2)),
+                end: Number(seg.end.toFixed(2)),
+                text: seg.text.trim(),
+                matchedConcept: conceptName,
+              });
+            }
           }
         }
       }
     }
 
-    // 3. Fallback to provided window
-    return {
-      start: Number(fallbackWindow.start.toFixed(2)),
-      end: Number(fallbackWindow.end.toFixed(2)),
-      text: fallbackWindow.text || conceptName,
-      matchedConcept: conceptName,
-    };
+    return mentions.sort((a, b) => a.start - b.start);
+  }
+
+  private static matchWordsSequence(
+    words: ProjectSignals['words'],
+    trigger: string
+  ): { start: number; end: number; text: string } | null {
+    const triggerTokens = trigger.split(/\s+/).filter(Boolean);
+    if (triggerTokens.length === 0 || words.length < triggerTokens.length) return null;
+
+    for (let i = 0; i <= words.length - triggerTokens.length; i++) {
+      let matches = true;
+      for (let j = 0; j < triggerTokens.length; j++) {
+        const wordText = words[i + j].word.toLowerCase().replace(/[^\w\u0600-\u06FF]/g, '');
+        const triggerToken = triggerTokens[j].replace(/[^\w\u0600-\u06FF]/g, '');
+        if (!wordText.includes(triggerToken) && !triggerToken.includes(wordText)) {
+          matches = false;
+          break;
+        }
+      }
+
+      if (matches) {
+        const matched = words.slice(i, i + triggerTokens.length);
+        return {
+          start: Number(matched[0].start.toFixed(2)),
+          end: Number(matched[matched.length - 1].end.toFixed(2)),
+          text: matched.map(w => w.word).join(' '),
+        };
+      }
+    }
+
+    return null;
   }
 }
