@@ -391,7 +391,11 @@ export const insertProject = async (name: string, description: string, userId: s
 
   if (response.errors) {
     console.error("Insert Project Errors:", response.errors);
-    throw new Error(response.errors[0].message);
+    const rawMsg = response.errors[0]?.message || "";
+    if (rawMsg.includes("PROJECT_LIMIT_REACHED")) {
+      throw new Error("لقد وصلت للحد الأقصى المسموح به (3 مشاريع). يرجى حذف مشروع قديم لإنشاء مشروع جديد.");
+    }
+    throw new Error(rawMsg);
   }
 
   return response.data!.insert_Voice_Studio_projects.returning[0];

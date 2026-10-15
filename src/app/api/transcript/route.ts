@@ -7,6 +7,7 @@ import { MediaClassifier } from "@/lib/media/MediaClassifier";
 import { getUserId } from "@/lib/server-auth";
 import { calculateTranscriptionCredits } from "@/server/credits/credits.pricing";
 import { reserveCredits, settleCredits, releaseCredits } from "@/server/credits/credits.service";
+import { checkAndReserveTranscription, completeTranscription, rollbackTranscription } from "@/server/limits/user-limits.service";
 
 export const runtime = "nodejs";
 
@@ -26,6 +27,7 @@ export async function POST(req: NextRequest) {
   }
 
   let reservationId: string | undefined = undefined;
+  let usageId: string | undefined = undefined;
   let estimatedCredits = 10; // Minimum 1 minute (10 credits) initial reservation
 
   try {
@@ -55,10 +57,31 @@ export async function POST(req: NextRequest) {
       estimatedCredits = calculateTranscriptionCredits(durationHint);
     }
 
+    const requestedMode = formData.get("mode")?.toString()?.toLowerCase() || 'pro';
+    const requestedProvider = formData.get("provider")?.toString()?.toLowerCase() || 'runpod';
+
+    // Database-level User Limit Check (Maximum 3 transcriptions per user)
+    const limitReservation = await checkAndReserveTranscription(userId, requestedProvider);
+    if (!limitReservation.allowed) {
+      return NextResponse.json(
+        {
+          error: 'TRANSCRIPTION_LIMIT_REACHED',
+          message: 'لقد استنفذت الحد الأقصى المسموح به للتفريغ الصوتي (3 مرات). يمكنك الترقية أو التواصل مع الدعم.',
+          limits: limitReservation,
+        },
+        { status: 403 }
+      );
+    }
+    usageId = limitReservation.usage_id;
+
     // Pre-flight Credit Reservation if user is authenticated
     if (userId) {
       const reservation = await reserveCredits(userId, 'transcription', estimatedCredits);
       if (!reservation.allowed) {
+        if (usageId) {
+          await rollbackTranscription(usageId, 'CREDITS_LIMIT_REACHED');
+          usageId = undefined;
+        }
         return NextResponse.json(
           {
             error: 'CREDITS_LIMIT_REACHED',
@@ -70,9 +93,6 @@ export async function POST(req: NextRequest) {
       }
       reservationId = reservation.reservationId;
     }
-
-    const requestedMode = formData.get("mode")?.toString()?.toLowerCase() || 'pro';
-    const requestedProvider = formData.get("provider")?.toString()?.toLowerCase() || 'runpod';
 
     const provider = createTranscriptProvider(requestedProvider);
 
@@ -119,6 +139,11 @@ export async function POST(req: NextRequest) {
           fileName: fileObj.name,
         });
         reservationId = undefined;
+      }
+
+      if (usageId) {
+        await completeTranscription(usageId, actualDurationSec, jobRes.jobId);
+        usageId = undefined;
       }
 
       return NextResponse.json({
@@ -213,6 +238,12 @@ export async function POST(req: NextRequest) {
       reservationId = undefined;
     }
 
+    if (usageId) {
+      const asyncDurationSec = typeof uploadData.duration === 'number' ? uploadData.duration : parseFloat(String(uploadData.duration)) || 0;
+      await completeTranscription(usageId, asyncDurationSec, jobRes.jobId);
+      usageId = undefined;
+    }
+
     return NextResponse.json({
       success: true,
       jobId: jobRes.jobId,
@@ -227,6 +258,10 @@ export async function POST(req: NextRequest) {
     }, { status: 201 });
 
   } catch (err: any) {
+    if (usageId) {
+      await rollbackTranscription(usageId, err.message || 'transcription_failed');
+      usageId = undefined;
+    }
     if (reservationId) {
       await releaseCredits(reservationId, "transcription_failed");
     }

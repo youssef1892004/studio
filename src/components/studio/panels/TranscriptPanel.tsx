@@ -104,6 +104,25 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   const [selectedAsset, setSelectedAsset] = useState<ProjectAsset | null>(null);
   const [fetchedAssets, setFetchedAssets] = useState<ProjectAsset[]>([]);
   const [loadingAssets, setLoadingAssets] = useState(false);
+  const [userLimits, setUserLimits] = useState<{ max: number; used: number; remaining: number } | null>(null);
+
+  const fetchLimits = useCallback(async () => {
+    try {
+      const res = await fetch('/api/user/limits');
+      if (res.ok) {
+        const data = await res.json();
+        if (data.limits?.transcriptions) {
+          setUserLimits(data.limits.transcriptions);
+        }
+      }
+    } catch (e) {
+      console.warn('[TranscriptPanel] Failed to fetch user limits:', e);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchLimits();
+  }, [fetchLimits]);
 
   // Sync historical transcripts from timeline state (which persists from DB on refresh)
   useEffect(() => {
@@ -330,6 +349,11 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       return;
     }
 
+    if (userLimits && userLimits.remaining <= 0) {
+      toast.error('لقد استنفذت الحد الأقصى المسموح به للتفريغ الصوتي (3 مرات).');
+      return;
+    }
+
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
@@ -386,7 +410,10 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({ error: 'Transcription failed' }));
-        throw new Error(errJson.detail || errJson.error || `Server error ${res.status}`);
+        if (res.status === 403) {
+          fetchLimits();
+        }
+        throw new Error(errJson.message || errJson.detail || errJson.error || `Server error ${res.status}`);
       }
 
       const data = await res.json();
@@ -419,6 +446,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
       setStatus('success');
       setProStage('idle');
+      fetchLimits();
     } catch (err: any) {
       if (proTimerRef.current) {
         clearInterval(proTimerRef.current);
@@ -459,7 +487,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       }
       abortControllerRef.current = null;
     }
-  }, [status, mode, language, projectId, onAddVideo, onAddSubtitles, videoTrackItems, startPolling]);
+  }, [status, mode, language, projectId, onAddVideo, onAddSubtitles, videoTrackItems, startPolling, userLimits, fetchLimits]);
 
   const handleUploadFile = (file: File) => {
     handleStartTranscription(file);
@@ -653,6 +681,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   const isUploading = status === 'uploading';
   const processingResult = results.find(r => r.transcriptStatus === 'processing');
   const hasActiveOperation = isUploading || !!processingResult;
+  const isLimitReached = userLimits !== null && userLimits.remaining <= 0;
+  const isInputDisabled = hasActiveOperation || isLimitReached;
 
   return (
     <div className="h-full flex flex-col overflow-hidden bg-background text-foreground dir-auto select-none">
@@ -728,7 +758,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       <div className="flex-1 overflow-y-auto custom-scrollbar p-4 space-y-4">
 
         {/* TRANSCRIPTION ENGINE INFO */}
-        <div className="rounded-xl border border-slate-700/70 bg-slate-900/70 p-3.5 space-y-2">
+        <div className="rounded-xl border border-slate-700/70 bg-slate-900/70 p-3.5 space-y-2.5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <div className="w-7 h-7 rounded-lg bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-400 shrink-0">
@@ -744,7 +774,36 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
               GPU فائق السرعة
             </span>
           </div>
+
+          {/* User Quota Status Bar */}
+          <div className="flex items-center justify-between pt-1 border-t border-slate-800/80 text-[11px]">
+            <span className="text-slate-400 font-medium">رصيد التفريغ المتاح:</span>
+            {userLimits ? (
+              <span className={`px-2 py-0.5 rounded-md font-semibold border ${
+                userLimits.remaining > 0
+                  ? 'bg-blue-500/10 border-blue-500/30 text-blue-300'
+                  : 'bg-red-500/10 border-red-500/30 text-red-300'
+              }`}>
+                المتبقي: {userLimits.remaining} من {userLimits.max} مرات
+              </span>
+            ) : (
+              <span className="text-slate-500 font-mono">جاري التحقق...</span>
+            )}
+          </div>
         </div>
+
+        {/* Quota Exceeded Warning Banner */}
+        {userLimits && userLimits.remaining <= 0 && (
+          <div className="p-3 bg-red-950/30 border border-red-500/30 rounded-xl text-xs text-red-200 flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold text-red-300">تم استهلاك الحد الأقصى للتفريغ (3 / 3)</p>
+              <p className="text-[11px] text-red-300/80 mt-0.5">
+                لقد استخدمت كافة المرات المتاحة لحسابك. يرجى التواصل مع الإدارة لزيادة الرصيد أو الترقية.
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* LANGUAGE SELECTOR */}
         <div className="space-y-2">
@@ -838,13 +897,13 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           {/* Upload Dropzone */}
           {inputMode === 'upload' && (
             <div
-              onDrop={handleDrop}
-              onDragOver={(e) => { e.preventDefault(); if (!hasActiveOperation) setIsDragging(true); }}
+              onDrop={(e) => { if (!isInputDisabled) handleDrop(e); else e.preventDefault(); }}
+              onDragOver={(e) => { e.preventDefault(); if (!isInputDisabled) setIsDragging(true); }}
               onDragLeave={() => setIsDragging(false)}
-              onClick={() => !hasActiveOperation && fileInputRef.current?.click()}
+              onClick={() => !isInputDisabled && fileInputRef.current?.click()}
               className={`
                 border-2 border-dashed rounded-xl p-6 flex flex-col items-center justify-center text-center transition-all
-                ${hasActiveOperation ? 'border-slate-800 cursor-not-allowed opacity-50 bg-slate-900/20' : isDragging ? 'border-blue-500 bg-blue-500/10 cursor-pointer' : 'border-slate-700 hover:border-blue-500/70 hover:bg-blue-500/5 bg-slate-900/40 cursor-pointer'}
+                ${isInputDisabled ? 'border-slate-800 cursor-not-allowed opacity-50 bg-slate-900/20' : isDragging ? 'border-blue-500 bg-blue-500/10 cursor-pointer' : 'border-slate-700 hover:border-blue-500/70 hover:bg-blue-500/5 bg-slate-900/40 cursor-pointer'}
               `}
             >
               <input
@@ -853,16 +912,16 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                 accept="video/*,audio/*,.mp4,.mov,.webm,.mkv,.mp3,.wav,.m4a,.flac"
                 className="hidden"
                 onChange={handleFileSelect}
-                disabled={hasActiveOperation}
+                disabled={isInputDisabled}
               />
               <div className="w-10 h-10 rounded-full bg-blue-500/10 border border-blue-500/25 text-blue-400 flex items-center justify-center mb-2">
                 <UploadCloud className="w-5 h-5" />
               </div>
               <p className="text-xs font-bold text-slate-100">
-                {isDragging ? 'أسقط الملف هنا' : 'اضغط لاختيار ملف أو اسحبه إلى هنا'}
+                {isLimitReached ? 'تم استهلاك رصيد التفريغ (3/3)' : isDragging ? 'أسقط الملف هنا' : 'اضغط لاختيار ملف أو اسحبه إلى هنا'}
               </p>
               <p className="text-[11px] text-slate-400 mt-1">
-                يدعم صيغ الفيديو والصوت (MP4, MOV, WebM, MP3, WAV, M4A)
+                {isLimitReached ? 'لا يمكن رفع ملفات جديدة' : 'يدعم صيغ الفيديو والصوت (MP4, MOV, WebM, MP3, WAV, M4A)'}
               </p>
             </div>
           )}
@@ -884,8 +943,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                   {videoAssets.map(asset => (
                     <div
                       key={asset.id}
-                      onClick={() => !hasActiveOperation && setSelectedAsset(asset)}
-                      className={`flex items-center gap-2.5 p-2.5 rounded-lg border transition-colors text-xs ${hasActiveOperation ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'} ${selectedAsset?.id === asset.id ? 'border-blue-500 bg-blue-500/15' : 'border-slate-800 hover:border-slate-700 bg-slate-900/40'}`}
+                      onClick={() => !isInputDisabled && setSelectedAsset(asset)}
+                      className={`flex items-center gap-2.5 p-2.5 rounded-lg border transition-colors text-xs ${isInputDisabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'} ${selectedAsset?.id === asset.id ? 'border-blue-500 bg-blue-500/15' : 'border-slate-800 hover:border-slate-700 bg-slate-900/40'}`}
                     >
                       <FileVideo className="w-4 h-4 text-blue-400 shrink-0" />
                       <span className="truncate flex-1 font-medium text-slate-200">{asset.name || 'Video Asset'}</span>
@@ -898,10 +957,10 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                 <button
                   type="button"
                   onClick={handleTranscribeSelectedAsset}
-                  disabled={hasActiveOperation}
-                  className={`w-full py-2.5 text-white text-xs font-bold rounded-lg transition-all shadow-md ${hasActiveOperation ? 'bg-blue-600/50 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-500 cursor-pointer'}`}
+                  disabled={isInputDisabled}
+                  className={`w-full py-2.5 text-white text-xs font-bold rounded-lg transition-all shadow-md ${isInputDisabled ? 'bg-blue-600/40 text-slate-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-500 cursor-pointer'}`}
                 >
-                  بدء تفريغ الفيديو المحدد
+                  {isLimitReached ? 'تم استهلاك رصيد التفريغ (3/3)' : 'بدء تفريغ الفيديو المحدد'}
                 </button>
               )}
             </div>

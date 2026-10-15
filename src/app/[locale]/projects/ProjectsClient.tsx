@@ -152,6 +152,10 @@ export default function ProjectsClient() {
   };
 
   const openCreateModal = (type?: string | MouseEvent<HTMLButtonElement>) => {
+    if (projects.length >= 3) {
+      toast.error("لقد وصلت للحد الأقصى المسموح به (3 مشاريع). يرجى حذف مشروع قديم لإنشاء مشروع جديد.");
+      return;
+    }
     setWizardInitialType(typeof type === "string" ? type : undefined);
     setIsWizardOpen(true);
   };
@@ -182,9 +186,9 @@ export default function ProjectsClient() {
       });
       toast.success(`تم إنشاء مشروع "${newProjectName}" بنجاح!`);
       router.push(`/studio/${newProject.id}`);
-    } catch (error) {
+    } catch (error: any) {
       console.error("Failed to create project", error);
-      toast.error("فشل إنشاء المشروع.");
+      toast.error(error?.message || "فشل إنشاء المشروع.");
       setIsSubmitting(false);
     }
   };
@@ -305,6 +309,26 @@ export default function ProjectsClient() {
 
           <div className="container mx-auto px-4 sm:px-8 py-12 max-w-[1200px]">
             <PopularFeaturesHero t={t} onQuickAction={openCreateModal} />
+
+            {/* Project Quota Status Bar */}
+            <div className="mb-6 flex items-center justify-between p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 text-xs text-slate-300">
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-slate-200">مشاريعك:</span>
+                <span className="font-mono px-2 py-0.5 rounded-md bg-blue-500/10 border border-blue-500/30 text-blue-400 font-bold">
+                  {projects.length} / 3
+                </span>
+                <span className="text-slate-400">مشاريع مستخدمة</span>
+              </div>
+              {projects.length >= 3 ? (
+                <span className="text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2.5 py-0.5 rounded-full font-medium">
+                  تم استهلاك الحد الأقصى (3 مشاريع)
+                </span>
+              ) : (
+                <span className="text-[11px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-full font-medium">
+                  متاح إنشاء {3 - projects.length} مشروع إضافي
+                </span>
+              )}
+            </div>
 
             <ProjectsToolbar
               t={t}
