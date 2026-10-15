@@ -52,7 +52,6 @@ scratch/
 *.mp3
 *.mp4
 !public/demo.mp4
-video_to_text/pkg/whisper.cpp/bindings/java/bin/
 .ghaymah.json
 *.key
 *.pem
