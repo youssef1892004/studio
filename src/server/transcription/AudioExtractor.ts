@@ -4,8 +4,25 @@ import os from "os";
 import crypto from "crypto";
 import { spawn } from "child_process";
 
-// Resolve ffmpeg binary path safely across CJS/ESM bundling
 function getFFmpegPath(): string | null {
+  // 1. Explicit env var
+  if (process.env.FFMPEG_PATH && fs.existsSync(process.env.FFMPEG_PATH)) {
+    return process.env.FFMPEG_PATH;
+  }
+
+  // 2. Common Linux/Container system locations (where apt-get install -y ffmpeg puts it)
+  const systemPaths = [
+    "/usr/bin/ffmpeg",
+    "/usr/local/bin/ffmpeg",
+    "/opt/homebrew/bin/ffmpeg",
+  ];
+  for (const sysPath of systemPaths) {
+    if (fs.existsSync(sysPath)) {
+      return sysPath;
+    }
+  }
+
+  // 3. ffmpeg-static require
   try {
     const staticPath = require("ffmpeg-static");
     if (typeof staticPath === "string" && fs.existsSync(staticPath)) {
@@ -15,10 +32,21 @@ function getFFmpegPath(): string | null {
     // Fallback search in node_modules if require fails
   }
 
+  // 4. Local node_modules fallback
   const localExe = path.join(process.cwd(), "node_modules", "ffmpeg-static", process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
   if (fs.existsSync(localExe)) {
     return localExe;
   }
+
+  // 5. Check if 'ffmpeg' is globally accessible in PATH
+  try {
+    const { execSync } = require("child_process");
+    const checkCmd = process.platform === "win32" ? "where ffmpeg" : "which ffmpeg";
+    const found = execSync(checkCmd, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split(/[\r\n]+/)[0].trim();
+    if (found && fs.existsSync(found)) {
+      return found;
+    }
+  } catch {}
 
   return null;
 }
