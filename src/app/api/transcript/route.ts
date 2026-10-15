@@ -71,9 +71,8 @@ export async function POST(req: NextRequest) {
       reservationId = reservation.reservationId;
     }
 
-    const requestedMode = formData.get("mode")?.toString()?.toLowerCase();
-    const requestedProvider = formData.get("provider")?.toString()?.toLowerCase() ||
-                              (requestedMode === 'pro' ? 'runpod' : requestedMode === 'basic' ? 'kimi' : undefined);
+    const requestedMode = formData.get("mode")?.toString()?.toLowerCase() || 'pro';
+    const requestedProvider = formData.get("provider")?.toString()?.toLowerCase() || 'runpod';
 
     const provider = createTranscriptProvider(requestedProvider);
 

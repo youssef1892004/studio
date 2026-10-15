@@ -5,22 +5,18 @@ import { RunPodTranscriptProvider } from './RunPodTranscriptProvider';
 
 export function createTranscriptProvider(overrideProvider?: string): ITranscriptProvider {
   const provider = (
-    overrideProvider !== undefined ? overrideProvider : (process.env.TRANSCRIPTION_PROVIDER || 'kimi')
+    overrideProvider !== undefined ? overrideProvider : (process.env.TRANSCRIPTION_PROVIDER || 'runpod')
   ).toLowerCase().trim();
 
-  if (provider === '' || provider === 'kimi') {
-    return new KimiTranscriptProvider();
+  if (provider === '' || provider === 'runpod' || provider === 'pro' || provider === 'basic' || provider === 'kimi') {
+    return new RunPodTranscriptProvider();
   }
 
   switch (provider) {
-    case 'runpod':
-      return new RunPodTranscriptProvider();
     case 'assemblyai':
       return new AssemblyAIProvider();
     default:
-      throw new Error(
-        `Unsupported TRANSCRIPTION_PROVIDER: '${provider}'. Valid options are: 'kimi', 'runpod', 'assemblyai'.`
-      );
+      return new RunPodTranscriptProvider();
   }
 }
 
