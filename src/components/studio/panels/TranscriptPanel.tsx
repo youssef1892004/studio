@@ -634,9 +634,9 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       }));
 
       if ((data.summary?.correctedCount || 0) > 0) {
-        toast.success(`✨ تم تصحيح ${data.summary.correctedCount} خطأ في التفريغ دون تغيير كلام المتحدث!`);
+        toast.success(`تم تدقيق وتصحيح ${data.summary.correctedCount} خطأ بنجاح!`);
       } else {
-        toast.success('✨ التفريغ دقيق وسليم بنسبة 100%!');
+        toast.success('تم التدقيق: النص دقيق وسليم 100%!');
       }
     } catch (err: any) {
       clearTimeout(timeoutId);
@@ -665,7 +665,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
             <FileText className="w-5 h-5 text-primary shrink-0" />
             <div>
               <h2 className="text-sm font-bold tracking-wide">تفريغ الصوت والنصوص</h2>
-              <p className="text-[12px] text-muted-foreground">AI-powered speech to text</p>
+              <p className="text-[12px] text-muted-foreground">تحويل وتسجيل الصوت إلى نصوص متزامنة</p>
             </div>
           </div>
           {hasActiveOperation && (
