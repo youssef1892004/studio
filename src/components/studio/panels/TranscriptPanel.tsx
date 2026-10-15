@@ -420,7 +420,6 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       setStatus('success');
       setProStage('idle');
     } catch (err: any) {
-      clearInterval(progressTimer);
       if (proTimerRef.current) {
         clearInterval(proTimerRef.current);
         proTimerRef.current = null;
