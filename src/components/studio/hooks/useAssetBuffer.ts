@@ -4,6 +4,14 @@ import { useState, useEffect, useRef } from 'react';
 const globalBlobCache = new Map<string, string>();
 const pendingDownloads = new Map<string, Promise<string>>();
 
+/**
+ * Synchronously retrieves already-buffered local Blob URL if present in cache.
+ */
+export function getBufferedAssetUrl(url?: string): string | undefined {
+    if (!url) return undefined;
+    return globalBlobCache.get(url);
+}
+
 export async function ensureAssetBuffered(url: string): Promise<string> {
     if (!url || url.startsWith('blob:') || url.startsWith('data:') || (!url.startsWith('http://') && !url.startsWith('https://'))) {
         return url;

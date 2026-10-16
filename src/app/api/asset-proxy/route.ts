@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 
 // Environment variables
 const AWS_ACCESS_KEY_ID = process.env.AWS_ACCESS_KEY_ID;
@@ -133,7 +133,23 @@ export async function GET(request: NextRequest) {
             Range: forwardRange, // Forward bounded chunk to S3
         });
 
-        const response = await s3Client.send(command);
+        let response;
+        try {
+            response = await s3Client.send(command);
+        } catch (sendErr: any) {
+            const errCode = sendErr?.Code || sendErr?.name;
+            if ((errCode === 'InvalidRange' || errCode === 'InvalidRangeRequest') && forwardRange !== range) {
+                // If bounded chunk exceeded file size or hit EOF, retry with original range
+                const fallbackCommand = new GetObjectCommand({
+                    Bucket: S3_BUCKET_NAME,
+                    Key: key,
+                    Range: range || undefined,
+                });
+                response = await s3Client.send(fallbackCommand);
+            } else {
+                throw sendErr;
+            }
+        }
 
         if (!response.Body) {
             return NextResponse.json({ error: 'File not found' }, { status: 404 });
@@ -230,5 +246,47 @@ export async function GET(request: NextRequest) {
             requestId: error?.$metadata?.requestId,
         });
         return NextResponse.json({ error: 'Failed to fetch file', code: s3Code || 'UNKNOWN' }, { status: 500 });
+    }
+}
+
+export async function HEAD(request: NextRequest) {
+    try {
+        const { searchParams } = new URL(request.url);
+        const fileUrl = searchParams.get('url');
+
+        if (!fileUrl || !S3_BUCKET_NAME) {
+            return new NextResponse(null, { status: 400 });
+        }
+
+        const parsedUrl = new URL(fileUrl);
+        const pathName = parsedUrl.pathname.replace(/^\/+/, '');
+        let key = pathName;
+        if (!parsedUrl.host.startsWith(`${S3_BUCKET_NAME}.`)) {
+            const [bucketFromPath, ...rest] = pathName.split('/');
+            if (bucketFromPath === S3_BUCKET_NAME) {
+                key = rest.join('/');
+            }
+        }
+        key = decodeURIComponent(key);
+
+        const command = new HeadObjectCommand({
+            Bucket: S3_BUCKET_NAME,
+            Key: key,
+        });
+
+        const response = await s3Client.send(command);
+
+        const headers: Record<string, string> = {
+            'Access-Control-Allow-Origin': '*',
+            'Content-Type': response.ContentType || guessMime(fileUrl),
+            'Content-Length': response.ContentLength ? response.ContentLength.toString() : '0',
+            'Accept-Ranges': 'bytes',
+            'Cache-Control': 'public, max-age=31536000, immutable',
+        };
+        if (response.ETag) headers['ETag'] = response.ETag;
+
+        return new NextResponse(null, { status: 200, headers: headers as any });
+    } catch {
+        return new NextResponse(null, { status: 404 });
     }
 }

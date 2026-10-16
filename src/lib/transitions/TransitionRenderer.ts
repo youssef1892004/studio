@@ -517,6 +517,18 @@ export class TransitionRenderer {
     ctx.restore();
   }
 
+  // Deterministic 2D integer hash for cell reveal thresholding
+  public static cellThreshold(col: number, row: number, seed: number = 1337): number {
+    let h = (col * 374761393 + row * 668265263 + seed) ^ 0x5bf03635;
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+
+  // Cached scratch canvases for zero allocation overhead during RGB channel separation
+  private static scratchA: any = null;
+  private static scratchR: any = null;
+  private static scratchC: any = null;
+
   public static exposureFlash({ ctx, from, to, progress, params, width, height }: TransitionRenderContext): void {
     if (progress < 0.5) {
       ctx.drawImage(from, 0, 0, width, height);
@@ -524,44 +536,54 @@ export class TransitionRenderer {
       ctx.drawImage(to, 0, 0, width, height);
     }
 
-    const flash = Math.pow(Math.sin(progress * Math.PI), 2) * (params.intensity || 0.9);
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = flash;
-    ctx.fillStyle = '#fffae8';
-    ctx.fillRect(0, 0, width, height);
-    ctx.restore();
+    const flash = Math.pow(Math.sin(progress * Math.PI), 2) * (params?.intensity || 0.95);
+    if (flash > 0.01) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = Math.min(1, flash * 1.15);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
   }
 
   public static brightnessDip({ ctx, from, to, progress, params, width, height }: TransitionRenderContext): void {
-    ctx.drawImage(from, 0, 0, width, height);
-    ctx.save();
-    ctx.globalAlpha = progress;
-    ctx.drawImage(to, 0, 0, width, height);
-    ctx.restore();
-
-    const dip = Math.sin(progress * Math.PI) * (params.intensity || 0.5);
-    ctx.save();
-    ctx.globalAlpha = dip;
-    ctx.fillStyle = '#ffffff';
+    const dip = Math.sin(progress * Math.PI) * (params?.intensity || 0.85);
+    ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, width, height);
-    ctx.restore();
+
+    if (progress <= 0.5) {
+      const alpha = Math.max(0, 1 - progress * 2);
+      ctx.save();
+      ctx.globalAlpha = alpha * Math.max(0.05, 1 - dip * 0.9);
+      ctx.drawImage(from, 0, 0, width, height);
+      ctx.restore();
+    } else {
+      const alpha = Math.max(0, (progress - 0.5) * 2);
+      ctx.save();
+      ctx.globalAlpha = alpha * Math.max(0.05, 1 - dip * 0.9);
+      ctx.drawImage(to, 0, 0, width, height);
+      ctx.restore();
+    }
   }
 
   public static colorFlash({ ctx, from, to, progress, params, width, height }: TransitionRenderContext): void {
-    const flashColor = params.color || '#3b82f6';
+    const flashColor = params?.color || '#3b82f6';
     if (progress < 0.5) {
       ctx.drawImage(from, 0, 0, width, height);
     } else {
       ctx.drawImage(to, 0, 0, width, height);
     }
 
-    const intensity = Math.sin(progress * Math.PI) * (params.intensity || 0.85);
-    ctx.save();
-    ctx.globalAlpha = intensity;
-    ctx.fillStyle = flashColor;
-    ctx.fillRect(0, 0, width, height);
-    ctx.restore();
+    const intensity = Math.sin(progress * Math.PI) * (params?.intensity || 0.85);
+    if (intensity > 0.01) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = intensity;
+      ctx.fillStyle = flashColor;
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
   }
 
   // --- Glitch & Digital Transitions ---
@@ -570,14 +592,14 @@ export class TransitionRenderer {
     const current = progress < 0.5 ? from : to;
     ctx.drawImage(current, 0, 0, width, height);
 
-    const intensity = Math.sin(progress * Math.PI) * (params.intensity || 1.0);
+    const intensity = Math.sin(progress * Math.PI) * (params?.intensity || 1.0);
     if (intensity > 0.05) {
-      const numSlices = Math.floor(6 + intensity * 12);
+      const numSlices = Math.floor(8 + intensity * 12);
       ctx.save();
       for (let i = 0; i < numSlices; i++) {
         const sliceY = (i / numSlices) * height;
-        const sliceH = (height / numSlices) * (0.5 + 0.5 * Math.sin(i * 99 + progress * 20));
-        const offsetX = (Math.sin(i * 37 + progress * 50) * 45) * intensity;
+        const sliceH = (height / numSlices) * (0.6 + 0.4 * Math.sin(i * 127 + progress * 30));
+        const offsetX = Math.sin(i * 47 + progress * 70) * 40 * intensity;
 
         ctx.save();
         ctx.beginPath();
@@ -591,95 +613,167 @@ export class TransitionRenderer {
   }
 
   public static rgbSplit({ ctx, from, to, progress, params, width, height }: TransitionRenderContext): void {
-    const current = progress < 0.5 ? from : to;
-    const intensity = Math.sin(progress * Math.PI) * (params.intensity || 1.0);
-    const offset = intensity * 18;
+    const intensity = Math.sin(progress * Math.PI) * (params?.intensity || 1.0);
+    const offset = Math.round(intensity * 18);
 
     if (offset < 1) {
-      ctx.drawImage(current, 0, 0, width, height);
+      ctx.drawImage(progress < 0.5 ? from : to, 0, 0, width, height);
       return;
     }
 
-    ctx.save();
-    ctx.drawImage(current, 0, 0, width, height);
+    // Prepare cached scratch canvases if in browser environment
+    if (typeof document !== 'undefined') {
+      if (!this.scratchA) this.scratchA = document.createElement('canvas');
+      if (!this.scratchR) this.scratchR = document.createElement('canvas');
+      if (!this.scratchC) this.scratchC = document.createElement('canvas');
+      if (this.scratchA.width !== width || this.scratchA.height !== height) {
+        this.scratchA.width = width; this.scratchA.height = height;
+        this.scratchR.width = width; this.scratchR.height = height;
+        this.scratchC.width = width; this.scratchC.height = height;
+      }
 
-    ctx.globalCompositeOperation = 'screen';
-    ctx.globalAlpha = Math.min(0.6, intensity * 0.8);
-    // Red Shift
-    ctx.drawImage(current, -offset, 0, width, height);
-    // Cyan/Blue Shift
-    ctx.drawImage(current, offset, 0, width, height);
-    ctx.restore();
+      const aCtx = this.scratchA.getContext('2d')!;
+      aCtx.clearRect(0, 0, width, height);
+      aCtx.drawImage(from, 0, 0, width, height);
+      aCtx.save();
+      aCtx.globalAlpha = progress;
+      aCtx.drawImage(to, 0, 0, width, height);
+      aCtx.restore();
+
+      // Extract Red channel
+      const rCtx = this.scratchR.getContext('2d')!;
+      rCtx.clearRect(0, 0, width, height);
+      rCtx.drawImage(this.scratchA, 0, 0);
+      rCtx.globalCompositeOperation = 'multiply';
+      rCtx.fillStyle = '#ff0000';
+      rCtx.fillRect(0, 0, width, height);
+      rCtx.globalCompositeOperation = 'source-over';
+
+      // Extract Cyan channel
+      const cCtx = this.scratchC.getContext('2d')!;
+      cCtx.clearRect(0, 0, width, height);
+      cCtx.drawImage(this.scratchA, 0, 0);
+      cCtx.globalCompositeOperation = 'multiply';
+      cCtx.fillStyle = '#00ffff';
+      cCtx.fillRect(0, 0, width, height);
+      cCtx.globalCompositeOperation = 'source-over';
+
+      // Composite onto main context
+      ctx.save();
+      ctx.clearRect(0, 0, width, height);
+      // Cyan shifted +offset
+      ctx.drawImage(this.scratchC, offset, 0, width, height);
+      // Red shifted -offset with screen blend
+      ctx.globalCompositeOperation = 'screen';
+      ctx.drawImage(this.scratchR, -offset, 0, width, height);
+      ctx.restore();
+    } else {
+      ctx.drawImage(progress < 0.5 ? from : to, 0, 0, width, height);
+    }
   }
 
   public static horizontalGlitch({ ctx, from, to, progress, params, width, height }: TransitionRenderContext): void {
     const current = progress < 0.5 ? from : to;
     ctx.drawImage(current, 0, 0, width, height);
 
-    const intensity = Math.sin(progress * Math.PI) * (params.intensity || 1.0);
-    if (intensity > 0.08) {
+    const intensity = Math.sin(progress * Math.PI) * (params?.intensity || 1.0);
+    if (intensity > 0.05) {
+      const numBands = 16;
+      const bandH = height / numBands;
       ctx.save();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.15)';
-      const step = 6;
-      for (let y = 0; y < height; y += step * 2) {
-        ctx.fillRect(0, y, width, step);
+      for (let i = 0; i < numBands; i++) {
+        const shift = Math.sin(i * 93 + progress * 80) * 28 * intensity;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, i * bandH, width, bandH);
+        ctx.clip();
+        ctx.drawImage(current, shift, 0, width, height);
+        ctx.restore();
+      }
+      // Fine scanline interference
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
+      for (let y = 0; y < height; y += 4) {
+        ctx.fillRect(0, y, width, 1.5);
       }
       ctx.restore();
     }
   }
 
   public static pixelDissolve({ ctx, from, to, progress, params, width, height }: TransitionRenderContext): void {
-    const current = progress < 0.5 ? from : to;
-    const intensity = Math.sin(progress * Math.PI);
-    const pixelSize = Math.max(1, Math.floor(intensity * (params.pixelSize || 24)));
-
-    if (pixelSize <= 2) {
-      TransitionRenderer.crossDissolve({ ctx, from, to, progress, params, width, height });
+    ctx.drawImage(from, 0, 0, width, height);
+    if (progress <= 0.001) return;
+    if (progress >= 0.999) {
+      ctx.drawImage(to, 0, 0, width, height);
       return;
     }
 
-    // High performance pixelated step blend
-    const wScaled = Math.max(1, Math.floor(width / pixelSize));
-    const hScaled = Math.max(1, Math.floor(height / pixelSize));
+    const cellSize = Math.max(8, params?.pixelSize || 24);
+    const cols = Math.ceil(width / cellSize);
+    const rows = Math.ceil(height / cellSize);
 
     ctx.save();
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(from, 0, 0, wScaled, hScaled);
-    ctx.drawImage(ctx.canvas, 0, 0, wScaled, hScaled, 0, 0, width, height);
-
-    ctx.globalAlpha = progress;
-    ctx.drawImage(to, 0, 0, wScaled, hScaled);
-    ctx.drawImage(ctx.canvas, 0, 0, wScaled, hScaled, 0, 0, width, height);
+    ctx.beginPath();
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (TransitionRenderer.cellThreshold(c, r) < progress) {
+          ctx.rect(c * cellSize, r * cellSize, cellSize, cellSize);
+        }
+      }
+    }
+    ctx.clip();
+    ctx.drawImage(to, 0, 0, width, height);
     ctx.restore();
   }
 
   public static signalDistortion({ ctx, from, to, progress, params, width, height }: TransitionRenderContext): void {
     const current = progress < 0.5 ? from : to;
-    const intensity = Math.sin(progress * Math.PI) * (params.intensity || 1.0);
+    const intensity = Math.sin(progress * Math.PI) * (params?.intensity || 1.0);
 
     ctx.save();
-    const rollY = (progress * height * 2) % height;
+    const rollY = (progress * height * 2.5) % height;
     ctx.drawImage(current, 0, 0, width, height);
 
-    if (intensity > 0.1) {
-      // Analog VHS/CRT noise bar
-      ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(0.35, intensity * 0.4)})`;
-      ctx.fillRect(0, rollY, width, 30);
+    if (intensity > 0.05) {
+      // Displace lines within the rolling tracking band
+      const bandH = 45;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, rollY, width, bandH);
+      ctx.clip();
+      const waveOffset = Math.sin(progress * 40) * 16 * intensity;
+      ctx.drawImage(current, waveOffset, 0, width, height);
+      // Bright tracking noise bar
+      ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(0.35, intensity * 0.45)})`;
+      ctx.fillRect(0, rollY, width, bandH);
+      ctx.restore();
+
+      // CRT alternating scanlines
+      ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.25, intensity * 0.3)})`;
+      for (let y = 0; y < height; y += 3) {
+        ctx.fillRect(0, y, width, 1);
+      }
     }
     ctx.restore();
   }
 
   // --- Creative & Shape Transitions ---
 
-  public static circularWipe({ ctx, from, to, progress, width, height }: TransitionRenderContext): void {
+  public static circularWipe({ ctx, from, to, progress, direction = 'center', width, height }: TransitionRenderContext): void {
     ctx.drawImage(from, 0, 0, width, height);
+    if (progress <= 0.001) return;
+    if (progress >= 0.999) {
+      ctx.drawImage(to, 0, 0, width, height);
+      return;
+    }
 
     ctx.save();
-    const maxRadius = Math.hypot(width, height);
+    const maxRadius = Math.hypot(width, height) * 1.2;
     const radius = progress * maxRadius;
+    const cX = direction === 'left' ? 0 : direction === 'right' ? width : direction === 'up' ? width / 2 : direction === 'down' ? width / 2 : width / 2;
+    const cY = direction === 'left' ? height / 2 : direction === 'right' ? height / 2 : direction === 'up' ? 0 : direction === 'down' ? height : height / 2;
 
     ctx.beginPath();
-    ctx.arc(width / 2, height / 2, radius, 0, Math.PI * 2);
+    ctx.arc(cX, cY, radius, 0, Math.PI * 2);
     ctx.clip();
     ctx.drawImage(to, 0, 0, width, height);
     ctx.restore();
@@ -687,15 +781,27 @@ export class TransitionRenderer {
 
   public static diagonalWipe({ ctx, from, to, progress, width, height }: TransitionRenderContext): void {
     ctx.drawImage(from, 0, 0, width, height);
+    if (progress <= 0.001) return;
+    if (progress >= 0.999) {
+      ctx.drawImage(to, 0, 0, width, height);
+      return;
+    }
 
     ctx.save();
     const maxDistance = width + height;
     const d = progress * maxDistance;
 
+    // Full 5-point advancing polygon for x + y <= d
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.lineTo(d, 0);
-    ctx.lineTo(0, d);
+    ctx.lineTo(Math.min(width, d), 0);
+    if (d > width) {
+      ctx.lineTo(width, Math.min(height, d - width));
+    }
+    if (d > height) {
+      ctx.lineTo(Math.min(width, d - height), height);
+    }
+    ctx.lineTo(0, Math.min(height, d));
     ctx.closePath();
     ctx.clip();
     ctx.drawImage(to, 0, 0, width, height);
@@ -704,6 +810,11 @@ export class TransitionRenderer {
 
   public static radialReveal({ ctx, from, to, progress, width, height }: TransitionRenderContext): void {
     ctx.drawImage(from, 0, 0, width, height);
+    if (progress <= 0.001) return;
+    if (progress >= 0.999) {
+      ctx.drawImage(to, 0, 0, width, height);
+      return;
+    }
 
     ctx.save();
     const cx = width / 2;
@@ -721,11 +832,16 @@ export class TransitionRenderer {
 
   public static geometricWipe({ ctx, from, to, progress, width, height }: TransitionRenderContext): void {
     ctx.drawImage(from, 0, 0, width, height);
+    if (progress <= 0.001) return;
+    if (progress >= 0.999) {
+      ctx.drawImage(to, 0, 0, width, height);
+      return;
+    }
 
     ctx.save();
     const cx = width / 2;
     const cy = height / 2;
-    const maxD = Math.max(width, height) * 1.5;
+    const maxD = (width + height) * 0.75;
     const d = progress * maxD;
 
     ctx.beginPath();
@@ -741,13 +857,38 @@ export class TransitionRenderer {
 
   public static softMaskReveal({ ctx, from, to, progress, width, height }: TransitionRenderContext): void {
     ctx.drawImage(from, 0, 0, width, height);
+    if (progress <= 0.001) return;
+    if (progress >= 0.999) {
+      ctx.drawImage(to, 0, 0, width, height);
+      return;
+    }
 
     ctx.save();
-    const splitX = progress * width;
-    ctx.beginPath();
-    ctx.rect(0, 0, splitX, height);
-    ctx.clip();
-    ctx.drawImage(to, 0, 0, width, height);
+    const feather = width * 0.18;
+    const splitX = progress * (width + feather * 2) - feather;
+
+    // 1. Fully revealed section
+    if (splitX > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, splitX, height);
+      ctx.clip();
+      ctx.drawImage(to, 0, 0, width, height);
+      ctx.restore();
+    }
+
+    // 2. Feathered boundary section
+    if (splitX + feather > 0 && splitX < width) {
+      ctx.save();
+      const clipLeft = Math.max(0, splitX);
+      const clipWidth = Math.min(width - clipLeft, feather);
+      ctx.beginPath();
+      ctx.rect(clipLeft, 0, clipWidth, height);
+      ctx.clip();
+      ctx.globalAlpha = Math.max(0, Math.min(1, progress * 1.2));
+      ctx.drawImage(to, 0, 0, width, height);
+      ctx.restore();
+    }
     ctx.restore();
   }
 }
