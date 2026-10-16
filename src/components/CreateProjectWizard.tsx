@@ -1,231 +1,406 @@
+'use client';
+
 import React, { useState, useEffect } from 'react';
-import { useRouter, usePathname } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
-import { FaGraduationCap, FaCode, FaStethoscope, FaPalette, FaBullhorn, FaVideo, FaRocket, FaCheck } from 'react-icons/fa6';
 import { useLanguage } from '@/contexts/LanguageContext';
 import toast from 'react-hot-toast';
 import { insertProject } from '@/lib/graphql';
-import { X, LoaderCircle } from 'lucide-react';
+import {
+  X,
+  Video,
+  Smartphone,
+  Mic,
+  Megaphone,
+  GraduationCap,
+  Clapperboard,
+  Briefcase,
+  Sparkles,
+  ArrowLeft,
+  ArrowRight,
+  Loader2,
+  FolderPlus,
+} from 'lucide-react';
 
-const PROFESSIONS = [
-    { id: 'content_creator', icon: FaVideo, labelEn: 'Content Creator', labelAr: 'صانع محتوى' },
-    { id: 'marketer', icon: FaBullhorn, labelEn: 'Marketer', labelAr: 'مسوق' },
-    { id: 'designer', icon: FaPalette, labelEn: 'Designer / Artist', labelAr: 'مصمم / فنان' },
-    { id: 'engineer', icon: FaCode, labelEn: 'Engineer / Developer', labelAr: 'مهندس / مبرمج' },
-    { id: 'medical', icon: FaStethoscope, labelEn: 'Medical Professional', labelAr: 'مجال طبي' },
-    { id: 'student', icon: FaGraduationCap, labelEn: 'Student', labelAr: 'طالب' },
-    { id: 'entrepreneur', icon: FaRocket, labelEn: 'Entrepreneur', labelAr: 'رائد أعمال' },
-    { id: 'other', icon: FaCheck, labelEn: 'Other', labelAr: 'أخرى' },
+export interface VideoContentType {
+  id: string;
+  icon: React.ComponentType<{ className?: string }>;
+  labelAr: string;
+  labelEn: string;
+  descAr: string;
+  descEn: string;
+}
+
+const CONTENT_TYPES: VideoContentType[] = [
+  {
+    id: 'youtube_vlog',
+    icon: Video,
+    labelAr: 'يوتيوب وفلوجات',
+    labelEn: 'YouTube & Vlogs',
+    descAr: 'محتوى طويل وحلقات قنوات',
+    descEn: 'Long-form channel content',
+  },
+  {
+    id: 'shorts_reels',
+    icon: Smartphone,
+    labelAr: 'شورتس وريلز وتيك توك',
+    labelEn: 'Shorts & Reels',
+    descAr: 'فيديوهات طولية سريعة',
+    descEn: 'Fast vertical viral media',
+  },
+  {
+    id: 'podcast_talk',
+    icon: Mic,
+    labelAr: 'بودكاست ومقابلات',
+    labelEn: 'Podcasts & Talks',
+    descAr: 'حلقات صوتية ومرئية',
+    descEn: 'Audio & video episodes',
+  },
+  {
+    id: 'ads_promo',
+    icon: Megaphone,
+    labelAr: 'إعلانات وترويج',
+    labelEn: 'Ads & Commercials',
+    descAr: 'تسويق منتجات وخدمات',
+    descEn: 'Product promo & campaigns',
+  },
+  {
+    id: 'education_tutorial',
+    icon: GraduationCap,
+    labelAr: 'شروحات وتعليم',
+    labelEn: 'Tutorials & Courses',
+    descAr: 'دروس وكورسات وتدريب',
+    descEn: 'Educational guides & courses',
+  },
+  {
+    id: 'documentary_story',
+    icon: Clapperboard,
+    labelAr: 'وثائقي وقصص',
+    labelEn: 'Documentaries & Stories',
+    descAr: 'سرد قصصي ومحتوى سينمائي',
+    descEn: 'Cinematic storytelling',
+  },
+  {
+    id: 'business_corporate',
+    icon: Briefcase,
+    labelAr: 'أعمال وشركات',
+    labelEn: 'Corporate & Business',
+    descAr: 'فيديوهات ومشاريع مؤسسية',
+    descEn: 'Brand & corporate presentations',
+  },
+  {
+    id: 'custom_other',
+    icon: Sparkles,
+    labelAr: 'فكرة مخصصة',
+    labelEn: 'Custom Project',
+    descAr: 'أي فكرة أو نوع فيديو آخر',
+    descEn: 'Any custom video concept',
+  },
 ];
 
-export default function CreateProjectWizard({ 
-    isOpen, 
-    onClose, 
-    initialType 
-}: { 
-    isOpen: boolean; 
-    onClose: () => void; 
-    initialType?: string; 
+function resolveInitialType(type?: string): string {
+  if (!type) return 'youtube_vlog';
+  const t = type.toLowerCase();
+  if (t.includes('tiktok') || t.includes('short') || t.includes('reel') || t.includes('instagram')) return 'shorts_reels';
+  if (t.includes('podcast') || t.includes('audio') || t.includes('voice')) return 'podcast_talk';
+  if (t.includes('ad') || t.includes('promo') || t.includes('market')) return 'ads_promo';
+  if (t.includes('tutorial') || t.includes('course') || t.includes('edu')) return 'education_tutorial';
+  if (t.includes('doc') || t.includes('story') || t.includes('film')) return 'documentary_story';
+  if (t.includes('business') || t.includes('corp')) return 'business_corporate';
+  return 'youtube_vlog';
+}
+
+export default function CreateProjectWizard({
+  isOpen,
+  onClose,
+  initialType,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  initialType?: string;
 }) {
-    const { user } = useAuth();
-    const router = useRouter();
-    const { locale } = useLanguage();
-    const isRtl = locale === 'ar';
+  const { user } = useAuth();
+  const router = useRouter();
+  const { locale } = useLanguage();
+  const isRtl = locale === 'ar';
 
-    const [step, setStep] = useState(1);
-    const [profession, setProfession] = useState('');
-    const [title, setTitle] = useState('');
-    const [description, setDescription] = useState('');
-    const [isLoading, setIsLoading] = useState(false);
+  const [step, setStep] = useState<1 | 2>(1);
+  const [contentType, setContentType] = useState<string>('youtube_vlog');
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
 
-    useEffect(() => {
-        if (isOpen) {
-            setStep(1);
-            setProfession(initialType || 'content_creator');
-            setTitle('');
-            setDescription('');
-        }
-    }, [isOpen, initialType]);
+  useEffect(() => {
+    if (isOpen) {
+      setStep(1);
+      setContentType(resolveInitialType(initialType));
+      setTitle('');
+      setDescription('');
+    }
+  }, [isOpen, initialType]);
 
-    if (!isOpen || !user) {
-        return null;
+  if (!isOpen || !user) {
+    return null;
+  }
+
+  const handleNext = () => {
+    if (step === 1 && contentType) {
+      setStep(2);
+    }
+  };
+
+  const handleBack = () => {
+    if (step === 2) {
+      setStep(1);
+    }
+  };
+
+  const handleSubmit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+
+    if (!title.trim() || !description.trim()) {
+      toast.error(
+        isRtl
+          ? 'يرجى كتابة اسم المشروع ووصف تفصيلي لفكرة الفيديو'
+          : 'Please provide a project name and a detailed video description'
+      );
+      return;
     }
 
-    const handleNext = () => {
-        if (step === 1 && profession) {
-            setStep(2);
-        }
-    };
+    setIsLoading(true);
+    try {
+      const enrichedDescription = `[Type: ${contentType}] ${description.trim()}`;
+      const project = await insertProject(title.trim(), enrichedDescription, user.id);
 
-    const handleBack = () => {
-        if (step === 2) {
-            setStep(1);
-        }
-    };
+      toast.success(
+        isRtl
+          ? 'تم إنشاء المشروع بنجاح! جاري فتح الاستوديو...'
+          : 'Project created successfully! Opening studio...'
+      );
+      onClose();
+      router.push(`/${locale}/studio/${project.id}`);
+    } catch (error: any) {
+      toast.error(
+        error.message ||
+          (isRtl ? 'حدث خطأ أثناء إنشاء المشروع' : 'Failed to create project')
+      );
+      setIsLoading(false);
+    }
+  };
 
-    const handleSubmit = async () => {
-        if (!title.trim() || !description.trim()) {
-            toast.error(isRtl ? 'يرجى كتابة اسم المشروع ووصف تفصيلي للفيديو' : 'Please provide a project name and a detailed description');
-            return;
-        }
-
-        setIsLoading(true);
-        try {
-            // Append Type/Profession dynamically into the description for record-keeping
-            const enrichedDescription = `[Type: ${profession}] ${description}`;
-            const project = await insertProject(title, enrichedDescription, user.id);
-            
-            toast.success(isRtl ? 'تم الانتهاء بنجاح! جاري تحضير الاستوديو...' : 'Success! Preparing studio...');
-            onClose();
-            router.push(`/${locale}/studio/${project.id}`);
-        } catch (error: any) {
-            toast.error(error.message || (isRtl ? 'خطأ في الاتصال بالخادم' : 'Server connection error'));
-            setIsLoading(false);
-        }
-    };
-
-    return (
-        <div className="fixed inset-0 z-[100] bg-[#0a0f18]/95 backdrop-blur-xl flex flex-col items-center justify-center p-4 md:p-8 animate-in fade-in duration-500 overflow-y-auto">
-            
-            <button onClick={onClose} className="absolute top-6 right-6 text-slate-400 hover:text-white transition-colors bg-slate-800/50 hover:bg-slate-700 w-10 h-10 rounded-full flex items-center justify-center border border-slate-700">
-                <X className="w-5 h-5" />
-            </button>
-            
-            <div className="absolute top-10 flex flex-col items-center gap-4 text-center">
-                <div className="w-16 h-16 rounded-3xl bg-primary/20 border border-primary/30 flex items-center justify-center shadow-[0_0_40px_rgba(0,166,251,0.3)]">
-                    <FaRocket className="text-primary text-3xl" />
-                </div>
-                <div>
-                    <h1 className="text-3xl font-black text-white tracking-tight mb-2">
-                        {isRtl ? `أهلاً بك يا ${user.displayName.split(' ')[0]}!` : `Welcome, ${user.displayName.split(' ')[0]}!`}
-                    </h1>
-                    <p className="text-slate-400 font-medium">
-                        {isRtl ? 'باقِ خطوتين فقط لتبدأ رحلتك الإبداعية' : 'Just 2 steps away from starting your creative journey'}
-                    </p>
-                </div>
-            </div>
-
-            <div className="w-full max-w-2xl bg-slate-900/50 border border-slate-800 rounded-3xl p-6 md:p-10 shadow-2xl mt-32 relative overflow-hidden">
-                
-                {/* Progress Bar */}
-                <div className="absolute top-0 left-0 w-full h-1.5 bg-slate-800">
-                    <div 
-                        className="h-full bg-gradient-to-r from-primary to-blue-400 transition-all duration-500 ease-out"
-                        style={{ width: step === 1 ? '50%' : '100%' }}
-                    />
-                </div>
-
-                {step === 1 ? (
-                    <div className="animate-in slide-in-from-right-8 duration-500">
-                        <h2 className="text-xl md:text-2xl font-bold text-white mb-6 text-center">
-                            {isRtl ? 'ما هو تخصصك أو مجالك؟' : 'What is your profession or field?'}
-                        </h2>
-                        
-                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-                            {PROFESSIONS.map((prof) => {
-                                const Icon = prof.icon;
-                                const isSelected = profession === prof.id;
-                                return (
-                                    <button
-                                        key={prof.id}
-                                        onClick={() => setProfession(prof.id)}
-                                        className={`flex flex-col items-center justify-center p-4 rounded-2xl border transition-all duration-200 gap-3 group ${
-                                            isSelected 
-                                                ? 'bg-primary/10 border-primary text-primary shadow-[0_0_20px_rgba(0,166,251,0.2)] scale-105'
-                                                : 'bg-slate-800/50 border-slate-700/50 text-slate-300 hover:bg-slate-800 hover:border-slate-600'
-                                        }`}
-                                    >
-                                        <Icon className={`text-2xl transition-transform ${isSelected ? 'scale-110' : 'group-hover:scale-110 group-hover:text-white'}`} />
-                                        <span className="text-sm font-semibold text-center leading-tight">
-                                            {isRtl ? prof.labelAr : prof.labelEn}
-                                        </span>
-                                    </button>
-                                );
-                            })}
-                        </div>
-
-                        <div className="mt-10 flex justify-center">
-                            <button
-                                onClick={handleNext}
-                                disabled={!profession}
-                                className="bg-primary hover:bg-primary/90 text-white font-bold py-3.5 px-10 rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-[0_0_15px_rgba(0,166,251,0.3)] hover:shadow-[0_0_25px_rgba(0,166,251,0.5)] active:scale-95"
-                            >
-                                {isRtl ? 'التالي' : 'Continue'}
-                            </button>
-                        </div>
-                    </div>
-                ) : (
-                    <div className="animate-in slide-in-from-left-8 duration-500">
-                        <h2 className="text-xl md:text-2xl font-bold text-white mb-2 text-center">
-                            {isRtl ? 'معلومات المشروع' : 'Project Details'}
-                        </h2>
-                        <p className="text-slate-400 text-center mb-8 text-sm max-w-lg mx-auto">
-                            {isRtl 
-                                ? 'اكتب اسماً لمشروعك الأول ووصفاً للفيديو الذي تصنعه' 
-                                : 'Provide a name for your first project and describe the video you want to make'}
-                        </p>
-                        
-                        <div className="relative flex flex-col gap-5">
-                            <div>
-                                <label className="block text-sm font-medium text-slate-400 mb-2">
-                                    {isRtl ? 'اسم المشروع' : 'Project Name'}
-                                </label>
-                                <input
-                                    type="text"
-                                    value={title}
-                                    onChange={(e) => setTitle(e.target.value)}
-                                    placeholder={isRtl ? "مثال: إعلان إنستجرام" : "e.g., Instagram Reel Ad"}
-                                    className="w-full bg-slate-900/80 border border-slate-700 rounded-2xl p-4 text-white placeholder-slate-500 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary text-lg transition-all"
-                                    autoFocus
-                                />
-                            </div>
-
-                            <div>
-                                <label className="block text-sm font-bold text-slate-300 mb-2">
-                                    {isRtl ? 'وصف تفصيلي للفيديو (اختياري)' : 'Detailed Video Description (Optional)'}
-                                </label>
-                                <textarea
-                                    value={description}
-                                    onChange={(e) => setDescription(e.target.value)}
-                                    placeholder={isRtl ? "اكتب النص الذي تريده أو الفكرة بتفصيل دقيق ليقوم الذكاء الاصطناعي بتوليدها..." : "Write exactly what your video is about so our AI can generate it accurately..."}
-                                    className="w-full bg-slate-900/80 border border-slate-700 rounded-2xl p-4 text-white placeholder-slate-500 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary min-h-[120px] resize-none text-md transition-all"
-                                />
-                            </div>
-                        </div>
-
-                        <div className="mt-10 flex justify-between items-center px-2">
-                            <button
-                                onClick={handleBack}
-                                className="text-slate-400 font-semibold hover:text-white transition-colors"
-                                disabled={isLoading}
-                            >
-                                {isRtl ? 'عودة' : 'Back'}
-                            </button>
-                            <button
-                                onClick={handleSubmit}
-                                disabled={!title.trim() || isLoading}
-                                className="bg-gradient-to-r from-yellow-600 to-yellow-500 hover:from-yellow-500 hover:to-yellow-400 text-gray-900 font-black py-3.5 px-10 rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-[0_0_20px_rgba(234,179,8,0.3)] hover:shadow-[0_0_30px_rgba(234,179,8,0.5)] active:scale-95 flex items-center gap-2"
-                            >
-                                {isLoading ? (
-                                    <>
-                                        <div className="w-5 h-5 border-2 border-slate-900/30 border-t-slate-900 rounded-full animate-spin" />
-                                        <span>{isRtl ? 'جاري التحضير...' : 'Preparing...'}</span>
-                                    </>
-                                ) : (
-                                    <span>{isRtl ? 'ابدأ المشروع 🚀' : 'Start Project 🚀'}</span>
-                                )}
-                            </button>
-                        </div>
-                    </div>
-                )}
-            </div>
-            
-            <div className="mt-8 text-slate-500 text-xs text-center max-w-sm">
-                {isRtl 
-                    ? 'من خلال المتابعة، أنت توافق على معالجة البيانات بأمان لتقديم تجربة مُخصصة.'
-                    : 'By continuing, you agree to secure data processing to deliver a personalized experience.'}
-            </div>
-
+  return (
+    <div
+      dir={isRtl ? 'rtl' : 'ltr'}
+      className="fixed inset-0 z-[100] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 md:p-6 overflow-y-auto animate-in fade-in duration-200"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isLoading) onClose();
+      }}
+    >
+      <div className="relative w-full max-w-2xl bg-slate-900 border border-slate-700/80 rounded-2xl sm:rounded-3xl shadow-2xl shadow-black/70 overflow-hidden my-auto flex flex-col animate-in zoom-in-95 duration-200">
+        
+        {/* Top Progress Line */}
+        <div className="w-full h-1.5 bg-slate-800 shrink-0">
+          <div
+            className="h-full bg-gradient-to-r from-blue-600 to-indigo-500 transition-all duration-300 ease-out"
+            style={{ width: step === 1 ? '50%' : '100%' }}
+          />
         </div>
-    );
+
+        {/* Close Button */}
+        <button
+          onClick={onClose}
+          disabled={isLoading}
+          aria-label={isRtl ? 'إغلاق' : 'Close'}
+          className="absolute top-3.5 end-3.5 sm:top-5 sm:end-5 w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white transition-all flex items-center justify-center border border-slate-700/70 z-20 cursor-pointer disabled:opacity-50"
+        >
+          <X className="w-4 h-4" />
+        </button>
+
+        {/* Modal Header */}
+        <div className="px-5 sm:px-8 pt-6 sm:pt-7 pb-4 border-b border-slate-800/60 shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-400 shrink-0">
+              <FolderPlus className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="text-base sm:text-lg font-bold text-white tracking-tight">
+                {isRtl
+                  ? `أهلاً بك يا ${user.displayName?.split(' ')[0] || ''}`
+                  : `Welcome, ${user.displayName?.split(' ')[0] || ''}!`}
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-400">
+                {step === 1
+                  ? isRtl
+                    ? 'الخطوة 1 من 2: حدد نوع محتوى الفيديو'
+                    : 'Step 1 of 2: Select your video content type'
+                  : isRtl
+                  ? 'الخطوة 2 من 2: تفاصيل وفكرة المشروع'
+                  : 'Step 2 of 2: Project details & concept'}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Modal Body */}
+        <div className="p-5 sm:p-8 overflow-y-auto max-h-[70vh] custom-scrollbar">
+          {step === 1 ? (
+            <div className="space-y-5 animate-in slide-in-from-right-4 duration-300">
+              <div className="text-center sm:text-start">
+                <h2 className="text-sm sm:text-base font-bold text-slate-100">
+                  {isRtl ? 'ما هو نوع الفيديو الذي تود إنتاجه؟' : 'What type of video are you creating?'}
+                </h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  {isRtl
+                    ? 'اختر التخصص الأنسب لمشروعك لمساعدة أدوات الاستوديو في التوجيه الصحيح'
+                    : 'Choose the best match for your project to optimize studio tools'}
+                </p>
+              </div>
+
+              {/* Specialties Grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-3">
+                {CONTENT_TYPES.map((type) => {
+                  const Icon = type.icon;
+                  const isSelected = contentType === type.id;
+                  return (
+                    <button
+                      key={type.id}
+                      type="button"
+                      onClick={() => setContentType(type.id)}
+                      className={`flex flex-col items-center justify-center p-3 sm:p-4 rounded-xl sm:rounded-2xl border text-center transition-all duration-200 gap-2 cursor-pointer group ${
+                        isSelected
+                          ? 'bg-blue-600/15 border-blue-500 text-white shadow-md shadow-blue-500/10 ring-1 ring-blue-500/50'
+                          : 'bg-slate-950/40 border-slate-800 text-slate-300 hover:bg-slate-800/60 hover:border-slate-700 hover:text-white'
+                      }`}
+                    >
+                      <div
+                        className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center transition-transform group-hover:scale-105 ${
+                          isSelected
+                            ? 'bg-blue-500 text-white shadow-sm'
+                            : 'bg-slate-800/80 text-blue-400 group-hover:text-blue-300'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
+                      </div>
+                      <div className="w-full">
+                        <span className="text-xs sm:text-sm font-bold block leading-tight">
+                          {isRtl ? type.labelAr : type.labelEn}
+                        </span>
+                        <span className="text-[10px] text-slate-400 block mt-0.5 leading-tight line-clamp-1">
+                          {isRtl ? type.descAr : type.descEn}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Step 1 Actions */}
+              <div className="pt-4 flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleNext}
+                  disabled={!contentType}
+                  className="w-full sm:w-auto px-7 py-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs sm:text-sm transition-all shadow-lg shadow-blue-600/30 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <span>{isRtl ? 'التالي' : 'Continue'}</span>
+                  {isRtl ? <ArrowLeft className="w-4 h-4" /> : <ArrowRight className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-4 animate-in slide-in-from-left-4 duration-300">
+              <div className="text-center sm:text-start">
+                <h2 className="text-sm sm:text-base font-bold text-slate-100">
+                  {isRtl ? 'بيانات المشروع والفكرة' : 'Project Information & Concept'}
+                </h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  {isRtl
+                    ? 'اكتب اسماً واضحاً ووصفاً دقيقاً لفكرة ومحتوى الفيديو المطلوب'
+                    : 'Provide a project title and detailed concept for your video'}
+                </p>
+              </div>
+
+              {/* Title input */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-200">
+                  {isRtl ? 'اسم المشروع (إجباري) *' : 'Project Name (Required) *'}
+                </label>
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder={
+                    isRtl
+                      ? 'مثال: حلقة بودكاست عن الذكاء الاصطناعي'
+                      : 'e.g., AI Podcast Episode 1'
+                  }
+                  className="w-full bg-slate-950/80 border border-slate-700/80 focus:border-blue-500 focus:ring-1 focus:ring-blue-500/30 rounded-xl p-3 text-white placeholder-slate-500 text-xs sm:text-sm transition-all focus:outline-none"
+                  autoFocus
+                />
+              </div>
+
+              {/* Description input - STRICTLY REQUIRED */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-semibold text-slate-200">
+                    {isRtl ? 'وصف تفصيلي لفكرة الفيديو (إجباري) *' : 'Detailed Video Concept / Script (Required) *'}
+                  </label>
+                  <span className="text-[10px] text-amber-400 font-medium">
+                    {isRtl ? 'مطلوب لتهيئة الاستوديو' : 'Required for studio setup'}
+                  </span>
+                </div>
+                <textarea
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  rows={4}
+                  placeholder={
+                    isRtl
+                      ? 'اكتب بالتفصيل فكرة الفيديو، المواضيع التي يتناولها، أو نص المشهد... (إجباري لتوليد المشروع بدقة)'
+                      : 'Write your video concept, topics, or script in detail... (Required for accurate project generation)'
+                  }
+                  className="w-full bg-slate-950/80 border border-slate-700/80 focus:border-blue-500 focus:ring-1 focus:ring-blue-500/30 rounded-xl p-3 text-white placeholder-slate-500 text-xs sm:text-sm transition-all resize-y min-h-[110px] max-h-48 focus:outline-none"
+                />
+              </div>
+
+              {/* Step 2 Actions */}
+              <div className="pt-4 flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={handleBack}
+                  disabled={isLoading}
+                  className="px-5 py-2.5 rounded-xl border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white font-semibold text-xs sm:text-sm transition-all cursor-pointer flex items-center gap-1.5"
+                >
+                  {isRtl ? <ArrowRight className="w-3.5 h-3.5" /> : <ArrowLeft className="w-3.5 h-3.5" />}
+                  <span>{isRtl ? 'عودة' : 'Back'}</span>
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={!title.trim() || !description.trim() || isLoading}
+                  className="px-7 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs sm:text-sm transition-all shadow-lg shadow-blue-600/30 flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isLoading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin text-white" />
+                      <span>{isRtl ? 'جاري إنشاء المشروع...' : 'Creating Project...'}</span>
+                    </>
+                  ) : (
+                    <span>{isRtl ? 'ابدأ المشروع 🚀' : 'Start Project 🚀'}</span>
+                  )}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+
+        {/* Modal Footer Note */}
+        <div className="px-6 py-3 bg-slate-950/60 border-t border-slate-800/50 text-[11px] text-slate-500 text-center shrink-0">
+          {isRtl
+            ? 'من خلال المتابعة، يتم حفظ بيانات وتفضيلات مشروعك بأمان لتقديم تجربة تحرير مخصصة.'
+            : 'By continuing, your project preferences are securely saved to deliver a tailored editing experience.'}
+        </div>
+
+      </div>
+    </div>
+  );
 }
