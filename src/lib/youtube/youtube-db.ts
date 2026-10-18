@@ -585,3 +585,72 @@ export async function getPublishJob(jobId: string, userId: string): Promise<YouT
     publishedAt: job.published_at,
   };
 }
+
+/**
+ * Retrieves all publish jobs for a user, ordered by creation date desc.
+ * Strictly filters by userId to ensure complete tenant isolation.
+ */
+export async function getUserPublishJobs(
+  userId: string,
+  limit = 20
+): Promise<YouTubePublishJob[]> {
+  const { url, adminSecret } = getHasuraConfig();
+
+  if (!url || !adminSecret || process.env.NODE_ENV === 'test') {
+    return Array.from(mockJobsStore.values())
+      .filter((j) => j.userId === userId)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, limit);
+  }
+
+  const QUERY = `
+    query GetUserPublishJobs($userId: uuid!, $limit: Int!) {
+      Voice_Studio_youtube_publish_jobs(
+        where: { user_id: { _eq: $userId } },
+        order_by: { created_at: desc },
+        limit: $limit
+      ) {
+        id
+        project_id
+        user_id
+        channel_id
+        youtube_video_id
+        title
+        description
+        tags
+        privacy_status
+        status
+        upload_progress
+        error_code
+        error_message
+        created_at
+        updated_at
+        published_at
+      }
+    }
+  `;
+
+  const data = await executeHasuraGraphQL<{ Voice_Studio_youtube_publish_jobs: any[] }>(QUERY, {
+    userId,
+    limit,
+  });
+
+  return (data.Voice_Studio_youtube_publish_jobs || []).map((job) => ({
+    id: job.id,
+    projectId: job.project_id,
+    userId: job.user_id,
+    channelId: job.channel_id,
+    youtubeVideoId: job.youtube_video_id,
+    title: job.title,
+    description: job.description,
+    tags: job.tags,
+    privacyStatus: job.privacy_status,
+    status: job.status,
+    uploadProgress: Number(job.upload_progress || 0),
+    errorCode: job.error_code,
+    errorMessage: job.error_message,
+    createdAt: job.created_at,
+    updatedAt: job.updated_at,
+    publishedAt: job.published_at,
+  }));
+}

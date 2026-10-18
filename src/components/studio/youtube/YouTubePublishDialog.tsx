@@ -16,6 +16,8 @@ import {
   EyeOff,
   LogOut,
   ShieldCheck,
+  Copy,
+  Check,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -77,8 +79,18 @@ export function YouTubePublishDialog({
   const [publishedVideoUrl, setPublishedVideoUrl] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isDisconnecting, setIsDisconnecting] = useState(false);
+  const [hasCopied, setHasCopied] = useState(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  const handleCopyLink = () => {
+    if (publishedVideoUrl && typeof navigator !== 'undefined') {
+      navigator.clipboard.writeText(publishedVideoUrl);
+      setHasCopied(true);
+      toast.success(isAr ? 'تم نسخ الرابط بنجاح!' : 'Link copied to clipboard!');
+      setTimeout(() => setHasCopied(false), 2000);
+    }
+  };
 
   // Check connected channel on open
   useEffect(() => {
@@ -584,8 +596,8 @@ export function YouTubePublishDialog({
 
                 <p className="text-[11px] text-zinc-500">
                   {isAr
-                    ? 'يتم الرفع مباشرة من المتصفح إلى خوادم Google دون المرور بخادم معجم.'
-                    : 'Direct browser-to-Google transfer.'}
+                    ? 'يتم الرفع بشكل مشفر ومجزأ عبر خادم معجم الوسيط إلى YouTube مباشرة وبأعلى استقرار.'
+                    : 'Encrypted chunk streaming directly to YouTube with server-mediated recovery.'}
                 </p>
 
                 <button
@@ -633,14 +645,26 @@ export function YouTubePublishDialog({
                       </a>
                     </div>
 
-                    <a
-                      href={publishedVideoUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="p-2.5 rounded-xl bg-red-600/15 hover:bg-red-600/25 border border-red-500/30 text-red-400 hover:text-red-300 transition-colors shrink-0"
-                    >
-                      <ExternalLink className="w-4 h-4" />
-                    </a>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={handleCopyLink}
+                        className="p-2.5 rounded-xl border border-zinc-800 hover:bg-zinc-800 text-zinc-300 hover:text-white transition-colors"
+                        title={isAr ? 'نسخ الرابط' : 'Copy link'}
+                      >
+                        {hasCopied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                      </button>
+
+                      <a
+                        href={publishedVideoUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="p-2.5 rounded-xl bg-red-600/15 hover:bg-red-600/25 border border-red-500/30 text-red-400 hover:text-red-300 transition-colors"
+                        title={isAr ? 'فتح على YouTube' : 'Open in YouTube'}
+                      >
+                        <ExternalLink className="w-4 h-4" />
+                      </a>
+                    </div>
                   </div>
                 )}
 

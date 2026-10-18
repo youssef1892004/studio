@@ -14,6 +14,7 @@ import {
   createPublishJob,
   getPublishJob,
   updatePublishJob,
+  getUserPublishJobs,
   _resetMockDb,
 } from '../../src/lib/youtube/youtube-db';
 import { encryptToken } from '../../src/lib/youtube/token-crypto';
@@ -160,6 +161,16 @@ async function runAll() {
     assert.strictEqual(finishedJob?.uploadProgress, 100);
     assert.strictEqual(finishedJob?.youtubeVideoId, 'dQw4w9WgXcQ');
     assert.ok(finishedJob?.publishedAt !== undefined);
+
+    // getUserPublishJobs retrieves list for userA only
+    const userAJobs = await getUserPublishJobs(userA, 10);
+    assert.strictEqual(userAJobs.length, 1);
+    assert.strictEqual(userAJobs[0].id, jobId);
+    assert.strictEqual(userAJobs[0].youtubeVideoId, 'dQw4w9WgXcQ');
+
+    // userB has 0 jobs
+    const userBJobs = await getUserPublishJobs(userB, 10);
+    assert.strictEqual(userBJobs.length, 0);
   });
 
   // 6. Quota Error Handling

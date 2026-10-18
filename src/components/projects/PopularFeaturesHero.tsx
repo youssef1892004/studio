@@ -1,109 +1,38 @@
 "use client";
 
-import Image from "next/image";
-import { ChevronRight } from "lucide-react";
-import { motion } from "framer-motion";
+import React from "react";
 import { Translations } from "./types";
+import { useLanguage } from "@/contexts/LanguageContext";
+import { Mic, Video, Smartphone, Instagram, Sparkles, ArrowRight } from "lucide-react";
 
-export function MobileQuickActionCard({
-  iconSrc,
-  label,
-  onClick,
-}: {
-  iconSrc: string;
-  label: string;
-  onClick: () => void;
-}) {
-  const getBoxShadow = () => {
-    switch (label) {
-      case "Instagram":
-        return "0px -40px 46.8px -30px #B0408980 inset, 0px -34px 26.7px -15px #FF925C80 inset, 0px -37px 16px -36px #FFFFFF40 inset, 0px -30px 12px -1px #FFE9B12B inset, 0px -1px 10.8px 0px #FFED6633 inset";
-      case "Podcast":
-        return "0px -40px 46.3px -30px #EE36FF inset, 0px -30px 26.7px -27px #F9BBFF80 inset, 0px -47px 16px -33px #FFFFFFB2 inset, 0px -23px 12px -1px #6F1BFF2B inset, 0px -1px 10.8px 0px #EE36FF33 inset";
-      case "YouTube":
-        return "0px -30px 46.8px -33px #CD1417CC inset, 0px -34px 26.7px -10px #FF666680 inset, 0px -24px 16.7px -9px #F52222B2 inset, 0px -30px 12px -1px #FF232726 inset, 0px -1px 10.8px 0px #FF826633 inset, -20px -20px 50px 0px #8E2A2A40, 0px 20px 30px 0px #E440434D";
-      case "TikTok":
-        return "0px -30px 46.8px -33px #144CCD inset, 0px -34px 26.7px -10px #6694FF80 inset, 0px -24px 16.7px -9px #FFFFFFA3 inset, 0px -30px 12px -1px #2365FF26 inset, 0px -1px 10.8px 0px #6694FF33 inset, -20px -20px 50px 0px #2A5E8E40, 0px 20px 30px 0px #4064E44D";
-      default:
-        return "0px -30px 46.8px -33px rgba(255,255,255,0.4) inset";
-    }
-  };
-
+function YouTubeBrandIcon({ className = "w-5 h-5" }: { className?: string }) {
   return (
-    <button
-      onClick={onClick}
-      className={`
-                relative group
-                flex flex-col items-center justify-center
-                p-6 sm:p-8 rounded-[2.5rem]
-                bg-[#1e2029]
-                transition-all duration-300
-                hover:scale-[1.03] hover:-translate-y-1
-                overflow-visible
-                aspect-[4/3]
-                w-full
-            `}
-      style={{ boxShadow: getBoxShadow() }}
-    >
-      <div className="relative z-10 flex flex-col items-center gap-4">
-        <div className="w-14 h-14 relative flex items-center justify-center transition-transform duration-300 group-hover:scale-110">
-          <img
-            src={iconSrc}
-            alt={label}
-            className="w-full h-full object-contain"
-          />
-        </div>
-        <span className="font-medium text-white text-sm sm:text-base tracking-wide drop-shadow-md">
-          {label}
-        </span>
-      </div>
-    </button>
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor">
+      <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
+    </svg>
   );
 }
 
-export function DesktopFeatureCard({
-  imageSrc,
-  title,
-  subtitle,
-  onClick,
-  index,
-}: {
-  imageSrc: string;
-  title: string;
-  subtitle: string;
-  onClick: () => void;
-  index: number;
-}) {
+function TikTokBrandIcon({ className = "w-5 h-5" }: { className?: string }) {
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: index * 0.1 }}
-      onClick={onClick}
-      className="group cursor-pointer bg-[#E4EBF033] border-[1px] border-slate-500 rounded-[8px] p-3 transition-all duration-300 hover:shadow-2xl hover:shadow-[#00A6FB]/5 flex flex-col gap-3 w-[238px] h-[159px]"
-    >
-      <div className="rounded-[8px] overflow-hidden flex-1 bg-transparent relative">
-        <Image
-          src={imageSrc}
-          alt={title}
-          fill
-          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#0f172a]/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
-      </div>
-      <div className="flex items-center justify-between px-1 pb-1">
-        <div className="flex flex-col">
-          <span className="text-slate-200 font-semibold text-sm transition-colors group-hover:text-white">
-            {title}
-          </span>
-          <span className="text-slate-400 text-xs">{subtitle}</span>
-        </div>
-        <div className="w-8 h-8 rounded-full flex items-center justify-center bg-[#334155]/30 group-hover:bg-[#00A6FB] group-hover:text-white text-slate-400 transition-all duration-300">
-          <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
-        </div>
-      </div>
-    </motion.div>
+    <svg className={className} viewBox="0 0 24 24" fill="currentColor">
+      <path d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.24 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z" />
+    </svg>
   );
+}
+
+export interface CreationCategory {
+  id: string;
+  wizardType: string;
+  titleAr: string;
+  titleEn: string;
+  descAr: string;
+  descEn: string;
+  aspectRatio: string;
+  icon: React.ReactNode;
+  accentColor: string;
+  badgeAr?: string;
+  badgeEn?: string;
 }
 
 export function PopularFeaturesHero({
@@ -113,72 +42,117 @@ export function PopularFeaturesHero({
   t: Translations;
   onQuickAction: (action: string) => void;
 }) {
+  const { locale } = useLanguage();
+  const isAr = locale === "ar";
+
+  const categories: CreationCategory[] = [
+    {
+      id: "youtube",
+      wizardType: "content_creator",
+      titleAr: "فيديو YouTube عريض",
+      titleEn: "YouTube Video (16:9)",
+      descAr: "إنتاج مقاطع فيديو أفقية كاملة مع دعم النشر المباشر للقناة",
+      descEn: "Full landscape videos with direct channel publishing support",
+      aspectRatio: "16:9",
+      icon: <YouTubeBrandIcon className="w-5 h-5 text-red-500" />,
+      accentColor: "hover:border-red-500/40 hover:bg-red-500/5",
+      badgeAr: "مباشر للنشر",
+      badgeEn: "Direct Publish",
+    },
+    {
+      id: "tiktok",
+      wizardType: "content_creator",
+      titleAr: "تيك توك وReels رأسي",
+      titleEn: "TikTok & Reels (9:16)",
+      descAr: "مقاطع رأسية سريعة مع ترجمات وتأثيرات بصرية جذابة",
+      descEn: "Vertical short-form video with kinetic captions & effects",
+      aspectRatio: "9:16",
+      icon: <TikTokBrandIcon className="w-5 h-5 text-cyan-400" />,
+      accentColor: "hover:border-cyan-500/40 hover:bg-cyan-500/5",
+      badgeAr: "الأكثر طلباً",
+      badgeEn: "Trending",
+    },
+    {
+      id: "instagram",
+      wizardType: "content_creator",
+      titleAr: "منشور Instagram مربع",
+      titleEn: "Instagram Square (1:1)",
+      descAr: "تنسيق متوازن للمنشورات ومقاطع الترويج عبر شبكات التواصل",
+      descEn: "Balanced 1:1 format optimized for feeds and promo clips",
+      aspectRatio: "1:1",
+      icon: <Instagram className="w-5 h-5 text-pink-500" />,
+      accentColor: "hover:border-pink-500/40 hover:bg-pink-500/5",
+    },
+    {
+      id: "podcast",
+      wizardType: "marketer",
+      titleAr: "صوتيات وبودكاست",
+      titleEn: "Voiceover & Podcast",
+      descAr: "توليد تعليق صوتي بالذكاء الاصطناعي مع تدفقات متعددة",
+      descEn: "AI multi-speaker voice synthesis with waveform visualization",
+      aspectRatio: "Audio",
+      icon: <Mic className="w-5 h-5 text-purple-400" />,
+      accentColor: "hover:border-purple-500/40 hover:bg-purple-500/5",
+    },
+  ];
+
   return (
-    <div className="mb-16">
-      {/* Mobile View */}
-      <div className="md:hidden text-center">
-        <h1 className="text-3xl font-bold mb-8 text-slate-100">
-          {t.projects.whatAreYouCreating}
-        </h1>
-        <div className="grid grid-cols-2 gap-4 max-w-sm mx-auto px-4">
-          <MobileQuickActionCard
-            iconSrc="/ix_instagram-logo.svg"
-            label="Instagram"
-            onClick={() => onQuickAction("content_creator")}
-          />
-          <MobileQuickActionCard
-            iconSrc="/icon-park-outline_voice.svg"
-            label="Podcast"
-            onClick={() => onQuickAction("marketer")}
-          />
-          <MobileQuickActionCard
-            iconSrc="/proicons_youtube.svg"
-            label="YouTube"
-            onClick={() => onQuickAction("content_creator")}
-          />
-          <MobileQuickActionCard
-            iconSrc="/streamline-flex_tiktok-logo-remix.svg"
-            label="TikTok"
-            onClick={() => onQuickAction("content_creator")}
-          />
+    <div className="mb-10">
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 mb-5">
+        <div>
+          <h2 className="text-xl sm:text-2xl font-black text-slate-100 tracking-tight flex items-center gap-2">
+            <span>{isAr ? "إنشاء محتوى جديد" : "Create New Content"}</span>
+            <Sparkles className="w-4 h-4 text-primary" />
+          </h2>
+          <p className="text-xs text-slate-400 mt-0.5">
+            {isAr
+              ? "اختر قالباً جاهزاً ومُحسناً للمنصة المستهدفة لبدء مشروعك فوراً"
+              : "Choose an optimized format preset for your target destination"}
+          </p>
         </div>
       </div>
 
-      {/* Desktop View */}
-      <div className="hidden md:block">
-        <h1 className="text-4xl font-bold mb-12 text-center text-slate-100">
-          Popular Feature
-        </h1>
-        <div className="flex flex-wrap justify-center gap-4 md:gap-6 mx-auto px-4 sm:px-10">
-          <DesktopFeatureCard
-            imageSrc="/ai-image-1.png"
-            title="Text to speech"
-            subtitle="Lorem ipsum dolor sit"
-            onClick={() => onQuickAction("content_creator")}
-            index={0}
-          />
-          <DesktopFeatureCard
-            imageSrc="/ai-image-2.png"
-            title="Edit video"
-            subtitle="Lorem ipsum dolor sit"
-            onClick={() => onQuickAction("marketer")}
-            index={1}
-          />
-          <DesktopFeatureCard
-            imageSrc="/ai-image-3.png"
-            title="Text to speech"
-            subtitle="Lorem ipsum dolor sit"
-            onClick={() => onQuickAction("content_creator")}
-            index={2}
-          />
-          <DesktopFeatureCard
-            imageSrc="/ai-image-4.png"
-            title="Text to speech"
-            subtitle="Lorem ipsum dolor sit"
-            onClick={() => onQuickAction("content_creator")}
-            index={3}
-          />
-        </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {categories.map((cat) => (
+          <button
+            key={cat.id}
+            type="button"
+            onClick={() => onQuickAction(cat.wizardType)}
+            className={`p-4 sm:p-5 rounded-2xl border border-slate-800/90 bg-slate-900/50 text-right transition-all duration-200 flex flex-col justify-between group cursor-pointer hover:-translate-y-1 hover:shadow-xl ${cat.accentColor}`}
+          >
+            <div>
+              <div className="flex items-center justify-between mb-3.5">
+                <div className="w-10 h-10 rounded-xl bg-slate-800/90 border border-slate-700/80 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                  {cat.icon}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  {cat.badgeAr && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300">
+                      {isAr ? cat.badgeAr : cat.badgeEn}
+                    </span>
+                  )}
+                  <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-md bg-blue-500/10 border border-blue-500/20 text-blue-400">
+                    {cat.aspectRatio}
+                  </span>
+                </div>
+              </div>
+
+              <h3 className="font-bold text-sm text-slate-100 group-hover:text-white transition-colors mb-1.5">
+                {isAr ? cat.titleAr : cat.titleEn}
+              </h3>
+
+              <p className="text-xs text-slate-400 leading-relaxed line-clamp-2">
+                {isAr ? cat.descAr : cat.descEn}
+              </p>
+            </div>
+
+            <div className="mt-4 pt-3 border-t border-slate-800/60 flex items-center justify-between text-xs text-slate-400 group-hover:text-primary transition-colors">
+              <span className="font-semibold text-[11px]">{isAr ? "بدء المشروع" : "Start Project"}</span>
+              <ArrowRight className={`w-3.5 h-3.5 transform group-hover:translate-x-[-2px] transition-transform ${isAr ? "rotate-180" : ""}`} />
+            </div>
+          </button>
+        ))}
       </div>
     </div>
   );

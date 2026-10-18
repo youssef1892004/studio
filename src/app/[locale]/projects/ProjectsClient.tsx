@@ -35,6 +35,7 @@ import {
   CreateEditProjectModal,
   DeleteProjectModal,
 } from "@/components/projects/Modals";
+import { YouTubeDashboardCard } from "@/components/projects/YouTubeDashboardCard";
 
 // --- Constants ---
 
@@ -307,8 +308,11 @@ export default function ProjectsClient() {
             />
           )}
 
-          <div className="container mx-auto px-4 sm:px-8 py-12 max-w-[1200px]">
+          <div className="container mx-auto px-4 sm:px-8 py-10 max-w-[1200px]">
             <PopularFeaturesHero t={t} onQuickAction={openCreateModal} />
+
+            {/* Dedicated YouTube Channel & Publishing Card */}
+            <YouTubeDashboardCard locale={locale} userId={authContext.user?.id} />
 
             {/* Project Quota Status Bar */}
             <div className="mb-6 flex items-center justify-between p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 text-xs text-slate-300">

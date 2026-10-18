@@ -126,7 +126,7 @@ async function runE2E() {
       });
 
       // Set test environment
-      process.env.NODE_ENV = 'test';
+      (process.env as any).NODE_ENV = 'test';
 
       // Chunk 1: 0 - 5,242,879 (5 MiB)
       const chunk1 = Buffer.alloc(5 * 1024 * 1024, 0xaa);
@@ -168,7 +168,7 @@ async function runE2E() {
 
     // Test 2: Resume probe offset reconciliation
     await test('Resume status query correctly parses recovered byte offset', async () => {
-      process.env.NODE_ENV = 'test';
+      (process.env as any).NODE_ENV = 'test';
       const res = await queryGoogleResumableStatus(
         mockUploadUrl,
         totalVideoSize

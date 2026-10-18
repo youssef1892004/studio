@@ -1,8 +1,8 @@
 "use client";
 
+import React from "react";
 import { FaGlobe } from "react-icons/fa6";
-import { Bell, Search, Settings, Sparkles, Sun, UserPlus, Users } from "lucide-react";
-import toast from "react-hot-toast";
+import { Settings, Sparkles, BookOpen, Menu } from "lucide-react";
 import { Translations, Locale } from "./types";
 import { AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
 
@@ -19,84 +19,60 @@ export function TopHeader({
   onOpenMobileMenu: () => void;
   onSwitchLanguage: () => void;
 }) {
+  const isAr = locale === "ar";
+
   return (
-    <header className="sticky top-0 z-30 backdrop-blur-md border-b border-t border-[#1E293B] px-6 py-4 flex items-center justify-between">
-      <div className="lg:hidden flex items-center gap-4">
-        <button onClick={onOpenMobileMenu} className="text-slate-200">
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="24"
-            height="24"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="lucide lucide-menu"
-          >
-            <line x1="4" x2="20" y1="12" />
-            <line x1="4" x2="20" y1="6" />
-            <line x1="4" x2="20" y1="18" />
-          </svg>
+    <header className="sticky top-0 z-30 backdrop-blur-md bg-[#090D16]/80 border-b border-[#1E293B] px-6 py-3.5 flex items-center justify-between">
+      <div className="lg:hidden flex items-center gap-3">
+        <button
+          onClick={onOpenMobileMenu}
+          className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
+          title={isAr ? "القائمة الرئيسية" : "Menu"}
+        >
+          <Menu className="w-5 h-5" />
         </button>
-        <span className="font-semibold text-slate-200">Muejam Studio</span>
+        <span className="font-bold text-slate-100 text-sm tracking-tight">Muejam Studio</span>
       </div>
-      <div className="hidden lg:block"></div> {/* Spacer */}
-      <div className="flex items-center gap-2 sm:gap-4">
+
+      <div className="hidden lg:block" />
+
+      <div className="flex items-center gap-3">
+        {/* Upgrade Pro Action */}
         <button
           onClick={() => router.push("/pricing")}
-          className="px-3 sm:px-5 py-1.5 bg-gradient-to-r from-[#1F4C6B] to-[#2A658A] text-white text-xs font-bold rounded-full border border-[#38BDF8]/20 hover:opacity-90 transition-opacity flex items-center gap-1.5 shadow-lg shadow-blue-900/20"
+          className="px-3.5 py-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold rounded-lg border border-blue-400/20 transition-all flex items-center gap-1.5 shadow-md shadow-blue-900/20 cursor-pointer active:scale-95"
         >
-          {t.projects.upgrade}{" "}
-          <Sparkles className="w-3 h-3 text-yellow-300 hidden sm:block" />
-        </button>
-        <button
-          onClick={() => toast("هذه الميزة تحت التطوير، قريباً!", { icon: "🚀" })}
-          className="hidden sm:block text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"
-        >
-          <Search className="w-5 h-5" />
-        </button>
-        <button
-          onClick={() => toast("الإشعارات تحت التطوير، قريباً!", { icon: "🔔" })}
-          className="hidden sm:block text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"
-        >
-          <Bell className="w-5 h-5" />
-        </button>
-        <button
-          onClick={() => router.push("/settings")}
-          className="text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"
-        >
-          <Settings className="w-5 h-5" />
-        </button>
-        <button
-          onClick={() => toast("دعوة فريق العمل تحت التطوير، قريباً!", { icon: "🚧" })}
-          className="hidden md:block text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"
-        >
-          <UserPlus className="w-5 h-5" />
-        </button>
-        <button
-          onClick={() => toast("إدارة فريق العمل تحت التطوير، قريباً!", { icon: "🚧" })}
-          className="hidden md:block text-slate-400 hover:text-slate-100 p-2 hover:bg-white/5 rounded-full transition-colors"
-        >
-          <Users className="w-5 h-5" />
-        </button>
-        <button
-          onClick={onSwitchLanguage}
-          className="flex items-center gap-2 text-gray-300 hover:text-white font-medium text-sm transition-colors mr-2"
-        >
-          <FaGlobe />
-          <span>{locale === "ar" ? "English" : "عربي"}</span>
+          <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+          <span>{t.projects.upgrade}</span>
         </button>
 
-        {/* Theme Toggle Mockup */}
-        <div
-          onClick={() => toast("تغيير المظهر تحت التطوير", { icon: "🎨" })}
-          className="hidden sm:flex items-center bg-[#334155] rounded-full p-1 w-12 h-6 relative cursor-pointer"
+        {/* Documentation */}
+        <button
+          onClick={() => router.push("/docs")}
+          className="text-slate-400 hover:text-slate-200 p-2 hover:bg-slate-800/60 rounded-lg transition-colors text-xs font-medium flex items-center gap-1.5"
+          title={isAr ? "دليل الاستخدام" : "Documentation"}
         >
-          <div className="absolute right-1 w-4 h-4 bg-black rounded-full shadow-md z-10"></div>
-          <Sun className="w-3 h-3 text-yellow-400 ml-1" />
-        </div>
+          <BookOpen className="w-4 h-4" />
+          <span className="hidden sm:inline">{isAr ? "التوثيق" : "Docs"}</span>
+        </button>
+
+        {/* Settings */}
+        <button
+          onClick={() => router.push("/settings")}
+          className="text-slate-400 hover:text-slate-200 p-2 hover:bg-slate-800/60 rounded-lg transition-colors"
+          title={t.projects.settings}
+        >
+          <Settings className="w-4 h-4" />
+        </button>
+
+        {/* Language Switch */}
+        <button
+          onClick={onSwitchLanguage}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-800 hover:border-slate-700 bg-slate-900/60 hover:bg-slate-800 text-slate-300 hover:text-white text-xs font-medium transition-all cursor-pointer"
+        >
+          <FaGlobe className="w-3 h-3 text-slate-400" />
+          <span>{locale === "ar" ? "English" : "عربي"}</span>
+        </button>
       </div>
     </header>
   );
