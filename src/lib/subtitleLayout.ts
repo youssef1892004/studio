@@ -103,8 +103,13 @@ export function calculateResponsiveFontSize(
   customFontSize?: number,
   aspectRatio: number = 9 / 16
 ): number {
+  if (!containerHeight || containerHeight <= 0) {
+    return customFontSize || 24;
+  }
+
   if (customFontSize && customFontSize !== 22 && customFontSize !== 24) {
-    const scale = containerHeight / (aspectRatio < 1 ? 650 : 450);
+    const divisor = aspectRatio < 1 ? 650 : 450;
+    const scale = containerHeight / divisor;
     return Math.max(14, Math.round(customFontSize * scale));
   }
 
@@ -122,19 +127,22 @@ export function ensureMaxTwoLines(
   segment: SubtitleSegment,
   maxLineWeight: number = 32
 ): SubtitleSegment[] {
+  if (!segment) return [];
+  const words = segment.words || [];
+
   const maxCapacity = maxLineWeight * 2;
-  const currentWeight = getTextVisualWeight(segment.text);
+  const currentWeight = getTextVisualWeight(segment.text || '');
 
   // If text fits in 2 lines capacity AND words <= 6, return segment
-  if (currentWeight <= maxCapacity && segment.words.length <= 6 && segment.lines.length <= 2) {
+  if (currentWeight <= maxCapacity && words.length <= 6 && (segment.lines || []).length <= 2) {
     return [segment];
   }
 
-  const words = segment.words;
   if (words.length <= 3) {
-    const lines = formatSubtitleLinesWidthAware(segment.text, maxLineWeight);
+    const lines = formatSubtitleLinesWidthAware(segment.text || '', maxLineWeight);
     return [{
       ...segment,
+      words,
       lines,
     }];
   }
@@ -147,10 +155,16 @@ export function ensureMaxTwoLines(
   const text1 = words1.map(w => w.word).join(' ');
   const text2 = words2.map(w => w.word).join(' ');
 
+  const seg1Start = words1[0]?.start ?? segment.start;
+  const seg1End = words1[words1.length - 1]?.end ?? segment.end;
+
+  const seg2Start = words2[0]?.start ?? seg1End;
+  const seg2End = words2[words2.length - 1]?.end ?? segment.end;
+
   const seg1: SubtitleSegment = {
     id: `${segment.id}_1`,
-    start: words1[0].start,
-    end: words1[words1.length - 1].end,
+    start: seg1Start,
+    end: seg1End,
     text: text1,
     words: words1,
     direction: detectTextDirection(text1),
@@ -159,8 +173,8 @@ export function ensureMaxTwoLines(
 
   const seg2: SubtitleSegment = {
     id: `${segment.id}_2`,
-    start: words2[0].start,
-    end: words2[words2.length - 1].end,
+    start: seg2Start,
+    end: seg2End,
     text: text2,
     words: words2,
     direction: detectTextDirection(text2),

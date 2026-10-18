@@ -243,9 +243,25 @@ export class TrustedMP4Muxer {
       if (metadata && metadata.decoderConfig) {
         meta = metadata;
       } else {
-        const sampleRate = this.config.audioSampleRate || 44100;
+        const sampleRate = this.config.audioSampleRate || 48000;
         const channels = this.config.audioChannels || 2;
-        const sampleRateIndex = sampleRate === 44100 ? 4 : (sampleRate === 48000 ? 3 : 4);
+        // ISO/IEC 14496-3 Table 1.16 — Sampling Frequency Index lookup
+        const AAC_SAMPLE_RATE_INDICES: Record<number, number> = {
+          96000: 0x0,
+          88200: 0x1,
+          64000: 0x2,
+          48000: 0x3,
+          44100: 0x4,
+          32000: 0x5,
+          24000: 0x6,
+          22050: 0x7,
+          16000: 0x8,
+          12000: 0x9,
+          11025: 0xa,
+          8000:  0xb,
+          7350:  0xc,
+        };
+        const sampleRateIndex = AAC_SAMPLE_RATE_INDICES[sampleRate] ?? 0x3;
         const asc = new Uint8Array([
           (2 << 3) | (sampleRateIndex >> 1),
           ((sampleRateIndex & 1) << 7) | (channels << 3),

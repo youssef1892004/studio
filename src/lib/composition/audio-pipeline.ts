@@ -31,7 +31,7 @@ export class AudioPipeline {
       return null;
     }
 
-    const sampleRate = 44100;
+    const sampleRate = (plan as any).audioSampleRate || 48000;
     const fps = plan.fps || 30;
     const durationSeconds = plan.durationSeconds;
     const totalSamples = Math.max(1, Math.ceil(durationSeconds * sampleRate));

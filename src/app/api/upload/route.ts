@@ -79,9 +79,28 @@ export async function POST(req: Request) {
 
         const buffer = Buffer.from(await fileObj.arrayBuffer());
         
-        // Sanitize extension to alphanumeric only, preventing path traversal
-        const rawExtension = (fileObj.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
-        const extension = rawExtension.slice(0, 10) || 'bin';
+        // Authoritative MIME-to-extension mapping for trusted storage naming
+        const MIME_EXTENSION_MAP: Record<string, string> = {
+            'image/jpeg': 'jpg',
+            'image/png': 'png',
+            'image/webp': 'webp',
+            'image/gif': 'gif',
+            'video/mp4': 'mp4',
+            'video/webm': 'webm',
+            'video/quicktime': 'mov',
+            'audio/mpeg': 'mp3',
+            'audio/mp3': 'mp3',
+            'audio/wav': 'wav',
+            'audio/x-wav': 'wav',
+            'audio/mp4': 'm4a',
+            'audio/x-m4a': 'm4a',
+            'audio/ogg': 'ogg',
+            'audio/webm': 'webm',
+            'audio/aac': 'aac',
+        };
+
+        const rawExtension = (fileObj.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10);
+        const extension = MIME_EXTENSION_MAP[fileObj.type] || rawExtension || 'bin';
 
         // Generate Key with safe prefix
         const uniqueId = uuidv4();

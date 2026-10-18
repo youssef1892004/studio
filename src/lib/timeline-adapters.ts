@@ -1,4 +1,3 @@
-import { v4 as uuidv4 } from 'uuid';
 import { TimelineItem, TimelineLayer, ProjectDataV2 } from './types';
 
 /**
@@ -45,7 +44,7 @@ export function structureTimelineData(
         const layerType: 'text' | 'visual' = (hasTextItems && !hasVisualItems) ? 'text' : 'visual';
 
         const autoName = layerType === 'text' ? 'Subtitles' : `Layer ${vIndex + 1}`;
-        const layerId = existingLayer ? existingLayer.id : `visual-layer-${vIndex}-${uuidv4().slice(0, 8)}`;
+        const layerId = existingLayer ? existingLayer.id : `visual-layer-${vIndex}`;
 
         const cleanedClips = groupItems.map(item => ({
             ...item,
@@ -80,7 +79,7 @@ export function structureTimelineData(
     sortedAudioIndices.forEach((aIndex) => {
         const groupItems = audioGroups.get(aIndex) || [];
         const existingAudioLayer = existingAudioLayers.find(l => l.order === aIndex) || existingAudioLayers[aIndex];
-        const audioLayerId = existingAudioLayer ? existingAudioLayer.id : `audio-layer-${aIndex}-${uuidv4().slice(0, 8)}`;
+        const audioLayerId = existingAudioLayer ? existingAudioLayer.id : `audio-layer-${aIndex}`;
         const autoName = aIndex === 0 ? 'Voice / Audio' : `Audio / SFX ${aIndex + 1}`;
 
         const cleanedClips = groupItems.map(item => ({

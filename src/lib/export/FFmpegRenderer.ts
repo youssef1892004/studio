@@ -26,19 +26,47 @@ declare global {
 
 /**
  * Creates an off-DOM video element to securely measure the exact duration of a Blob URL.
+ * Includes a 5-second timeout and deterministic detachment of video.src to prevent decoder memory leaks.
  */
-function measureVideoDuration(blobUrl: string): Promise<number> {
-    return new Promise((resolve, reject) => {
+function measureVideoDuration(blobUrl: string, timeoutMs = 5000): Promise<number> {
+    return new Promise((resolve) => {
         const video = document.createElement('video');
-        video.src = blobUrl;
         video.preload = 'metadata';
-        
+
+        let isSettled = false;
+        const cleanup = () => {
+            isSettled = true;
+            video.onloadedmetadata = null;
+            video.onerror = null;
+            video.src = '';
+        };
+
+        const timer = setTimeout(() => {
+            if (!isSettled) {
+                console.warn('[measureVideoDuration] Metadata timeout, falling back to 0');
+                cleanup();
+                resolve(0);
+            }
+        }, timeoutMs);
+
         video.onloadedmetadata = () => {
-            resolve(video.duration);
+            if (!isSettled) {
+                clearTimeout(timer);
+                const dur = Number.isFinite(video.duration) ? video.duration : 0;
+                cleanup();
+                resolve(dur);
+            }
         };
-        video.onerror = (e) => {
-            reject(new Error("Failed to load video metadata for duration measurement"));
+
+        video.onerror = () => {
+            if (!isSettled) {
+                clearTimeout(timer);
+                cleanup();
+                resolve(0);
+            }
         };
+
+        video.src = blobUrl;
     });
 }
 

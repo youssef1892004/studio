@@ -7,6 +7,20 @@ interface DecodedToken {
     };
 }
 
+export function verifyToken(token: string): string | null {
+    try {
+        const rawSecret = process.env.HASURA_GRAPHQL_JWT_SECRET;
+        if (!rawSecret) return null;
+        const jwtSecret = JSON.parse(rawSecret);
+        if (!jwtSecret?.key) return null;
+
+        const decoded = jwt.verify(token, jwtSecret.key) as DecodedToken;
+        return decoded?.['https://hasura.io/jwt/claims']?.['x-hasura-user-id'] || null;
+    } catch (e) {
+        return null;
+    }
+}
+
 // Function to resolve user ID from cookies or Authorization header
 export function getUserId(req: NextRequest | Request): string | null {
     try {
@@ -24,11 +38,7 @@ export function getUserId(req: NextRequest | Request): string | null {
         }
         if (!token) return null;
 
-        const jwtSecret = JSON.parse(process.env.HASURA_GRAPHQL_JWT_SECRET!);
-        if (!jwtSecret?.key) return null;
-
-        const decoded = jwt.verify(token, jwtSecret.key) as DecodedToken;
-        return decoded?.['https://hasura.io/jwt/claims']?.['x-hasura-user-id'] || null;
+        return verifyToken(token);
     } catch (e) {
         return null;
     }

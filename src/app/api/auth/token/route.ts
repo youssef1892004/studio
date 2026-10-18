@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { NextRequest, NextResponse } from 'next/server';
 import { HasuraUser } from '@/lib/types';
 import { getEnv } from '@/lib/env';
+import { checkUserSuspension, recordSuccessfulLogin } from '@/server/activity/user-activity.service';
 import dns from 'node:dns';
 
 try {
@@ -95,10 +96,12 @@ export async function POST(request: NextRequest) {
       return jsonResponse({ message: 'خطأ في إعدادات الخادم (JWT).' }, 500);
     }
 
-    const { email, password, rememberMe } = await request.json();
+    const { email, password, rememberMe, product } = await request.json();
     if (!email || !password) {
       return jsonResponse({ message: 'البريد الإلكتروني وكلمة المرور مطلوبان.' }, 400);
     }
+
+    const loginProduct = (product === 'library' || product === 'libaray') ? 'library' : 'studio';
 
     const user = await getUserByEmail(email);
     if (!user) {
@@ -115,9 +118,25 @@ export async function POST(request: NextRequest) {
       return jsonResponse({ message: 'بيانات المستخدم غير مكتملة (كلمة المرور مفقودة).' }, 500);
     }
 
+    // 3. التحقق من حالة الحساب (حظر الحسابات الموقوفة)
+    const { isSuspended } = await checkUserSuspension(user.id);
+    if (isSuspended) {
+      return jsonResponse({
+        message: 'حسابك موقوف حالياً. يرجى التواصل مع إدارة المنصة للمساعدة.',
+        code: 'ACCOUNT_SUSPENDED'
+      }, 403);
+    }
+
     const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
     if (!isPasswordValid) {
       return jsonResponse({ message: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' }, 401);
+    }
+
+    // 4. تسجيل الدخول الناجح في جدول auth.user_activity
+    try {
+      await recordSuccessfulLogin(user.id, loginProduct);
+    } catch (activityErr) {
+      console.error('[Auth] Failed to record user activity:', activityErr);
     }
 
     let jwtSecretObject;

@@ -126,7 +126,15 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     localStorage.removeItem('user');
     localStorage.removeItem('token');
     try {
-      await fetch('/api/auth/logout', { method: 'POST' });
+      const sessionId = typeof window !== 'undefined' ? sessionStorage.getItem('muejam_studio_session_id') : null;
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId, product: 'studio' }),
+      });
+      if (typeof window !== 'undefined') {
+        sessionStorage.removeItem('muejam_studio_session_id');
+      }
     } catch (e) {
       console.error("Logout API call error:", e);
     }

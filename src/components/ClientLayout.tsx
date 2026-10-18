@@ -12,6 +12,7 @@ import NextTopLoader from "nextjs-toploader";
 
 import CookieConsent from "@/components/CookieConsent";
 import ScrollToTop from "@/components/ScrollToTop";
+import SessionTracker from "@/components/SessionTracker";
 
 interface ClientLayoutProps {
   children: React.ReactNode;
@@ -29,6 +30,7 @@ export default function ClientLayout({ children }: ClientLayoutProps) {
 
   return (
     <AuthProvider>
+      <SessionTracker product="studio" />
       <PHProvider>
         <NextTopLoader 
             color="#EAB308" 

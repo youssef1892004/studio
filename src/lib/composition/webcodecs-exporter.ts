@@ -25,7 +25,6 @@ import {
 } from './export-types';
 import { WebGPUCompositor } from './webgpu-compositor';
 import { ExportAccelerationDetector } from './acceleration-detector';
-import { CanonicalExportRenderer } from './export-renderer';
 import { AudioPipeline } from './audio-pipeline';
 
 export type EncoderLifecycleState =
@@ -558,7 +557,7 @@ export class WebCodecsAcceleratedExporter {
         fps: plan.fps,
         durationSeconds: plan.durationSeconds,
         hasAudio,
-        audioSampleRate: 44100,
+        audioSampleRate: (plan as any).audioSampleRate || 48000,
         audioChannels: 2,
         fastStart: true,
       });

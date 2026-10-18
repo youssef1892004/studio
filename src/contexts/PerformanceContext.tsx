@@ -88,9 +88,12 @@ export function PerformanceProvider({ children }: { children: React.ReactNode })
         };
 
         // Delay slightly to not block initial UI render
-        setTimeout(initBenchmark, 1000);
+        const timer = setTimeout(initBenchmark, 1000);
 
-        return () => { isMounted = false; };
+        return () => {
+            isMounted = false;
+            clearTimeout(timer);
+        };
     }, []);
 
     return (

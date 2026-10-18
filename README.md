@@ -18,6 +18,8 @@ We follow a **Documentation First** approach. Please refer to the relevant files
     *   Payment gateway integration details.
 *   **⚡ [FFMPEG_OPTIMIZATION.md](./FFMPEG_OPTIMIZATION.md)**:
     *   Walkthrough of the high-performance FFmpeg WASM pipeline (Multi-Threading, Single-Graph Path, Optimizations).
+*   **🛡️ [USER_ACTIVITY_AND_LTS_UPDATES.md](./docs/USER_ACTIVITY_AND_LTS_UPDATES.md)**:
+    *   Complete documentation of the Multi-Schema User Activity Tracking System (`auth`, `libaray`, `"Voice_Studio"`), dynamic presence views, and LTS video engine hardening.
 
 ---
 

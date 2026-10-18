@@ -2,8 +2,11 @@ import { NextRequest } from 'next/server';
 import { getUserId } from '@/lib/server-auth';
 export { getUserId };
 
-const HASURA_GRAPHQL_URL = process.env.HASURA_GRAPHQL_URL;
-const HASURA_ADMIN_SECRET = process.env.HASURA_ADMIN_SECRET;
+function getHasuraConfig() {
+  const url = process.env.HASURA_GRAPHQL_URL || process.env.NEXT_PUBLIC_HASURA_GRAPHQL_URL || 'https://graphql.muejam.com/v1/graphql';
+  const secret = process.env.HASURA_ADMIN_SECRET || process.env.NEXT_PUBLIC_HASURA_ADMIN_SECRET || '';
+  return { url, secret };
+}
 
 export interface OwnershipResult {
   authorized: boolean;
@@ -38,7 +41,8 @@ export async function verifyProjectOwnership(
     };
   }
 
-  if (!HASURA_GRAPHQL_URL || !HASURA_ADMIN_SECRET) {
+  const { url, secret } = getHasuraConfig();
+  if (!url || !secret) {
     console.error('[project-auth] Missing Hasura server configuration.');
     return {
       authorized: false,
@@ -58,11 +62,11 @@ export async function verifyProjectOwnership(
   `;
 
   try {
-    const res = await fetch(HASURA_GRAPHQL_URL, {
+    const res = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-hasura-admin-secret': HASURA_ADMIN_SECRET,
+        'x-hasura-admin-secret': secret,
       },
       body: JSON.stringify({
         query,
