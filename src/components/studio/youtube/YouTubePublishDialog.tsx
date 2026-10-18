@@ -406,6 +406,90 @@ export function YouTubePublishDialog({
                     {isAr ? 'إلغاء' : 'Cancel'}
                   </button>
                 </div>
+
+                <div className="text-[11px] text-zinc-500 text-center leading-relaxed max-w-md pt-1">
+                  {isAr ? (
+                    <>
+                      بربط حسابك، فإنك توافق على{' '}
+                      <a
+                        href="https://www.youtube.com/t/terms"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-zinc-400 hover:text-zinc-200 underline"
+                      >
+                        شروط خدمة YouTube
+                      </a>
+                      {' '}و{' '}
+                      <a
+                        href="https://policies.google.com/privacy"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-zinc-400 hover:text-zinc-200 underline"
+                      >
+                        سياسة خصوصية Google
+                      </a>
+                      . راجع أيضاً{' '}
+                      <a
+                        href="/privacy"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-zinc-400 hover:text-zinc-200 underline"
+                      >
+                        سياسة الخصوصية
+                      </a>
+                      {' '}و{' '}
+                      <a
+                        href="/terms"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-zinc-400 hover:text-zinc-200 underline"
+                      >
+                        شروط الاستخدام
+                      </a>
+                      .
+                    </>
+                  ) : (
+                    <>
+                      By connecting, you agree to the{' '}
+                      <a
+                        href="https://www.youtube.com/t/terms"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-zinc-400 hover:text-zinc-200 underline"
+                      >
+                        YouTube Terms of Service
+                      </a>
+                      {' '}and{' '}
+                      <a
+                        href="https://policies.google.com/privacy"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-zinc-400 hover:text-zinc-200 underline"
+                      >
+                        Google Privacy Policy
+                      </a>
+                      . View Muejam Studio&apos;s{' '}
+                      <a
+                        href="/privacy"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-zinc-400 hover:text-zinc-200 underline"
+                      >
+                        Privacy Policy
+                      </a>
+                      {' '}and{' '}
+                      <a
+                        href="/terms"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-zinc-400 hover:text-zinc-200 underline"
+                      >
+                        Terms
+                      </a>
+                      .
+                    </>
+                  )}
+                </div>
               </div>
             )}
 

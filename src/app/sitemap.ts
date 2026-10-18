@@ -6,6 +6,8 @@ const routes = [
   { path: "/contact", priority: 0.7, changeFrequency: 'monthly' as const },
   { path: "/login", priority: 0.6, changeFrequency: 'monthly' as const },
   { path: "/register", priority: 0.6, changeFrequency: 'monthly' as const },
+  { path: "/privacy", priority: 0.7, changeFrequency: 'monthly' as const },
+  { path: "/terms", priority: 0.7, changeFrequency: 'monthly' as const },
   { path: "/legal", priority: 0.5, changeFrequency: 'monthly' as const },
   { path: "/creators/tts", priority: 0.8, changeFrequency: 'monthly' as const },
   { path: "/creators/clone", priority: 0.8, changeFrequency: 'monthly' as const },

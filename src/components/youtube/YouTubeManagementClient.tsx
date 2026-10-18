@@ -354,6 +354,90 @@ export default function YouTubeManagementClient() {
                           : "Muejam requests only video upload permissions without modifying existing content."}
                       </span>
                     </p>
+
+                    <p className="text-[11px] text-slate-500 mt-2 text-center max-w-md leading-relaxed">
+                      {isAr ? (
+                        <>
+                          بربط حسابك، فإنك توافق على{" "}
+                          <a
+                            href="https://www.youtube.com/t/terms"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-slate-400 hover:text-slate-200 underline"
+                          >
+                            شروط خدمة YouTube
+                          </a>{" "}
+                          و{" "}
+                          <a
+                            href="https://policies.google.com/privacy"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-slate-400 hover:text-slate-200 underline"
+                          >
+                            سياسة خصوصية Google
+                          </a>
+                          . راجع أيضاً{" "}
+                          <a
+                            href="/ar/privacy"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-slate-400 hover:text-slate-200 underline"
+                          >
+                            سياسة الخصوصية
+                          </a>{" "}
+                          و{" "}
+                          <a
+                            href="/ar/terms"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-slate-400 hover:text-slate-200 underline"
+                          >
+                            شروط الاستخدام
+                          </a>
+                          .
+                        </>
+                      ) : (
+                        <>
+                          By connecting, you agree to the{" "}
+                          <a
+                            href="https://www.youtube.com/t/terms"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-slate-400 hover:text-slate-200 underline"
+                          >
+                            YouTube Terms of Service
+                          </a>{" "}
+                          and{" "}
+                          <a
+                            href="https://policies.google.com/privacy"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-slate-400 hover:text-slate-200 underline"
+                          >
+                            Google Privacy Policy
+                          </a>
+                          . View our{" "}
+                          <a
+                            href="/en/privacy"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-slate-400 hover:text-slate-200 underline"
+                          >
+                            Privacy Policy
+                          </a>{" "}
+                          and{" "}
+                          <a
+                            href="/en/terms"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-slate-400 hover:text-slate-200 underline"
+                          >
+                            Terms
+                          </a>
+                          .
+                        </>
+                      )}
+                    </p>
                   </div>
                 </div>
               </div>

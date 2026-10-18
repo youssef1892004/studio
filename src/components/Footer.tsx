@@ -61,11 +61,11 @@ const Footer = () => {
     [t.footer.sections.legal.title]: [
       {
         label: t.footer.sections.legal.links.privacy,
-        href: "/legal#privacy",
+        href: `/${locale}/privacy`,
       },
       {
         label: t.footer.sections.legal.links.terms,
-        href: "/legal#terms",
+        href: `/${locale}/terms`,
       },
     ],
   };
@@ -168,11 +168,11 @@ const Footer = () => {
           </p>
 
           <div className="flex items-center gap-6">
-            <Link href="/legal#privacy" className="hover:text-blue-500 transition-colors">
+            <Link href={`/${locale}/privacy`} className="hover:text-blue-500 transition-colors">
               {t.footer.privacyPolicy}
             </Link>
             <span className="text-gray-600">•</span>
-            <Link href="/legal#terms" className="hover:text-blue-500 transition-colors">
+            <Link href={`/${locale}/terms`} className="hover:text-blue-500 transition-colors">
               {t.footer.termsOfService}
             </Link>
           </div>
