@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "test:youtube": "npx tsx tests/youtube/run-all-youtube-tests.ts"
   },
   "dependencies": {
     "@ai-sdk/openai": "^3.0.58",

@@ -3,6 +3,7 @@
 import { PerformanceProvider } from "@/contexts/PerformanceContext";
 import { ASPECT_RATIO_PRESETS } from "@/lib/types";
 import ExportModal from "./ExportModal";
+import { ThumbnailStudioModal } from "./thumbnail-studio/ThumbnailStudioModal";
 import { StudioLayout } from "./studio-page/components/StudioLayout";
 import { StudioLoadingOverlay } from "./studio-page/components/StudioLoadingOverlay";
 import { useStudioController } from "./studio-page/hooks/useStudioController";
@@ -37,14 +38,47 @@ export default function StudioPageClient() {
     <PerformanceProvider>
       <ExportModal
         isOpen={showExportModal}
-        onClose={() => setShowExportModal(false)}
+        onClose={() => {
+          if (!studio.isExporting) {
+            setShowExportModal(false);
+            studio.resetExportState();
+          }
+        }}
         onExport={confirmExport}
         isExporting={isExporting}
+        exportStage={studio.exportStage}
+        exportProgress={studio.exportProgress}
+        exportStageMessage={studio.exportStageMessage}
+        exportError={studio.exportError}
+        completedBlob={studio.completedBlob}
+        completedFileName={studio.completedFileName}
+        elapsedSeconds={studio.elapsedSeconds}
+        estimatedRemainingSeconds={studio.estimatedRemainingSeconds}
+        onResetState={studio.resetExportState}
         nativeDimensions={nativeDimensions}
         aspectRatio={
           ASPECT_RATIO_PRESETS.find((p) => p.id === activePresetId)?.ratio ||
           "16:9"
         }
+        durationSeconds={studio.projectDuration}
+        projectName={studio.projectTitle || studio.project?.name || studio.project?.title || "مشروع بدون عنوان"}
+        projectId={studio.project?.id}
+        primaryMediaUrl={studio.primaryMediaUrl}
+        onOpenThumbnailStudio={() => studio.setShowThumbnailStudio(true)}
+      />
+      <ThumbnailStudioModal
+        isOpen={studio.showThumbnailStudio}
+        onClose={() => studio.setShowThumbnailStudio(false)}
+        project={studio.project}
+        videoTrackItems={studio.videoTrackItems}
+        onThumbnailExported={(assetUrl) => {
+          if (studio.handleAssetsUpdated && studio.project) {
+            studio.handleAssetsUpdated([
+              ...(studio.project.assets || []),
+              { url: assetUrl, type: "image", name: "YouTube Thumbnail" },
+            ]);
+          }
+        }}
       />
       {isCriticalLoading && (
         <StudioLoadingOverlay

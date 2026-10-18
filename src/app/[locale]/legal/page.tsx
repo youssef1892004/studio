@@ -3,8 +3,8 @@ import Link from 'next/link';
 import { ArrowLeft, BookOpen, Lock, DollarSign, Users, Code, Hammer } from 'lucide-react';
 
 export const metadata: Metadata = {
-    title: 'السياسات والشروط القانونية',
-    description: 'سياسة الخصوصية، شروط الاستخدام، الملكية الفكرية، وسياسة الدفع لمنصة Voice Studio.',
+    title: 'السياسات والشروط القانونية | Muejam Studio',
+    description: 'سياسة الخصوصية، شروط الاستخدام، وسياسة بيانات مستخدمي Google و YouTube لمنصة معجم ستوديو (Muejam Studio).',
     robots: { index: true, follow: true },
 };
 
@@ -57,94 +57,122 @@ export default function LegalPage() {
                 </div>
 
                 {/* --- 1. سياسة الخصوصية --- */}
-                <PolicySection title="سياسة الخصوصية" icon={<Lock className="w-7 h-7" />} id="privacy">
-                    <p>نحن نحترم خصوصيتك ونلتزم بحماية معلوماتك الشخصية. تنطبق هذه السياسة على جميع الخدمات التي تقدمها عبر موقع Voice Studio وخدمات الواجهات البرمجية.</p>
+                <PolicySection title="سياسة الخصوصية (Privacy Policy)" icon={<Lock className="w-7 h-7" />} id="privacy">
+                    <p>نحن في <strong>معجم ستوديو (Muejam Studio)</strong> نحترم خصوصيتك ونلتزم التزاماً كاملاً بحماية معلوماتك الشخصية وبياناتك الحساسة. تنطبق هذه السياسة على جميع الخدمات والواجهات البرمجية والتطبيقات التي نوفرها عبر موقعنا الإلكتروني (https://studio.muejam.com).</p>
 
-                    <PolicySubsection title="1.1 جمع البيانات">
+                    <PolicySubsection title="1.1 جمع البيانات (Data Collection)">
                         <ul className="list-disc list-inside space-y-2 marker:text-primary">
                             <li><strong>بيانات الحساب:</strong> الاسم، البريد الإلكتروني، بيانات الفوترة والدفع (عند الاشتراك).</li>
-                            <li><strong>مدخلات المستخدم:</strong> النصوص التي تدخلها، الملفات الصوتية التي ترفعها، أي بيانات منتجة (مخرجات صوتية).</li>
-                            <li><strong>بيانات تقنية:</strong> عنوان IP، نوع المتصفح / الجهاز، سجلات الاستخدام، معرفات الأداء (logs).</li>
-                            <li><strong>ملفات تعريف الارتباط:</strong> كوكيز ضرورية وتحليلية ووظائفية.</li>
+                            <li><strong>مدخلات ومشاريع المستخدم:</strong> النصوص، التسجيلات الصوتية، الصور، الفيديوهات المرفوعة، والمشاريع المنشأة داخل المحرر.</li>
+                            <li><strong>بيانات تقنية:</strong> عنوان IP، نوع المتصفح والجهاز، سجلات الأداء والأمان (Logs).</li>
+                            <li><strong>ملفات تعريف الارتباط (Cookies):</strong> كوكيز الجلسة المشفرة والوظائف الأساسية.</li>
                         </ul>
                     </PolicySubsection>
 
-                    <PolicySubsection title="1.2 استخدام البيانات">
+                    <PolicySubsection title="1.2 سياسة بيانات مستخدمي Google وYouTube (Google API Services User Data Policy)">
+                        <div className="space-y-4 text-foreground/90">
+                            <p className="font-semibold text-primary">
+                                إفصاح استخدام خدمات Google و YouTube API:
+                            </p>
+                            <p>
+                                يتيح Muejam Studio للمستخدمين ميزة النشر المباشر لمقاطع الفيديو المنتجة داخل الاستوديو إلى قنواتهم على YouTube عبر واجهات برمجة تطبيقات Google الرسمية (YouTube Data API v3).
+                            </p>
+                            <ul className="list-disc list-inside space-y-2 marker:text-primary">
+                                <li><strong>البيانات التي نطلبها:</strong> نطلب فقط النطاقات الدنيا الضرورية لتشغيل الميزة:
+                                    <ul className="list-circle list-inside ml-6 mt-1 space-y-1 text-sm text-muted-foreground">
+                                        <li><code>https://www.googleapis.com/auth/youtube.upload</code>: لرفع ونشر الفيديو الذي أنشأه المستخدم فقط بعد موافقته الصريحة واختياره لعنوان الفيديو وحالة الخصوصية.</li>
+                                        <li><code>https://www.googleapis.com/auth/youtube.readonly</code>: لقراءة اسم القناة والمعرف والصورة المصغرة لعرضها في واجهة الاستوديو وتأكيد حساب النشر.</li>
+                                    </ul>
+                                </li>
+                                <li><strong>أمن وتشفير التوكنات:</strong> يتم تشفير توكنات الوصول والتحديث (OAuth Tokens) على خوادم مساحة معجم الآمنة باستخدام معيار التشفير العسكري <strong>AES-256-GCM</strong>. لا يتم إرسال هذه التوكنات أبداً إلى المتصفح أو أي واجهة أمامية.</li>
+                                <li><strong>عدم البيع أو المشاركة:</strong> لا نقوم ببيع أو تأجير أو مشاركة بيانات مستخدمي Google أو YouTube مع أي جهة خارجية أو شبكات إعلانية أو وسطاء بيانات على الإطلاق، ولا نستخدمها لأغراض تدريب نماذج الذكاء الاصطناعي العامة.</li>
+                                <li><strong>حذف البيانات وإلغاء الربط:</strong> يمكن للمستخدم إلغاء ربط قناته على YouTube في أي وقت بضغطة زر واحدة داخل إعدادات التصدير في الاستوديو، مما يؤدي فوراً إلى حذف وإتلاف كافة التوكنات المشفرة من خوادم وقواعد بيانات معجم نهائياً. كما يمكن للمستخدم إدارة وإلغاء الأذونات مباشرة عبر صفحة أمان Google: <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer" className="text-primary underline">https://myaccount.google.com/permissions</a>.</li>
+                            </ul>
+
+                            <div className="p-4 rounded-xl bg-primary/10 border border-primary/30 mt-4">
+                                <p className="font-bold text-sm text-foreground mb-1">
+                                    Mandatory Google Limited Use Disclosure:
+                                </p>
+                                <p className="text-sm font-sans italic text-foreground/80">
+                                    &ldquo;Muejam Studio&apos;s use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer" className="text-primary underline font-medium">Google API Services User Data Policy</a>, including the Limited Use requirements.&rdquo;
+                                </p>
+                            </div>
+
+                            <p className="text-sm text-muted-foreground">
+                                باستخدامك لميزة النشر على YouTube داخل معجم ستوديو، فإنك توافق على الالتزام بـ <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer" className="text-primary underline">شروط خدمة YouTube (YouTube Terms of Service)</a> وسياسة الخصوصية الخاصة بـ Google على <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" className="text-primary underline">https://policies.google.com/privacy</a>.
+                            </p>
+                        </div>
+                    </PolicySubsection>
+
+                    <PolicySubsection title="1.3 استخدام البيانات (Data Usage)">
                         <ul className="list-disc list-inside space-y-2 marker:text-primary">
-                            <li>تشغيل الخدمة وتسليم المخرجات الصوتية للمستخدم.</li>
-                            <li>تحسين نماذج الذكاء الاصطناعي (التدريب والتحليل الإحصائي بما يحترم خصوصية البيانات).</li>
-                            <li>الأمن ومنع الاحتيال ومكافحة إساءة الاستخدام.</li>
-                            <li>التواصل الإداري، إشعارات النظام، وتنبيهات الحساب.</li>
+                            <li>تشغيل الخدمة ومعالجة الصوت والفيديو ومزامنة الجدول الزمني للوسائط.</li>
+                            <li>حفظ مشاريع المستخدمين وتمكينهم من التعديل والتصدير بجودة فائقة.</li>
+                            <li>توفير الحماية الأمنية ومنع الهجمات الإلكترونية وعمليات الاحتيال.</li>
+                            <li>التواصل الفني والإشعارات الإدارية الخاصة بالحساب وتنبيهات المعالجة.</li>
                         </ul>
                     </PolicySubsection>
 
-                    <PolicySubsection title="1.3 مشاركة البيانات">
-                        <p>لا نبيع بيانات المستخدمين أو نؤجرها. قد نشارك أجزاء من البيانات مع:</p>
+                    <PolicySubsection title="1.4 مشاركة البيانات (Data Sharing)">
+                        <p>لا نبيع بيانات المستخدمين أو نؤجرها لأي طرف ثالث. قد نشارك أجزاء من البيانات المعالجة فقط مع:</p>
                         <ul className="list-disc list-inside space-y-2 marker:text-primary">
-                            <li>مزودي خدمات الدفع (Pay Mob أو Accept) لمعالجة المعاملات.</li>
-                            <li>مزودي الاستضافة والسحابة (Ghayma Systems) وفق اتفاقيات معالجة بيانات (DPA).</li>
-                            <li>مزودي التحليلات أو خدمات الدعم التقني لضمان تشغيل الخدمة.</li>
+                            <li>مزودي خدمات الدفع المعتمدين والمشفرين (مثل Paymob) لمعالجة الاشتراكات.</li>
+                            <li>بنية التخزين السحابي الآمنة (Wasabi / AWS S3) لتخزين وسائط المستخدمين الخاصة.</li>
+                            <li>منصة Google / YouTube API عند طلب المستخدم لنشر الفيديو الخاص به على قناته.</li>
                         </ul>
                     </PolicySubsection>
 
-                    <PolicySubsection title="1.4 الاحتفاظ والأمن">
+                    <PolicySubsection title="1.5 الاحتفاظ والأمن (Retention & Security)">
                         <ul className="list-disc list-inside space-y-2 marker:text-primary">
-                            <li>نحتفظ بالبيانات فقط للفترة اللازمة لتقديم الخدمة أو للالتزامات القانونية، ثم نقوم بحذفها أو إخفاء هويتها.</li>
-                            <li>نطبق ضوابط أمنية تقنية وإدارية: التشفير أثناء النقل (TLS 1.2/1.3)، تشفير قواعد البيانات عند الحاجة، وضوابط وصول مبنية على الدور.</li>
+                            <li>نحتفظ ببيانات المشاريع فقط أثناء نشاط حسابك وللفترة اللازمة لتقديم الخدمة، ويحق لك حذف أي مشروع أو حساب نهائياً.</li>
+                            <li>نطبق معايير أمان مشددة: اتصالات مشفرة بـ TLS 1.3، وتشفير التوكنات بـ AES-256-GCM، وحظر ثغرات SSRF والـ IDOR.</li>
                         </ul>
                     </PolicySubsection>
 
-                    <PolicySubsection title="1.5 حقوق المستخدمين">
-                        <p className="font-semibold text-sm mb-2 text-primary/80">(خاصة بمستخدمي الاتحاد الأوروبي)</p>
+                    <PolicySubsection title="1.6 حقوق المستخدمين (User Rights)">
                         <ul className="list-disc list-inside space-y-2 marker:text-primary">
-                            <li>الحق في الوصول، التصحيح، المحو (حق النسيان)، تقييد المعالجة، ونقل البيانات.</li>
-                            <li>لسحب الموافقة إن اعتمدت المعالجة بناءً عليها.</li>
-                            <li>للشكاوى يمكن الاتصال بمسؤول حماية البيانات على ghaymah.systems أو تقديم شكوى لدى سلطة الحماية المحلية.</li>
+                            <li>الحق في الوصول إلى بياناتك، تصحيحها، أو طلب حذفها بالكامل (Right to be Forgotten).</li>
+                            <li>الحق في تصدير وسائطك ومشاريعك وسحب أي موافقة ممنوحة مسبقاً في أي وقت.</li>
+                            <li>لأي طلبات تتعلق بالبيانات، يمكن التواصل مباشرة عبر: <a href="mailto:support@muejam.com" className="text-primary underline">support@muejam.com</a>.</li>
                         </ul>
                     </PolicySubsection>
                 </PolicySection>
 
                 {/* --- 2. شروط الاستخدام --- */}
-                <PolicySection title="شروط الاستخدام" icon={<BookOpen className="w-7 h-7" />} id="terms">
-                    <p>تنظم هذه الشروط العلاقة بين المستخدم و Voice Studio: باستخدامك للخدمة، تكون قد قبلت هذه الشروط وسياسة الخصوصية والسياسات ذات الصلة.</p>
+                <PolicySection title="شروط الاستخدام (Terms of Service)" icon={<BookOpen className="w-7 h-7" />} id="terms">
+                    <p>تنظم هذه الشروط العلاقة التعاقدية بينك وبين <strong>Muejam Studio</strong>. باستخدامك للخدمة، فإنك توافق على الالتزام الكامل بهذه الشروط وسياسة الخصوصية وسياسات الأطراف المعتمدة.</p>
 
-                    <PolicySubsection title="2.1 الأهلية">
-                        <p>يجب أن تكون قادراً قانونياً على إبرام عقد. لا توجه الخدمة للأطفال دون سن القانون المحلي (عادة 13 عاماً أو أعلى).</p>
+                    <PolicySubsection title="2.1 الأهلية واستخدام الخدمة">
+                        <p>يجب أن تكون مؤهلاً قانونياً لإبرام العقود. تمنح المنصة للمستخدم ترخيصاً استخدامياً غير حصري لإنشاء وتعديل وتصدير المحتوى المرئي والصوتي.</p>
                     </PolicySubsection>
 
-                    <PolicySubsection title="2.2 الوصول والاستخدام المسموح">
+                    <PolicySubsection title="2.2 شروط النشر والتكامل مع المنصات الخارجية (YouTube)">
+                        <div className="space-y-3">
+                            <p>عند استخدام أدوات النشر الآلي على YouTube:</p>
+                            <ul className="list-disc list-inside space-y-2 marker:text-primary">
+                                <li>يقر المستخدم بأنه المالك القانوني أو صاحب الحقوق للمحتوى الذي يتم تصديره ونشره عبر المنصة.</li>
+                                <li>يوافق المستخدم صراحة على الامتثال لـ <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer" className="text-primary underline">شروط خدمة YouTube</a> و <a href="https://www.youtube.com/howyoutubeworks/policies/community-guidelines/" target="_blank" rel="noopener noreferrer" className="text-primary underline">إرشادات منتدى YouTube (Community Guidelines)</a>.</li>
+                                <li>يتحمل المستخدم وحده المسؤولية الكاملة عن أي محتوى يتم رفعه على قناته وتطابقه مع القوانين وحقوق الملكية الفكرية.</li>
+                            </ul>
+                        </div>
+                    </PolicySubsection>
+
+                    <PolicySubsection title="2.3 القيود والاستخدام المحظور">
                         <ul className="list-disc list-inside space-y-2 marker:text-primary">
-                            <li>تمنح للمستخدمين ترخيصاً محدوداً غير حصري لاستخدام الواجهة والخدمات وفقاً لهذه الشروط.</li>
-                            <li>تظل ملكية المدخلات (النصوص) للمستخدم، بينما تمنح Voice Studio ترخيصاً مؤقتاً لمعالجتها لأغراض تشغيل الخدمة.</li>
-                            <li>المخرجات الصوتية مرخصة للاستخدام وفق الخطة المشتراة ونطاق الترخيص الموضح في لوحة التحكم.</li>
+                            <li>يحظر استخدام المنصة لإنتاج أو نشر محتوى مخالف للقانون، أو ينتهك حقوق الملكية الفكرية، أو يحض على العنف والكراهية.</li>
+                            <li>يحظر محاولة فك تشفير أو عكس هندسة الكود البرمجي للمنصة أو التحايل على حدود الاستهلاك ونظام المصادقة.</li>
                         </ul>
                     </PolicySubsection>
 
-                    <PolicySubsection title="2.3 القيود والامتناع">
-                        <p>يحظر على المستخدم:</p>
-                        <ul className="list-disc list-inside space-y-2 marker:text-primary">
-                            <li>محاولة عكس هندسة الأنظمة (Reverse Engineering) أو استنساخ النماذج.</li>
-                            <li>استخدام الخدمة لارتكاب جرائم أو نشر محتوى يخالف القوانين أو ينتهك حقوق الغير.</li>
-                            <li>مشاركة مفاتيح API أو استخدام المفاتيح بطريقة تؤدي لإساءة الاستخدام.</li>
-                        </ul>
-                    </PolicySubsection>
-
-                    <PolicySubsection title="2.4 التعويض وحدود المسؤولية">
-                        <p>يتعهد المستخدم بتعويض الشركة عن أية مطالبات ناتجة عن خرق هذه الشروط. مسؤولية الشركة محدودة إلى أقصى حد يسمح به القانون.</p>
-                    </PolicySubsection>
-
-                    <PolicySubsection title="2.5 التعديلات والإنهاء">
-                        <ul className="list-disc list-inside space-y-2 marker:text-primary">
-                            <li>نحتفظ بالحق في تعديل هذه الشروط في أي وقت مع نشر التغييرات. استمرار الاستخدام بعد التعديل يعني الموافقة.</li>
-                            <li>يمكن للشركة تعليق أو إنهاء الحسابات في حالة الخروقات الجسيمة.</li>
-                        </ul>
+                    <PolicySubsection title="2.4 الإنهاء والتعديل">
+                        <p>يحق لـ Muejam Studio تعليق أو إنهاء وصول أي مستخدم ينتهك هذه الشروط أو إرشادات الاستخدام المقبول بشكل جسيم.</p>
                     </PolicySubsection>
                 </PolicySection>
 
                 {/* --- 3. سياسة الملكية الفكرية --- */}
                 <PolicySection title="سياسة الملكية الفكرية" icon={<Code className="w-7 h-7" />}>
                     <PolicySubsection title="3.1 ملكية المنصة">
-                        <p>جميع الحقوق المتعلقة بالبرمجيات، النماذج، الخوارزميات، الكود المصدري والشعارات محفوظة لـ Voice Studio أو المرخصين لها.</p>
+                        <p>جميع الحقوق المتعلقة بالبرمجيات، النماذج، الخوارزميات، الكود المصدري والشعارات محفوظة لـ Muejam Studio أو المرخصين لها.</p>
                     </PolicySubsection>
 
                     <PolicySubsection title="3.2 حقوق المستخدم في المدخلات والمخرجات">

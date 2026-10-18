@@ -20,6 +20,8 @@ const nextConfig = {
       { protocol: 'https', hostname: 'images.unsplash.com' },
       { protocol: 'https', hostname: '*.wasabisys.com' },
       { protocol: 'https', hostname: '*.amazonaws.com' },
+      { protocol: 'https', hostname: 'yt3.ggpht.com' },
+      { protocol: 'https', hostname: '*.googleusercontent.com' },
     ],
   },
   async headers() {
@@ -66,7 +68,7 @@ const nextConfig = {
               "script-src 'self' 'unsafe-eval' 'unsafe-inline' blob:",
               "worker-src 'self' blob:",
               "media-src 'self' blob: data: https://voicestudio.s3.eu-south-1.wasabisys.com https://*.wasabisys.com https://*.amazonaws.com https://sfxmint.com https://*.sfxmint.com",
-              "connect-src 'self' blob: https://graphql.muejam.com https://*.muejam.com https://*.wasabisys.com https://*.amazonaws.com wss: ws: https://*.hasura.io https://*.ghaymah.systems https://cloud.umami.is https://us.i.posthog.com https://sfxmint.com https://*.sfxmint.com",
+              "connect-src 'self' blob: https://graphql.muejam.com https://*.muejam.com https://*.wasabisys.com https://*.amazonaws.com https://www.googleapis.com https://youtube.googleapis.com wss: ws: https://*.hasura.io https://*.ghaymah.systems https://cloud.umami.is https://us.i.posthog.com https://sfxmint.com https://*.sfxmint.com",
               "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
               "font-src 'self' https://fonts.gstatic.com data:",
             ].join('; '),

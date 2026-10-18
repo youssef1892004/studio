@@ -1,0 +1,117 @@
+{
+  "description": "Hasura metadata definition and role permissions for YouTube integration",
+  "tables": [
+    {
+      "table": {
+        "schema": "Voice_Studio",
+        "name": "youtube_channels"
+      },
+      "object_relationships": [
+        {
+          "name": "user",
+          "using": {
+            "foreign_key_constraint_on": "user_id"
+          }
+        }
+      ],
+      "select_permissions": [
+        {
+          "role": "user",
+          "permission": {
+            "columns": [
+              "id",
+              "user_id",
+              "google_account_id",
+              "channel_id",
+              "channel_title",
+              "thumbnail_url",
+              "is_active",
+              "created_at",
+              "updated_at"
+            ],
+            "filter": {
+              "user_id": {
+                "_eq": "X-Hasura-User-Id"
+              }
+            },
+            "allow_aggregations": true
+          },
+          "comment": "Excludes encrypted_refresh_token, encrypted_access_token, token_expiry, and scope from client role"
+        }
+      ],
+      "comment": "Sensitive OAuth tokens are completely excluded from the user GraphQL schema"
+    },
+    {
+      "table": {
+        "schema": "Voice_Studio",
+        "name": "youtube_publish_jobs"
+      },
+      "object_relationships": [
+        {
+          "name": "user",
+          "using": {
+            "foreign_key_constraint_on": "user_id"
+          }
+        },
+        {
+          "name": "project",
+          "using": {
+            "foreign_key_constraint_on": "project_id"
+          }
+        }
+      ],
+      "select_permissions": [
+        {
+          "role": "user",
+          "permission": {
+            "columns": [
+              "id",
+              "project_id",
+              "user_id",
+              "channel_id",
+              "youtube_video_id",
+              "title",
+              "description",
+              "tags",
+              "privacy_status",
+              "status",
+              "upload_progress",
+              "error_code",
+              "error_message",
+              "created_at",
+              "updated_at",
+              "published_at"
+            ],
+            "filter": {
+              "user_id": {
+                "_eq": "X-Hasura-User-Id"
+              }
+            },
+            "allow_aggregations": true
+          }
+        }
+      ],
+      "insert_permissions": [
+        {
+          "role": "user",
+          "permission": {
+            "check": {
+              "user_id": {
+                "_eq": "X-Hasura-User-Id"
+              }
+            },
+            "columns": [
+              "project_id",
+              "user_id",
+              "channel_id",
+              "title",
+              "description",
+              "tags",
+              "privacy_status"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
