@@ -342,85 +342,49 @@ export default function ExportModal({
           className="bg-zinc-950 border border-zinc-800/90 rounded-2xl shadow-2xl w-full max-w-2xl relative z-10 overflow-hidden flex flex-col max-h-[92vh] text-zinc-100 font-sans"
         >
           {/* Header */}
-          <div className="flex flex-col border-b border-zinc-800/80 bg-zinc-900/60">
-            <div className="flex items-center justify-between px-6 py-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-primary/15 border border-primary/25 flex items-center justify-center text-primary shadow-sm shrink-0">
-                  <Video className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="text-base sm:text-lg font-bold text-zinc-100 flex items-center gap-2">
-                    {exportStage === 'exporting'
-                      ? 'المرحلة 2: جارٍ تصدير الفيديو'
-                      : exportStage === 'completed'
-                      ? 'المرحلة 3: تم التصدير بنجاح'
-                      : exportStage === 'failed'
-                      ? 'تعذر تصدير الفيديو'
-                      : 'المرحلة 1: إعداد وتصدير الفيديو'}
-                  </h2>
-                  <p className="text-xs text-zinc-400">
-                    {exportStage === 'exporting'
-                      ? `${projectName} • ${activeDimensions.width} × ${activeDimensions.height} px • ${selectedFps} FPS`
-                      : exportStage === 'completed'
-                      ? `${projectName} • جاهز للتحميل والمشاركة على YouTube`
-                      : exportStage === 'failed'
-                      ? 'حدث خطأ أثناء معالجة المشروع، يرجى إعادة المحاولة'
-                      : 'حدد الجودة والأبعاد المطلوبة لمعالجة وتصدير الفيديو النهائي'}
-                  </p>
-                </div>
+          <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-800/80 bg-zinc-900/60">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-primary/15 border border-primary/25 flex items-center justify-center text-primary shadow-sm shrink-0">
+                <Video className="w-5 h-5" />
               </div>
-
-              {exportStage === 'exporting' ? (
-                <div className="px-3 py-1.5 rounded-full bg-primary/15 text-primary border border-primary/25 text-xs font-semibold flex items-center gap-1.5 animate-pulse">
-                  <span className="w-2 h-2 rounded-full bg-primary" />
-                  جارٍ التصدير
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleModalClose}
-                  disabled={isExporting}
-                  className="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80 transition-colors"
-                  title="إغلاق"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              )}
-            </div>
-
-            {/* 3-Stage Progress Stepper */}
-            <div className="grid grid-cols-3 border-t border-zinc-800/60 bg-zinc-950/40 text-[11px] font-medium text-center">
-              <div
-                className={`py-2 px-3 border-l border-zinc-800/60 flex items-center justify-center gap-1.5 ${
-                  exportStage === 'config'
-                    ? 'text-primary font-bold bg-primary/5'
-                    : 'text-zinc-400'
-                }`}
-              >
-                <span className="w-4 h-4 rounded-full bg-primary/20 text-primary text-[10px] flex items-center justify-center font-bold">1</span>
-                <span>إعداد الجودة</span>
-              </div>
-              <div
-                className={`py-2 px-3 border-l border-zinc-800/60 flex items-center justify-center gap-1.5 ${
-                  exportStage === 'exporting'
-                    ? 'text-primary font-bold bg-primary/5'
-                    : 'text-zinc-400'
-                }`}
-              >
-                <span className="w-4 h-4 rounded-full bg-primary/20 text-primary text-[10px] flex items-center justify-center font-bold">2</span>
-                <span>المعالجة والتجميع</span>
-              </div>
-              <div
-                className={`py-2 px-3 flex items-center justify-center gap-1.5 ${
-                  exportStage === 'completed'
-                    ? 'text-emerald-400 font-bold bg-emerald-500/5'
-                    : 'text-zinc-400'
-                }`}
-              >
-                <span className="w-4 h-4 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] flex items-center justify-center font-bold">3</span>
-                <span>التحميل والنشر</span>
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-zinc-100 flex items-center gap-2">
+                  {exportStage === 'exporting'
+                    ? 'جارٍ تصدير الفيديو'
+                    : exportStage === 'completed'
+                    ? 'تم تصدير الفيديو بنجاح'
+                    : exportStage === 'failed'
+                    ? 'تعذر تصدير الفيديو'
+                    : 'تصدير الفيديو النهائي'}
+                </h2>
+                <p className="text-xs text-zinc-400">
+                  {exportStage === 'exporting'
+                    ? `${projectName} • ${activeDimensions.width} × ${activeDimensions.height} px • ${selectedFps} FPS`
+                    : exportStage === 'completed'
+                    ? `${projectName} • جاهز للتحميل والمشاركة`
+                    : exportStage === 'failed'
+                    ? 'حدث خطأ أثناء معالجة المشروع، يرجى إعادة المحاولة'
+                    : 'سيتم معالجة وتصدير المشروع بجودة عالية إلى ملف فيديو جاهز للنشر'}
+                </p>
               </div>
             </div>
+
+            {exportStage === 'exporting' ? (
+              <div className="px-3 py-1.5 rounded-full bg-primary/15 text-primary border border-primary/25 text-xs font-semibold flex items-center gap-1.5 animate-pulse">
+                <span className="w-2 h-2 rounded-full bg-primary" />
+                جارٍ التصدير
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={handleModalClose}
+                disabled={isExporting}
+                className="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80 transition-colors"
+                title="إغلاق"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            )}
           </div>
 
           {/* VIEW 1: CONFIGURATION STATE */}

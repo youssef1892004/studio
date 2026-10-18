@@ -1,7 +1,7 @@
 "use client";
 
 import { MouseEvent } from "react";
-import { LayoutGrid, List, Plus, Search } from "lucide-react";
+import { LayoutGrid, List, Plus, Search, Zap } from "lucide-react";
 import { Translations, Locale, ViewMode } from "./types";
 
 export function ProjectsToolbar({
@@ -21,65 +21,57 @@ export function ProjectsToolbar({
   onViewModeChange: (mode: ViewMode) => void;
   onSearchChange: (value: string) => void;
 }) {
-  const isAr = locale === "ar";
-
   return (
-    <div className="mb-6 space-y-4">
-      <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
-        <div>
-          <h2 className="text-xl font-black text-slate-100 tracking-tight">
-            {t.projects.recentProjects}
-          </h2>
-          <p className="text-xs text-slate-400 mt-0.5">
-            {isAr
-              ? "مشاريعك المحفوظة في الاستوديو مع المعاينة والتحرير المباشر"
-              : "Your saved Studio compositions with instant preview & editing"}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
-          {/* Create Button */}
+    <div className="mb-6">
+      <h2 className="text-xl font-bold mb-4 text-slate-100">
+        {t.projects.recentProjects}
+      </h2>
+      <div className="flex flex-col sm:flex-row gap-4 items-end sm:items-center justify-between">
+        <div className="flex gap-3 w-full sm:w-auto">
           <button
             onClick={onCreateClick}
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition-all flex items-center gap-2 text-xs shadow-md shadow-blue-600/20 active:scale-95"
+            className="px-5 py-2.5 bg-[#1F4C6B] text-white font-semibold rounded-lg hover:bg-[#2A658A] transition-colors flex items-center gap-2 text-sm shadow-lg shadow-blue-900/20"
           >
             <Plus className="w-4 h-4" />
             <span>{t.projects.createNew}</span>
           </button>
-
-          {/* View Mode Toggle */}
-          <div className="flex bg-[#1E293B] p-1 rounded-xl border border-slate-800">
-            <button
-              onClick={() => onViewModeChange("grid")}
-              className={`p-1.5 rounded-lg transition-all ${
-                viewMode === "grid"
-                  ? "bg-slate-800 text-white shadow-sm"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-              title={isAr ? "عرض شبكي" : "Grid View"}
-            >
-              <LayoutGrid className="w-4 h-4" />
+          <div className="relative inline-block group">
+            <button className="px-5 py-2.5 bg-[#334155] text-slate-200 font-semibold rounded-lg hover:bg-[#475569] transition-colors flex items-center gap-2 text-sm cursor-not-allowed">
+              <Zap className="w-4 h-4 text-purple-400" />
+              <span>{t.projects.voiceCloning}</span>
             </button>
+            {/* Tooltip */}
+            <div className="absolute -top-3 left-4 translate-x-1/2 -translate-y-full opacity-0 group-hover:opacity-100 transition-all duration-300 pointer-events-none">
+              <div className="bg-teal-600 text-white text-md px-3 py-1 rounded-md shadow-lg rotate-6">
+                {t.projects.comingSoon}
+                <div className="absolute bottom-[-4px] left-14 w-2 h-2 bg-teal-600 rotate-45"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
+          <div className="flex bg-[#1E293B] p-1 rounded-lg border border-[#334155]">
             <button
               onClick={() => onViewModeChange("list")}
-              className={`p-1.5 rounded-lg transition-all ${
-                viewMode === "list"
-                  ? "bg-slate-800 text-white shadow-sm"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-              title={isAr ? "عرض قائمة" : "List View"}
+              className={`p-1.5 rounded transition-all ${viewMode === "list" ? "bg-[#334155] text-slate-100 shadow" : "text-slate-400 hover:text-slate-100"}`}
             >
-              <List className="w-4 h-4" />
+              <List className="w-6 h-6" />
+            </button>
+            <button
+              onClick={() => onViewModeChange("grid")}
+              className={`p-1.5 rounded transition-all ${viewMode === "grid" ? "bg-[#334155] text-slate-100 shadow" : "text-slate-400 hover:text-slate-100"}`}
+            >
+              <LayoutGrid className="w-5 h-5" />
             </button>
           </div>
 
-          {/* Search Box */}
-          <div className="relative w-full sm:w-56">
+          <div className="relative w-full sm:w-64">
             <Search
               className={
-                isAr
-                  ? "absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none"
-                  : "absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none"
+                locale === "ar"
+                  ? "absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400"
+                  : "absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400"
               }
             />
             <input
@@ -87,9 +79,7 @@ export function ProjectsToolbar({
               placeholder={t.projects.search}
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              className={`w-full bg-[#1E293B]/90 border border-slate-800 text-slate-200 text-xs rounded-xl py-2 focus:outline-none focus:border-blue-500 placeholder-slate-500 transition-colors ${
-                isAr ? "pr-9 pl-4 text-right" : "pl-9 pr-4 text-left"
-              }`}
+              className={`w-full bg-[#1E293B] border border-[#334155] text-slate-200 text-sm rounded-lg py-2 focus:outline-none focus:border-blue-500 placeholder-slate-500 ${locale === "ar" ? "pr-9 pl-4 text-right" : "pl-9 pr-4 text-left"}`}
             />
           </div>
         </div>

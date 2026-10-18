@@ -219,16 +219,16 @@ export default function YouTubeManagementClient() {
             onSwitchLanguage={switchLanguage}
           />
 
-          <div className="container mx-auto px-4 sm:px-8 py-10 max-w-[1200px]">
+          <div className="container mx-auto px-4 sm:px-8 py-12 max-w-[1200px]">
             {/* Page Header */}
-            <div className="mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-slate-800/80 pb-6">
+            <div className="mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-[#1E293B] pb-6">
               <div className="flex items-center gap-4">
-                <div className="w-12 h-12 rounded-2xl bg-red-600/15 border border-red-500/30 flex items-center justify-center text-red-500 shadow-lg shadow-red-500/10 shrink-0">
+                <div className="w-12 h-12 rounded-xl bg-red-600/15 border border-red-500/30 flex items-center justify-center text-red-500 shadow-lg shadow-red-500/10 shrink-0">
                   <YouTubeBrandIcon className="w-6 h-6" />
                 </div>
                 <div>
                   <div className="flex items-center gap-3">
-                    <h1 className="text-2xl sm:text-3xl font-black text-slate-100 tracking-tight">
+                    <h1 className="text-2xl sm:text-3xl font-bold text-slate-100 tracking-tight">
                       {isAr ? "إدارة قناة YouTube" : "YouTube Channel Hub"}
                     </h1>
                     {activeChannel ? (
@@ -237,7 +237,7 @@ export default function YouTubeManagementClient() {
                         {isAr ? "متصل" : "Connected"}
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-800 border border-slate-700 text-slate-400">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#1E293B] border border-[#334155] text-slate-400">
                         {isAr ? "غير متصل" : "Not Connected"}
                       </span>
                     )}
@@ -255,7 +255,7 @@ export default function YouTubeManagementClient() {
                 <button
                   onClick={() => loadData(true)}
                   disabled={isRefreshing || isLoading}
-                  className="p-2 sm:px-3 sm:py-2 rounded-xl border border-slate-800 hover:border-slate-700 bg-slate-900/60 hover:bg-slate-900 text-slate-300 text-xs font-medium transition-all flex items-center gap-2"
+                  className="px-3 py-2 rounded-lg border border-[#334155] hover:border-slate-500 bg-[#1E293B] hover:bg-[#334155] text-slate-200 text-xs font-medium transition-all flex items-center gap-2"
                   title={isAr ? "تحديث البيانات" : "Refresh"}
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin text-primary" : ""}`} />
@@ -264,7 +264,7 @@ export default function YouTubeManagementClient() {
 
                 <button
                   onClick={() => router.push("/projects")}
-                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow-md shadow-blue-600/20 transition-all flex items-center gap-2"
+                  className="px-5 py-2.5 bg-[#1F4C6B] text-white font-semibold rounded-lg hover:bg-[#2A658A] transition-colors flex items-center gap-2 text-sm shadow-lg shadow-blue-900/20"
                 >
                   <Plus className="w-4 h-4" />
                   <span>{isAr ? "مشروع جديد للنشر" : "Create Video to Publish"}</span>
@@ -283,7 +283,7 @@ export default function YouTubeManagementClient() {
             ) : !activeChannel ? (
               /* DISCONNECTED STATE */
               <div className="space-y-6">
-                <div className="rounded-2xl border border-slate-800/90 bg-gradient-to-b from-slate-900/90 to-slate-950 p-6 sm:p-10 shadow-2xl relative overflow-hidden">
+                <div className="rounded-xl border border-[#334155] bg-[#1E293B] p-6 sm:p-10 shadow-xl relative overflow-hidden">
                   <div className="absolute top-0 right-0 w-96 h-96 bg-red-600/5 blur-3xl pointer-events-none rounded-full" />
                   <div className="max-w-2xl">
                     <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-red-600/10 border border-red-500/20 text-red-400 text-xs font-bold mb-4">
@@ -291,7 +291,7 @@ export default function YouTubeManagementClient() {
                       <span>{isAr ? "تكامل YouTube المباشر" : "Direct YouTube Integration"}</span>
                     </div>
 
-                    <h2 className="text-xl sm:text-2xl font-black text-slate-100 mb-3 tracking-tight">
+                    <h2 className="text-xl sm:text-2xl font-bold text-slate-100 mb-3 tracking-tight">
                       {isAr
                         ? "انشر فيديوهاتك على YouTube بنقرة واحدة من المحرر"
                         : "Publish directly to YouTube with one click from Studio"}
@@ -304,7 +304,7 @@ export default function YouTubeManagementClient() {
                     </p>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-8">
-                      <div className="p-3.5 rounded-xl border border-slate-800/80 bg-slate-900/50">
+                      <div className="p-3.5 rounded-lg border border-[#334155] bg-[#2A2B2F]">
                         <div className="text-primary font-bold text-xs mb-1">
                           {isAr ? "⚡ رفع فوري ومستقر" : "⚡ Resumable Chunking"}
                         </div>
@@ -315,7 +315,7 @@ export default function YouTubeManagementClient() {
                         </p>
                       </div>
 
-                      <div className="p-3.5 rounded-xl border border-slate-800/80 bg-slate-900/50">
+                      <div className="p-3.5 rounded-lg border border-[#334155] bg-[#2A2B2F]">
                         <div className="text-primary font-bold text-xs mb-1">
                           {isAr ? "🔒 أمان تام للبيانات" : "🔒 Server-Side Encryption"}
                         </div>
@@ -326,7 +326,7 @@ export default function YouTubeManagementClient() {
                         </p>
                       </div>
 
-                      <div className="p-3.5 rounded-xl border border-slate-800/80 bg-slate-900/50">
+                      <div className="p-3.5 rounded-lg border border-[#334155] bg-[#2A2B2F]">
                         <div className="text-primary font-bold text-xs mb-1">
                           {isAr ? "🎯 تحكم كامل بالخصوصية" : "🎯 Privacy Controls"}
                         </div>
@@ -340,7 +340,7 @@ export default function YouTubeManagementClient() {
 
                     <button
                       onClick={handleConnect}
-                      className="px-7 py-3 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-sm shadow-xl shadow-red-600/25 transition-all flex items-center gap-3 cursor-pointer hover:scale-[1.02] active:scale-95"
+                      className="px-6 py-3 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold text-sm shadow-lg shadow-red-900/20 transition-all flex items-center gap-3 cursor-pointer hover:scale-[1.02] active:scale-95"
                     >
                       <YouTubeBrandIcon className="w-5 h-5" />
                       <span>{isAr ? "ربط قناة YouTube الآن" : "Connect YouTube Channel Now"}</span>
@@ -445,17 +445,17 @@ export default function YouTubeManagementClient() {
               /* CONNECTED STATE */
               <div className="space-y-8">
                 {/* Channel Details Card */}
-                <div className="rounded-2xl border border-slate-800/90 bg-slate-900/60 p-6 sm:p-7 shadow-xl">
+                <div className="rounded-xl border border-[#334155] bg-[#1E293B] p-6 sm:p-7 shadow-xl">
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
                     <div className="flex items-center gap-4">
                       {activeChannel.thumbnailUrl ? (
                         <img
                           src={activeChannel.thumbnailUrl}
                           alt={activeChannel.channelTitle}
-                          className="w-16 h-16 rounded-2xl object-cover border-2 border-red-500/30 shadow-md shrink-0"
+                          className="w-16 h-16 rounded-xl object-cover border-2 border-red-500/30 shadow-md shrink-0"
                         />
                       ) : (
-                        <div className="w-16 h-16 rounded-2xl bg-red-600/20 border-2 border-red-500/30 flex items-center justify-center text-red-500 font-bold text-xl shrink-0">
+                        <div className="w-16 h-16 rounded-xl bg-red-600/20 border-2 border-red-500/30 flex items-center justify-center text-red-500 font-bold text-xl shrink-0">
                           {activeChannel.channelTitle?.[0]?.toUpperCase() || "YT"}
                         </div>
                       )}
@@ -489,7 +489,7 @@ export default function YouTubeManagementClient() {
                         href={`https://www.youtube.com/channel/${activeChannel.channelId}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="flex-1 sm:flex-initial px-4 py-2.5 rounded-xl border border-slate-700 hover:border-slate-600 bg-slate-800/80 hover:bg-slate-800 text-slate-200 text-xs font-semibold transition-colors flex items-center justify-center gap-2"
+                        className="flex-1 sm:flex-initial px-4 py-2.5 rounded-lg border border-[#334155] hover:border-slate-500 bg-[#2A2B2F] hover:bg-[#334155] text-slate-200 text-xs font-semibold transition-colors flex items-center justify-center gap-2"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                         <span>{isAr ? "زيارة القناة" : "View Channel"}</span>
@@ -497,7 +497,7 @@ export default function YouTubeManagementClient() {
 
                       <button
                         onClick={() => setChannelToDisconnect(activeChannel)}
-                        className="px-4 py-2.5 rounded-xl border border-red-500/20 hover:border-red-500/40 bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs font-semibold transition-colors flex items-center justify-center gap-2"
+                        className="px-4 py-2.5 rounded-lg border border-red-500/20 hover:border-red-500/40 bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs font-semibold transition-colors flex items-center justify-center gap-2"
                       >
                         <Unlink className="w-3.5 h-3.5" />
                         <span>{isAr ? "إلغاء الربط" : "Disconnect"}</span>
@@ -557,15 +557,15 @@ export default function YouTubeManagementClient() {
                         return (
                           <div
                             key={job.id}
-                            className="rounded-xl border border-slate-800/90 bg-slate-900/50 hover:bg-slate-900/80 p-4 transition-all flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
+                            className="rounded-xl border border-[#334155] bg-[#2A2B2F] hover:bg-[#34353a] p-4 transition-all flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
                           >
                             <div className="flex items-start gap-3.5 min-w-0">
-                              <div className="w-10 h-10 rounded-xl bg-slate-800 border border-slate-700/80 flex items-center justify-center text-slate-400 shrink-0 mt-0.5">
+                              <div className="w-10 h-10 rounded-lg bg-black/40 border border-[#334155] flex items-center justify-center text-slate-400 shrink-0 mt-0.5">
                                 <YouTubeBrandIcon className="w-5 h-5 text-red-500" />
                               </div>
 
                               <div className="min-w-0">
-                                <h4 className="text-sm font-bold text-slate-200 truncate mb-1">
+                                <h4 className="text-sm font-bold text-[#E4EBF0] truncate mb-1">
                                   {job.title}
                                 </h4>
 
