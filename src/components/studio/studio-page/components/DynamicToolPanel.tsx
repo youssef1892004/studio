@@ -77,6 +77,7 @@ export function DynamicToolPanel({
           studio.setCurrentTime(time);
         }}
         onSelectItem={(id: string) => studio.setSelectedItemIds([id])}
+        onOpenThumbnailStudio={() => studio.setShowThumbnailStudio(true)}
       />
     </div>
   );

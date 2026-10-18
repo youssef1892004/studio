@@ -75,11 +75,14 @@ export interface HasuraUser {
 export interface Project {
   id: string;
   name: string;
+  title?: string;
   description: string;
   created_at: string;
   user_id: string;
   blocks_json?: any;
   image_url?: any;
+  assets?: any[];
+  [key: string]: any;
 }
 
 export interface Subscription {

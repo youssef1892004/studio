@@ -8,6 +8,7 @@ interface ImageGenerationPanelProps {
   onAddImage?: (file: { url: string; width?: number; height?: number; type: string }) => void;
   onAssetsUpdated?: (newAssets: any[]) => void;
   onGenerate?: (prompt: string, model: string, aspectRatio: string, count: number) => void;
+  onOpenThumbnailStudio?: () => void;
 }
 
 interface AspectRatioConfig {
@@ -49,6 +50,7 @@ const ImageGenerationPanel: React.FC<ImageGenerationPanelProps> = ({
   project,
   onAddImage,
   onAssetsUpdated,
+  onOpenThumbnailStudio,
 }) => {
   const [prompt, setPrompt] = useState('');
   const [aspectRatio, setAspectRatio] = useState('16:9');
@@ -172,6 +174,29 @@ const ImageGenerationPanel: React.FC<ImageGenerationPanelProps> = ({
           <p className="text-xs text-white/50">توليد فوري للصور الاحترافية عبر DeepInfra وحفظها في التخزين السحابي</p>
         </div>
       </div>
+
+      {/* AI Thumbnail Studio Quick Access Card */}
+      {onOpenThumbnailStudio && (
+        <div className="p-3.5 rounded-xl bg-gradient-to-r from-[#00A6FB]/20 via-purple-600/15 to-[#0A1C29] border border-[#00A6FB]/40 flex items-center justify-between gap-3 shadow-lg">
+          <div className="space-y-0.5 text-right flex-1">
+            <div className="text-xs font-black text-white flex items-center gap-1.5 justify-end">
+              <span className="text-[10px] bg-[#00A6FB] text-black px-1.5 py-0.5 rounded font-extrabold">جديد</span>
+              <span>استوديو الصور المصغرة لليوتيوب</span>
+              <Sparkles className="w-3.5 h-3.5 text-[#00A6FB]" />
+            </div>
+            <p className="text-[10px] text-gray-300">
+              تصميم كامل 16:9 مع خطوط عربية وتأثيرات إضاءة واقتراحات AI
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenThumbnailStudio}
+            className="px-3.5 py-2 rounded-lg bg-[#00A6FB] hover:bg-[#0094e0] text-black font-black text-xs shadow-md shrink-0 transition-transform active:scale-95 cursor-pointer"
+          >
+            فتح الاستوديو
+          </button>
+        </div>
+      )}
 
       {/* Model & Provider Info */}
       <div className="p-3 rounded-xl bg-studio-bg/60 border border-studio-ui-border/60 text-xs flex items-center justify-between">

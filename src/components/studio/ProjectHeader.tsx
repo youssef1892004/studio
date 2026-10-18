@@ -64,6 +64,7 @@ export interface ProjectHeaderProps {
   setActivePresetId: (id: string) => void;
   onToggleAssistant?: () => void;
   isAssistantOpen?: boolean;
+  onOpenThumbnailStudio?: () => void;
 
   // Preview controls (optional — only shown when passed)
   currentTime?: number;
@@ -97,6 +98,7 @@ export default function ProjectHeader({
   setActivePresetId,
   onToggleAssistant,
   isAssistantOpen,
+  onOpenThumbnailStudio,
   // Preview controls
   currentTime = 0,
   fps = 30,
@@ -339,6 +341,17 @@ export default function ProjectHeader({
           >
             <Sparkles className="w-5 h-5" />
             <span className="text-sm font-bold">AI Assistant</span>
+          </button>
+        )}
+
+        {onOpenThumbnailStudio && (
+          <button
+            onClick={onOpenThumbnailStudio}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-[#00A6FB]/20 via-purple-600/20 to-[#00A6FB]/20 hover:from-[#00A6FB]/30 hover:to-purple-600/30 border border-[#00A6FB]/50 hover:border-[#00A6FB] text-cyan-300 hover:text-white rounded-lg transition-all cursor-pointer font-extrabold text-xs shadow-md hover:scale-105 active:scale-95"
+            title="فتح استوديو الصور المصغرة بالذكاء الاصطناعي (AI Thumbnail Studio)"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#00A6FB] fill-[#00A6FB]/30 animate-pulse" />
+            <span>صورة مصغرة AI</span>
           </button>
         )}
 

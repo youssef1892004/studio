@@ -60,6 +60,7 @@ interface DynamicPanelProps {
     onUpdateText?: (content: string, style: any) => void;
     onSeek?: (time: number) => void;
     onSelectItem?: (id: string) => void;
+    onOpenThumbnailStudio?: () => void;
 }
 
 const DynamicPanel: React.FC<DynamicPanelProps> = ({ 
@@ -91,6 +92,7 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({
     onUpdateText,
     onSeek,
     onSelectItem,
+    onOpenThumbnailStudio,
 }) => {
     const handleAddEffectToTimeline = onAddAudio
         ? onAddAudio
@@ -200,6 +202,7 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({
                     project={project}
                     onAddImage={onAddImage}
                     onAssetsUpdated={onAssetsUpdated}
+                    onOpenThumbnailStudio={onOpenThumbnailStudio}
                 />
             </div>
             {/* TranscriptPanel is ALWAYS mounted to preserve upload/polling state across tab switches */}

@@ -129,6 +129,15 @@ export default async function RootLayout({
 
   return (
     <html lang={locale} dir={dir} suppressHydrationWarning>
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          id="muejam-studio-fonts"
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=Tajawal:wght@400;500;700;800;900&family=Noto+Sans+Arabic:wght@400;600;700;800;900&family=Noto+Kufi+Arabic:wght@400;600;700;800;900&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Almarai:wght@400;700;800&family=Changa:wght@400;600;700;800&family=Reem+Kufi:wght@400;600;700&family=Amiri:wght@400;700&family=Oswald:wght@500;600;700&family=Bebas+Neue&family=Inter:wght@400;600;700;800;900&family=Poppins:wght@600;700;800&display=swap"
+        />
+      </head>
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased duration-300 transition-colors bg-background text-foreground`}>
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem={false} forcedTheme="dark">
 

@@ -758,7 +758,7 @@ export class TransitionRenderer {
 
   // --- Creative & Shape Transitions ---
 
-  public static circularWipe({ ctx, from, to, progress, direction = 'center', width, height }: TransitionRenderContext): void {
+  public static circularWipe({ ctx, from, to, progress, direction = 'out', width, height }: TransitionRenderContext): void {
     ctx.drawImage(from, 0, 0, width, height);
     if (progress <= 0.001) return;
     if (progress >= 0.999) {

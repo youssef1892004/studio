@@ -1,3 +1,4 @@
+import { useState, useRef, useCallback, useMemo } from "react";
 import { resolveMediaDimensions } from "@/components/Timeline";
 import { ExportSettings } from "@/components/studio/ExportModal";
 import toast from "react-hot-toast";
@@ -10,8 +11,11 @@ import {
 import { downloadBlob } from "../utils/downloadBlob";
 import type { StudioState } from "./useStudioState";
 
+export type ExportModalStage = 'config' | 'exporting' | 'completed' | 'failed';
+
 /**
- * Video export flow: opens the export modal, detects the native resolution and renders/downloads the video.
+ * Video export flow: opens the export modal, manages export lifecycle, 
+ * tracks honest progress metrics, and downloads the rendered video.
  */
 export function useExportActions(state: StudioState) {
   const {
@@ -29,24 +33,60 @@ export function useExportActions(state: StudioState) {
     layersStateRef,
   } = state;
 
+  // Staged Export Lifecycle State
+  const [exportStage, setExportStage] = useState<ExportModalStage>('config');
+  const [exportProgress, setExportProgress] = useState<number>(0);
+  const [exportStageMessage, setExportStageMessage] = useState<string>('');
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [completedBlob, setCompletedBlob] = useState<Blob | null>(null);
+  const [completedFileName, setCompletedFileName] = useState<string>('');
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
+  const [estimatedRemainingSeconds, setEstimatedRemainingSeconds] = useState<number | null>(null);
+  const [appliedExportSettings, setAppliedExportSettings] = useState<ExportSettings | null>(null);
+  const [primaryMediaUrl, setPrimaryMediaUrl] = useState<string | undefined>(undefined);
+
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Compute accurate total timeline duration
+  const projectDuration = useMemo(() => {
+    const voiceDur = cards.reduce((acc, c) => acc + (c.duration || 0), 0);
+    const trackDur = videoTrackItems.reduce(
+      (acc, i) => Math.max(acc, (i.start || 0) + (i.duration || 0)),
+      0
+    );
+    return Math.max(voiceDur, trackDur, 0);
+  }, [cards, videoTrackItems]);
+
+  const resetExportState = useCallback(() => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    setExportStage('config');
+    setExportProgress(0);
+    setExportStageMessage('');
+    setExportError(null);
+    setCompletedBlob(null);
+    setCompletedFileName('');
+    setElapsedSeconds(0);
+    setEstimatedRemainingSeconds(null);
+  }, []);
+
   const handleExportClick = () => {
+    resetExportState();
     setNativeDimensions(undefined);
     setShowExportModal(true);
 
-    // Detect Native Resolution from Primary Asset
-    // Strategy: First visual item (Video/Image) by start time
+    // Detect Primary Asset Thumbnail / Dimensions
     const visualItems = videoTrackItems
       .filter((i) => ["video", "image", "scene"].includes(i.type))
       .sort((a, b) => a.start - b.start);
 
     if (visualItems.length > 0) {
-      const primary = visualItems[0];
-      const url = (primary as any).url || (primary as any).src; // content or audioUrl? visual usually has url
-      // For TimelineItem, video/image usually have 'url' in data or we need to find where it is stored.
-      // TimelineItem definition:
-      // export interface TimelineItem { ... url?: string ... }
-      // Let's assume standard property 'url' or 'file' exists.
-      // Based on Timeline.tsx usage: data.url
+      const primary = visualItems[0] as any;
+      const url = primary.url || primary.src || primary.content;
+      setPrimaryMediaUrl(url);
+
       if (url) {
         resolveMediaDimensions(
           url,
@@ -58,6 +98,8 @@ export function useExportActions(state: StudioState) {
           })
           .catch(console.error);
       }
+    } else {
+      setPrimaryMediaUrl(undefined);
     }
   };
 
@@ -65,19 +107,27 @@ export function useExportActions(state: StudioState) {
     console.log("[Export] confirmExport called with settings:", settings);
 
     if (isExporting) {
-      console.warn("[Export] Already exporting, ignoring");
+      console.warn("[Export] Already exporting, ignoring request");
       return;
     }
 
-    console.log("[Export] Starting export process...");
-    setShowExportModal(false);
+    setAppliedExportSettings(settings);
+    setExportStage('exporting');
+    setExportProgress(0);
+    setExportStageMessage('جارٍ تجهيز بيئة المعالجة والوسائط...');
+    setExportError(null);
+    setCompletedBlob(null);
+    setElapsedSeconds(0);
+    setEstimatedRemainingSeconds(null);
     setIsExporting(true);
-    const toastId = toast.loading("Checking GPU hardware acceleration...");
+
+    const startTime = Date.now();
+    timerRef.current = setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - startTime) / 1000));
+    }, 1000);
 
     try {
-      const startTime = Date.now();
-
-      // Resolve Settings & Preset
+      // Resolve Settings & Aspect Ratio Preset
       const currentPreset =
         ASPECT_RATIO_PRESETS.find((p) => p.id === activePresetId) ||
         ASPECT_RATIO_PRESETS[0];
@@ -90,13 +140,9 @@ export function useExportActions(state: StudioState) {
         ratio,
       );
 
-      // [Fix] Zoom/Scale Rebase: Calculate scale factor from Editor Space -> Export Space
-      const scaleFactor = width / editorW;
-      console.log(
-        `[Export] Rebase Factor: ${scaleFactor.toFixed(3)} (Editor: ${editorW}px -> Export: ${width}px)`,
-      );
+      const targetFps = settings.fps || 30;
 
-      // [Fix] Prepare Items for Export (Scale + Layer Order + Visibility)
+      // Prepare Items for Export (Scale + Layer Order + Visibility)
       const visualItemsForExport = buildVisualItemsForExport(
         videoTrackItems,
         layersStateRef.current,
@@ -113,9 +159,7 @@ export function useExportActions(state: StudioState) {
 
       if (hasHardwareEncoder) {
         console.log("[Export] Selecting GPU-Accelerated Pipeline (WebCodecs + Canvas 2D Compositor + Mediabunny)...");
-        toast.loading(`GPU-accelerated rendering (${settings.resolution})...`, {
-          id: toastId,
-        });
+        setExportStageMessage(`جارٍ التجهيز للمعالجة الفائقة (${settings.resolution})...`);
 
         const { TimelineNormalizer } = await import("@/lib/composition/normalizer");
         const { auditCompositionForGpuExport } = await import("@/lib/composition/export-guardrail");
@@ -125,8 +169,6 @@ export function useExportActions(state: StudioState) {
           ...visualItemsForExport,
           ...videoTrackItems.filter((i) => i.type === "music" || i.type === "audio"),
         ];
-
-        const targetFps = (settings.presetId && settings.presetId.includes("60")) ? 60 : 30;
 
         const composition = TimelineNormalizer.normalize({
           projectId: project?.id || "studio-project",
@@ -153,41 +195,57 @@ export function useExportActions(state: StudioState) {
                 localStorage?.getItem("gpu_profile") === "1" ||
                 (window as any).__GPU_EXPORT_PROFILING__ === true);
 
-            let lastToastTime = 0;
             const exportResult = await WebCodecsAcceleratedExporter.exportComposition(composition, {
               settings: {
                 width,
                 height,
                 fps: targetFps,
                 format: "mp4",
+                videoCodec: settings.videoCodec,
+                audioBitrate: settings.audioBitrate,
               },
               enableProfiling: isGpuProfileRequested,
               onProgress: (ev) => {
-                const now = Date.now();
-                const isFinal = ev.progressFraction >= 0.999 || ev.stage === "COMPLETED";
-                if (isFinal || now - lastToastTime >= 150) {
-                  lastToastTime = now;
-                  const pct = Math.round(ev.progressFraction * 100);
-                  toast.loading(
-                    `GPU rendering (${settings.resolution}) ... ${pct}%`,
-                    { id: toastId },
-                  );
+                const pct = Math.min(100, Math.max(0, Math.round(ev.progressFraction * 100)));
+                setExportProgress(pct);
+
+                let stageLabel = 'جارٍ تصدير الفيديو...';
+                if (ev.stage === 'VALIDATING' || ev.stage === 'RESOLVING_ASSETS' || ev.stage === 'PREPARING_PLANS' || ev.stage === 'CONFIGURING') {
+                  stageLabel = 'جارٍ تجهيز الإطارات والوسائط...';
+                } else if (ev.stage === 'RENDERING_FRAMES') {
+                  stageLabel = ev.totalFrames > 0
+                    ? `جارٍ معالجة الإطارات (${ev.currentFrame || 0} من ${ev.totalFrames})`
+                    : 'جارٍ معالجة إطارات الفيديو...';
+                } else if (ev.stage === 'ENCODING') {
+                  stageLabel = 'جارٍ ترميز ومعالجة تدفق الفيديو...';
+                } else if (ev.stage === 'VERIFYING_OUTPUT' || ev.stage === 'COMMITTING') {
+                  stageLabel = 'جارٍ تجميع ملف الفيديو والصوت...';
+                } else if (ev.message) {
+                  stageLabel = ev.message;
+                }
+                setExportStageMessage(stageLabel);
+
+                if (typeof ev.estimatedRemainingMs === 'number' && ev.estimatedRemainingMs > 0) {
+                  setEstimatedRemainingSeconds(Math.max(0, Math.round(ev.estimatedRemainingMs / 1000)));
+                } else if (ev.progressFraction > 0.05) {
+                  const elapsedNow = (Date.now() - startTime) / 1000;
+                  const estTotal = elapsedNow / ev.progressFraction;
+                  const rem = Math.max(0, Math.round(estTotal - elapsedNow));
+                  setEstimatedRemainingSeconds(rem);
                 }
               },
             });
 
-            const endTime = Date.now();
-            const durationInSeconds = ((endTime - startTime) / 1000).toFixed(1);
+            const fileName = `${projectTitle || "video"}_${settings.resolution}.mp4`;
+            setCompletedBlob(exportResult.outputBlob);
+            setCompletedFileName(fileName);
+            setExportProgress(100);
+            setExportStage('completed');
+            setExportStageMessage('تم تصدير الفيديو بنجاح');
 
-            downloadBlob(
-              exportResult.outputBlob,
-              `${projectTitle || "video"}_${settings.resolution}.mp4`,
-            );
-
-            toast.success(
-              `Video exported with GPU acceleration! (Took ${durationInSeconds}s)`,
-              { id: toastId },
-            );
+            // Trigger download
+            downloadBlob(exportResult.outputBlob, fileName);
+            toast.success("تم تصدير الفيديو بنجاح!");
             return;
           } catch (gpuError: any) {
             console.error("[Export] WebCodecs GPU export encountered runtime error, falling back to FFmpeg WASM:", gpuError);
@@ -195,11 +253,9 @@ export function useExportActions(state: StudioState) {
         }
       }
 
-      // 2. Fallback to CPU FFmpeg WASM if WebCodecs is not available in browser
-      console.warn("[Export] WebCodecs GPU acceleration not supported in this browser; falling back to CPU FFmpeg WASM.");
-      toast.loading(`Rendering video via CPU fallback (${settings.resolution})...`, {
-        id: toastId,
-      });
+      // 2. Fallback to CPU FFmpeg WASM if WebCodecs is not available or unsupported
+      console.warn("[Export] Falling back to CPU FFmpeg WASM pipeline.");
+      setExportStageMessage(`جارٍ المعالجة الاحتياطية (${settings.resolution})...`);
 
       let renderTimelineToVideo;
       try {
@@ -211,7 +267,7 @@ export function useExportActions(state: StudioState) {
           err.name === "ChunkLoadError" ||
           err.message?.includes("Loading chunk")
         ) {
-          toast.error("New version detected! Reloading...", { id: toastId });
+          toast.error("New version detected! Reloading...");
           setTimeout(() => window.location.reload(), 500);
           return;
         }
@@ -233,31 +289,42 @@ export function useExportActions(state: StudioState) {
           projectId: project?.id,
           canvasSettings,
           onProgress: (p) => {
-            toast.loading(
-              `Rendering video (${settings.resolution}) ... ${p}%`,
-              { id: toastId },
-            );
+            const pct = Math.min(100, Math.max(0, Math.round(p)));
+            setExportProgress(pct);
+            if (pct < 85) {
+              setExportStageMessage(`جارٍ معالجة الإطارات ... ${pct}%`);
+            } else {
+              setExportStageMessage('جارٍ تجميع ملف الفيديو النهائي...');
+            }
+            if (pct > 5) {
+              const elapsedNow = (Date.now() - startTime) / 1000;
+              const estTotal = elapsedNow / (pct / 100);
+              const rem = Math.max(0, Math.round(estTotal - elapsedNow));
+              setEstimatedRemainingSeconds(rem);
+            }
           },
         },
       );
-      const endTime = Date.now();
-      const durationInSeconds = ((endTime - startTime) / 1000).toFixed(1);
 
-      downloadBlob(
-        blob,
-        `${projectTitle || "video"}_${settings.resolution}.mp4`,
-      );
+      const fileName = `${projectTitle || "video"}_${settings.resolution}.mp4`;
+      setCompletedBlob(blob);
+      setCompletedFileName(fileName);
+      setExportProgress(100);
+      setExportStage('completed');
+      setExportStageMessage('تم تصدير الفيديو بنجاح');
 
-      toast.success(
-        `Video exported successfully! (Took ${durationInSeconds}s)`,
-        { id: toastId },
-      );
+      downloadBlob(blob, fileName);
+      toast.success("تم تصدير الفيديو بنجاح!");
     } catch (error: any) {
-      console.error("Export Error:", error);
-      toast.error(`Export failed: ${error.message || "Unknown error"}`, {
-        id: toastId,
-      });
+      console.error("[Export] Export Error:", error);
+      setExportStage('failed');
+      setExportError(error?.message || "حدث خطأ أثناء معالجة وتصدير الفيديو");
+      toast.error(`فشل التصدير: ${error?.message || "خطأ غير معروف"}`);
     } finally {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
       setIsExporting(false);
     }
   };
@@ -265,6 +332,18 @@ export function useExportActions(state: StudioState) {
   return {
     handleExportClick,
     confirmExport,
+    resetExportState,
+    exportStage,
+    exportProgress,
+    exportStageMessage,
+    exportError,
+    completedBlob,
+    completedFileName,
+    elapsedSeconds,
+    estimatedRemainingSeconds,
+    appliedExportSettings,
+    primaryMediaUrl,
+    projectDuration,
   };
 }
 

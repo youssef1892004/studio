@@ -19,6 +19,7 @@ import {
   Stethoscope,
   Image as ImageIcon,
   Shuffle,
+  LayoutTemplate,
 } from "lucide-react";
 import toast from "react-hot-toast";
 

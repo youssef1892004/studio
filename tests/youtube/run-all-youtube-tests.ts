@@ -7,6 +7,7 @@ const testSuites = [
   'youtube-oauth.test.ts',
   'youtube-upload.test.ts',
   'youtube-regression.test.ts',
+  'server-mediated-e2e.test.ts',
 ];
 
 console.log('================================================================');

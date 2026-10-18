@@ -69,6 +69,11 @@ export function validateUploadDestination(uploadUrl: string): boolean {
       return true;
     }
 
+    // Allow localhost/127.0.0.1 only in test mode for mock integration testing
+    if (process.env.NODE_ENV === 'test' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')) {
+      return true;
+    }
+
     if (parsed.protocol !== 'https:') return false;
 
     const allowedHosts = [

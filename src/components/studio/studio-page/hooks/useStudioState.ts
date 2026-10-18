@@ -23,6 +23,7 @@ export function useStudioState() {
   const [isExporting, setIsExporting] = useState(false);
   const [videoTrackItems, setVideoTrackItems] = useState<TimelineItem[]>([]);
   const [showExportModal, setShowExportModal] = useState(false);
+  const [showThumbnailStudio, setShowThumbnailStudio] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null); // Quick Upload Ref
   const [activePresetId, setActivePresetId] = useState("tiktok");
   const [nativeDimensions, setNativeDimensions] = useState<
@@ -168,6 +169,8 @@ export function useStudioState() {
     setVideoTrackItems,
     showExportModal,
     setShowExportModal,
+    showThumbnailStudio,
+    setShowThumbnailStudio,
     fileInputRef,
     activePresetId,
     setActivePresetId,

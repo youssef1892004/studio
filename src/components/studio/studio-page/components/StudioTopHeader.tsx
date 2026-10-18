@@ -60,6 +60,7 @@ export function StudioTopHeader({ studio }: StudioTopHeaderProps) {
         setActivePresetId={setActivePresetId}
         onToggleAssistant={() => setIsAssistantOpen(!isAssistantOpen)}
         isAssistantOpen={isAssistantOpen}
+        onOpenThumbnailStudio={() => studio.setShowThumbnailStudio(true)}
         // Preview control props
         currentTime={currentTime}
         fps={30}
