@@ -1829,7 +1829,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         videoTrackItems,
         onResizeStart: handleBeforeSnapshot,
         onResizeUpdate: (item, newStart, newDuration, finalOffset) => {
-            (onVideoTrackUpdate as any)?.(prev => prev.map(i => i.id === item.id ? { ...i, start: newStart, duration: newDuration, mediaStartOffset: finalOffset } : i), false);
+            (onVideoTrackUpdate as any)?.((prev: TimelineItem[]) => prev.map((i: TimelineItem) => i.id === item.id ? { ...i, start: newStart, duration: newDuration, mediaStartOffset: finalOffset } : i), false);
         },
         onResizeComplete: () => {
             // Commit to history when resize ends
