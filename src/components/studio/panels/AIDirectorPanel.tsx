@@ -30,6 +30,9 @@ import {
   Plus,
   RefreshCw,
   Sliders,
+  Eye,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import type { StudioController } from '../studio-page/hooks/useStudioController';
@@ -41,6 +44,7 @@ import {
   PreGenAssetRole,
   PreGenLogoPlacement,
 } from '@/server/ai/director/SceneDirectorService';
+import { VisionAnalysisResult } from '@/server/providers/vision/DeepInfraVisionProvider';
 import { DirectorProjectBuilder } from '@/lib/director/director-project-builder';
 
 interface AIDirectorPanelProps {
@@ -127,6 +131,127 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [isUploadingAsset, setIsUploadingAsset] = useState(false);
 
+  // Vision Intelligence & Scene Image Generation State
+  const [analyzingAssetId, setAnalyzingAssetId] = useState<string | null>(null);
+  const [generatingImageSceneId, setGeneratingImageSceneId] = useState<string | null>(null);
+  const [expandedVisionAssetId, setExpandedVisionAssetId] = useState<string | null>(null);
+
+  /**
+   * Analyzes an uploaded image asset using DeepInfra model google/gemma-4-31B-it
+   */
+  const handleAnalyzeAsset = async (asset: PreGenBrandAsset) => {
+    if (asset.mediaType !== 'image') {
+      toast.error('تحليل الرؤية الذكي متاح حالياً للصور فقط');
+      return;
+    }
+
+    setAnalyzingAssetId(asset.id);
+    setBrandAssets(prev => prev.map(a => a.id === asset.id ? { ...a, visionStatus: 'analyzing', visionError: undefined } : a));
+
+    const toastId = toast.loading(`جارٍ تحليل "${asset.name}" عبر Gemma Vision...`);
+
+    try {
+      const res = await fetch('/api/ai/director/analyze-asset', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(studio.token ? { Authorization: `Bearer ${studio.token}` } : {}),
+        },
+        body: JSON.stringify({
+          assetUrl: asset.url,
+          assetName: asset.name,
+          userRole: asset.role,
+          scriptContext: prompt,
+          aspectRatio,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'فشل تحليل الصورة');
+      }
+
+      setBrandAssets(prev => prev.map(a => {
+        if (a.id !== asset.id) return a;
+        return {
+          ...a,
+          visionAnalysis: data.analysis,
+          visionStatus: 'completed',
+          visionError: undefined,
+        };
+      }));
+
+      // Automatically open expanded details for the newly analyzed asset
+      setExpandedVisionAssetId(asset.id);
+      toast.success(`اكتمل تحليل "${asset.name}" بنجاح!`, { id: toastId });
+    } catch (err: any) {
+      console.error('[AIDirectorPanel] Vision analysis error:', err);
+      setBrandAssets(prev => prev.map(a => a.id === asset.id ? { ...a, visionStatus: 'failed', visionError: err?.message } : a));
+      toast.error(`تعذر تحليل الصورة: ${err?.message || 'خطأ في الاتصال'}`, { id: toastId });
+    } finally {
+      setAnalyzingAssetId(null);
+    }
+  };
+
+  /**
+   * Generates a contextual AI still image for a scene using DeepInfra FLUX.2 Klein 4B
+   */
+  const handleGenerateSceneImage = async (scene: GeneratedDirectorScene) => {
+    setGeneratingImageSceneId(scene.sceneId);
+    const toastId = toast.loading(`جارٍ توليد صورة ذكية للمشهد "${scene.name}" عبر DeepInfra (FLUX.2)...`);
+
+    try {
+      const res = await fetch('/api/ai/director/generate-scene-image', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(studio.token ? { Authorization: `Bearer ${studio.token}` } : {}),
+        },
+        body: JSON.stringify({
+          prompt: scene.visualPrompt || scene.name,
+          aspectRatio: generatedPlan?.aspectRatio || aspectRatio,
+          stylePreset: generatedPlan?.stylePreset || stylePreset,
+          sceneId: scene.sceneId,
+          projectId: studio.projectId,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'فشل في توليد صورة المشهد');
+      }
+
+      setGeneratedPlan(prev => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          scenes: prev.scenes.map(s => {
+            if (s.sceneId !== scene.sceneId) return s;
+            return {
+              ...s,
+              visualAssetUrl: data.url,
+              visualAssetType: 'image',
+              assetSlot: {
+                ...s.assetSlot,
+                defaultAssetUrl: data.url,
+                sourceType: 'generated',
+                status: 'resolved',
+                mediaType: 'image',
+              },
+            };
+          }),
+        };
+      });
+
+      toast.success('تم توليد الصورة واعتمادها للمشهد بنجاح!', { id: toastId });
+    } catch (err: any) {
+      console.error('[AIDirectorPanel] Generate scene image error:', err);
+      toast.error(`تعذر توليد الصورة: ${err?.message || 'خطأ في الاتصال'}`, { id: toastId });
+    } finally {
+      setGeneratingImageSceneId(null);
+    }
+  };
+
   const handleAddBrandAsset = () => {
     if (!newAssetUrl.trim()) {
       toast.error('يرجى إدخال رابط أو رفع ملف أولاً');
@@ -144,11 +269,17 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
       url: newAssetUrl.trim(),
       required: newAssetRequired,
       reusable: newAssetReusable,
+      visionStatus: newAssetType === 'image' ? 'idle' : 'skipped',
     };
     setBrandAssets(prev => [...prev, asset]);
     setNewAssetUrl('');
     setNewAssetName('');
     toast.success('تمت إضافة الأصل بنجاح');
+
+    // Auto-trigger Gemma vision analysis for uploaded images
+    if (asset.mediaType === 'image') {
+      handleAnalyzeAsset(asset);
+    }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, isLogo: boolean = false) => {
@@ -338,6 +469,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
           generateNarrationAudio: generateNarrationAuto,
           projectId: studio.projectId,
           brandAssets: compiledBrandAssets,
+          generateVisualFallbacks: true,
         }),
       });
 
@@ -1127,41 +1259,176 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                 </div>
               </div>
 
-              {/* Added Assets List */}
+              {/* Added Assets List with Vision Intelligence */}
               {brandAssets.filter(a => a.role !== 'logo').length > 0 && (
-                <div className="space-y-1.5 pt-1">
+                <div className="space-y-2 pt-1">
                   {brandAssets.filter(a => a.role !== 'logo').map((asset) => (
                     <div
                       key={asset.id}
-                      className="flex items-center justify-between p-2 rounded-lg bg-black/20 border border-white/5 text-[11px]"
+                      className="p-2.5 rounded-xl bg-black/30 border border-white/5 space-y-2 text-[11px] transition-all hover:border-white/10"
                     >
-                      <div className="flex items-center gap-2 truncate max-w-[75%]">
-                        <span className="w-6 h-6 rounded bg-black/40 border border-white/10 flex items-center justify-center shrink-0 overflow-hidden">
-                          {asset.mediaType === 'image' ? (
-                            <img src={asset.url} alt={asset.name} className="w-full h-full object-cover" />
-                          ) : (
-                            <Video className="w-3.5 h-3.5 text-blue-400" />
-                          )}
-                        </span>
-                        <span className="font-medium text-white truncate">{asset.name}</span>
-                        <span className="px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 text-[9px]">
-                          {asset.role === 'product_image' ? 'منتج' : asset.role === 'ui_screenshot' ? 'واجهة' : 'فيديو'}
-                        </span>
-                        {asset.required && (
-                          <span className="px-1 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[9px]">
-                            إلزامي
+                      {/* Asset Header Row */}
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2 truncate max-w-[65%]">
+                          <span className="w-7 h-7 rounded-lg bg-black/40 border border-white/10 flex items-center justify-center shrink-0 overflow-hidden shadow-inner">
+                            {asset.mediaType === 'image' ? (
+                              <img src={asset.url} alt={asset.name} className="w-full h-full object-cover" />
+                            ) : (
+                              <Video className="w-3.5 h-3.5 text-blue-400" />
+                            )}
                           </span>
-                        )}
+                          <span className="font-semibold text-white truncate">{asset.name}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 text-[9px] shrink-0">
+                            {asset.role === 'product_image' ? 'منتج' : asset.role === 'ui_screenshot' ? 'واجهة' : asset.role === 'main_footage' ? 'مشهد رئيسي' : 'مرئي داعم'}
+                          </span>
+                          {asset.required && (
+                            <span className="px-1 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[9px] shrink-0">
+                              إلزامي
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {/* Vision Intelligence Trigger / Status */}
+                          {asset.mediaType === 'image' && (
+                            <>
+                              {asset.visionStatus === 'analyzing' || analyzingAssetId === asset.id ? (
+                                <span className="flex items-center gap-1 text-[9px] text-[#00B4D8] bg-[#00B4D8]/10 px-2 py-0.5 rounded border border-[#00B4D8]/20 animate-pulse font-mono">
+                                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                  Gemma Vision...
+                                </span>
+                              ) : asset.visionAnalysis ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedVisionAssetId(prev => prev === asset.id ? null : asset.id)}
+                                  className="flex items-center gap-1 text-[9px] text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 px-2 py-0.5 rounded border border-emerald-500/20 transition-all font-medium cursor-pointer"
+                                  title="عرض تفاصيل تحليل الذكاء الاصطناعي للصورة"
+                                >
+                                  <Eye className="w-2.5 h-2.5" />
+                                  <span>رؤية ذكية</span>
+                                  {expandedVisionAssetId === asset.id ? (
+                                    <ChevronUp className="w-2.5 h-2.5" />
+                                  ) : (
+                                    <ChevronDown className="w-2.5 h-2.5" />
+                                  )}
+                                </button>
+                              ) : asset.visionStatus === 'failed' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleAnalyzeAsset(asset)}
+                                  className="flex items-center gap-1 text-[9px] text-red-400 bg-red-500/10 hover:bg-red-500/20 px-2 py-0.5 rounded border border-red-500/20 transition-all cursor-pointer"
+                                  title={asset.visionError || 'تعذر التحليل، انقر لإعادة المحاولة'}
+                                >
+                                  <AlertCircle className="w-2.5 h-2.5" />
+                                  <span>إعادة التحليل</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleAnalyzeAsset(asset)}
+                                  className="flex items-center gap-1 text-[9px] text-gray-300 bg-white/5 hover:bg-white/10 px-2 py-0.5 rounded border border-white/10 transition-all cursor-pointer hover:text-white"
+                                  title="تحليل الصورة وتحديد محتواها ودورها الذكي"
+                                >
+                                  <Eye className="w-2.5 h-2.5 text-[#00B4D8]" />
+                                  <span>تحليل الرؤية</span>
+                                </button>
+                              )}
+                            </>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => setBrandAssets(prev => prev.filter(x => x.id !== asset.id))}
+                            className="p-1 rounded hover:bg-red-500/20 text-gray-400 hover:text-red-400 transition-colors cursor-pointer"
+                            title="حذف الأصل"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => setBrandAssets(prev => prev.filter(x => x.id !== asset.id))}
-                        className="p-1 rounded hover:bg-red-500/20 text-gray-400 hover:text-red-400 transition-colors cursor-pointer"
-                        title="حذف الأصل"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {/* Vision Intelligence Expanded Card */}
+                      {expandedVisionAssetId === asset.id && asset.visionAnalysis && (
+                        <div className="p-3 rounded-lg bg-gradient-to-b from-[#0C1726] to-[#070D18] border border-[#00B4D8]/30 space-y-2.5 text-[11px] animate-in fade-in duration-150">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-1.5 font-bold text-white text-xs">
+                                <Sparkles className="w-3 h-3 text-[#00B4D8]" />
+                                <span>تقرير الرؤية الذكية (Gemma 4 31B)</span>
+                              </div>
+                              <p className="text-gray-300 text-[11px] leading-relaxed">
+                                {asset.visionAnalysis.description}
+                              </p>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => handleAnalyzeAsset(asset)}
+                              disabled={analyzingAssetId === asset.id}
+                              className="text-[10px] text-gray-400 hover:text-white flex items-center gap-1 shrink-0 p-1 rounded hover:bg-white/5 cursor-pointer disabled:opacity-50"
+                              title="إعادة فحص الصورة بالنموذج"
+                            >
+                              <RefreshCw className="w-3 h-3" />
+                              <span>إعادة فحص</span>
+                            </button>
+                          </div>
+
+                          {/* Suggested Role & Stage */}
+                          <div className="grid grid-cols-2 gap-2 pt-1 border-t border-white/5">
+                            <div className="p-2 rounded bg-black/30 border border-white/5 space-y-1">
+                              <span className="text-[10px] text-gray-400">الدور المكتشف:</span>
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="font-semibold text-white capitalize">
+                                  {asset.visionAnalysis.detectedRole}
+                                </span>
+                                {asset.visionAnalysis.detectedRole !== asset.role && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setBrandAssets(prev => prev.map(a => a.id === asset.id ? { ...a, role: asset.visionAnalysis!.detectedRole } : a));
+                                      toast.success(`تم تغيير دور الأصل إلى "${asset.visionAnalysis.detectedRole}"`);
+                                    }}
+                                    className="text-[9px] px-1.5 py-0.5 rounded bg-[#00B4D8]/20 hover:bg-[#00B4D8]/30 text-[#00B4D8] font-bold cursor-pointer"
+                                  >
+                                    تطبيق
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="p-2 rounded bg-black/30 border border-white/5 space-y-1">
+                              <span className="text-[10px] text-gray-400">المشهد المقترح:</span>
+                              <div className="font-semibold text-emerald-300 truncate">
+                                {asset.visionAnalysis.suggestedStage || 'core_explanation'}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Objects & Brand detection */}
+                          {asset.visionAnalysis.objects && asset.visionAnalysis.objects.length > 0 && (
+                            <div className="flex flex-wrap gap-1 items-center pt-0.5">
+                              <span className="text-[10px] text-gray-400 mr-1">العناصر المرئية:</span>
+                              {asset.visionAnalysis.objects.map((obj, i) => (
+                                <span key={i} className="px-1.5 py-0.5 rounded bg-white/5 text-gray-300 text-[10px] border border-white/5">
+                                  {obj}
+                                </span>
+                              ))}
+                              {asset.visionAnalysis.brandName && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[10px] border border-amber-500/20 font-bold">
+                                  العلامة: {asset.visionAnalysis.brandName}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Suggested Rationale */}
+                          {asset.visionAnalysis.suggestedUsageRationale && (
+                            <div className="text-[10px] text-gray-400 italic bg-black/20 p-1.5 rounded border border-white/5">
+                              💡 {asset.visionAnalysis.suggestedUsageRationale}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -1457,6 +1724,11 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                               <CheckCircle2 className="w-3 h-3" />
                               أصل خاص ({scene.assetSlot.userAssetRole || 'مرفوع'})
                             </span>
+                          ) : scene.assetSlot.sourceType === 'generated' ? (
+                            <span className="text-purple-300 bg-purple-500/15 px-1.5 py-0.5 rounded flex items-center gap-1 font-medium border border-purple-500/30">
+                              <Sparkles className="w-3 h-3 text-purple-400" />
+                              توليد ذكي (FLUX.2)
+                            </span>
                           ) : scene.assetSlot.status === 'unresolved' ? (
                             <span className="text-amber-400 bg-amber-500/10 px-1.5 py-0.5 rounded flex items-center gap-1 border border-amber-500/20 font-medium">
                               <AlertCircle className="w-3 h-3" />
@@ -1472,6 +1744,27 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                               خانة للاستبدال
                             </span>
                           )}
+
+                          {/* Direct AI Image Generation Button for Scene */}
+                          <button
+                            type="button"
+                            onClick={() => handleGenerateSceneImage(scene)}
+                            disabled={generatingImageSceneId === scene.sceneId}
+                            className="text-[9px] px-1.5 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 border border-purple-500/30 hover:text-white transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            title="توليد صورة مخصصة بالذكاء الاصطناعي لهذا المشهد عبر DeepInfra (FLUX.2)"
+                          >
+                            {generatingImageSceneId === scene.sceneId ? (
+                              <>
+                                <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                <span>توليد...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Sparkles className="w-2.5 h-2.5 text-purple-300" />
+                                <span>توليد صورة</span>
+                              </>
+                            )}
+                          </button>
 
                           <button
                             type="button"

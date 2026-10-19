@@ -22,6 +22,8 @@ import { PixabayProvider } from '../../providers/stock/PixabayProvider';
 import { SFXMintProvider } from '../../providers/sfx/SFXMintProvider';
 import { ElevenLabsAdapter } from '../../adapters/ElevenLabsAdapter';
 import { AudioAssetService } from '../../services/AudioAssetService';
+import { DeepInfraImageProvider } from '../../providers/image/DeepInfraImageProvider';
+import { VisionAnalysisResult } from '../../providers/vision/DeepInfraVisionProvider';
 import {
   NarrativeStage,
   SharedStyleTokens,
@@ -91,6 +93,9 @@ export interface PreGenBrandAsset {
   readonly logoPlacement?: PreGenLogoPlacement;
   readonly width?: number;
   readonly height?: number;
+  readonly visionAnalysis?: VisionAnalysisResult;
+  readonly visionStatus?: 'idle' | 'analyzing' | 'completed' | 'failed' | 'skipped';
+  readonly visionError?: string;
 }
 
 export interface SceneAudioIntent {
@@ -111,6 +116,7 @@ export interface GenerateScenePlanRequest {
   readonly projectId?: string;
   readonly includeStockMedia?: boolean;
   readonly brandAssets?: PreGenBrandAsset[];
+  readonly generateVisualFallbacks?: boolean;
 }
 
 export interface GeneratedDirectorScene {
@@ -134,7 +140,7 @@ export interface GeneratedDirectorScene {
     readonly mediaType: 'video' | 'image';
     readonly defaultAssetUrl?: string;
     readonly fit: 'cover' | 'contain';
-    readonly sourceType?: 'user_provided' | 'stock' | 'unresolved';
+    readonly sourceType?: 'user_provided' | 'stock' | 'generated' | 'unresolved';
     readonly userAssetId?: string;
     readonly userAssetName?: string;
     readonly userAssetRole?: PreGenAssetRole;
@@ -229,6 +235,7 @@ export class SceneDirectorService {
       projectId: request.projectId,
       rawMusicIntent: rawPlan.musicIntent,
       brandAssets: request.brandAssets,
+      generateVisualFallbacks: request.generateVisualFallbacks,
     });
 
     // 5. Build style tokens matching requested style preset
@@ -388,7 +395,13 @@ export class SceneDirectorService {
     const userAssetsInfo = params.brandAssets && params.brandAssets.length > 0
       ? `\nUser Provided Brand Assets (prioritize these assets when creating scenes):\n` +
         params.brandAssets
-          .map((a, idx) => `- Asset ${idx + 1}: "${a.name}" (Role: ${a.role}, Type: ${a.mediaType}, Required: ${!!a.required}${a.assignedSceneStage ? `, Assigned Stage: ${a.assignedSceneStage}` : ''})`)
+          .map((a, idx) => {
+            let line = `- Asset ${idx + 1}: "${a.name}" (Role: ${a.role}, Type: ${a.mediaType}, Required: ${!!a.required}${a.assignedSceneStage ? `, Assigned Stage: ${a.assignedSceneStage}` : ''})`;
+            if (a.visionAnalysis) {
+              line += `\n  * Vision Analysis: ${a.visionAnalysis.description} | Visible Objects: ${a.visionAnalysis.objects.join(', ')} | Style: ${a.visionAnalysis.style || 'visual'} | Suggested Stage: ${a.visionAnalysis.suggestedStage || 'core_explanation'} | Usage: ${a.visionAnalysis.suggestedUsageRationale}`;
+            }
+            return line;
+          })
           .join('\n')
       : '';
 
@@ -556,8 +569,9 @@ JSON Schema format:
     projectId?: string;
     rawMusicIntent?: any;
     brandAssets?: PreGenBrandAsset[];
+    generateVisualFallbacks?: boolean;
   }): Promise<GeneratedDirectorScene[]> {
-    const { scenes, aspectRatio, includeStock, voiceId, voiceName, generateNarration, projectId, rawMusicIntent, brandAssets } = params;
+    const { scenes, aspectRatio, includeStock, voiceId, voiceName, generateNarration, projectId, rawMusicIntent, brandAssets, generateVisualFallbacks } = params;
 
     // 1. Stock Visual Provider (Pixabay)
     let pixabay: PixabayProvider | null = null;
@@ -596,7 +610,7 @@ JSON Schema format:
 
       let defaultVisualUrl: string | undefined = undefined;
       let slotFit: 'cover' | 'contain' = 'cover';
-      let slotSourceType: 'user_provided' | 'stock' | 'unresolved' = 'stock';
+      let slotSourceType: 'user_provided' | 'stock' | 'generated' | 'unresolved' = 'stock';
       let slotStatus: 'resolved' | 'unresolved' | 'pending' = 'pending';
       let userAssetId: string | undefined = undefined;
       let userAssetName: string | undefined = undefined;
@@ -613,7 +627,16 @@ JSON Schema format:
           )
         );
 
-        // Fallback to unconsumed asset matching narrative role
+        // Vision analysis suggested stage match
+        if (!matchedUserAsset) {
+          matchedUserAsset = brandAssets.find(a =>
+            a.role !== 'logo' &&
+            !consumedAssetIds.has(a.id) &&
+            a.visionAnalysis?.suggestedStage === stage
+          );
+        }
+
+        // Fallback to unconsumed asset matching narrative role or vision placement
         if (!matchedUserAsset) {
           matchedUserAsset = brandAssets.find(a =>
             a.role !== 'logo' &&
@@ -669,6 +692,40 @@ JSON Schema format:
           }
         } catch (searchErr) {
           console.warn(`[SceneDirectorService] Stock media search failed for scene ${i + 1}:`, searchErr);
+        }
+      }
+
+      // 3. AI Image Generation via DeepInfra FLUX.2 Klein 4B for suitable visual gaps
+      if (!defaultVisualUrl && process.env.DEEPINFRA_API_KEY && params.generateVisualFallbacks !== false) {
+        // Protect required user assets: do NOT generate fake approximations for required product images, screenshots, or logos
+        const isProtectedUserAssetSlot = (stage === 'solution' || stage === 'proof') &&
+          brandAssets?.some(a => (a.role === 'product_image' || a.role === 'ui_screenshot') && a.required);
+
+        if (!isProtectedUserAssetSlot) {
+          try {
+            const imageProvider = new DeepInfraImageProvider();
+            const promptForGen = `${raw.visualPrompt || raw.name || 'cinematic background'}, professional lighting, high resolution, 8k quality, sharp focus`;
+            const genRes = await imageProvider.generateImage({
+              prompt: promptForGen,
+              aspectRatio: params.aspectRatio,
+            });
+
+            if (genRes.imageBuffer && genRes.imageBuffer.length > 0) {
+              const { uploadToS3 } = await import('@/lib/s3-server');
+              const ext = genRes.mimeType === 'image/jpeg' ? 'jpg' : (genRes.mimeType === 'image/webp' ? 'webp' : 'png');
+              try {
+                defaultVisualUrl = await uploadToS3(genRes.imageBuffer, genRes.mimeType, params.projectId || '00000000-0000-0000-0000-000000000000', ext);
+              } catch {
+                defaultVisualUrl = `data:${genRes.mimeType};base64,${genRes.imageBuffer.toString('base64')}`;
+              }
+              visualType = 'image';
+              slotFit = 'cover';
+              slotSourceType = 'generated';
+              slotStatus = 'resolved';
+            }
+          } catch (genErr) {
+            console.warn(`[SceneDirectorService] AI image generation fallback skipped for scene ${i + 1}:`, genErr);
+          }
         }
       }
 

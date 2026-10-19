@@ -61,6 +61,7 @@ export async function POST(req: NextRequest) {
       projectId: body.projectId,
       includeStockMedia: body.includeStockMedia !== false,
       brandAssets: body.brandAssets,
+      generateVisualFallbacks: body.generateVisualFallbacks,
     });
 
     return NextResponse.json({
