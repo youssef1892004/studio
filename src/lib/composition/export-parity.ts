@@ -16,6 +16,7 @@
 import { CanonicalComposition } from './types';
 import { FrameEvaluator, EvaluatedFrame } from './evaluator';
 import { ExportFramePlanBuilder } from './export-frame-plan';
+import { evaluateLayerAnimation } from './animation-evaluator';
 
 export interface ParityComparisonResult {
   readonly isIdentical: boolean;
@@ -102,6 +103,22 @@ export class ExportParityEngine {
         pTf.fit !== eTf.fit
       ) {
         discrepancies.push(`Transform mismatch for layer ${pLayer.layer.id}`);
+      }
+
+      if (pLayer.layer.animation || eLayer.layer.animation) {
+        const fps = composition.fps || 30;
+        const pDurationSec = (pLayer.layer.durationFrames || fps) / fps;
+        const eDurationSec = (eLayer.layer.durationFrames || fps) / fps;
+        const pAnim = evaluateLayerAnimation(pLayer.layer.animation, pLayer.localTimeSeconds, pDurationSec);
+        const eAnim = evaluateLayerAnimation(eLayer.layer.animation, eLayer.localTimeSeconds, eDurationSec);
+        if (
+          Math.abs(pAnim.opacityMultiplier - eAnim.opacityMultiplier) > 0.001 ||
+          Math.abs(pAnim.scaleMultiplier - eAnim.scaleMultiplier) > 0.001 ||
+          Math.abs(pAnim.translateX - eAnim.translateX) > 0.01 ||
+          Math.abs(pAnim.translateY - eAnim.translateY) > 0.01
+        ) {
+          discrepancies.push(`Animation evaluation mismatch for layer ${pLayer.layer.id}`);
+        }
       }
     }
 

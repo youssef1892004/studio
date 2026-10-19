@@ -14,6 +14,7 @@ import VoiceStudioPanel from './VoiceStudioPanel';
 import AIAuditPanel from './panels/AIAuditPanel';
 import AIReviewPanel from './panels/AIReviewPanel';
 import TransitionsPanel from './panels/TransitionsPanel';
+import AIDirectorPanel from './panels/AIDirectorPanel';
 
 interface DynamicPanelProps {
     activeTool: string;
@@ -61,6 +62,7 @@ interface DynamicPanelProps {
     onSeek?: (time: number) => void;
     onSelectItem?: (id: string) => void;
     onOpenThumbnailStudio?: () => void;
+    studio?: any;
 }
 
 const DynamicPanel: React.FC<DynamicPanelProps> = ({ 
@@ -93,6 +95,7 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({
     onSeek,
     onSelectItem,
     onOpenThumbnailStudio,
+    studio,
 }) => {
     const handleAddEffectToTimeline = onAddAudio
         ? onAddAudio
@@ -234,8 +237,12 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({
                     videoTrackItems={videoTrackItems} 
                 />
             </div>
+            {/* AIDirectorPanel is ALWAYS mounted to preserve AI scene planning, prompt inputs, and review state across tab switches */}
+            <div style={{ display: (activeTool === 'ai_director' || activeTool === 'scenes') ? 'flex' : 'none' }} className="h-full flex-1 min-h-0 flex flex-col overflow-hidden">
+                {studio && <AIDirectorPanel studio={studio} />}
+            </div>
             {/* Other panels render normally */}
-            {activeTool !== 'text' && activeTool !== 'image' && activeTool !== 'transcript' && activeTool !== 'ai_audit' && activeTool !== 'ai_assistant' && renderPanel()}
+            {activeTool !== 'text' && activeTool !== 'image' && activeTool !== 'transcript' && activeTool !== 'ai_audit' && activeTool !== 'ai_assistant' && activeTool !== 'ai_director' && activeTool !== 'scenes' && renderPanel()}
         </div>
     );
 };

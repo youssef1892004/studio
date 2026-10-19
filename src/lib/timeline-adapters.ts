@@ -1,17 +1,38 @@
 import { v4 as uuidv4 } from 'uuid';
-import { TimelineItem, TimelineLayer, ProjectDataV2 } from './types';
+import {
+    TimelineItem,
+    TimelineLayer,
+    ProjectDataV2,
+    VideoSceneDefinition,
+    AssetSlot,
+    SharedStyleTokens,
+    ProjectAIMetadata,
+} from './types';
+
+export interface TimelineMetadataBundle {
+    scenes?: VideoSceneDefinition[];
+    assetSlots?: Record<string, AssetSlot>;
+    styleTokens?: SharedStyleTokens;
+    aiMetadata?: ProjectAIMetadata;
+    schemaRevision?: string;
+}
 
 /**
- * Converts the flat list of TimelineItems (from UI/State) into a structured Layer-based object (V2).
+ * Converts the flat list of TimelineItems (from UI/State) into a structured Layer-based object (V2 / V2.1).
+ * Preserves optional scene definitions, asset slots, and style tokens if provided.
+ *
  * @param items Flat list of items from the timeline state.
  * @param manualLayerCount The current manually set layer count in the UI.
+ * @param activePresetId Canvas ratio preset ID (e.g. 'tiktok', 'youtube').
  * @param existingLayers Optional existing layers to preserve IDs and metadata (locks/visibility).
+ * @param metadata Optional V2.1 extensions (scenes, assetSlots, styleTokens, aiMetadata).
  */
 export function structureTimelineData(
     items: TimelineItem[],
     manualLayerCount: number,
     activePresetId: string,
-    existingLayers: TimelineLayer[] = []
+    existingLayers: TimelineLayer[] = [],
+    metadata?: TimelineMetadataBundle
 ): ProjectDataV2 {
     const isAudioType = (t: string) => t === 'audio' || t === 'voice' || t === 'music';
     const visualItems = items.filter(i => !isAudioType(i.type));
@@ -100,19 +121,45 @@ export function structureTimelineData(
         });
     });
 
+    const hasExtensions = Boolean(
+        metadata?.scenes?.length ||
+        (metadata?.assetSlots && Object.keys(metadata.assetSlots).length > 0) ||
+        metadata?.styleTokens ||
+        metadata?.aiMetadata
+    );
+
     return {
         version: 2,
         kind: "projectData",
+        schemaRevision: metadata?.schemaRevision || (hasExtensions ? "2.1" : "2.0"),
         layers,
-        settings: { activePresetId }
+        settings: { activePresetId },
+        scenes: metadata?.scenes && metadata.scenes.length > 0 ? metadata.scenes : undefined,
+        assetSlots: metadata?.assetSlots && Object.keys(metadata.assetSlots).length > 0 ? metadata.assetSlots : undefined,
+        styleTokens: metadata?.styleTokens,
+        aiMetadata: metadata?.aiMetadata,
     };
+}
+
+export interface FlattenedTimelineResult {
+    items: TimelineItem[];
+    layerCount: number;
+    layers: TimelineLayer[];
+    settings?: { activePresetId?: string };
+    scenes?: VideoSceneDefinition[];
+    assetSlots?: Record<string, AssetSlot>;
+    styleTokens?: SharedStyleTokens;
+    aiMetadata?: ProjectAIMetadata;
+    schemaRevision?: string;
 }
 
 /**
  * Flattens the structured ProjectDataV2 (from DB) into a flat list for the UI.
+ * Extracts and preserves any optional V2.1 scene, slot, and style-token metadata.
+ *
  * @param data The structured project data.
  */
-export function flattenTimelineData(data: ProjectDataV2): { items: TimelineItem[], layerCount: number, layers: TimelineLayer[], settings?: { activePresetId?: string } } {
+export function flattenTimelineData(data: ProjectDataV2): FlattenedTimelineResult {
     if (!data || !Array.isArray(data.layers)) {
         return { items: [], layerCount: 2, layers: [] };
     }
@@ -145,6 +192,11 @@ export function flattenTimelineData(data: ProjectDataV2): { items: TimelineItem[
         items: flatItems,
         layerCount: Math.max(maxVisualOrder + 1, 2),
         layers: data.layers,
-        settings: data.settings
+        settings: data.settings,
+        scenes: Array.isArray(data.scenes) ? data.scenes : undefined,
+        assetSlots: data.assetSlots && typeof data.assetSlots === 'object' ? data.assetSlots : undefined,
+        styleTokens: data.styleTokens,
+        aiMetadata: data.aiMetadata,
+        schemaRevision: data.schemaRevision,
     };
 }

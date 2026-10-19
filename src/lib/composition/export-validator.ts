@@ -157,7 +157,7 @@ export class ExportValidator {
     }
 
     // Audio stream validation
-    if (layer.type === 'audio') {
+    if (layer.type === 'audio' || layer.type === 'voice' || layer.type === 'music') {
       if (layer.audioData) {
         if (layer.audioData.fadeInFrames < 0 || layer.audioData.fadeOutFrames < 0) {
           throw new ExportEngineError({

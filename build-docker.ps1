@@ -1,5 +1,5 @@
 param (
-    [string]$Tag = "v162"
+    [string]$Tag = "v165"
 )
 
 # 1. Load environment variables from .env.local if present
@@ -35,16 +35,16 @@ Write-Host " Wasabi S3: $S3_ENDPOINT ($S3_BUCKET)" -ForegroundColor Gray
 Write-Host "==========================================================" -ForegroundColor Cyan
 
 docker build --network=host `
-  --build-arg NEXT_PUBLIC_HASURA_GRAPHQL_URL="$HASURA_URL" `
-  --build-arg NEXT_PUBLIC_BASE_URL="$BASE_URL" `
-  --build-arg NEXT_PUBLIC_POSTHOG_KEY="$POSTHOG_KEY" `
-  --build-arg NEXT_PUBLIC_POSTHOG_HOST="$POSTHOG_HOST" `
-  --build-arg NEXT_PUBLIC_WEBSITE_IS_FREE="$IS_FREE" `
-  --build-arg NEXT_PUBLIC_AWS_S3_BUCKET_NAME="$S3_BUCKET" `
-  --build-arg NEXT_PUBLIC_AWS_REGION="$S3_REGION" `
-  --build-arg NEXT_PUBLIC_AWS_S3_ENDPOINT="$S3_ENDPOINT" `
-  -t youssefessa2004/studo:$Tag `
-  -t youssefessa2004/studo:latest .
+    --build-arg NEXT_PUBLIC_HASURA_GRAPHQL_URL="$HASURA_URL" `
+    --build-arg NEXT_PUBLIC_BASE_URL="$BASE_URL" `
+    --build-arg NEXT_PUBLIC_POSTHOG_KEY="$POSTHOG_KEY" `
+    --build-arg NEXT_PUBLIC_POSTHOG_HOST="$POSTHOG_HOST" `
+    --build-arg NEXT_PUBLIC_WEBSITE_IS_FREE="$IS_FREE" `
+    --build-arg NEXT_PUBLIC_AWS_S3_BUCKET_NAME="$S3_BUCKET" `
+    --build-arg NEXT_PUBLIC_AWS_REGION="$S3_REGION" `
+    --build-arg NEXT_PUBLIC_AWS_S3_ENDPOINT="$S3_ENDPOINT" `
+    -t youssefessa2004/studo:$Tag `
+    -t youssefessa2004/studo:latest .
 
 if ($LASTEXITCODE -eq 0) {
     Write-Host ""
@@ -52,7 +52,8 @@ if ($LASTEXITCODE -eq 0) {
     Write-Host "To push to Docker Hub, run:" -ForegroundColor Cyan
     Write-Host "docker push youssefessa2004/studo:$Tag" -ForegroundColor Yellow
     Write-Host "docker push youssefessa2004/studo:latest" -ForegroundColor Yellow
-} else {
+}
+else {
     Write-Host ""
     Write-Host "[ERROR] Build failed with exit code $LASTEXITCODE" -ForegroundColor Red
 }

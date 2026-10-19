@@ -14,6 +14,7 @@
 
 import { CanonicalComposition, CanonicalLayer } from './types';
 import { FrameEvaluator, EvaluatedFrame, EvaluatedVisualLayer } from './evaluator';
+import { evaluateLayerAnimation } from './animation-evaluator';
 import { detectTextDirection } from '../subtitleSegmentation';
 import { Input, ALL_FORMATS, BlobSource, VideoSampleSink, VideoSample } from 'mediabunny';
 import { SharedTextLayoutEngine, TextLayoutOptions, ComputedTextLayout } from './text-layout';
@@ -75,6 +76,12 @@ export function resolvePlayableMediaUrl(rawUrl?: string): string {
   if (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://')) {
     const fullWasabi = `https://s3.eu-south-1.wasabisys.com/voicestudio/${rawUrl.replace(/^\/+/, '')}`;
     return `/api/asset-proxy?url=${encodeURIComponent(fullWasabi)}`;
+  }
+
+  // 5. External HTTP/HTTPS URLs (Stock media CDNs, Pixabay, etc.)
+  // Under COEP: require-corp, external media must be proxied through same-origin asset-proxy
+  if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
+    return `/api/asset-proxy?url=${encodeURIComponent(rawUrl)}`;
   }
 
   return rawUrl;
@@ -371,6 +378,9 @@ export class WebGPUCompositor {
       // 2. Render Active Visual Layers in Ascending zIndex Order
       for (const visual of evaluated.activeVisualLayers) {
         const layer = visual.layer;
+        if (layer.type === 'audio' || layer.type === 'voice' || layer.type === 'music') {
+          continue;
+        }
         const tf = layer.transform;
         const opacity = visual.effectiveOpacity * tf.opacity;
 
@@ -382,6 +392,21 @@ export class WebGPUCompositor {
         let flashOpacity = 0;
         let transFilter: string | null = null;
         let transClip: ((ctx: CanvasRenderingContext2D, w: number, h: number) => void) | null = null;
+
+        let animTranslateX = 0;
+        let animTranslateY = 0;
+        let animScale = 1;
+
+        if (layer.animation) {
+          const compFps = composition.fps || fps || 30;
+          const totalDurationSec = (layer.durationFrames || compFps) / compFps;
+          const localTime = visual.localTimeSeconds ?? (visual.localFrame / compFps);
+          const anim = evaluateLayerAnimation(layer.animation, localTime, totalDurationSec);
+          effectiveOpacity *= anim.opacityMultiplier;
+          animScale *= anim.scaleMultiplier;
+          animTranslateX += anim.translateX;
+          animTranslateY += anim.translateY;
+        }
 
         const transIn = (layer as any).transitions?.in;
         const transOut = (layer as any).transitions?.out;
@@ -829,14 +854,17 @@ export class WebGPUCompositor {
 
         // Coordinate Translation to Layer Anchor Point
         // In CanonicalTransform, (tf.x, tf.y) specifies the exact canvas pixel coordinate where the anchor sits
-        const posX = tf.x + transTranslateX;
-        const posY = tf.y + transTranslateY;
+        const posX = tf.x + transTranslateX + animTranslateX;
+        const posY = tf.y + transTranslateY + animTranslateY;
 
         this.ctx.translate(posX, posY);
         if (tf.rotation !== 0) {
           this.ctx.rotate((tf.rotation * Math.PI) / 180);
         }
-        this.ctx.scale((tf.scaleX ?? 1) * transScale, (tf.scaleY ?? 1) * transScale);
+        this.ctx.scale(
+          (tf.scaleX ?? 1) * transScale * animScale,
+          (tf.scaleY ?? 1) * transScale * animScale
+        );
 
         const drawX = -tf.width * (tf.anchorX ?? 0.5);
         const drawY = -tf.height * (tf.anchorY ?? 0.5);

@@ -49,6 +49,8 @@ export function PreviewArea({ studio }: PreviewAreaProps) {
         isPlaying={isPlaying}
         currentTime={currentTime}
         playbackRate={playbackRate}
+        isBuffering={studio.isBuffering}
+        onBufferingChange={studio.setIsBuffering}
         onPlayPause={() => timelineRef.current?.togglePlayPause()}
         onSeek={(t: number) => timelineRef.current?.seek(t)}
         onVolumeChange={handleUpdateVolume}

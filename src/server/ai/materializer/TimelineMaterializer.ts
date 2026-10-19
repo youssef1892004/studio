@@ -69,7 +69,7 @@ export class TimelineMaterializer {
       const imagesCount = videoTrackItems.filter(i => i.type === 'image').length;
       const videosCount = videoTrackItems.filter(i => i.type === 'video' || i.type === 'scene').length;
       const textCount = videoTrackItems.filter(i => i.type === 'text').length;
-      const audioCount = videoTrackItems.filter(i => i.type === 'audio' || i.type === 'music' || i.type === 'voice').length;
+      const audioCount = videoTrackItems.filter(i => i.type === 'audio' || i.type === 'music' || i.type === 'voice' || i.type === 'sfx').length;
       const warningsCount = pipelineResult.validation.warnings || 0;
       const errorsCount = pipelineResult.validation.errors.filter(e => e.severity === 'ERROR').length;
 

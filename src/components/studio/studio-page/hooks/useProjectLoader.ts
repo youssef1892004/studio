@@ -34,6 +34,11 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
     setTimelineLoaded,
     lastSavedCardsState,
     lastSavedTimelineState,
+    setScenes,
+    setAssetSlots,
+    setStyleTokens,
+    setAiMetadata,
+    setSchemaRevision,
   } = state;
   const { resetHistory } = history;
 
@@ -89,12 +94,23 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
         let loadedItems: any[] = [];
         let loadedLayers: TimelineLayer[] = [];
         let layerCount = 2;
+        let loadedScenes: any[] = [];
+        let loadedAssetSlots: Record<string, any> = {};
+        let loadedStyleTokens: any = undefined;
+        let loadedAiMetadata: any = undefined;
+        let loadedSchemaRevision = "2.0";
 
         if (projectData.blocks_json) {
           const timeline = parseTimelineFromBlocksJson(projectData.blocks_json);
           loadedItems = timeline.items;
           loadedLayers = timeline.layers;
           layerCount = timeline.layerCount;
+          loadedScenes = timeline.scenes || [];
+          loadedAssetSlots = timeline.assetSlots || {};
+          loadedStyleTokens = timeline.styleTokens;
+          loadedAiMetadata = timeline.aiMetadata;
+          loadedSchemaRevision = timeline.schemaRevision || "2.0";
+
           if (timeline.activePresetId) {
             setActivePresetId(timeline.activePresetId);
           }
@@ -102,15 +118,37 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
           setVideoTrackItems(loadedItems);
           setManualLayerCount(layerCount);
           setLayersState(loadedLayers); // Sync V2 layers
+          setScenes(loadedScenes);
+          setAssetSlots(loadedAssetSlots);
+          setStyleTokens(loadedStyleTokens);
+          setAiMetadata(loadedAiMetadata);
+          setSchemaRevision(loadedSchemaRevision);
+
           if (lastSavedTimelineState) {
-            lastSavedTimelineState.current = JSON.stringify(loadedItems);
+            lastSavedTimelineState.current = JSON.stringify({
+              items: loadedItems,
+              scenes: loadedScenes,
+              assetSlots: loadedAssetSlots,
+              styleTokens: loadedStyleTokens,
+            });
           }
         } else {
           setVideoTrackItems([]);
           setManualLayerCount(2);
           setLayersState([]);
+          setScenes([]);
+          setAssetSlots({});
+          setStyleTokens(undefined);
+          setAiMetadata(undefined);
+          setSchemaRevision("2.0");
+
           if (lastSavedTimelineState) {
-            lastSavedTimelineState.current = JSON.stringify([]);
+            lastSavedTimelineState.current = JSON.stringify({
+              items: [],
+              scenes: [],
+              assetSlots: {},
+              styleTokens: undefined,
+            });
           }
         }
 
@@ -141,6 +179,8 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
           videoTrackItems: loadedItems,
           layersState: loadedLayers,
           manualLayerCount: Math.max(1, loadedLayers.length),
+          scenes: loadedScenes,
+          assetSlots: loadedAssetSlots,
         });
       } catch (err) {
         console.error("Failed to fetch project data:", err);

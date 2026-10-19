@@ -40,6 +40,8 @@ export interface DeterministicPreviewRendererProps {
   readonly onSafeZoneChange?: (zone: string) => void;
   /** Exposes the canvas container ref so the header can request fullscreen on it */
   readonly onContainerRef?: (el: HTMLDivElement | null) => void;
+  readonly isBuffering?: boolean;
+  readonly onBufferingChange?: (isBuffering: boolean) => void;
 }
 
 // Module-level video pool to preserve hardware decoders across timeline changes
@@ -63,6 +65,8 @@ export const DeterministicPreviewRenderer: React.FC<DeterministicPreviewRenderer
   activeSafeZone: activeSafeZoneProp,
   onSafeZoneChange: onSafeZoneChangeProp,
   onContainerRef,
+  isBuffering = false,
+  onBufferingChange,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   // Safe zone — prefer lifted prop, fall back to canvasSettings
@@ -144,8 +148,7 @@ export const DeterministicPreviewRenderer: React.FC<DeterministicPreviewRenderer
 
   useEffect(() => {
     const handleFullscreenChange = () => {
-      // keep in sync if fullscreen is triggered from outside (e.g. OS shortcut)
-      // nothing to sync here since header owns fullscreen UI
+      // keep in sync if fullscreen is triggered from outside
     };
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
@@ -157,6 +160,15 @@ export const DeterministicPreviewRenderer: React.FC<DeterministicPreviewRenderer
       className="relative w-full h-full flex flex-col items-center justify-center bg-[#03131F] overflow-hidden select-none"
       onClick={() => onSelectLayer?.('')}
     >
+      {/* Media Buffering Feedback Indicator */}
+      {isBuffering && isPlaying && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/25 pointer-events-none backdrop-blur-[1px] transition-opacity duration-150">
+          <div className="flex items-center gap-2.5 px-4 py-2 rounded-full bg-gray-900/85 border border-white/10 text-white shadow-2xl">
+            <div className="w-3.5 h-3.5 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+            <span className="text-xs font-medium tracking-wide">جاري التجهيز...</span>
+          </div>
+        </div>
+      )}
 
       {/* Main Canonical Composition Viewport Surface */}
       <div className="relative w-full h-full flex items-center justify-center pointer-events-auto">

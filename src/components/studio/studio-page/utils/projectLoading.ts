@@ -1,4 +1,12 @@
-import type { ProjectDataV2, StudioBlock, TimelineLayer } from "@/lib/types";
+import type {
+  ProjectDataV2,
+  StudioBlock,
+  TimelineLayer,
+  VideoSceneDefinition,
+  AssetSlot,
+  SharedStyleTokens,
+  ProjectAIMetadata,
+} from "@/lib/types";
 import { flattenTimelineData } from "@/lib/timeline-adapters";
 import { normalizeTransform } from "./normalizeTransform";
 
@@ -7,12 +15,18 @@ export interface LoadedTimeline {
   layers: TimelineLayer[];
   layerCount: number;
   activePresetId?: string;
+  scenes?: VideoSceneDefinition[];
+  assetSlots?: Record<string, AssetSlot>;
+  styleTokens?: SharedStyleTokens;
+  aiMetadata?: ProjectAIMetadata;
+  schemaRevision?: string;
 }
 
 /**
  * Reads the timeline stored in a project's `blocks_json`.
  *
- * - V2 (`kind: "projectData"`): layer-based data, flattened via `flattenTimelineData`.
+ * - V2 / V2.1 (`kind: "projectData"`): layer-based data, flattened via `flattenTimelineData`.
+ *   Preserves optional scenes, assetSlots, styleTokens, and aiMetadata.
  * - V1 (flat array): legacy items; the "settings" pseudo-item is extracted (and removed from the array in place),
  *   items are sanitised and the layer count is derived from their layer indexes.
  */
@@ -21,6 +35,11 @@ export function parseTimelineFromBlocksJson(blocksJson: any): LoadedTimeline {
   let loadedLayers: TimelineLayer[] = [];
   let layerCount = 2;
   let activePresetId: string | undefined;
+  let scenes: VideoSceneDefinition[] | undefined = undefined;
+  let assetSlots: Record<string, AssetSlot> | undefined = undefined;
+  let styleTokens: SharedStyleTokens | undefined = undefined;
+  let aiMetadata: ProjectAIMetadata | undefined = undefined;
+  let schemaRevision: string | undefined = undefined;
 
   let parsed = blocksJson;
   if (typeof parsed === "string") {
@@ -38,7 +57,7 @@ export function parseTimelineFromBlocksJson(blocksJson: any): LoadedTimeline {
     !Array.isArray(parsed) &&
     (parsed.kind === "projectData" || Array.isArray(parsed.layers))
   ) {
-    console.log("[Persistence] Loading V2 Project Data");
+    console.log("[Persistence] Loading V2/V2.1 Project Data");
     const projectDataV2 = parsed as ProjectDataV2;
     const flattened = flattenTimelineData(projectDataV2);
 
@@ -52,6 +71,11 @@ export function parseTimelineFromBlocksJson(blocksJson: any): LoadedTimeline {
     if (flattened.settings?.activePresetId) {
       activePresetId = flattened.settings.activePresetId;
     }
+    scenes = flattened.scenes;
+    assetSlots = flattened.assetSlots;
+    styleTokens = flattened.styleTokens;
+    aiMetadata = flattened.aiMetadata;
+    schemaRevision = flattened.schemaRevision;
   }
   // V1: Legacy Flat Array
   else if (Array.isArray(parsed)) {
@@ -97,6 +121,11 @@ export function parseTimelineFromBlocksJson(blocksJson: any): LoadedTimeline {
     layers: loadedLayers,
     layerCount,
     activePresetId,
+    scenes,
+    assetSlots,
+    styleTokens,
+    aiMetadata,
+    schemaRevision,
   };
 }
 

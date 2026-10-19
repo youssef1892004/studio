@@ -30,6 +30,7 @@ interface SidebarItem {
 }
 
 const sidebarItems: SidebarItem[] = [
+  { id: "ai_director", label: "AI Director", icon: Wand2 },
   { id: "media", label: "Media", icon: Cloud },
   { id: "image", label: "AI Image", icon: ImageIcon },
   { id: "text", label: "Text", icon: Type },

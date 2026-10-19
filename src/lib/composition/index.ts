@@ -37,4 +37,4 @@ export * from './trusted-mp4-muxer';
 export * from './audio-pipeline';
 export * from './export-guardrail';
 export * from './text-layout';
-
+export * from './animation-evaluator';

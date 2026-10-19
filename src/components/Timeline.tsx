@@ -5,6 +5,7 @@ import { MAX_TIMELINE_DURATION } from '@/lib/constants';
 import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react';
 import { MediaClassifier } from '@/lib/media/MediaClassifier';
 import { useAssetBuffer, ensureAssetBuffered } from './studio/hooks/useAssetBuffer';
+import { resolvePlayableMediaUrl } from './studio/preview/VideoLayerRenderer';
 import { useVideoThumbnail } from './studio/hooks/useVideoThumbnail';
 import { PerformanceHUD, generateStressTestClips } from './timeline/PerformanceHUD';
 import { v4 as uuidv4 } from 'uuid';
@@ -20,11 +21,27 @@ import { getVisibleItems } from './timeline/utils/viewportEngine';
 import { useTimelineSelection, TrackLayout } from './timeline/hooks/useTimelineSelection';
 import { usePlaybackClock } from './timeline/hooks/usePlaybackClock';
 import { findEligibleBoundaries, removeTransitionFromBoundary, updateTransitionDuration, type TimelineBoundary } from '@/lib/transitions/transition-boundary';
+import toast from 'react-hot-toast';
+import Button from '@/components/ui/Button';
+import { usePerformance } from '@/contexts/PerformanceContext';
 
 // --- Timeline Audio Player Component ---
 const TimelineAudioPlayer = React.memo(({ item, currentTime, isPlaying, playbackRate, masterVolume }: any) => {
     const audioRef = useRef<HTMLAudioElement>(null);
     const lastIdRef = useRef<string | null>(null);
+
+    // Unmount cleanup: ensure audio element pauses when unmounted or filtered out
+    useEffect(() => {
+        return () => {
+            if (audioRef.current) {
+                try {
+                    audioRef.current.pause();
+                } catch {
+                    // ignore
+                }
+            }
+        };
+    }, []);
 
     useEffect(() => {
         if (!audioRef.current || !item) return;
@@ -38,18 +55,34 @@ const TimelineAudioPlayer = React.memo(({ item, currentTime, isPlaying, playback
             ? `/api/asset-proxy?url=${encodeURIComponent(url)}`
             : url;
 
-        // 2. Set src if changed
+        // 2. Set src if changed (do NOT eagerly play here — wait for shouldPlay check in Step 6)
         if (lastIdRef.current !== item.id || !el.src) {
             lastIdRef.current = item.id;
             el.src = targetSrc;
-            if (isPlaying) el.play().catch(() => { });
         }
 
         // 3. Sync Time
         const itemOffset: number = item.mediaStartOffset || 0;
         const trackOffset = Math.max(0, currentTime - item.start + itemOffset);
-        if (Math.abs(el.currentTime - trackOffset) > 0.25) {
-            el.currentTime = trackOffset;
+        const drift = Math.abs(el.currentTime - trackOffset);
+
+        const isActive = currentTime >= item.start && currentTime <= (item.start + item.duration);
+        const shouldPlay = isPlaying && isActive;
+
+        if (!el.seeking) {
+            if (el.paused) {
+                // When paused or stopped, maintain accurate playhead alignment
+                if (drift > 0.04) {
+                    el.currentTime = trackOffset;
+                }
+            } else if (shouldPlay) {
+                // While actively playing, NEVER seek for minor or moderate timing differences.
+                // Seeking a playing HTMLAudioElement flushes decoded PCM buffers and creates audible clicks/ticks.
+                // Only seek if a genuine scrub or timeline jump occurred (drift > 0.8s).
+                if (drift > 0.8) {
+                    el.currentTime = trackOffset;
+                }
+            }
         }
 
         // 4. Sync Speed
@@ -71,10 +104,11 @@ const TimelineAudioPlayer = React.memo(({ item, currentTime, isPlaying, playback
         }
 
         // 6. Play/Pause
-        const isActive = currentTime >= item.start && currentTime <= (item.start + item.duration);
-        const shouldPlay = isPlaying && isActive;
-
         if (shouldPlay && el.paused) {
+            // Align time before triggering playback if needed
+            if (drift > 0.04 && !el.seeking) {
+                el.currentTime = trackOffset;
+            }
             el.play().catch(() => { });
         } else if (!shouldPlay && !el.paused) {
             el.pause();
@@ -83,9 +117,6 @@ const TimelineAudioPlayer = React.memo(({ item, currentTime, isPlaying, playback
 
     return <audio ref={audioRef} preload="auto" className="hidden" />;
 });
-import toast from 'react-hot-toast';
-import Button from '@/components/ui/Button';
-import { usePerformance } from '@/contexts/PerformanceContext';
 
 // Dynamically loaded heavy components — loading fallbacks prevent silent blank renders on chunk load failure
 const WaveformSegment = dynamic(() => import('./WaveformSegment'), {
@@ -102,6 +133,11 @@ const CreatorModeOverlay = dynamic(() => import('./timeline/CreatorModeOverlay')
 const ALLOWED_PROXY_DOMAINS: string[] = [
     's3.eu-south-1.wasabisys.com',
     's3.amazonaws.com',
+    'pixabay.com',
+    'cdn.pixabay.com',
+    'vimeocdn.com',
+    'images.unsplash.com',
+    'commondatastorage.googleapis.com',
     ...(process.env.NEXT_PUBLIC_ALLOWED_MEDIA_DOMAINS?.split(',').map(d => d.trim()) ?? []),
 ];
 
@@ -115,7 +151,7 @@ const isAllowedUrl = (url: string): boolean => {
     }
 };
 
-const TRACK_HEIGHT = 80;
+const TRACK_HEIGHT = 48;
 
 // --- Types & Mock Data ---
 
@@ -151,10 +187,10 @@ const toProxiedUrl = (url: string, kind: 'audio' | 'video'): string => {
 };
 
 const BufferedTimelineMedia: React.FC<{ mediaUrl: string; isVideo: boolean; item: any }> = ({ mediaUrl, isVideo, item }) => {
-    const bufferedUrl = useAssetBuffer(mediaUrl);
-    const thumbUrl = useVideoThumbnail(isVideo ? bufferedUrl : undefined);
+    const streamUrl = isVideo ? resolvePlayableMediaUrl(mediaUrl) : (useAssetBuffer(mediaUrl) || mediaUrl);
+    const thumbUrl = useVideoThumbnail(isVideo ? streamUrl : undefined);
 
-    if (!bufferedUrl) {
+    if (!streamUrl) {
         return (
             <div className="w-full h-full flex items-center justify-center bg-black">
                 <div className="animate-pulse rounded-full w-4 h-4 bg-white/20" />
@@ -186,7 +222,7 @@ const BufferedTimelineMedia: React.FC<{ mediaUrl: string; isVideo: boolean; item
             <div
                 className="w-full h-full opacity-80"
                 style={{
-                    backgroundImage: `url(${bufferedUrl})`,
+                    backgroundImage: `url(${streamUrl})`,
                     backgroundRepeat: 'repeat-x',
                     backgroundSize: 'auto 100%',
                     backgroundPosition: 'left center'
@@ -202,12 +238,8 @@ export const resolveMediaDimensions = async (url: string, kind: 'video' | 'image
         return { width: 1920, height: 1080 }; // Default
     }
 
-    let finalUrl = url;
-    try {
-        finalUrl = await ensureAssetBuffered(url);
-    } catch (e) {
-        console.error("Failed to buffer asset for metadata", e);
-    }
+    // Use streaming Range URL for fast metadata probing without downloading the entire file into RAM
+    const finalUrl = resolvePlayableMediaUrl(url);
 
     return new Promise((resolve, reject) => {
         // For video
@@ -306,7 +338,11 @@ const resolveMediaDuration = async (url: string, kind: 'audio' | 'video'): Promi
     }
     let finalUrl = url;
     try {
-        finalUrl = await ensureAssetBuffered(url);
+        if (kind === 'video') {
+            finalUrl = resolvePlayableMediaUrl(url);
+        } else {
+            finalUrl = await ensureAssetBuffered(url);
+        }
     } catch (e) {
         console.error("Failed to buffer asset for duration", e);
     }
@@ -578,26 +614,23 @@ const TrackHeader: React.FC<TrackHeaderProps> = ({ track, isActive, onToggleMute
 
     return (
         <div
-            className={`w-48 flex-shrink-0 bg-card/50 backdrop-blur-sm border-r border-white/10 border-b border-white/5 flex items-center justify-between px-3 group hover:bg-white/5 transition-colors ${isActive ? 'bg-primary/10 border-l-2 border-l-primary' : ''}`}
+            className={`w-48 flex-shrink-0 bg-card/50 backdrop-blur-sm border-r border-white/10 border-b border-white/5 flex items-center justify-between px-2.5 group hover:bg-white/5 transition-colors ${isActive ? 'bg-primary/10 border-l-2 border-l-primary' : ''}`}
             style={{ height: TRACK_HEIGHT }}
         >
-            <div className="flex flex-col flex-1 mr-2">
+            <div className="flex flex-col flex-1 mr-2 min-w-0">
                 {isEditing ? (
                     <input
                         autoFocus
-                        className="bg-black/50 text-white text-sm px-1 py-0.5 rounded border border-primary/50 outline-none w-full"
+                        className="bg-black/50 text-white text-xs px-1 py-0.5 rounded border border-primary/50 outline-none w-full"
                         value={editName}
                         onChange={e => setEditName(e.target.value)}
                         onBlur={handleSave}
                         onKeyDown={handleKeyDown}
-                        // Stop propagation to prevent drag start on input?
-                        // Actually parent is draggable.
-                        // We must prevent drag start if clicking on input.
                         onMouseDown={e => e.stopPropagation()}
                     />
                 ) : (
                     <span
-                        className="text-gray-200 font-medium text-sm truncate w-full cursor-text hover:text-white transition-colors select-none"
+                        className="text-gray-200 font-medium text-xs truncate w-full cursor-text hover:text-white transition-colors select-none"
                         title={track.name}
                         onDoubleClick={() => setIsEditing(true)}
                     >
@@ -605,11 +638,11 @@ const TrackHeader: React.FC<TrackHeaderProps> = ({ track, isActive, onToggleMute
                     </span>
                 )}
                 <div className="flex items-center justify-between w-full mt-0.5">
-                    <span className="text-[11px] text-muted-foreground capitalize">
+                    <span className="text-[10px] text-muted-foreground capitalize truncate">
                         {track.type === 'music' ? 'Audio / SFX' : (track.name.toLowerCase().includes('audio') || track.name.toLowerCase().includes('sfx') ? 'Audio' : track.type)}
                     </span>
                     <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity" onClick={e => e.stopPropagation()} onMouseDown={e => e.stopPropagation()}>
-                        <Volume2 size={10} className="text-gray-500" />
+                        <Volume2 size={9} className="text-gray-500" />
                         <input
                             type="range"
                             min="0"
@@ -617,29 +650,22 @@ const TrackHeader: React.FC<TrackHeaderProps> = ({ track, isActive, onToggleMute
                             step="0.01"
                             value={track.items.length > 0 ? (track.items[0] as any).volume ?? 1 : 1}
                             onChange={(e) => onVolumeChange?.(parseFloat(e.target.value))}
-                            className="w-12 h-1 accent-primary cursor-pointer outline-none bg-gray-700 rounded-lg appearance-none [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-2 [&::-webkit-slider-thumb]:h-2 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:rounded-full"
-                            title="Track Volume"
+                            className="w-10 h-1 accent-primary cursor-pointer outline-none bg-gray-700 rounded-lg appearance-none [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-2 [&::-webkit-slider-thumb]:h-2 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:rounded-full"
+                            title="مستوى صوت المسار"
                         />
                     </div>
                 </div>
             </div>
-            <div className="flex gap-1 flex-col items-end justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                <div className="flex gap-1">
-                    <button onClick={onToggleHide} className={`p-1 rounded hover:bg-white/10 ${track.isHidden ? 'text-primary' : 'text-gray-400'}`}>
-                        {track.isHidden ? <EyeOff size={14} /> : <Eye size={14} />}
-                    </button>
-                    <button onClick={onToggleMute} className={`p-1 rounded hover:bg-white/10 ${track.isMuted ? 'text-primary' : 'text-gray-400'}`}>
-                        {track.isMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-                    </button>
-                </div>
-                <div className="flex gap-1 mt-0.5">
-                    <button onClick={onToggleLock} className={`p-1 rounded hover:bg-white/10 ${track.isLocked ? 'text-primary' : 'text-gray-400'}`}>
-                        {track.isLocked ? <Lock size={14} /> : <Unlock size={14} />}
-                    </button>
-                    <button onClick={(e) => { e.stopPropagation(); onDelete(); }} className="p-1 rounded hover:bg-red-500/20 text-gray-400 hover:text-red-500" title="Delete Layer">
-                        <Trash2 size={14} />
-                    </button>
-                </div>
+            <div className="flex gap-0.5 items-center justify-end opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                <button onClick={onToggleHide} className={`p-1 rounded hover:bg-white/10 ${track.isHidden ? 'text-primary' : 'text-gray-400'}`} title={track.isHidden ? "إظهار المسار" : "إخفاء المسار"}>
+                    {track.isHidden ? <EyeOff size={13} /> : <Eye size={13} />}
+                </button>
+                <button onClick={onToggleLock} className={`p-1 rounded hover:bg-white/10 ${track.isLocked ? 'text-primary' : 'text-gray-400'}`} title={track.isLocked ? "إلغاء القفل" : "قفل المسار"}>
+                    {track.isLocked ? <Lock size={13} /> : <Unlock size={13} />}
+                </button>
+                <button onClick={(e) => { e.stopPropagation(); onDelete(); }} className="p-1 rounded hover:bg-red-500/20 text-gray-400 hover:text-red-500" title="حذف المسار">
+                    <Trash2 size={13} />
+                </button>
             </div>
         </div>
     );
@@ -727,6 +753,7 @@ interface TimelineProps {
     isCreatorMode?: boolean;
     creatorPlatform?: 'tiktok' | 'reels' | 'shorts';
     showDebugTools?: boolean;
+    isBuffering?: boolean;
 }
 
 export interface TimelineHandle {
@@ -747,7 +774,8 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     onDeleteLayer, onClearLayer, onDuplicateLayer, onItemAdded,
     // [CREATOR MODE]
     isCreatorMode = false, creatorPlatform = 'tiktok',
-    showDebugTools = false
+    showDebugTools = false,
+    isBuffering = false,
 }, ref) => {
 
     // [FIX] Centralized media URL helper - supports http, blob, relative paths, and UUIDs
@@ -1152,12 +1180,12 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             i.type === 'image' || i.type === 'scene' || i.type === 'video' || i.type === 'text'
         );
 
-        let maxVisualLayer = 0;
+        let maxVisualLayer = -1;
         visualItems.forEach(i => maxVisualLayer = Math.max(maxVisualLayer, i.layerIndex || 0));
 
         // Use only visual layers from layersState
         const visualLayers = layers?.filter(l => l.type !== 'audio') || [];
-        const layerCount = Math.max(maxVisualLayer + 1, visualLayers.length, manualLayerCount);
+        const layerCount = Math.max(maxVisualLayer + 1, visualLayers.length, 1);
 
         const visualByLayer = new Map<number, TimelineItem[]>();
         for (const item of visualItems) {
@@ -1166,9 +1194,9 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             visualByLayer.get(l)!.push(item);
         }
 
-        // Audio items: SFX (audio), voiceover (voice), music (music)
+        // Audio items: SFX (audio/sfx), voiceover (voice), music (music)
         const audioItems = videoTrackItems.filter(i =>
-            i.type === 'music' || i.type === 'audio' || i.type === 'voice'
+            i.type === 'music' || i.type === 'audio' || i.type === 'voice' || i.type === 'sfx'
         );
         const audioByLayer = new Map<number, TimelineItem[]>();
         for (const item of audioItems) {
@@ -1177,9 +1205,10 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             audioByLayer.get(l)!.push(item);
         }
 
-        let maxAudioLayer = 0;
+        let maxAudioLayer = -1;
         audioItems.forEach(i => maxAudioLayer = Math.max(maxAudioLayer, i.layerIndex || 0));
-        const audioLayerCount = Math.max(2, maxAudioLayer + 1);
+        const audioLayers = layers?.filter(l => l.type === 'audio') || [];
+        const audioLayerCount = Math.max(audioItems.length > 0 ? maxAudioLayer + 1 : 0, audioLayers.length, audioItems.length > 0 ? 1 : (audioLayers.length > 0 ? 1 : 0));
 
         const videoTracks: Track[] = [];
         for (let i = 0; i < layerCount; i++) {
@@ -1196,10 +1225,13 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
         const musicTracks: Track[] = [];
         for (let i = 0; i < audioLayerCount; i++) {
+            const audioLayer = audioLayers[i];
             musicTracks.push({
                 id: `t-music-${i}`,
                 type: 'music',
-                name: i === 0 ? 'Voice / Audio' : `Audio / SFX ${i + 1}`,
+                name: audioLayer?.name || (i === 0 ? 'Voice / Audio' : `Audio / SFX ${i + 1}`),
+                isLocked: audioLayer?.isLocked,
+                isHidden: audioLayer ? !audioLayer.isVisible : false,
                 items: audioByLayer.get(i) ?? []
             });
         }
@@ -1208,7 +1240,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             ...videoTracks,
             ...musicTracks
         ];
-    }, [videoTrackItems, manualLayerCount, layers]);
+    }, [videoTrackItems, layers]);
 
     const boundariesWithTransitions = useMemo(() => {
         const boundaries = findEligibleBoundaries(videoTrackItems);
@@ -1285,12 +1317,18 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                     if (res.ok) {
                         const resData = await res.json();
                         if (onVideoTrackUpdate && resData.url) {
-                            // Replace blob URL with persistent S3 URL, then revoke blob
-                            onVideoTrackUpdate(prev => prev.map(i =>
-                                i.id === tempId
-                                    ? { ...i, audioUrl: resData.url, uploadStatus: 'done' }
-                                    : i
-                            ));
+                            // Replace blob URL with persistent S3 URL for all media types, then revoke blob
+                            onVideoTrackUpdate(prev => prev.map(i => {
+                                if (i.id !== tempId) return i;
+                                const isAudio = i.type === 'music' || i.type === 'voice' || i.type === 'audio' || i.type === 'sfx';
+                                return {
+                                    ...i,
+                                    url: resData.url,
+                                    content: resData.url,
+                                    audioUrl: (isAudio || i.type === 'video') ? resData.url : i.audioUrl,
+                                    uploadStatus: 'done'
+                                };
+                            }));
                             // [LOG-001] Revoke blob URL now that we have the S3 URL
                             URL.revokeObjectURL(url);
                             blobUrlsRef.current.delete(url);
@@ -1374,10 +1412,11 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                             start: dropTime,
                             duration: 5,
                             type: type as 'video' | 'image',
-                            content: file.name,
+                            content: url,
+                            url: url,
                             layerIndex: targetLayer,
                             layerId: targetLayerId,
-                            audioUrl: url,
+                            audioUrl: type === 'video' ? url : undefined,
                             volume: 1,
                             isDurationResolved: false
                         };
@@ -1584,16 +1623,27 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             const primaryItem = movingItems.find(i => i.id === primaryId);
 
             if (primaryItem && movingItems.length > 0) {
-                const isPrimaryAudio = primaryItem.type === 'audio' || primaryItem.type === 'voice' || primaryItem.type === 'music';
-                const isTargetMusic = trackId?.startsWith('t-music-') || trackId === 't-music';
-                const isTargetVideo = trackId?.startsWith('t-video-');
+                const isItemAudio = (item: TimelineItem) => {
+                    return (
+                        item.type === 'audio' ||
+                        item.type === 'voice' ||
+                        item.type === 'music' ||
+                        item.type === 'sfx' ||
+                        MediaClassifier.isAudio(item) ||
+                        (!!(item as any).audioUrl && item.type !== 'video' && item.type !== 'image' && item.type !== 'scene' && item.type !== 'text' && item.type !== 'subtitle')
+                    );
+                };
+
+                const isPrimaryAudio = isItemAudio(primaryItem);
+                const isTargetMusic = trackId?.startsWith('t-music-') || trackId === 't-music' || trackType === 'music';
+                const isTargetVideo = trackId?.startsWith('t-video-') || trackType === 'video' || trackType === 'image';
 
                 // Enforce strict media-to-track compatibility
-                if (isPrimaryAudio && isTargetVideo) {
+                if (isTargetVideo && movingItems.some(i => isItemAudio(i))) {
                     toast.error('لا يمكن نقل عنصر صوتي إلى مسار مرئي / Cannot move audio to a visual track');
                     return;
                 }
-                if (!isPrimaryAudio && isTargetMusic) {
+                if (isTargetMusic && movingItems.some(i => !isItemAudio(i))) {
                     toast.error('لا يمكن نقل عنصر مرئي أو نص إلى مسار صوتي / Cannot move visual or text to an audio track');
                     return;
                 }
@@ -1608,6 +1658,8 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 } else if (isTargetMusic && trackId) {
                     targetLayer = parseInt(trackId.replace('t-music-', ''), 10);
                     if (isNaN(targetLayer) || targetLayer < 0) targetLayer = 0;
+                    const audioLayers = layers?.filter(l => l.type === 'audio') || [];
+                    targetLayerId = audioLayers[targetLayer]?.id || layers?.find(l => l.order === targetLayer && l.type === 'audio')?.id || primaryItem.layerId;
                 }
 
                 // Calculate offsets based on primary item
@@ -1668,14 +1720,26 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                         toast.error('Cannot overlap clips. Move rejected.');
                         return;
                     }
+                } else {
+                    // Audio track lock check
+                    if (layers) {
+                        const audioLayers = layers.filter(l => l.type === 'audio');
+                        const targetTrackLayer = audioLayers[targetLayer] || layers.find(l => l.order === targetLayer && l.type === 'audio');
+                        if (targetTrackLayer && targetTrackLayer.isLocked) {
+                            toast.error('Cannot move items to a locked track');
+                            return;
+                        }
+                    }
                 }
 
                 // Apply Updates via functional update with History, preserving semantic types
                 onVideoTrackUpdate(prev => prev.map(i => {
                     if (movingIdsSet.has(i.id)) {
                         const newLayerIndex = Math.max(0, (i.layerIndex || 0) + layerOffset);
-                        const newLayerId = isPrimaryAudio
-                            ? undefined
+                        const isAudio = isItemAudio(i);
+                        const audioLayers = layers?.filter(l => l.type === 'audio') || [];
+                        const newLayerId = isAudio
+                            ? (audioLayers[newLayerIndex]?.id || layers?.find(l => l.order === newLayerIndex && l.type === 'audio')?.id || i.layerId)
                             : (layers?.find(l => l.order === newLayerIndex && l.type !== 'audio')?.id || targetLayerId || i.layerId);
 
                         return {
@@ -1736,7 +1800,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         playbackRate,
         maxTime: globalMax,
         onEnd: handlePlaybackEnd,
-        onTick: handleTick
+        onTick: handleTick,
     });
 
     const commitTimeRef = useRef(0);
@@ -1760,10 +1824,12 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
     const { isResizing, handleResizeStart, handleResize, handleResizeEnd } = useTimelineResize({
         zoomLevel,
+        timelineScrollRef,
+        scrollLeftRef,
         videoTrackItems,
         onResizeStart: handleBeforeSnapshot,
         onResizeUpdate: (item, newStart, newDuration, finalOffset) => {
-            onVideoTrackUpdate?.(prev => prev.map(i => i.id === item.id ? { ...i, start: newStart, duration: newDuration, mediaStartOffset: finalOffset } : i));
+            (onVideoTrackUpdate as any)?.(prev => prev.map(i => i.id === item.id ? { ...i, start: newStart, duration: newDuration, mediaStartOffset: finalOffset } : i), false);
         },
         onResizeComplete: () => {
             // Commit to history when resize ends
@@ -1911,9 +1977,17 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         if (!onVideoTrackUpdate) return;
 
         const item = videoTrackItems?.find(i => i.id === itemId);
-        if (item?.type === 'audio' && item.audioUrl && item.audioUrl.startsWith('blob:')) {
+        if (item?.audioUrl && item.audioUrl.startsWith('blob:')) {
             try { URL.revokeObjectURL(item.audioUrl); } catch { }
             blobUrlsRef.current.delete(item.audioUrl);
+        }
+        if (item?.url && item.url.startsWith('blob:')) {
+            try { URL.revokeObjectURL(item.url); } catch { }
+            blobUrlsRef.current.delete(item.url);
+        }
+        if (typeof item?.content === 'string' && item.content.startsWith('blob:')) {
+            try { URL.revokeObjectURL(item.content); } catch { }
+            blobUrlsRef.current.delete(item.content);
         }
 
         onVideoTrackUpdate(prev => prev.filter(i => i.id !== itemId), { action: 'DELETE_ITEMS', before: { videoTrackItems } });
@@ -1998,8 +2072,28 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         if (selectedItemIds.length === 0) return;
         const before = { videoTrackItems };
         const selectedSet = new Set(selectedItemIds);
+
+        // Revoke any temporary blob URLs for deleted items
+        videoTrackItems.forEach(item => {
+            if (selectedSet.has(item.id)) {
+                if (item.audioUrl?.startsWith('blob:')) {
+                    try { URL.revokeObjectURL(item.audioUrl); } catch { }
+                    blobUrlsRef.current.delete(item.audioUrl);
+                }
+                if (item.url?.startsWith('blob:')) {
+                    try { URL.revokeObjectURL(item.url); } catch { }
+                    blobUrlsRef.current.delete(item.url);
+                }
+                if (typeof item.content === 'string' && item.content.startsWith('blob:')) {
+                    try { URL.revokeObjectURL(item.content); } catch { }
+                    blobUrlsRef.current.delete(item.content);
+                }
+            }
+        });
+
         onVideoTrackUpdate?.(prev => prev.filter(i => !selectedSet.has(i.id)), { action: 'DELETE_ITEMS', before });
         onMultiSelect?.([]);
+        toast.success(`تم حذف ${selectedItemIds.length} عنصر`);
     }, [selectedTransitionId, selectedItemIds, onVideoTrackUpdate, videoTrackItems, onMultiSelect, handleDeleteTransition]);
 
     const handleTransitionResizeStart = useCallback((e: React.MouseEvent, boundary: TimelineBoundary, edge: 'start' | 'end') => {
@@ -2165,6 +2259,112 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
     const { selectionBox, startSelection, updateSelection, finishSelection } = useTimelineSelection();
 
+    const handleCleanEmptyTracks = useCallback(() => {
+        if (!onDeleteLayer || !layers || layers.length <= 1) return;
+        const visualLayers = layers.filter(l => l.type !== 'audio');
+        const audioLayers = layers.filter(l => l.type === 'audio');
+
+        const emptyVisual = visualLayers.filter(l => {
+            return !videoTrackItems.some(item =>
+                (item.type === 'video' || item.type === 'image' || item.type === 'scene' || item.type === 'text') &&
+                item.layerIndex === l.order
+            );
+        });
+
+        const emptyAudio = audioLayers.filter(l => {
+            return !videoTrackItems.some(item =>
+                (item.type === 'music' || item.type === 'voice' || item.type === 'audio' || item.type === 'sfx') &&
+                item.layerIndex === l.order
+            );
+        });
+
+        let deletedCount = 0;
+        if (visualLayers.length > 1) {
+            const toDeleteVisual = emptyVisual.slice(0, visualLayers.length - 1);
+            toDeleteVisual.forEach(l => {
+                onDeleteLayer(l.id);
+                deletedCount++;
+            });
+        }
+        if (audioLayers.length > 0) {
+            emptyAudio.forEach(l => {
+                onDeleteLayer(l.id);
+                deletedCount++;
+            });
+        }
+
+        if (deletedCount > 0) {
+            toast.success(`تم إزالة ${deletedCount} مسار فارغ`);
+        } else {
+            toast('لا توجد مسارات فارغة إضافية للإزالة', { icon: 'ℹ️' });
+        }
+    }, [onDeleteLayer, layers, videoTrackItems]);
+
+    // Authoritative non-conflicting Timeline navigation:
+    // - Shift + wheel: moves horizontally through time
+    // - Wheel over Time Ruler: moves horizontally through time
+    // - Alt + wheel: moves horizontally through time
+    // - Normal vertical wheel over track lanes: scrolls vertically through tracks (so audio/SFX are fully accessible)
+    // - Horizontal trackpad gestures (deltaX): moves horizontally through time natively
+    // - Ctrl/Cmd + wheel: preserved for zoom interactions
+    useEffect(() => {
+        const el = timelineScrollRef.current;
+        if (!el) return;
+
+        const handleWheel = (e: WheelEvent) => {
+            if (e.ctrlKey || e.metaKey) return; // Allow pinch-zoom / Ctrl+wheel zoom
+
+            const target = e.target as HTMLElement | null;
+            const isOverRuler = !!target?.closest?.('.sticky') || !!target?.closest?.('[data-timeline-ruler]');
+
+            // 1. Shift + vertical wheel -> horizontal time navigation
+            if (e.shiftKey && e.deltaY !== 0) {
+                e.preventDefault();
+                el.scrollLeft += e.deltaY;
+                return;
+            }
+
+            // 2. Wheel over Time Ruler -> horizontal time navigation
+            if (isOverRuler && e.deltaY !== 0 && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                e.preventDefault();
+                el.scrollLeft += e.deltaY;
+                return;
+            }
+
+            // 3. Alt + vertical wheel -> explicit horizontal time navigation helper
+            if (e.altKey && e.deltaY !== 0) {
+                e.preventDefault();
+                el.scrollLeft += e.deltaY;
+                return;
+            }
+
+            // 4. Normal vertical wheel over track lanes:
+            // Do NOT touch el.scrollLeft! Browser natively scrolls el.scrollTop so the user
+            // can reach all lower audio, voiceover, and SFX tracks reliably.
+        };
+
+        el.addEventListener('wheel', handleWheel, { passive: false });
+
+        // Forward wheel over track headers to scroll timeline tracks vertically
+        const headersEl = headersScrollRef.current;
+        const handleHeadersWheel = (e: WheelEvent) => {
+            if (e.ctrlKey || e.metaKey) return;
+            if (el && e.deltaY !== 0) {
+                el.scrollTop += e.deltaY;
+            }
+        };
+        if (headersEl) {
+            headersEl.addEventListener('wheel', handleHeadersWheel, { passive: true });
+        }
+
+        return () => {
+            el.removeEventListener('wheel', handleWheel);
+            if (headersEl) {
+                headersEl.removeEventListener('wheel', handleHeadersWheel);
+            }
+        };
+    }, []);
+
     return (
         <div className="flex flex-col h-full bg-[var(--timeline-bg)] text-[var(--foreground)] select-none" dir="ltr">
             {/* Hidden Audio Players */}
@@ -2172,7 +2372,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
             {/* Dynamic Music Players */}
             {videoTrackItems
-                .filter(item => item.type === 'music' || item.type === 'voice' || item.type === 'audio')
+                .filter(item => item.type === 'music' || item.type === 'voice' || item.type === 'audio' || item.type === 'sfx')
                 .filter(item => {
                     const viewportDuration = viewport.visibleEnd - viewport.visibleStart;
                     const preloadWindow = Math.max(10, viewportDuration * 0.5);
@@ -2327,8 +2527,35 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 {/* Left Sidebar (Headers) */}
                 <div
                     ref={headersScrollRef}
-                    className="w-48 flex-shrink-0 bg-[var(--card)] border-r border-[var(--border)] z-20 flex flex-col pt-8 shadow-xl overflow-hidden"
+                    className="w-48 flex-shrink-0 bg-[var(--card)] border-r border-[var(--border)] z-20 flex flex-col pt-8 shadow-xl overflow-hidden relative"
                 >
+                    {/* Header top bar with track actions */}
+                    <div className="absolute top-0 left-0 right-0 h-8 bg-black/40 border-b border-white/10 flex items-center justify-between px-2.5 z-30">
+                        <span className="text-[11px] font-semibold text-gray-300">المسارات</span>
+                        <div className="flex items-center gap-1">
+                            {onDeleteLayer && layers && layers.length > 1 && (
+                                <button
+                                    type="button"
+                                    onClick={handleCleanEmptyTracks}
+                                    className="p-1 rounded bg-white/5 hover:bg-red-500/20 text-gray-400 hover:text-red-300 transition-colors"
+                                    title="حذف المسارات الفارغة (Clean Empty Tracks)"
+                                >
+                                    <Trash2 size={12} />
+                                </button>
+                            )}
+                            {onRequestAddLayer && (
+                                <button
+                                    type="button"
+                                    onClick={onRequestAddLayer}
+                                    className="p-1 rounded bg-white/5 hover:bg-white/15 text-gray-400 hover:text-white transition-colors"
+                                    title="إضافة مسار فيديو جديد"
+                                >
+                                    <Plus size={12} />
+                                </button>
+                            )}
+                        </div>
+                    </div>
+
                     {
                         tracks.map(track => {
                             const match = track.id.match(/^t-video-(\d+)$/);
@@ -2356,12 +2583,60 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                         onRename={(name) => handleRenameLayer(track.id, name)}
                                         onVolumeChange={(volume) => onTrackVolumeChange?.(track.id, volume)}
                                         onDelete={() => {
-                                            // [FIX] Use layer.id not track.id
-                                            const match = track.id.match(/^t-video-(\d+)$/);
-                                            if (!match || !onDeleteLayer || !layers) return;
-                                            const index = parseInt(match[1], 10);
-                                            const layer = layers.find(l => l.order === index);
-                                            if (layer) onDeleteLayer(layer.id);
+                                            // Handle Universal Track Deletion (Populated or Empty, Visual or Audio)
+                                            if (track.items.length > 0) {
+                                                const confirmed = window.confirm(
+                                                    `حذف المسار "${track.name}" وجميع العناصر بداخله (${track.items.length} عنصر)؟`
+                                                );
+                                                if (!confirmed) return;
+                                            }
+
+                                            // 1. Remove all items belonging to this track from videoTrackItems
+                                            const itemIdsToDelete = new Set(track.items.map(i => i.id));
+                                            if (itemIdsToDelete.size > 0 && onVideoTrackUpdate) {
+                                                track.items.forEach(item => {
+                                                    if (item.audioUrl?.startsWith('blob:')) {
+                                                        try { URL.revokeObjectURL(item.audioUrl); } catch { }
+                                                        blobUrlsRef.current.delete(item.audioUrl);
+                                                    }
+                                                    if (item.url?.startsWith('blob:')) {
+                                                        try { URL.revokeObjectURL(item.url); } catch { }
+                                                        blobUrlsRef.current.delete(item.url);
+                                                    }
+                                                    if (typeof item.content === 'string' && item.content.startsWith('blob:')) {
+                                                        try { URL.revokeObjectURL(item.content); } catch { }
+                                                        blobUrlsRef.current.delete(item.content);
+                                                    }
+                                                });
+                                                onVideoTrackUpdate(
+                                                    prev => prev.filter(i => !itemIdsToDelete.has(i.id)),
+                                                    { action: 'DELETE_TRACK_ITEMS', before: { videoTrackItems } }
+                                                );
+                                                if (onMultiSelect && selectedItemIds.some(id => itemIdsToDelete.has(id))) {
+                                                    onMultiSelect(selectedItemIds.filter(id => !itemIdsToDelete.has(id)));
+                                                }
+                                            }
+
+                                            // 2. Remove the track layer if it exists in layers state
+                                            const vMatch = track.id.match(/^t-video-(\d+)$/);
+                                            const mMatch = track.id.match(/^t-music-(\d+)$/);
+                                            if (vMatch && onDeleteLayer && layers) {
+                                                const index = parseInt(vMatch[1], 10);
+                                                const visualLayers = layers.filter(l => l.type !== 'audio');
+                                                const layer = visualLayers.find(l => l.order === index) || layers.find(l => l.id === track.id || l.order === index);
+                                                if (layer) {
+                                                    onDeleteLayer(layer.id);
+                                                    return;
+                                                }
+                                            } else if (mMatch && onDeleteLayer && layers) {
+                                                const audioIndex = parseInt(mMatch[1], 10);
+                                                const audioLayers = layers.filter(l => l.type === 'audio');
+                                                const layer = audioLayers[audioIndex] || layers.find(l => l.id === track.id);
+                                                if (layer) {
+                                                    onDeleteLayer(layer.id);
+                                                    return;
+                                                }
+                                            }
                                         }}
                                     />
                                 </div>
@@ -2603,19 +2878,17 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                             >
                                                 {/* Item Content */}
                                                 <div className="h-full w-full relative">
-                                                    {/* Delete Button for Video Items */}
-                                                    {!track.isLocked && (
-                                                        <button
-                                                            className="absolute top-1 right-1 p-1.5 bg-red-500/80 hover:bg-red-600 text-white rounded-md opacity-0 group-hover/item:opacity-100 transition-all z-30 shadow-sm backdrop-blur-sm"
-                                                            onClick={(e) => {
-                                                                e.stopPropagation();
-                                                                handleDeleteVideoItem(item.id);
-                                                            }}
-                                                            title="Delete Clip"
-                                                        >
-                                                            <Trash2 size={14} />
-                                                        </button>
-                                                    )}
+                                                    {/* Delete Button for Timeline Items - always accessible even if track locked */}
+                                                    <button
+                                                        className="absolute top-1 right-1 p-1.5 bg-red-500/80 hover:bg-red-600 text-white rounded-md opacity-0 group-hover/item:opacity-100 transition-all z-30 shadow-sm backdrop-blur-sm"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            handleDeleteVideoItem(item.id);
+                                                        }}
+                                                        title={track.isLocked ? "حذف العنصر (المسار مقفل)" : "حذف العنصر (Delete Clip)"}
+                                                    >
+                                                        <Trash2 size={14} />
+                                                    </button>
                                                     {track.type === 'music' ? (
                                                         getMediaUrl(item) ? (
                                                             // Polished modern DAW / NLE Audio Card
@@ -2762,6 +3035,71 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                         </div>
                                                     )}
 
+                                                    {/* Entrance Animation Region (Phase 3) */}
+                                                    {item.animation?.in && item.animation.in.type && item.animation.in.type !== 'none' && (
+                                                        <div
+                                                            className="absolute left-0 top-0 bottom-0 z-20 flex items-center px-1.5 bg-gradient-to-r from-emerald-500/50 via-emerald-500/20 to-transparent border-l-2 border-emerald-400 cursor-pointer group/anim hover:brightness-125 transition-all select-none"
+                                                            style={{
+                                                                width: `${Math.min(Math.max((item.animation.in.duration || 0.5) * zoomLevel, 24), Math.max(item.duration * zoomLevel * 0.45, 24))}px`,
+                                                            }}
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                onVideoClick?.(item.id, e);
+                                                            }}
+                                                            title={`حركة الدخول: ${item.animation.in.type} (${item.animation.in.duration}s${item.animation.in.direction ? ` - ${item.animation.in.direction}` : ''}) - انقر لفتح لوحة التعديل`}
+                                                        >
+                                                            <span className="text-[9px] font-bold text-emerald-200 flex items-center gap-0.5 drop-shadow-sm font-mono truncate pointer-events-none">
+                                                                <span>IN:</span>
+                                                                <span className="capitalize">{item.animation.in.type}</span>
+                                                                {item.animation.in.direction && (
+                                                                    <span>
+                                                                        {item.animation.in.direction === 'up' ? '↑' : item.animation.in.direction === 'down' ? '↓' : item.animation.in.direction === 'left' ? '←' : '→'}
+                                                                    </span>
+                                                                )}
+                                                            </span>
+                                                        </div>
+                                                    )}
+
+                                                    {/* Exit Animation Region (Phase 3) */}
+                                                    {item.animation?.out && item.animation.out.type && item.animation.out.type !== 'none' && (
+                                                        <div
+                                                            className="absolute right-0 top-0 bottom-0 z-20 flex items-center justify-end px-1.5 bg-gradient-to-l from-amber-500/50 via-amber-500/20 to-transparent border-r-2 border-amber-400 cursor-pointer group/anim hover:brightness-125 transition-all select-none"
+                                                            style={{
+                                                                width: `${Math.min(Math.max((item.animation.out.duration || 0.5) * zoomLevel, 24), Math.max(item.duration * zoomLevel * 0.45, 24))}px`,
+                                                            }}
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                onVideoClick?.(item.id, e);
+                                                            }}
+                                                            title={`حركة الخروج: ${item.animation.out.type} (${item.animation.out.duration}s${item.animation.out.direction ? ` - ${item.animation.out.direction}` : ''}) - انقر لفتح لوحة التعديل`}
+                                                        >
+                                                            <span className="text-[9px] font-bold text-amber-200 flex items-center gap-0.5 drop-shadow-sm font-mono truncate pointer-events-none">
+                                                                {item.animation.out.direction && (
+                                                                    <span>
+                                                                        {item.animation.out.direction === 'up' ? '↑' : item.animation.out.direction === 'down' ? '↓' : item.animation.out.direction === 'left' ? '←' : '→'}
+                                                                    </span>
+                                                                )}
+                                                                <span className="capitalize">{item.animation.out.type}</span>
+                                                                <span>:OUT</span>
+                                                            </span>
+                                                        </div>
+                                                    )}
+
+                                                    {/* Subtle Animation shortcut when selected without animation */}
+                                                    {isSelected && (!item.animation?.in || item.animation.in.type === 'none') && (!item.animation?.out || item.animation.out.type === 'none') && (
+                                                        <div
+                                                            className="absolute top-1 left-1 z-20 opacity-0 group-hover/item:opacity-80 hover:!opacity-100 transition-opacity bg-black/60 px-1 py-0.5 rounded text-[8px] text-gray-400 hover:text-white flex items-center gap-0.5 cursor-pointer"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                onVideoClick?.(item.id, e);
+                                                            }}
+                                                            title="إضافة حركة (Animations)"
+                                                        >
+                                                            <Sparkles size={10} className="text-primary" />
+                                                            <span>حركة</span>
+                                                        </div>
+                                                    )}
+
                                                     {/* Loading Overlay for Generating Blocks (Even if they have audioUrl, e.g. re-generating) */}
                                                     {item.isGenerating && item.audioUrl && (
                                                         <div className="absolute inset-0 bg-black/50 flex items-center justify-center backdrop-blur-sm z-20">
@@ -2776,20 +3114,22 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                         <>
                                                             {/* Left Handle */}
                                                             <div
-                                                                className="absolute -left-2 top-0 bottom-0 w-4 hover:bg-primary/20 cursor-w-resize z-50 group/handle flex items-center justify-center transition-opacity opacity-0 group-hover:opacity-100"
+                                                                className={`absolute -left-2.5 top-0 bottom-0 w-5 hover:bg-primary/20 cursor-w-resize z-50 group/handle flex items-center justify-center transition-opacity opacity-0 group-hover/item:opacity-100 ${isSelected ? '!opacity-90' : ''}`}
                                                                 draggable={false}
-                                                                onMouseDown={(e) => { if (track.isLocked) return; handleResizeStart(e, item, 'start'); }}
+                                                                onPointerDown={(e) => e.stopPropagation()}
+                                                                onMouseDown={(e) => { e.stopPropagation(); if (track.isLocked) return; handleResizeStart(e, item, 'start'); }}
                                                             >
-                                                                <div className="w-1 h-6 bg-white/80 rounded-full shadow-sm pointer-events-none" />
+                                                                <div className="w-1.5 h-6 bg-white/90 rounded-full shadow-md pointer-events-none border border-black/20" />
                                                             </div>
 
                                                             {/* Right Handle */}
                                                             <div
-                                                                className="absolute -right-2 top-0 bottom-0 w-4 hover:bg-primary/20 cursor-e-resize z-50 group/handle flex items-center justify-center transition-opacity opacity-0 group-hover:opacity-100"
+                                                                className={`absolute -right-2.5 top-0 bottom-0 w-5 hover:bg-primary/20 cursor-e-resize z-50 group/handle flex items-center justify-center transition-opacity opacity-0 group-hover/item:opacity-100 ${isSelected ? '!opacity-90' : ''}`}
                                                                 draggable={false}
-                                                                onMouseDown={(e) => { if (track.isLocked) return; handleResizeStart(e, item, 'end'); }}
+                                                                onPointerDown={(e) => e.stopPropagation()}
+                                                                onMouseDown={(e) => { e.stopPropagation(); if (track.isLocked) return; handleResizeStart(e, item, 'end'); }}
                                                             >
-                                                                <div className="w-1 h-6 bg-white/80 rounded-full shadow-sm pointer-events-none" />
+                                                                <div className="w-1.5 h-6 bg-white/90 rounded-full shadow-md pointer-events-none border border-black/20" />
                                                             </div>
                                                         </>
                                                     )}

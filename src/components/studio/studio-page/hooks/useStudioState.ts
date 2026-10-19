@@ -5,6 +5,10 @@ import {
   StudioBlock,
   TimelineItem,
   TimelineLayer,
+  VideoSceneDefinition,
+  AssetSlot,
+  SharedStyleTokens,
+  ProjectAIMetadata,
 } from "@/lib/types";
 import { TimelineHandle } from "@/components/Timeline";
 import { useAuth } from "@/contexts/AuthContext";
@@ -70,6 +74,18 @@ export function useStudioState() {
 
   const [layersState, setLayersState] = useState<TimelineLayer[]>([]); // V2 Layer Metadata Tracker
 
+  // V2.1 AI Video Creator & Smart Template State
+  const [scenes, setScenes] = useState<VideoSceneDefinition[]>([]);
+  const scenesRef = useRef<VideoSceneDefinition[]>([]);
+  const [assetSlots, setAssetSlots] = useState<Record<string, AssetSlot>>({});
+  const assetSlotsRef = useRef<Record<string, AssetSlot>>({});
+  const [styleTokens, setStyleTokens] = useState<SharedStyleTokens | undefined>(undefined);
+  const styleTokensRef = useRef<SharedStyleTokens | undefined>(undefined);
+  const [aiMetadata, setAiMetadata] = useState<ProjectAIMetadata | undefined>(undefined);
+  const aiMetadataRef = useRef<ProjectAIMetadata | undefined>(undefined);
+  const [schemaRevision, setSchemaRevision] = useState<string>("2.0");
+  const schemaRevisionRef = useRef<string>("2.0");
+
   // [CREATOR MODE] Lifted State
   const [isCreatorMode, setIsCreatorMode] = useState(false);
   const [creatorPlatform, setCreatorPlatform] = useState<
@@ -104,6 +120,8 @@ export function useStudioState() {
   // Playback State
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
+  const [isBuffering, setIsBuffering] = useState(false);
+  const isBufferingRef = useRef(false);
   const timelineRef = useRef<TimelineHandle>(null);
 
   const {
@@ -239,6 +257,9 @@ export function useStudioState() {
     setIsPlaying,
     currentTime,
     setCurrentTime,
+    isBuffering,
+    setIsBuffering,
+    isBufferingRef,
     timelineRef,
     user,
     subscription,
@@ -268,6 +289,21 @@ export function useStudioState() {
     lastSavedCardsState,
     lastSavedTimelineState,
     transcriptVideoStartRef,
+    scenes,
+    setScenes,
+    scenesRef,
+    assetSlots,
+    setAssetSlots,
+    assetSlotsRef,
+    styleTokens,
+    setStyleTokens,
+    styleTokensRef,
+    aiMetadata,
+    setAiMetadata,
+    aiMetadataRef,
+    schemaRevision,
+    setSchemaRevision,
+    schemaRevisionRef,
   };
 }
 

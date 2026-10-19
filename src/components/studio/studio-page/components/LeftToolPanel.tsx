@@ -33,9 +33,13 @@ export function LeftToolPanel({ studio }: LeftToolPanelProps) {
     activeLeftTool === "ai_assistant" ||
     activeLeftTool === "ai_audit" ||
     activeLeftTool === "transcript" ||
+    activeLeftTool === "ai_director" ||
+    activeLeftTool === "scenes" ||
     currentDynamicToolName === "ai_assistant" ||
     currentDynamicToolName === "ai_audit" ||
-    currentDynamicToolName === "transcript";
+    currentDynamicToolName === "transcript" ||
+    currentDynamicToolName === "ai_director" ||
+    currentDynamicToolName === "scenes";
 
   return (
     <div

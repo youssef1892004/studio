@@ -62,8 +62,9 @@ export class TimelineNormalizer {
     height = Math.max(2, Math.round(height / 2) * 2);
 
     const timelineItems = options.timelineItems || [];
-    const visualItems = timelineItems.filter((i) => i.type !== 'music' && i.type !== 'audio' && i.type !== 'voice');
-    const audioTimelineItems = timelineItems.filter((i) => i.type === 'music' || i.type === 'audio' || i.type === 'voice');
+    const isAudioType = (t?: string) => t === 'music' || t === 'audio' || t === 'voice' || t === 'sfx';
+    const visualItems = timelineItems.filter((i) => !isAudioType(i.type));
+    const audioTimelineItems = timelineItems.filter((i) => isAudioType(i.type));
 
     // 2. Identify Lowest Visual Layer for Background Fill
     let minLayerIndex = Infinity;
@@ -96,8 +97,12 @@ export class TimelineNormalizer {
       }
     });
 
-    // 4b. Voice Card Blocks (if provided)
-    if (options.voiceBlocks && options.voiceBlocks.length > 0) {
+    // 4b. Voice Card Blocks (only if no timeline voice items exist to prevent duplicate voice layers and trailing duration)
+    const hasTimelineVoice = audioTimelineItems.some(
+      (item) => item.type === 'voice' || (item as any).blockId || (item.name && item.name.includes('تعليق'))
+    );
+
+    if (!hasTimelineVoice && options.voiceBlocks && options.voiceBlocks.length > 0) {
       let currentVoiceStartSec = 0;
       options.voiceBlocks.forEach((block, idx) => {
         if (!block.audioUrl && !block.content) return;
@@ -144,15 +149,32 @@ export class TimelineNormalizer {
     }
 
     // 5. Calculate Total Duration
-    let maxFrame = 0;
+    let maxVisualFrame = 0;
     canonicalLayers.forEach((l) => {
-      if (l.endFrame > maxFrame) maxFrame = l.endFrame;
-    });
-    canonicalAudioLayers.forEach((l) => {
-      if (l.endFrame > maxFrame) maxFrame = l.endFrame;
+      if (l.endFrame > maxVisualFrame) maxVisualFrame = l.endFrame;
     });
 
-    const durationFrames = Math.max(0, maxFrame);
+    let maxAudioFrame = 0;
+    canonicalAudioLayers.forEach((l) => {
+      if (l.endFrame > maxAudioFrame) maxAudioFrame = l.endFrame;
+    });
+
+    let durationFrames: number;
+    if (maxVisualFrame > 0) {
+      // If visual layers exist, video duration must be bounded by the visual content plus a safe audio tail (max 1.5s)
+      // to strictly prevent 10-15 seconds of black trailing export!
+      const maxAllowedAudioTailFrames = FrameTime.secondsToFrame(1.5, fps);
+      if (maxAudioFrame > maxVisualFrame + maxAllowedAudioTailFrames) {
+        // Detect unintended trailing duration caused by stray or unnecessarily extended items
+        durationFrames = maxVisualFrame;
+      } else {
+        durationFrames = Math.max(maxVisualFrame, maxAudioFrame);
+      }
+    } else {
+      // Audio-only project: preserve full audio duration
+      durationFrames = maxAudioFrame;
+    }
+
     const durationSeconds = FrameTime.frameToSeconds(durationFrames, fps);
 
     // 6. Background Settings
@@ -220,13 +242,25 @@ export class TimelineNormalizer {
     const endFrame = startFrame + durationFrames;
     const sourceStartFrame = FrameTime.secondsToFrame(trimSec, fps, FrameRoundingPolicy.ROUND_NEAREST);
 
-    const isBg = !!itemAny.isBackground || (
-      (item.layerIndex ?? 0) === minLayerIndex && (type === 'video' || type === 'scene')
+    const isExplicitlyForeground = itemAny.isBackground === false || itemAny.slotRole === 'logo' || itemAny.slotRole === 'product_image' || itemAny.slotRole === 'ui_screenshot';
+    const isBg = !isExplicitlyForeground && (
+      !!itemAny.isBackground || (
+        (item.layerIndex ?? 0) === minLayerIndex && (type === 'video' || type === 'scene' || type === 'image')
+      )
     );
+
+    const legacyTransform = {
+      ...(item.transform || {}),
+      width: (item.transform as any)?.width ?? item.width ?? itemAny.width,
+      height: (item.transform as any)?.height ?? item.height ?? itemAny.height,
+      fit: (item.transform as any)?.fit ?? itemAny.fit,
+      anchorX: (item.transform as any)?.anchorX ?? itemAny.anchorX,
+      anchorY: (item.transform as any)?.anchorY ?? itemAny.anchorY,
+    };
 
     // Transform normalization
     const transform = TransformEngine.fromLegacy(
-      item.transform as any,
+      legacyTransform as any,
       compositionWidth,
       compositionHeight,
       isBg,
@@ -402,6 +436,20 @@ export class TimelineNormalizer {
         saturation: item.adjustments.saturation,
         opacity: item.adjustments.opacity,
       } : undefined,
+      animation: item.animation ? {
+        in: item.animation.in ? {
+          type: item.animation.in.type || 'none',
+          direction: item.animation.in.direction,
+          duration: typeof item.animation.in.duration === 'number' ? item.animation.in.duration : 0.5,
+          easing: item.animation.in.easing,
+        } : undefined,
+        out: item.animation.out ? {
+          type: item.animation.out.type || 'none',
+          direction: item.animation.out.direction,
+          duration: typeof item.animation.out.duration === 'number' ? item.animation.out.duration : 0.5,
+          easing: item.animation.out.easing,
+        } : undefined,
+      } : undefined,
     };
   }
 
@@ -436,8 +484,8 @@ export class TimelineNormalizer {
       playbackRate: item.playbackRate || 1.0,
     };
 
-    const rawType = item.type === 'voice' ? 'voice' : item.type === 'audio' ? 'audio' : 'music';
-    const typeTitle = rawType.charAt(0).toUpperCase() + rawType.slice(1);
+    const rawType = item.type === 'voice' ? 'voice' : item.type === 'music' ? 'music' : 'audio';
+    const typeTitle = item.type === 'sfx' ? 'SFX' : (rawType.charAt(0).toUpperCase() + rawType.slice(1));
 
     return {
       id: item.id,
@@ -475,6 +523,7 @@ export class TimelineNormalizer {
       case 'music':
         return 'music';
       case 'audio':
+      case 'sfx':
         return 'audio';
       default:
         return 'video';

@@ -193,7 +193,7 @@ export type TrackType = 'image' | 'video' | 'scene' | 'effect' | 'text' | 'music
 
 export interface TimelineItem {
   id: string;
-  type: 'video' | 'image' | 'text' | 'subtitle' | 'audio' | 'scene' | 'voice' | 'effect' | 'music';
+  type: 'video' | 'image' | 'text' | 'subtitle' | 'audio' | 'scene' | 'voice' | 'effect' | 'music' | 'sfx';
   // Layer Logic
   layerIndex?: number; // @deprecated in V2 (UI only, derived from Layer.order)
   layerId?: string;    // Link to Parent Layer
@@ -320,6 +320,10 @@ export interface TimelineItem {
   isGenerating?: boolean; // UI State
   visible?: boolean;
   words?: { word: string; start: number; end: number; confidence?: number }[];
+
+  // AI Video Creator & Asset Slot Association (Phase 1)
+  slotId?: string; // Optional reference to AssetSlot.slotId (for replaceable media)
+  sceneId?: string; // Optional reference to VideoSceneDefinition.sceneId
 }
 
 export interface TimelineLayer {
@@ -332,6 +336,102 @@ export interface TimelineLayer {
   clips: TimelineItem[];
 }
 
+// -------------------------------------------------------------
+// AI Video Creator & Smart Template Models (Phase 1)
+// -------------------------------------------------------------
+
+export type NarrativeStage =
+  | 'hook'
+  | 'setup'
+  | 'core_explanation'
+  | 'climax'
+  | 'payoff'
+  | 'sponsor'
+  | 'cta'
+  // Common narrative framework aliases
+  | 'problem'
+  | 'solution'
+  | 'proof'
+  | 'custom';
+
+export type AssetSlotFit = 'cover' | 'contain' | 'crop' | 'fill';
+
+export interface AssetSlot {
+  slotId: string; // e.g. "hero_footage", "product_image", "broll_01", "logo_slot"
+  id?: string; // Compatibility alias for slotId
+  label: string; // User-facing display label, e.g. "صورة المنتج"
+  allowedTypes: ('video' | 'image')[];
+  defaultAssetUrl?: string; // Initial placeholder or AI-generated media URL
+  currentAssetUrl?: string; // Replaced / active media URL
+  // Compatibility aliases for spec naming consistency
+  defaultContent?: string; // Compatibility alias for defaultAssetUrl
+  assignedContent?: string; // Compatibility alias for currentAssetUrl
+  targetClipId?: string; // Direct binding to TimelineItem.id
+  timelineItemId?: string; // Compatibility alias for targetClipId
+  fit: AssetSlotFit;
+  aspectRatioPreference?: number; // e.g. 1.777 (16:9), 0.5625 (9:16), 1.0 (1:1)
+  requiredDuration?: number; // Minimum or target duration in seconds if video
+  isReplaced: boolean;
+  description?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface SceneTransitionIntent {
+  presetId: string; // From TransitionRegistry, e.g. "cross_dissolve", "whip_pan_left"
+  duration: number; // In seconds, e.g. 0.5
+  direction?: 'left' | 'right' | 'up' | 'down';
+  params?: Record<string, any>;
+}
+
+export interface VideoSceneDefinition {
+  sceneId: string; // Unique stable scene ID, e.g. "scene_hook_01"
+  id?: string; // Compatibility alias for sceneId
+  name: string; // Display name, e.g. "المشهد الافتتاحي - الصدمة"
+  order: number; // Chronological order (0, 1, 2...)
+  start: number; // Scene start time in seconds
+  duration: number; // Scene duration in seconds
+  narrativeStage: NarrativeStage;
+  linkedClipIds: string[]; // References to TimelineItem.id residing in this scene
+  // Compatibility aliases for clip references
+  timelineItemIds?: string[];
+  clipIds?: string[];
+  slotIds?: string[]; // References to AssetSlot.slotId in this scene
+  styleTokenOverrides?: Partial<SharedStyleTokens>;
+  transitionToNext?: SceneTransitionIntent;
+  // Compatibility aliases for scene transitions
+  transitionIn?: SceneTransitionIntent;
+  transitionOut?: SceneTransitionIntent;
+  metadata?: Record<string, unknown>;
+}
+
+export interface SharedStyleTokens {
+  palette?: {
+    primary?: string; // Main text / headline color (e.g. "#FFFFFF")
+    accent?: string; // Secondary emphasis color (e.g. "#FFDE00")
+    background?: string; // Canvas backdrop color (e.g. "#0A0F1D")
+    brand?: string;
+  };
+  typography?: {
+    headlineFont?: string; // e.g. "Cairo", "Tajawal", "Noto Kufi Arabic"
+    bodyFont?: string; // e.g. "Almarai", "Inter"
+    fontWeight?: number; // e.g. 800
+  };
+  motion?: {
+    defaultEasing?: 'easeOut' | 'easeInOut' | 'linear';
+    defaultTransitionDuration?: number; // in seconds, e.g. 0.5
+  };
+}
+
+export interface ProjectAIMetadata {
+  generationPrompt?: string;
+  scriptText?: string;
+  creativeDirection?: string;
+  isTemplate?: boolean;
+  templateCategory?: string;
+  templateName?: string;
+  generatedAt?: string;
+}
+
 export interface ProjectDataV2 {
   version: 2;
   kind: "projectData";
@@ -339,6 +439,12 @@ export interface ProjectDataV2 {
   settings?: {
     activePresetId?: string;
   };
+  // Optional V2.1 extensions (100% backward compatible with legacy V2)
+  schemaRevision?: "2.0" | "2.1" | string;
+  scenes?: VideoSceneDefinition[];
+  assetSlots?: Record<string, AssetSlot>;
+  styleTokens?: SharedStyleTokens;
+  aiMetadata?: ProjectAIMetadata;
 }
 
 export interface MuejamProjectFile {
@@ -356,5 +462,9 @@ export interface MuejamProjectFile {
     voiceBlocks: StudioBlock[];
     timelineItems: TimelineItem[];
     layersState?: TimelineLayer[];
+    scenes?: VideoSceneDefinition[];
+    assetSlots?: Record<string, AssetSlot>;
+    styleTokens?: SharedStyleTokens;
+    aiMetadata?: ProjectAIMetadata;
   };
 }

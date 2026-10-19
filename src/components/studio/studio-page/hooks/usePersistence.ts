@@ -22,6 +22,14 @@ export function usePersistence(state: StudioState) {
     lastSavedCardsState,
     lastSavedTimelineState,
     token,
+    scenes,
+    scenesRef,
+    assetSlots,
+    assetSlotsRef,
+    styleTokens,
+    styleTokensRef,
+    aiMetadataRef,
+    schemaRevisionRef,
   } = state;
 
   const getAuthToken = useCallback(() => {
@@ -70,7 +78,8 @@ export function usePersistence(state: StudioState) {
       if (
         !force &&
         !itemsToSave.length &&
-        layersStateRef.current.length === 0
+        layersStateRef.current.length === 0 &&
+        (!scenesRef.current || scenesRef.current.length === 0)
       ) {
         console.warn(
           "[Timeline Save] Skipped empty timeline save (Safety Guard)",
@@ -78,12 +87,19 @@ export function usePersistence(state: StudioState) {
         return;
       }
 
-      // V2: Structure Data
+      // V2 / V2.1: Structure Data
       const structuredData = structureTimelineData(
         itemsToSave,
         manualLayerCount,
         activePresetId,
         layersStateRef.current,
+        {
+          scenes: scenesRef.current,
+          assetSlots: assetSlotsRef.current,
+          styleTokens: styleTokensRef.current,
+          aiMetadata: aiMetadataRef.current,
+          schemaRevision: schemaRevisionRef.current,
+        },
       );
 
       // [Safety Guard] Schema Assertion
@@ -100,7 +116,7 @@ export function usePersistence(state: StudioState) {
       }
 
       console.log(
-        `[Persistence] Saving Timeline V2 (${structuredData.layers.length} layers, ${itemsToSave.length} clips)`,
+        `[Persistence] Saving Timeline V2 (${structuredData.layers.length} layers, ${itemsToSave.length} clips, ${structuredData.scenes?.length || 0} scenes, ${Object.keys(structuredData.assetSlots || {}).length} slots)`,
       );
 
       // Sync back generated IDs/Layers to state so we permit them next time
@@ -146,7 +162,12 @@ export function usePersistence(state: StudioState) {
           console.error("[Persistence] Timeline save failed:", res.status, errData);
           throw new Error(errData.error || `HTTP ${res.status}`);
         } else {
-          lastSavedTimelineState.current = JSON.stringify(itemsToSave);
+          lastSavedTimelineState.current = JSON.stringify({
+            items: itemsToSave,
+            scenes: scenesRef.current || [],
+            assetSlots: assetSlotsRef.current || {},
+            styleTokens: styleTokensRef.current,
+          });
           console.log("[Persistence] Timeline saved successfully!");
         }
       } catch (err: any) {
@@ -154,7 +175,20 @@ export function usePersistence(state: StudioState) {
         throw err;
       }
     },
-    [projectId, activePresetId, manualLayerCount, getAuthToken, lastSavedTimelineState],
+    [
+      projectId,
+      activePresetId,
+      manualLayerCount,
+      getAuthToken,
+      lastSavedTimelineState,
+      layersStateRef,
+      scenesRef,
+      assetSlotsRef,
+      styleTokensRef,
+      aiMetadataRef,
+      schemaRevisionRef,
+      setLayersState,
+    ],
   );
 
   // Effect: Autosave Voice Blocks
@@ -182,8 +216,13 @@ export function usePersistence(state: StudioState) {
   useEffect(() => {
     if (!timelineLoaded) return; // Guard: Do not save if timeline not loaded (prevents wiping)
 
-    const currentItemsString = JSON.stringify(videoTrackItems);
-    if (currentItemsString === lastSavedTimelineState.current) return;
+    const currentTimelineSnapshot = JSON.stringify({
+      items: videoTrackItems,
+      scenes: scenes || [],
+      assetSlots: assetSlots || {},
+      styleTokens: styleTokens,
+    });
+    if (currentTimelineSnapshot === lastSavedTimelineState.current) return;
 
     const handler = setTimeout(() => {
       saveTimeline(videoTrackItems).catch((err) => {
@@ -192,15 +231,31 @@ export function usePersistence(state: StudioState) {
     }, 600); // 600ms debounce for quick persistence before reload
 
     return () => clearTimeout(handler);
-  }, [videoTrackItems, saveTimeline, timelineLoaded, lastSavedTimelineState]);
+  }, [
+    videoTrackItems,
+    scenes,
+    assetSlots,
+    styleTokens,
+    saveTimeline,
+    timelineLoaded,
+    lastSavedTimelineState,
+  ]);
 
   // Effect: Flush unsaved timeline changes on window reload/close
   useEffect(() => {
     if (!timelineLoaded) return;
 
     const handleBeforeUnload = () => {
-      const currentItemsString = JSON.stringify(videoTrackItems);
-      if (currentItemsString !== lastSavedTimelineState.current && videoTrackItems.length > 0) {
+      const currentTimelineSnapshot = JSON.stringify({
+        items: videoTrackItems,
+        scenes: scenes || [],
+        assetSlots: assetSlots || {},
+        styleTokens: styleTokens,
+      });
+      if (
+        currentTimelineSnapshot !== lastSavedTimelineState.current &&
+        (videoTrackItems.length > 0 || (scenes && scenes.length > 0))
+      ) {
         saveTimeline(videoTrackItems, { force: true, keepalive: true }).catch((err) => {
           console.warn("[Persistence] Unload timeline save error:", err);
         });
@@ -209,7 +264,15 @@ export function usePersistence(state: StudioState) {
 
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [videoTrackItems, saveTimeline, timelineLoaded, lastSavedTimelineState]);
+  }, [
+    videoTrackItems,
+    scenes,
+    assetSlots,
+    styleTokens,
+    saveTimeline,
+    timelineLoaded,
+    lastSavedTimelineState,
+  ]);
 
   const handleManualSave = useCallback(async () => {
     const toastId = toast.loading("جاري حفظ المشروع...");
@@ -218,13 +281,27 @@ export function usePersistence(state: StudioState) {
         saveVoiceBlocks(cards),
         saveTimeline(videoTrackItems, { force: true }),
       ]);
-      lastSavedTimelineState.current = JSON.stringify(videoTrackItems);
+      lastSavedTimelineState.current = JSON.stringify({
+        items: videoTrackItems,
+        scenes: scenesRef.current || [],
+        assetSlots: assetSlotsRef.current || {},
+        styleTokens: styleTokensRef.current,
+      });
       toast.success("تم حفظ المشروع والتايم لاين بنجاح! 🎉", { id: toastId });
     } catch (error: any) {
       console.error(error);
       toast.error(error.message || "فشل حفظ المشروع", { id: toastId });
     }
-  }, [cards, videoTrackItems, saveVoiceBlocks, saveTimeline]);
+  }, [
+    cards,
+    videoTrackItems,
+    saveVoiceBlocks,
+    saveTimeline,
+    lastSavedTimelineState,
+    scenesRef,
+    assetSlotsRef,
+    styleTokensRef,
+  ]);
 
   return {
     saveVoiceBlocks,

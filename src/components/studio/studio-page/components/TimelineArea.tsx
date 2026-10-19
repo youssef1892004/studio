@@ -121,6 +121,7 @@ export function TimelineArea({ studio }: TimelineAreaProps) {
           onActiveMediaChange={setActiveMedia}
           onTimeUpdate={setCurrentTime}
           onIsPlayingChange={setIsPlaying}
+          isBuffering={studio.isBuffering}
           selectedItemIds={selectedItemIds}
           onMultiSelect={setSelectedItemIds}
           onVideoClick={(id) => {

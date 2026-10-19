@@ -1,24 +1,128 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 
-// Global cache to persist across re-renders and component unmounts
+/**
+ * Global cache to persist across re-renders and component unmounts.
+ * Bounded with reference counting and LRU eviction to prevent unbounded memory growth.
+ */
 const globalBlobCache = new Map<string, string>();
 const pendingDownloads = new Map<string, Promise<string>>();
+const blobRefCount = new Map<string, number>();
+const blobAccessList: string[] = [];
+const MAX_CACHED_BLOBS = 25; // Strict bound on in-memory Blob URLs
+const MAX_BLOB_DOWNLOAD_BYTES = 25 * 1024 * 1024; // 25MB ceiling for in-memory ArrayBuffer downloads
+
+/**
+ * Checks whether a URL points to a streamable video file.
+ */
+export function isStreamableVideoUrl(url?: string): boolean {
+    if (!url) return false;
+    const cleanUrl = url.split('?')[0].toLowerCase();
+    return (
+        cleanUrl.endsWith('.mp4') ||
+        cleanUrl.endsWith('.webm') ||
+        cleanUrl.endsWith('.mov') ||
+        cleanUrl.endsWith('.m4v') ||
+        url.includes('/video/')
+    );
+}
+
+/**
+ * Resolves an asset URL into an optimal streaming proxy URL without downloading the file into memory.
+ */
+export function getStreamingAssetUrl(url: string): string {
+    if (!url || url.startsWith('blob:') || url.startsWith('data:') || url.startsWith('/api/')) {
+        return url;
+    }
+    if (url.includes('wasabisys.com') || url.includes('amazonaws.com')) {
+        return `/api/asset-proxy?url=${encodeURIComponent(url)}`;
+    }
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+        const fullWasabi = `https://s3.eu-south-1.wasabisys.com/voicestudio/${url.replace(/^\/+/, '')}`;
+        return `/api/asset-proxy?url=${encodeURIComponent(fullWasabi)}`;
+    }
+    // External HTTP/HTTPS URLs (Stock media CDNs, Pixabay, Unsplash, etc.)
+    // Under COEP: require-corp, external media must be proxied through same-origin asset-proxy
+    // to attach CORP headers and avoid CSP connect-src / media-src blocking.
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+        return `/api/asset-proxy?url=${encodeURIComponent(url)}`;
+    }
+    return url;
+}
 
 /**
  * Synchronously retrieves already-buffered local Blob URL if present in cache.
  */
 export function getBufferedAssetUrl(url?: string): string | undefined {
     if (!url) return undefined;
-    return globalBlobCache.get(url);
+    const cached = globalBlobCache.get(url);
+    if (cached) {
+        touchAccess(url);
+    }
+    return cached;
 }
 
-export async function ensureAssetBuffered(url: string): Promise<string> {
-    if (!url || url.startsWith('blob:') || url.startsWith('data:') || (!url.startsWith('http://') && !url.startsWith('https://'))) {
+function touchAccess(url: string): void {
+    const idx = blobAccessList.indexOf(url);
+    if (idx > -1) {
+        blobAccessList.splice(idx, 1);
+    }
+    blobAccessList.push(url);
+}
+
+function evictUnusedBlobs(): void {
+    while (globalBlobCache.size > MAX_CACHED_BLOBS && blobAccessList.length > 0) {
+        const oldestUrl = blobAccessList.shift();
+        if (!oldestUrl) break;
+        const refCount = blobRefCount.get(oldestUrl) || 0;
+        // Do not revoke while an active component still depends on it
+        if (refCount <= 0) {
+            const blobUrl = globalBlobCache.get(oldestUrl);
+            if (blobUrl) {
+                try {
+                    URL.revokeObjectURL(blobUrl);
+                } catch {
+                    // ignore
+                }
+                globalBlobCache.delete(oldestUrl);
+                blobRefCount.delete(oldestUrl);
+                console.log(`[AssetBuffer] Evicted unreferenced Blob URL for: ${oldestUrl.substring(0, 45)}...`);
+            }
+        } else {
+            // Put back at the end of the queue if still referenced
+            blobAccessList.push(oldestUrl);
+            break;
+        }
+    }
+}
+
+export interface AssetBufferOptions {
+    asBlob?: boolean;
+    maxSizeBytes?: number;
+}
+
+/**
+ * Ensures an asset is ready for preview.
+ * For video assets, defaults to the HTTP Range-streaming proxy URL unless asBlob is explicitly requested.
+ * For audio or small assets, buffers into memory with a 25MB ceiling.
+ */
+export async function ensureAssetBuffered(
+    url: string,
+    options?: AssetBufferOptions
+): Promise<string> {
+    if (!url || url.startsWith('blob:') || url.startsWith('data:')) {
         return url;
     }
-    
+
+    // If already in memory cache, reuse immediately
     if (globalBlobCache.has(url)) {
+        touchAccess(url);
         return globalBlobCache.get(url)!;
+    }
+
+    // Video assets without explicit asBlob request stream via range proxy to avoid downloading entire file into RAM
+    const isVideo = isStreamableVideoUrl(url);
+    if (isVideo && !options?.asBlob) {
+        return getStreamingAssetUrl(url);
     }
 
     if (pendingDownloads.has(url)) {
@@ -27,27 +131,40 @@ export async function ensureAssetBuffered(url: string): Promise<string> {
 
     const fetchAsset = async (): Promise<string> => {
         try {
-            const proxyUrl = `/api/asset-proxy?url=${encodeURIComponent(url)}`;
-            console.log(`[AssetBuffer] Starting download for: ${url.substring(0, 50)}...`);
-            
-            console.time(`asset-fetch-${url}`);
-            const response = await fetch(proxyUrl);
-            console.timeEnd(`asset-fetch-${url}`);
+            const streamingUrl = getStreamingAssetUrl(url);
+            console.log(`[AssetBuffer] Loading asset: ${url.substring(0, 50)}...`);
 
+            const response = await fetch(streamingUrl);
             if (!response.ok) {
                 throw new Error(`Fetch failed with status ${response.status}`);
             }
 
+            // Size guard: if Content-Length exceeds ceiling, abort blob conversion and return streaming URL
+            const contentLength = parseInt(response.headers.get('content-length') || '0', 10);
+            const maxBytes = options?.maxSizeBytes || MAX_BLOB_DOWNLOAD_BYTES;
+            if (contentLength > maxBytes && isVideo) {
+                console.warn(
+                    `[AssetBuffer] Asset size (${(contentLength / 1024 / 1024).toFixed(1)}MB) exceeds blob ceiling (${(maxBytes / 1024 / 1024).toFixed(1)}MB). Falling back to HTTP Range streaming.`
+                );
+                if (response.body) {
+                    response.body.cancel().catch(() => {});
+                }
+                return streamingUrl;
+            }
+
             const buffer = await response.arrayBuffer();
-            const blob = new Blob([buffer], { type: response.headers.get('content-type') || 'video/mp4' });
+            const blob = new Blob([buffer], { type: response.headers.get('content-type') || 'application/octet-stream' });
             const localBlobUrl = URL.createObjectURL(blob);
 
             globalBlobCache.set(url, localBlobUrl);
+            touchAccess(url);
+            evictUnusedBlobs();
             pendingDownloads.delete(url);
             return localBlobUrl;
         } catch (err) {
             pendingDownloads.delete(url);
-            throw err;
+            // On failure, fall back to streaming URL instead of failing completely
+            return getStreamingAssetUrl(url);
         }
     };
 
@@ -56,45 +173,78 @@ export async function ensureAssetBuffered(url: string): Promise<string> {
     return promise;
 }
 
-export function useAssetBuffer(url?: string): string | undefined {
-    const [blobUrl, setBlobUrl] = useState<string | undefined>(url ? globalBlobCache.get(url) : undefined);
+/**
+ * React hook to buffer audio or small assets.
+ * Tracks references so Blob URLs are kept alive while components are mounted.
+ */
+export function useAssetBuffer(url?: string, options?: AssetBufferOptions): string | undefined {
+    const isVideo = isStreamableVideoUrl(url);
+    // For video without explicit asBlob, provide streaming URL synchronously
+    const initialUrl = url
+        ? (globalBlobCache.get(url) || (!options?.asBlob && isVideo ? getStreamingAssetUrl(url) : undefined))
+        : undefined;
+
+    const [resolvedUrl, setResolvedUrl] = useState<string | undefined>(initialUrl);
 
     useEffect(() => {
-        if (!url || url.startsWith('blob:')) {
-            setBlobUrl(url);
+        if (!url || url.startsWith('blob:') || url.startsWith('data:')) {
+            setResolvedUrl(url);
+            return;
+        }
+
+        // For video without explicit asBlob, use streaming URL directly
+        if (isStreamableVideoUrl(url) && !options?.asBlob) {
+            setResolvedUrl(getStreamingAssetUrl(url));
             return;
         }
 
         let isMounted = true;
+        blobRefCount.set(url, (blobRefCount.get(url) || 0) + 1);
 
-        ensureAssetBuffered(url).then(localBlobUrl => {
-            if (isMounted) {
-                setBlobUrl(localBlobUrl);
-            }
-        }).catch(err => {
-            console.error(`[AssetBuffer] Failed to buffer asset: ${url}`, err);
-        });
+        ensureAssetBuffered(url, options)
+            .then((readyUrl) => {
+                if (isMounted) {
+                    setResolvedUrl(readyUrl);
+                }
+            })
+            .catch((err) => {
+                console.error(`[AssetBuffer] Failed to buffer asset: ${url}`, err);
+                if (isMounted) {
+                    setResolvedUrl(getStreamingAssetUrl(url));
+                }
+            });
 
         return () => {
             isMounted = false;
+            const currentRefs = blobRefCount.get(url) || 1;
+            if (currentRefs <= 1) {
+                blobRefCount.delete(url);
+            } else {
+                blobRefCount.set(url, currentRefs - 1);
+            }
         };
-    }, [url]);
+    }, [url, options?.asBlob, options?.maxSizeBytes]);
 
-    return blobUrl;
+    return resolvedUrl;
 }
 
 /**
  * Clears the global asset buffer cache and revokes all blob URLs.
- * Exported for use in tests and debugging.
  */
 export function clearAssetBufferCache(): void {
-    for (const blobUrl of globalBlobCache.values()) {
-        try {
-            URL.revokeObjectURL(blobUrl);
-        } catch {
-            // ignore
+    for (const [url, blobUrl] of globalBlobCache.entries()) {
+        const refs = blobRefCount.get(url) || 0;
+        // Retain Blobs currently leased by active preview components
+        if (refs <= 0) {
+            try {
+                URL.revokeObjectURL(blobUrl);
+            } catch {
+                // ignore
+            }
+            globalBlobCache.delete(url);
+            blobRefCount.delete(url);
         }
     }
-    globalBlobCache.clear();
+    blobAccessList.length = 0;
     pendingDownloads.clear();
 }

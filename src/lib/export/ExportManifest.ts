@@ -134,7 +134,7 @@ export function buildExportManifest(
 
     visibleItems.forEach(item => {
         const isVisualMedia = item.type === 'video' || item.type === 'image' || item.type === 'scene';
-        const isAudioMedia = item.type === 'audio' || item.type === 'voice' || item.type === 'effect' || item.type === 'music';
+        const isAudioMedia = item.type === 'audio' || item.type === 'voice' || item.type === 'effect' || item.type === 'music' || item.type === 'sfx';
         const isText = item.type === 'text';
 
         const sourceUrl = item.url || item.audioUrl || '';

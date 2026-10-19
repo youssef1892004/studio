@@ -25,6 +25,143 @@ function guessMime(u: string) {
 
 export const dynamic = 'force-dynamic';
 
+/**
+ * Trusted external stock media host suffixes (SSRF allowlist)
+ */
+const ALLOWED_EXTERNAL_HOST_SUFFIXES = [
+    'pixabay.com',
+    'cdn.pixabay.com',
+    'vimeocdn.com',
+    'images.unsplash.com',
+    'commondatastorage.googleapis.com',
+    'sfxmint.com',
+    'dl.sfxmint.com',
+    'cdn.sfxmint.com',
+];
+
+function isAllowedExternalHost(parsedUrl: URL): boolean {
+    if (parsedUrl.protocol !== 'https:') return false;
+    if (parsedUrl.username || parsedUrl.password) return false;
+    const host = parsedUrl.hostname.toLowerCase();
+
+    // Reject internal/private IP ranges (SSRF protection)
+    if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '::1' ||
+        host === '169.254.169.254' ||
+        host.startsWith('10.') ||
+        host.startsWith('192.168.') ||
+        /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(host)
+    ) {
+        return false;
+    }
+
+    return ALLOWED_EXTERNAL_HOST_SUFFIXES.some(s => host === s || host.endsWith(`.${s}`));
+}
+
+async function handleExternalStream(fileUrl: string, request: NextRequest) {
+    const parsedUrl = new URL(fileUrl);
+    if (!isAllowedExternalHost(parsedUrl)) {
+        console.warn('[asset-proxy] Blocked unallowed external host:', parsedUrl.hostname);
+        return NextResponse.json({ error: 'External host not allowed' }, { status: 403 });
+    }
+
+    const range = request.headers.get('range');
+    let forwardRange = range || undefined;
+    const CHUNK_SIZE = 2.5 * 1024 * 1024; // 2.5 MB chunk
+    if (range && range.startsWith('bytes=')) {
+        const rangeSpec = range.replace('bytes=', '').trim();
+        const [startStr, endStr] = rangeSpec.split('-');
+        const start = parseInt(startStr, 10);
+        const end = endStr ? parseInt(endStr, 10) : NaN;
+
+        if (!isNaN(start)) {
+            if (isNaN(end) || (end - start + 1) > CHUNK_SIZE) {
+                const boundedEnd = start + CHUNK_SIZE - 1;
+                forwardRange = `bytes=${start}-${boundedEnd}`;
+            }
+        }
+    }
+
+    const fetchHeaders: HeadersInit = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept': '*/*',
+    };
+    if (forwardRange) {
+        fetchHeaders['Range'] = forwardRange;
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 20000);
+
+    let remoteRes: Response;
+    try {
+        remoteRes = await fetch(fileUrl, {
+            method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+            headers: fetchHeaders,
+            signal: controller.signal,
+            redirect: 'follow',
+        });
+    } catch (err: any) {
+        clearTimeout(timeoutId);
+        console.error('[asset-proxy] External fetch failed:', fileUrl, err?.message);
+        return NextResponse.json({ error: 'Failed to fetch external asset', details: err?.message }, { status: 502 });
+    }
+    clearTimeout(timeoutId);
+
+    // Validate redirect destination against host allowlist
+    if (remoteRes.url) {
+        try {
+            const redirectedUrl = new URL(remoteRes.url);
+            if (!isAllowedExternalHost(redirectedUrl)) {
+                console.error('[asset-proxy] Redirected to unapproved host:', remoteRes.url);
+                return NextResponse.json({ error: 'Redirected to unapproved host' }, { status: 403 });
+            }
+        } catch {
+            return NextResponse.json({ error: 'Invalid redirect URL' }, { status: 400 });
+        }
+    }
+
+    if (!remoteRes.ok && remoteRes.status !== 206 && remoteRes.status !== 304) {
+        console.warn(`[asset-proxy] External source returned HTTP ${remoteRes.status} for ${fileUrl}`);
+        return NextResponse.json(
+            { error: 'External media not available', status: remoteRes.status },
+            { status: remoteRes.status === 404 ? 404 : 502 }
+        );
+    }
+
+    const headers: Record<string, string> = {
+        'Access-Control-Allow-Origin': '*',
+        'Cross-Origin-Resource-Policy': 'cross-origin',
+        'Cross-Origin-Embedder-Policy': 'require-corp',
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Content-Type': remoteRes.headers.get('content-type') || guessMime(fileUrl),
+        'Cache-Control': 'public, max-age=86400, stale-while-revalidate=604800',
+        'Accept-Ranges': 'bytes',
+    };
+
+    const contentRange = remoteRes.headers.get('content-range');
+    const contentLength = remoteRes.headers.get('content-length');
+    const etag = remoteRes.headers.get('etag');
+
+    if (contentRange) headers['Content-Range'] = contentRange;
+    if (contentLength) headers['Content-Length'] = contentLength;
+    if (etag) headers['ETag'] = etag;
+
+    if (request.method === 'HEAD') {
+        return new NextResponse(null, {
+            status: remoteRes.status === 206 ? 206 : 200,
+            headers: headers as any,
+        });
+    }
+
+    return new NextResponse(remoteRes.body, {
+        status: remoteRes.status === 206 || contentRange ? 206 : 200,
+        headers: headers as any,
+    });
+}
+
 const s3Client = new S3Client({
     region: AWS_REGION,
     endpoint: WASABI_ENDPOINT,
@@ -43,10 +180,6 @@ export async function GET(request: NextRequest) {
             return NextResponse.json({ error: 'Missing url parameter' }, { status: 400 });
         }
 
-        if (!S3_BUCKET_NAME || !AWS_REGION || !AWS_ACCESS_KEY_ID || !AWS_SECRET_ACCESS_KEY) {
-            return NextResponse.json({ error: 'Server configuration error' }, { status: 500 });
-        }
-
         // Guard: Handle relative URLs by redirecting to original path
         if (fileUrl.startsWith('/')) {
             return NextResponse.redirect(new URL(fileUrl, request.url));
@@ -56,6 +189,23 @@ export async function GET(request: NextRequest) {
         if (!fileUrl.startsWith('http://') && !fileUrl.startsWith('https://')) {
             console.error('[asset-proxy] Rejected non-http url:', fileUrl);
             return NextResponse.json({ error: 'Invalid asset URL' }, { status: 400 });
+        }
+
+        let parsedUrl: URL;
+        try {
+            parsedUrl = new URL(fileUrl);
+        } catch (e: any) {
+            return NextResponse.json({ error: 'Invalid URL format' }, { status: 400 });
+        }
+
+        // Branch 1: Approved External Media (Pixabay CDN, Unsplash, Google Storage)
+        if (isAllowedExternalHost(parsedUrl)) {
+            return await handleExternalStream(fileUrl, request);
+        }
+
+        // Branch 2: Wasabi / S3 Storage
+        if (!S3_BUCKET_NAME || !AWS_REGION || !AWS_ACCESS_KEY_ID || !AWS_SECRET_ACCESS_KEY) {
+            return NextResponse.json({ error: 'Server configuration error' }, { status: 500 });
         }
 
         // URL parser based extraction for robust S3 / Wasabi parsing
@@ -254,11 +404,24 @@ export async function HEAD(request: NextRequest) {
         const { searchParams } = new URL(request.url);
         const fileUrl = searchParams.get('url');
 
-        if (!fileUrl || !S3_BUCKET_NAME) {
+        if (!fileUrl) {
             return new NextResponse(null, { status: 400 });
         }
 
-        const parsedUrl = new URL(fileUrl);
+        let parsedUrl: URL;
+        try {
+            parsedUrl = new URL(fileUrl);
+        } catch {
+            return new NextResponse(null, { status: 400 });
+        }
+
+        if (isAllowedExternalHost(parsedUrl)) {
+            return await handleExternalStream(fileUrl, request);
+        }
+
+        if (!S3_BUCKET_NAME) {
+            return new NextResponse(null, { status: 400 });
+        }
         const pathName = parsedUrl.pathname.replace(/^\/+/, '');
         let key = pathName;
         if (!parsedUrl.host.startsWith(`${S3_BUCKET_NAME}.`)) {

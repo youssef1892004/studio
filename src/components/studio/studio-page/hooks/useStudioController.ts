@@ -47,7 +47,7 @@ export function useStudioController() {
   const persistence = usePersistence(state);
   useTranscriptRecovery(state);
   const toolbar = useToolbarActions(state);
-  const layers = useLayerActions(state);
+  const layers = useLayerActions(state, history);
   const audio = useAudioControls(state, history);
   const splitting = useClipSplitting(state, history);
   const contextActions = useContextActions(state, history, splitting.handleSplitAtPlayhead);

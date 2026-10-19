@@ -72,10 +72,10 @@ export class MediaClassifier {
     const url = (item.url || item.assetId || item.source || item.audioUrl || (isString ? input : '')).split('?')[0];
 
     // Stage 1: Explicit Runtime Type (if item.type is explicit and valid)
-    if (item.type && ['image', 'video', 'audio', 'text', 'music', 'voice'].includes(item.type)) {
+    if (item.type && ['image', 'video', 'scene', 'audio', 'text', 'music', 'voice', 'sfx'].includes(item.type)) {
       let mappedType: 'image' | 'video' | 'audio' | 'text' = 'image';
       if (item.type === 'video' || item.type === 'scene') mappedType = 'video';
-      else if (item.type === 'audio' || item.type === 'music' || item.type === 'voice') mappedType = 'audio';
+      else if (item.type === 'audio' || item.type === 'music' || item.type === 'voice' || item.type === 'sfx') mappedType = 'audio';
       else if (item.type === 'text') mappedType = 'text';
 
       // Verify explicit type does not conflict with SVG path or extension

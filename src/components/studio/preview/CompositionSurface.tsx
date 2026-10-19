@@ -21,6 +21,8 @@ export interface CompositionSurfaceProps {
   readonly onTransformCommit?: (transform: any) => void;
   readonly onTransformChange?: (transform: any) => void;
   readonly activeSafeZone?: string;
+  readonly upcomingVisualLayers?: readonly any[];
+  readonly onBufferingChange?: (layerId: string, isBuffering: boolean) => void;
 }
 
 export const CompositionSurface: React.FC<CompositionSurfaceProps> = ({
@@ -147,4 +149,3 @@ export const CompositionSurface: React.FC<CompositionSurfaceProps> = ({
     </div>
   );
 };
-

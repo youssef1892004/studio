@@ -92,7 +92,7 @@ export const getSnapItemsForTrack = (
     return videoTrackItems.filter(item => {
         if (trackType === 'video') return item.type === 'video' || item.type === 'scene' || item.type === 'image' || item.type === 'text';
         // Music/Audio tracks snap to audio/music/voice/sfx items
-        if (trackType === 'music') return item.type === 'audio' || item.type === 'music' || item.type === 'voice';
+        if (trackType === 'music') return item.type === 'audio' || item.type === 'music' || item.type === 'voice' || item.type === 'sfx';
         if (trackType === 'text') return item.type === 'text';
         return false;
     });

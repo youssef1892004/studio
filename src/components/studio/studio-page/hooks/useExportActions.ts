@@ -167,7 +167,7 @@ export function useExportActions(state: StudioState) {
 
         const allItemsForComposition = [
           ...visualItemsForExport,
-          ...videoTrackItems.filter((i) => i.type === "music" || i.type === "audio"),
+          ...videoTrackItems.filter((i) => i.type === "music" || i.type === "audio" || i.type === "voice" || i.type === "sfx"),
         ];
 
         const composition = TimelineNormalizer.normalize({
@@ -276,7 +276,10 @@ export function useExportActions(state: StudioState) {
 
       const voiceItems = buildVoiceExportItems(cards);
       const musicItems = videoTrackItems.filter((i) => i.type === "music");
-      const allAudioItems = [...voiceItems, ...musicItems];
+      const audioTimelineItems = videoTrackItems.filter(
+        (i) => i.type === "audio" || i.type === "sfx" || (i.type === "voice" && !voiceItems.some(v => v.id === i.id))
+      );
+      const allAudioItems = [...voiceItems, ...musicItems, ...audioTimelineItems];
 
       const blob = await renderTimelineToVideo(
         visualItemsForExport,

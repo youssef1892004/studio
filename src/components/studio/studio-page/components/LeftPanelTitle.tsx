@@ -9,6 +9,7 @@ import {
   FileText,
   Image as ImageIcon,
   Shuffle,
+  Wand2,
 } from "lucide-react";
 import type { StudioController } from "../hooks/useStudioController";
 
@@ -83,6 +84,11 @@ export function LeftPanelTitle({ studio }: LeftPanelTitleProps) {
         <>
           <Sparkles className="w-4 h-4 text-[#00A6FB]" />
           <span>AI Audit</span>
+        </>
+      ) : activeLeftTool === "ai_director" || activeLeftTool === "scenes" ? (
+        <>
+          <Wand2 className="w-4 h-4 text-purple-400" />
+          <span>مخرج الفيديو الذكي (AI Director)</span>
         </>
       ) : (
         <span>Studio</span>

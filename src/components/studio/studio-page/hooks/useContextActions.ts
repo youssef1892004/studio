@@ -68,13 +68,17 @@ export function useContextActions(
       case "delete":
         if (selectedItemIds.length > 0) {
           const idsToDelete = new Set(selectedItemIds);
-          // Revoke any blob URLs if audio
+          // Revoke any temporary blob URLs for deleted items
           selectedItemIds.forEach((id) => {
             const item = videoTrackItems.find((i) => i.id === id);
-            if (item?.type === "audio" && item.audioUrl?.startsWith("blob:")) {
-              try {
-                URL.revokeObjectURL(item.audioUrl);
-              } catch {}
+            if (item?.audioUrl?.startsWith("blob:")) {
+              try { URL.revokeObjectURL(item.audioUrl); } catch {}
+            }
+            if (item?.url?.startsWith("blob:")) {
+              try { URL.revokeObjectURL(item.url); } catch {}
+            }
+            if (typeof item?.content === "string" && item.content.startsWith("blob:")) {
+              try { URL.revokeObjectURL(item.content); } catch {}
             }
           });
           setVideoTrackItems((prev) => {
@@ -83,15 +87,25 @@ export function useContextActions(
             return next;
           });
           setSelectedItemIds([]);
-          toast.success(`Deleted ${selectedItemIds.length} items`);
+          toast.success(`تم حذف ${selectedItemIds.length} عنصر`);
         } else if (activeVideoId) {
+          const item = videoTrackItems.find((i) => i.id === activeVideoId);
+          if (item?.audioUrl?.startsWith("blob:")) {
+            try { URL.revokeObjectURL(item.audioUrl); } catch {}
+          }
+          if (item?.url?.startsWith("blob:")) {
+            try { URL.revokeObjectURL(item.url); } catch {}
+          }
+          if (typeof item?.content === "string" && item.content.startsWith("blob:")) {
+            try { URL.revokeObjectURL(item.content); } catch {}
+          }
           setVideoTrackItems((prev) => {
             const next = prev.filter((i) => i.id !== activeVideoId);
             recordHistory(cards, next);
             return next;
           });
           setSelectedItemIds([]);
-          toast.success("Deleted item");
+          toast.success("تم حذف العنصر");
         } else if (activeCardId) {
           const idToDelete = activeCardId;
 

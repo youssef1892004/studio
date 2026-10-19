@@ -57,6 +57,57 @@ export function useQuickUpload(state: StudioState, addItems: AddTimelineItems) {
         `${type === "video" ? "Video" : "Image"} added to timeline`,
       );
 
+      // Auto-upload to Wasabi S3 to ensure persistence across reloads
+      (async () => {
+        try {
+          const uploadFormData = new FormData();
+          uploadFormData.append("file", file);
+          if (state.projectId) {
+            uploadFormData.append("project_id", state.projectId);
+          }
+          const uploadRes = await fetch("/api/upload", {
+            method: "POST",
+            body: uploadFormData,
+          });
+          if (uploadRes.ok) {
+            const data = await uploadRes.json();
+            if (data.url) {
+              setVideoTrackItems((prev) =>
+                prev.map((item) =>
+                  item.id === newItemId
+                    ? {
+                        ...item,
+                        content: data.url,
+                        url: data.url,
+                        uploadStatus: "done",
+                      }
+                    : item,
+                ),
+              );
+              try { URL.revokeObjectURL(url); } catch {}
+            }
+          } else {
+            setVideoTrackItems((prev) =>
+              prev.map((item) =>
+                item.id === newItemId
+                  ? { ...item, uploadStatus: "error" }
+                  : item,
+              ),
+            );
+            toast.error(`فشل حفظ "${file.name}" في السحابة — لن يبقى بعد إعادة التحميل`);
+          }
+        } catch (uploadErr) {
+          console.error("[useQuickUpload] S3 upload error:", uploadErr);
+          setVideoTrackItems((prev) =>
+            prev.map((item) =>
+              item.id === newItemId
+                ? { ...item, uploadStatus: "error" }
+                : item,
+            ),
+          );
+        }
+      })();
+
       // If it's a video, kick off transcription in the background!
       if (type === "video") {
         const formData = new FormData();

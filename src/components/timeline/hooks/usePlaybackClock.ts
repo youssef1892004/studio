@@ -6,6 +6,7 @@ interface UsePlaybackClockProps {
     maxTime: number;
     onEnd: () => void;
     onTick: (time: number) => void;
+    isBuffering?: boolean;
 }
 
 export const usePlaybackClock = ({
@@ -13,9 +14,9 @@ export const usePlaybackClock = ({
     playbackRate,
     maxTime,
     onEnd,
-    onTick
+    onTick,
 }: UsePlaybackClockProps) => {
-    // We maintain a local React state for 10-15fps UI updates
+    // We maintain a local React state for UI updates
     const [currentTime, setCurrentTime] = useState(0);
     // Ref for high-precision 60fps tracking
     const currentTimeRef = useRef(0);

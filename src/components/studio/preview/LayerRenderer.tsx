@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { CanonicalLayer, EvaluatedVisualLayer } from '@/lib/composition';
+import { CanonicalLayer, EvaluatedVisualLayer, evaluateLayerAnimation } from '@/lib/composition';
 import { VideoLayerRenderer } from './VideoLayerRenderer';
 import { ImageLayerRenderer } from './ImageLayerRenderer';
 import { TextLayerRenderer } from './TextLayerRenderer';
@@ -70,8 +70,10 @@ export interface LayerRendererProps {
   readonly videoPool: Map<string, HTMLVideoElement>;
   readonly compositionWidth: number;
   readonly compositionHeight: number;
-  readonly isSelected: boolean;
+  readonly isSelected?: boolean;
   readonly onClick?: (e: React.MouseEvent) => void;
+  readonly isPremounted?: boolean;
+  readonly onBufferingChange?: (layerId: string, isBuffering: boolean) => void;
 }
 
 export const LayerRenderer: React.FC<LayerRendererProps> = ({
@@ -82,8 +84,10 @@ export const LayerRenderer: React.FC<LayerRendererProps> = ({
   videoPool,
   compositionWidth,
   compositionHeight,
-  isSelected,
+  isSelected = false,
   onClick,
+  isPremounted = false,
+  onBufferingChange,
 }) => {
   const tf = layer.transform;
 
@@ -97,47 +101,11 @@ export const LayerRenderer: React.FC<LayerRendererProps> = ({
   if (layer.animation) {
     const totalDurationSec = (layer.durationFrames || 30) / 30;
     const localTime = evaluated.localTimeSeconds ?? 0;
-    const animIn = layer.animation.in;
-    const animOut = layer.animation.out;
-
-    // Entrance animation
-    if (animIn && animIn.type && animIn.type !== 'none' && animIn.duration > 0) {
-      if (localTime < animIn.duration) {
-        const t = Math.max(0, Math.min(1, localTime / animIn.duration));
-        if (animIn.type === 'fade') {
-          animatedOpacity *= t;
-        } else if (animIn.type === 'scale') {
-          animScale *= (0.6 + 0.4 * t);
-        } else if (animIn.type === 'pop') {
-          animScale *= t < 0.65 ? (t / 0.65) * 1.15 : 1.15 - ((t - 0.65) / 0.35) * 0.15;
-        } else if (animIn.type === 'slide') {
-          const dist = 35 * (1 - t);
-          if (animIn.direction === 'up') animTranslateY += dist;
-          else if (animIn.direction === 'down') animTranslateY -= dist;
-          else if (animIn.direction === 'left') animTranslateX += dist;
-          else if (animIn.direction === 'right') animTranslateX -= dist;
-          animatedOpacity *= t;
-        }
-      }
-    }
-
-    // Exit animation
-    if (animOut && animOut.type && animOut.type !== 'none' && animOut.duration > 0) {
-      const timeLeft = totalDurationSec - localTime;
-      if (timeLeft < animOut.duration && timeLeft >= 0) {
-        const t = Math.max(0, Math.min(1, timeLeft / animOut.duration));
-        if (animOut.type === 'fade') {
-          animatedOpacity *= t;
-        } else if (animOut.type === 'scale') {
-          animScale *= (0.6 + 0.4 * t);
-        } else if (animOut.type === 'slide') {
-          const dist = 35 * (1 - t);
-          if (animOut.direction === 'up') animTranslateY -= dist;
-          else if (animOut.direction === 'down') animTranslateY += dist;
-          animatedOpacity *= t;
-        }
-      }
-    }
+    const anim = evaluateLayerAnimation(layer.animation, localTime, totalDurationSec);
+    animatedOpacity *= anim.opacityMultiplier;
+    animScale *= anim.scaleMultiplier;
+    animTranslateX += anim.translateX;
+    animTranslateY += anim.translateY;
   }
 
   // Transitions: Visual effect evaluation across the exact boundary interval

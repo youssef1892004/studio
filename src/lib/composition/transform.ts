@@ -96,13 +96,29 @@ export class TransformEngine {
       : 1.0;
 
     const fit = legacy.fit || fallbackFit;
+    const anchorX = typeof (legacy as any).anchorX === 'number' && Number.isFinite((legacy as any).anchorX)
+      ? Math.max(0, Math.min(1, (legacy as any).anchorX))
+      : 0.5;
+    const anchorY = typeof (legacy as any).anchorY === 'number' && Number.isFinite((legacy as any).anchorY)
+      ? Math.max(0, Math.min(1, (legacy as any).anchorY))
+      : 0.5;
+
+    // Resolve position: percentage (0..100) vs composition pixels (> 100)
+    let posX: number;
+    let posY: number;
+
+    if (rawX > 100 || rawY > 100) {
+      // Direct composition pixel coordinates
+      posX = Math.round(rawX * 10000) / 10000;
+      posY = Math.round(rawY * 10000) / 10000;
+    } else {
+      // Percentage of composition dimensions
+      posX = Math.round((rawX / 100) * compositionWidth * 10000) / 10000;
+      posY = Math.round((rawY / 100) * compositionHeight * 10000) / 10000;
+    }
 
     if (isBackground) {
       // Background layers span full composition canvas with anchor at center
-      // Any position offset shifts relative to center
-      const posX = (rawX / 100) * compositionWidth;
-      const posY = (rawY / 100) * compositionHeight;
-
       return {
         x: posX,
         y: posY,
@@ -119,17 +135,25 @@ export class TransformEngine {
       };
     }
 
-    // Non-background layers
-    const width = typeof legacy.baseWidthPercent === 'number' && Number.isFinite(legacy.baseWidthPercent)
-      ? Math.round((legacy.baseWidthPercent / 100) * compositionWidth)
-      : Math.round(compositionWidth * 0.5);
+    // Non-background layers (foreground product images, screenshots, overlays, logos)
+    const legacyAny = legacy as any;
+    let width: number;
+    if (typeof legacy.baseWidthPercent === 'number' && Number.isFinite(legacy.baseWidthPercent) && legacy.baseWidthPercent > 0) {
+      width = Math.round((legacy.baseWidthPercent / 100) * compositionWidth);
+    } else if (typeof legacyAny.width === 'number' && Number.isFinite(legacyAny.width) && legacyAny.width > 0) {
+      width = Math.min(compositionWidth, Math.round(legacyAny.width));
+    } else {
+      width = Math.round(compositionWidth * 0.55);
+    }
 
-    const height = typeof legacy.baseHeightPercent === 'number' && Number.isFinite(legacy.baseHeightPercent)
-      ? Math.round((legacy.baseHeightPercent / 100) * compositionHeight)
-      : Math.round(compositionHeight * 0.5);
-
-    const posX = Math.round((rawX / 100) * compositionWidth * 10000) / 10000;
-    const posY = Math.round((rawY / 100) * compositionHeight * 10000) / 10000;
+    let height: number;
+    if (typeof legacy.baseHeightPercent === 'number' && Number.isFinite(legacy.baseHeightPercent) && legacy.baseHeightPercent > 0) {
+      height = Math.round((legacy.baseHeightPercent / 100) * compositionHeight);
+    } else if (typeof legacyAny.height === 'number' && Number.isFinite(legacyAny.height) && legacyAny.height > 0) {
+      height = Math.min(compositionHeight, Math.round(legacyAny.height));
+    } else {
+      height = Math.round(compositionHeight * 0.55);
+    }
 
     return {
       x: posX,
@@ -139,8 +163,8 @@ export class TransformEngine {
       scaleX: rawScale,
       scaleY: rawScale,
       rotation: rawRotation,
-      anchorX: 0.5,
-      anchorY: 0.5,
+      anchorX,
+      anchorY,
       opacity: rawOpacity,
       fit,
       isBackground: false,

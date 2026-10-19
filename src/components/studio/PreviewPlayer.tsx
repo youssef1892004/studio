@@ -35,6 +35,8 @@ export interface PreviewPlayerProps {
   zoomMode?: ZoomPreset;
   onZoomChange?: (mode: ZoomPreset) => void;
   onContainerRef?: (el: HTMLDivElement | null) => void;
+  isBuffering?: boolean;
+  onBufferingChange?: (isBuffering: boolean) => void;
 }
 
 export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
@@ -59,6 +61,8 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
   zoomMode,
   onZoomChange,
   onContainerRef,
+  isBuffering = false,
+  onBufferingChange,
 }) => {
   // Normalize incoming items to standard TimelineItem[]
   const timelineItems: TimelineItem[] = useMemo(() => {
@@ -184,6 +188,8 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
         zoomMode={zoomMode}
         onZoomChange={onZoomChange}
         onContainerRef={onContainerRef}
+        isBuffering={isBuffering}
+        onBufferingChange={onBufferingChange}
       />
     </div>
   );

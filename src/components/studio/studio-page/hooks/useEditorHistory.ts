@@ -1,11 +1,17 @@
 import { useCallback } from "react";
 import { useStudioHistory } from "@/hooks/useStudioHistory";
-import { StudioBlock, TimelineItem, TimelineLayer } from "@/lib/types";
+import {
+  StudioBlock,
+  TimelineItem,
+  TimelineLayer,
+  VideoSceneDefinition,
+  AssetSlot,
+} from "@/lib/types";
 import type { StudioState } from "./useStudioState";
 
 /**
- * Undo/redo history for cards, timeline items and layers, plus the ref-safe wrappers
- * that record a history snapshot whenever those collections change.
+ * Undo/redo history for cards, timeline items, layers, scenes, and asset slots,
+ * plus ref-safe wrappers that record a history snapshot whenever those collections change.
  */
 export function useEditorHistory(state: StudioState) {
   const {
@@ -17,6 +23,10 @@ export function useEditorHistory(state: StudioState) {
     setLayersState,
     layersStateRef,
     manualLayerCountRef,
+    setScenes,
+    scenesRef,
+    setAssetSlots,
+    assetSlotsRef,
   } = state;
 
   // Undo/Redo History
@@ -32,7 +42,16 @@ export function useEditorHistory(state: StudioState) {
     videoTrackItems: TimelineItem[];
     layersState: TimelineLayer[];
     manualLayerCount: number;
-  }>({ cards: [], videoTrackItems: [], layersState: [], manualLayerCount: 1 });
+    scenes?: VideoSceneDefinition[];
+    assetSlots?: Record<string, AssetSlot>;
+  }>({
+    cards: [],
+    videoTrackItems: [],
+    layersState: [],
+    manualLayerCount: 1,
+    scenes: [],
+    assetSlots: {},
+  });
 
   // History Helper (Ref-Safe)
   const recordHistory = useCallback(
@@ -41,6 +60,8 @@ export function useEditorHistory(state: StudioState) {
       newItems?: TimelineItem[],
       newLayers?: TimelineLayer[],
       newLayerCount?: number,
+      newScenes?: VideoSceneDefinition[],
+      newAssetSlots?: Record<string, AssetSlot>,
     ) => {
       // [Ref-Safe] Use provided value OR fall back to current ref
       // This handles cases where one state is closure-stale (passed as undefined)
@@ -49,28 +70,34 @@ export function useEditorHistory(state: StudioState) {
         videoTrackItems: newItems ?? videoRef.current,
         layersState: newLayers ?? layersStateRef.current,
         manualLayerCount: newLayerCount ?? manualLayerCountRef.current,
+        scenes: newScenes ?? scenesRef.current,
+        assetSlots: newAssetSlots ?? assetSlotsRef.current,
       });
     },
-    [pushState],
+    [pushState, cardsRef, videoRef, layersStateRef, manualLayerCountRef, scenesRef, assetSlotsRef],
   );
 
   const handleUndo = () => {
-    const state = undoHistory();
-    if (state) {
-      setCards(state.cards);
-      setVideoTrackItems(state.videoTrackItems);
-      setLayersState(state.layersState);
-      setManualLayerCount(state.manualLayerCount);
+    const historyState = undoHistory();
+    if (historyState) {
+      setCards(historyState.cards);
+      setVideoTrackItems(historyState.videoTrackItems);
+      setLayersState(historyState.layersState);
+      setManualLayerCount(historyState.manualLayerCount);
+      if (historyState.scenes) setScenes(historyState.scenes);
+      if (historyState.assetSlots) setAssetSlots(historyState.assetSlots);
     }
   };
 
   const handleRedo = () => {
-    const state = redoHistory();
-    if (state) {
-      setCards(state.cards);
-      setVideoTrackItems(state.videoTrackItems);
-      setLayersState(state.layersState);
-      setManualLayerCount(state.manualLayerCount);
+    const historyState = redoHistory();
+    if (historyState) {
+      setCards(historyState.cards);
+      setVideoTrackItems(historyState.videoTrackItems);
+      setLayersState(historyState.layersState);
+      setManualLayerCount(historyState.manualLayerCount);
+      if (historyState.scenes) setScenes(historyState.scenes);
+      if (historyState.assetSlots) setAssetSlots(historyState.assetSlots);
     }
   };
 
@@ -86,18 +113,20 @@ export function useEditorHistory(state: StudioState) {
           console.log(
             `[UndoRedo] TrackUpdate: ${prev.length} -> ${next.length} items`,
           );
-          // Use cardsRef.current for latest cards state
+          // Use refs for other states to avoid stale closures
           pushState({
             cards: cardsRef.current,
             videoTrackItems: next,
             layersState: layersStateRef.current,
             manualLayerCount: manualLayerCountRef.current,
+            scenes: scenesRef.current,
+            assetSlots: assetSlotsRef.current,
           });
         }
         return next;
       });
     },
-    [pushState],
+    [pushState, cardsRef, layersStateRef, manualLayerCountRef, scenesRef, assetSlotsRef, setVideoTrackItems],
   );
 
   // [Undo/Redo] Wrapper for Cards updates (Voice blocks) + history
@@ -115,18 +144,74 @@ export function useEditorHistory(state: StudioState) {
           console.log(
             `[UndoRedo] CardsUpdate: ${prev.length} -> ${next.length} cards`,
           );
-          // Use videoRef.current for latest timeline state
+          // Use refs for other states
           pushState({
             cards: next,
             videoTrackItems: videoRef.current,
             layersState: layersStateRef.current,
             manualLayerCount: manualLayerCountRef.current,
+            scenes: scenesRef.current,
+            assetSlots: assetSlotsRef.current,
           });
         }
         return next;
       });
     },
-    [pushState],
+    [pushState, videoRef, layersStateRef, manualLayerCountRef, scenesRef, assetSlotsRef, setCards],
+  );
+
+  // Wrapper for Scenes updates
+  const handleScenesUpdate = useCallback(
+    (
+      nextOrUpdater: VideoSceneDefinition[] | ((prev: VideoSceneDefinition[]) => VideoSceneDefinition[]),
+      commit = true,
+    ) => {
+      setScenes((prev) => {
+        const next =
+          typeof nextOrUpdater === "function"
+            ? nextOrUpdater(prev)
+            : nextOrUpdater;
+        if (commit) {
+          pushState({
+            cards: cardsRef.current,
+            videoTrackItems: videoRef.current,
+            layersState: layersStateRef.current,
+            manualLayerCount: manualLayerCountRef.current,
+            scenes: next,
+            assetSlots: assetSlotsRef.current,
+          });
+        }
+        return next;
+      });
+    },
+    [pushState, cardsRef, videoRef, layersStateRef, manualLayerCountRef, assetSlotsRef, setScenes],
+  );
+
+  // Wrapper for Asset Slots updates
+  const handleAssetSlotsUpdate = useCallback(
+    (
+      nextOrUpdater: Record<string, AssetSlot> | ((prev: Record<string, AssetSlot>) => Record<string, AssetSlot>),
+      commit = true,
+    ) => {
+      setAssetSlots((prev) => {
+        const next =
+          typeof nextOrUpdater === "function"
+            ? nextOrUpdater(prev)
+            : nextOrUpdater;
+        if (commit) {
+          pushState({
+            cards: cardsRef.current,
+            videoTrackItems: videoRef.current,
+            layersState: layersStateRef.current,
+            manualLayerCount: manualLayerCountRef.current,
+            scenes: scenesRef.current,
+            assetSlots: next,
+          });
+        }
+        return next;
+      });
+    },
+    [pushState, cardsRef, videoRef, layersStateRef, manualLayerCountRef, scenesRef, setAssetSlots],
   );
 
   return {
@@ -138,6 +223,8 @@ export function useEditorHistory(state: StudioState) {
     handleRedo,
     handleVideoTrackUpdate,
     handleCardsUpdate,
+    handleScenesUpdate,
+    handleAssetSlotsUpdate,
   };
 }
 

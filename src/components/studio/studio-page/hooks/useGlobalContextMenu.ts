@@ -6,7 +6,7 @@ import type { StudioState } from "./useStudioState";
  * NOTE: the effect deliberately binds once (`[]`) — it reads the values captured on the first render.
  */
 export function useGlobalContextMenu(state: StudioState) {
-  const { activeCardId, activeVideoId, setContextMenu, contextMenu } = state;
+  const { activeCardId, activeVideoId, selectedItemIds, setContextMenu, contextMenu } = state;
 
   // Global Context Menu Handler
   useEffect(() => {
@@ -14,7 +14,7 @@ export function useGlobalContextMenu(state: StudioState) {
       e.preventDefault(); // This effectively disables "Inspect" via right click
 
       let menuType: "general" | "item" | "block" = "general";
-      if (activeVideoId) menuType = "item";
+      if ((selectedItemIds && selectedItemIds.length > 0) || activeVideoId) menuType = "item";
       else if (activeCardId) menuType = "block";
 
       setContextMenu({
@@ -41,5 +41,5 @@ export function useGlobalContextMenu(state: StudioState) {
       }
       window.removeEventListener("click", handleClick);
     };
-  }, []); // [Fix] Bind once, refs handle state access
+  }, [activeCardId, activeVideoId, selectedItemIds, contextMenu.visible, setContextMenu]);
 }

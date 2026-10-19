@@ -57,7 +57,7 @@ export class PreviewInteractionEngine {
 
     for (const evaluated of reversed) {
       const layer = evaluated.layer;
-      if (!layer.visible || layer.hidden || layer.type === 'audio') continue;
+      if (!layer.visible || layer.hidden || layer.type === 'audio' || layer.type === 'voice' || layer.type === 'music') continue;
 
       const tf = layer.transform;
       const anchorOffsetX = tf.anchorX * tf.width * tf.scaleX;

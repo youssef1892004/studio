@@ -1,13 +1,15 @@
 import { useCallback } from "react";
 import { v4 as uuidv4 } from "uuid";
-import { TimelineLayer } from "@/lib/types";
+import { TimelineLayer, TimelineItem } from "@/lib/types";
 import { appendVisualLayer } from "../utils/layers";
 import type { StudioState } from "./useStudioState";
+
+import type { EditorHistory } from "./useEditorHistory";
 
 /**
  * Timeline layer management: add, update, reorder, delete, clear and duplicate layers.
  */
-export function useLayerActions(state: StudioState) {
+export function useLayerActions(state: StudioState, history?: EditorHistory) {
   const {
     setVideoTrackItems,
     videoTrackItems,
@@ -107,52 +109,90 @@ export function useLayerActions(state: StudioState) {
 
   const handleDeleteLayer = useCallback(
     (layerId: string) => {
-      // Try V2 Layer State First
+      // 1. Try V2 Layer State First
       const layer = layersState.find((l) => l.id === layerId);
 
-      // V1 Fallback (Regex for t-video-X)
-      const match = layerId.match(/^t-video-(\d+)$/);
-      const layerIndex = match ? parseInt(match[1]) : (layer?.order ?? -1);
+      // V1 Fallback (Regex for t-video-X or t-music-X)
+      const vMatch = layerId.match(/^t-video-(\d+)$/);
+      const mMatch = layerId.match(/^t-music-(\d+)$/);
+      const isAudio = (layer && layer.type === "audio") || !!mMatch;
+      const layerIndex = vMatch
+        ? parseInt(vMatch[1], 10)
+        : mMatch
+        ? parseInt(mMatch[1], 10)
+        : (layer?.order ?? -1);
 
-      if (!layer && !match) return;
+      if (!layer && !vMatch && !mMatch) return;
 
-      // Count items to confirm
-      const layerItems = videoTrackItems.filter(
-        (i) =>
-          i.layerId === layerId ||
-          (layerIndex !== -1 && i.layerIndex === layerIndex),
-      );
+      // Filter only matching items (strictly respecting audio vs visual layer types!)
+      const isMatchingItem = (i: TimelineItem) => {
+        if (i.layerId && i.layerId === layerId) return true;
+        if (layerIndex !== -1 && i.layerIndex === layerIndex) {
+          const isItemAudio =
+            i.type === "music" ||
+            i.type === "audio" ||
+            i.type === "voice" ||
+            i.type === "sfx";
+          return isAudio ? isItemAudio : !isItemAudio;
+        }
+        return false;
+      };
+
+      const layerItems = videoTrackItems.filter(isMatchingItem);
 
       if (layerItems.length > 0) {
         if (
           !confirm(
-            `Layer "${layer?.name || `Layer ${layerIndex}`}" contains ${layerItems.length} clips. Delete anyway?`,
+            `المسار "${layer?.name || `مسار ${layerIndex + 1}`}" يحتوي على ${layerItems.length} عنصر. هل أنت متأكد من الحذف؟`,
           )
         ) {
           return;
         }
       }
 
+      // Revoke any temporary blob URLs for deleted items
+      layerItems.forEach((item) => {
+        if (item.audioUrl?.startsWith("blob:")) {
+          try {
+            URL.revokeObjectURL(item.audioUrl);
+          } catch {}
+        }
+        if (item.url?.startsWith("blob:")) {
+          try {
+            URL.revokeObjectURL(item.url);
+          } catch {}
+        }
+      });
+
       // 1. Remove items
-      setVideoTrackItems((prev) =>
-        prev.filter(
-          (i) =>
-            !(
-              i.layerId === layerId ||
-              (layerIndex !== -1 && i.layerIndex === layerIndex)
-            ),
-        ),
-      );
+      const nextItems = videoTrackItems.filter((i) => !isMatchingItem(i));
+      setVideoTrackItems(nextItems);
 
-      // 2. Remove V2 layer if exists
-      if (layer) {
-        setLayersState((prev) => prev.filter((l) => l.id !== layerId));
+      // 2. Remove layer from layersState, but ensure at least one empty visual track exists if all visual tracks deleted
+      let nextLayers = layersState.filter((l) => l.id !== layerId);
+      const remainingVisual = nextLayers.filter((l) => l.type !== "audio");
+      if (remainingVisual.length === 0) {
+        nextLayers = [
+          ...nextLayers,
+          {
+            id: uuidv4(),
+            name: "Video 1",
+            order: 0,
+            type: "video" as any,
+            isVisible: true,
+            isLocked: false,
+            clips: [],
+          },
+        ];
       }
+      setLayersState(nextLayers);
 
-      // 3. (REMOVED: V1 array index shifting logic to preserve layer stability)
-      // We no longer shift layerIndexes. Layers remain stable.
+      // 3. Record undo/redo history
+      if (history?.recordHistory) {
+        history.recordHistory(undefined, nextItems);
+      }
     },
-    [layersState, videoTrackItems, manualLayerCount],
+    [layersState, videoTrackItems, manualLayerCount, history],
   );
 
   const handleClearLayer = useCallback(

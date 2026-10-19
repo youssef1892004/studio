@@ -89,7 +89,7 @@ export function buildVisualItemsForExport(
   };
 
   const visualItemsForExport = videoTrackItems
-    .filter((i) => i.type !== "music")
+    .filter((i) => i.type !== "music" && i.type !== "audio" && i.type !== "voice" && i.type !== "sfx")
     .filter((i) => i.visible ?? true) // Important: Don't render hidden clips
     .map((i) => {
       const t = normalizeTransform(i.transform);

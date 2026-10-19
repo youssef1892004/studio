@@ -1,0 +1,1598 @@
+'use client';
+
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  Wand2,
+  Sparkles,
+  Film,
+  Clock,
+  Layout,
+  Palette,
+  ArrowRight,
+  ArrowLeft,
+  ChevronLeft,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  Video,
+  Image as ImageIcon,
+  Type,
+  Search,
+  Mic,
+  Volume2,
+  Music,
+  Play,
+  Pause,
+  Radio,
+  Info,
+  UploadCloud,
+  Trash2,
+  Plus,
+  RefreshCw,
+  Sliders,
+} from 'lucide-react';
+import toast from 'react-hot-toast';
+import type { StudioController } from '../studio-page/hooks/useStudioController';
+import { ASPECT_RATIO_PRESETS } from '@/lib/types';
+import {
+  GeneratedDirectorPlan,
+  GeneratedDirectorScene,
+  PreGenBrandAsset,
+  PreGenAssetRole,
+  PreGenLogoPlacement,
+} from '@/server/ai/director/SceneDirectorService';
+import { DirectorProjectBuilder } from '@/lib/director/director-project-builder';
+
+interface AIDirectorPanelProps {
+  studio: StudioController;
+}
+
+const SAMPLE_PROMPTS = [
+  'إعلان تسويقي سريع لتطبيق ذكاء اصطناعي يبرز السرعة والإنتاجية',
+  'قصة وثائقية قصيرة ملهمة عن ريادة الأعمال والتحول الرقمي',
+  'فيديو تعليمي مبسط يقدم 3 نصائح لتحسين الصوت في البودكاست',
+  'مقطع ترويجي جذاب لمنتج مع خصم حصري ودعوة للتحرك',
+];
+
+const DURATION_PRESETS = [15, 30, 45, 60, 90];
+
+const ASPECT_RATIOS = [
+  { id: '16:9', label: '16:9 عريض', desc: 'YouTube / ويب' },
+  { id: '9:16', label: '9:16 طولي', desc: 'Reels / TikTok' },
+  { id: '1:1', label: '1:1 مربع', desc: 'Instagram' },
+] as const;
+
+const STYLE_PRESETS = [
+  { id: 'cinematic', label: 'سينمائي (Cinematic)', desc: 'ألوان داكنة وعميقة وإيقاع سلس' },
+  { id: 'modern', label: 'عصري (Modern Tech)', desc: 'ألوان تقنية ونصوص حيوية' },
+  { id: 'bold', label: 'جريء (Bold Social)', desc: 'عناوين بارزة وألوان قوية لوسائل التواصل' },
+  { id: 'minimal', label: 'بسيط (Minimal)', desc: 'أناقة وهدوء مع تركيز على المحتوى' },
+] as const;
+
+export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
+  // 5-Step Wizard Stage: 'brief' | 'assets' | 'review'
+  const [stage, setStage] = useState<'brief' | 'assets' | 'review'>('brief');
+
+  // Input Controls
+  const getInitialAspectRatio = (): '9:16' | '16:9' | '1:1' => {
+    if (studio.activePresetId === 'tiktok' || studio.activePresetId === 'portrait_4_5') return '9:16';
+    if (studio.activePresetId === 'instagram' || studio.activePresetId === 'instagram_square') return '1:1';
+    return '16:9';
+  };
+
+  const [prompt, setPrompt] = useState('');
+  const [duration, setDuration] = useState<number>(30);
+  const [aspectRatio, setAspectRatio] = useState<'9:16' | '16:9' | '1:1'>(getInitialAspectRatio);
+  const [stylePreset, setStylePreset] = useState<'cinematic' | 'modern' | 'bold' | 'minimal'>('cinematic');
+  const [includeStock, setIncludeStock] = useState(true);
+
+  // Brand Assets & Shot Requirements (Phase 1)
+  const [brandAssets, setBrandAssets] = useState<PreGenBrandAsset[]>([]);
+  const [logoUrl, setLogoUrl] = useState<string>('');
+  const [logoPlacement, setLogoPlacement] = useState<PreGenLogoPlacement['position']>('top-right');
+  const [logoSizePercent, setLogoSizePercent] = useState<number>(14);
+  const [logoMarginPercent, setLogoMarginPercent] = useState<number>(4);
+
+  // New item upload form
+  const [newAssetUrl, setNewAssetUrl] = useState('');
+  const [newAssetName, setNewAssetName] = useState('');
+  const [newAssetRole, setNewAssetRole] = useState<PreGenAssetRole>('product_image');
+  const [newAssetType, setNewAssetType] = useState<'image' | 'video'>('image');
+  const [newAssetRequired, setNewAssetRequired] = useState(true);
+  const [newAssetReusable, setNewAssetReusable] = useState(false);
+
+  // Inline slot replace scene ID in Review
+  const [replacingSceneId, setReplacingSceneId] = useState<string | null>(null);
+  const [replacingUrl, setReplacingUrl] = useState<string>('');
+
+  // Audio Configuration State (Milestone 2)
+  const [voices, setVoices] = useState<Array<{ voiceId: string; name: string; previewUrl?: string }>>([]);
+  const [selectedVoiceId, setSelectedVoiceId] = useState<string>('21m00Tcm4TlvDq8ikWAM');
+  const [selectedVoiceName, setSelectedVoiceName] = useState<string>('Rachel');
+  const [generateNarrationAuto, setGenerateNarrationAuto] = useState(false);
+
+  // Generation & Review State
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generationError, setGenerationError] = useState<string | null>(null);
+  const [generatedPlan, setGeneratedPlan] = useState<GeneratedDirectorPlan | null>(null);
+  const [applyMode, setApplyMode] = useState<'replace' | 'append'>('replace');
+
+  // Audio Execution State in Review
+  const [generatingVoiceSceneId, setGeneratingVoiceSceneId] = useState<string | null>(null);
+  const [isGeneratingAllVoice, setIsGeneratingAllVoice] = useState(false);
+  const [playingAudioUrl, setPlayingAudioUrl] = useState<string | null>(null);
+  const audioPreviewRef = useRef<HTMLAudioElement | null>(null);
+
+  // Durable Cloud Upload State for Brand Assets & Logo
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [isUploadingAsset, setIsUploadingAsset] = useState(false);
+
+  const handleAddBrandAsset = () => {
+    if (!newAssetUrl.trim()) {
+      toast.error('يرجى إدخال رابط أو رفع ملف أولاً');
+      return;
+    }
+    if (isUploadingAsset) {
+      toast.error('يرجى الانتظار حتى يكتمل رفع الملف إلى السحابة');
+      return;
+    }
+    const asset: PreGenBrandAsset = {
+      id: `asset_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      name: newAssetName.trim() || `أصل ${newAssetRole === 'product_image' ? 'منتج' : newAssetRole === 'ui_screenshot' ? 'واجهة' : 'مرئي'}`,
+      role: newAssetRole,
+      mediaType: newAssetType,
+      url: newAssetUrl.trim(),
+      required: newAssetRequired,
+      reusable: newAssetReusable,
+    };
+    setBrandAssets(prev => [...prev, asset]);
+    setNewAssetUrl('');
+    setNewAssetName('');
+    toast.success('تمت إضافة الأصل بنجاح');
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, isLogo: boolean = false) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    // Fast local preview while uploading
+    const tempUrl = URL.createObjectURL(file);
+    if (isLogo) {
+      setLogoUrl(tempUrl);
+      setIsUploadingLogo(true);
+    } else {
+      setNewAssetUrl(tempUrl);
+      setNewAssetName(file.name.replace(/\.[^/.]+$/, ''));
+      if (file.type.startsWith('video/')) {
+        setNewAssetType('video');
+      } else {
+        setNewAssetType('image');
+      }
+      setIsUploadingAsset(true);
+    }
+
+    const toastId = toast.loading(isLogo ? 'جارٍ حفظ الشعار في السحابة...' : `جارٍ رفع "${file.name}"...`);
+
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const projectId = studio.projectId || (typeof window !== 'undefined' ? window.location.pathname.split('/').pop()?.split('?')[0] : '');
+      if (projectId) {
+        formData.append('project_id', projectId);
+      }
+
+      const res = await fetch('/api/upload', {
+        method: 'POST',
+        body: formData,
+      });
+
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(errorData.error || `Upload failed with status ${res.status}`);
+      }
+
+      const resData = await res.json();
+      if (!resData.url) {
+        throw new Error('No URL returned from upload');
+      }
+
+      // Durable permanent Wasabi S3 URL persisted
+      if (isLogo) {
+        setLogoUrl(resData.url);
+        toast.success('تم رفع وحفظ الشعار بنجاح في السحابة', { id: toastId });
+      } else {
+        setNewAssetUrl(resData.url);
+        toast.success('تم حفظ الأصل بنجاح وجاهز للاستخدام الدائم', { id: toastId });
+      }
+
+      // Cleanup local temp URL
+      try { URL.revokeObjectURL(tempUrl); } catch { }
+    } catch (err: any) {
+      console.error('[AIDirectorPanel] Upload error:', err);
+      toast.error(`فشل رفع الملف إلى السحابة: ${err?.message || 'خطأ في الشبكة'}. يرجى إعادة المحاولة`, { id: toastId });
+    } finally {
+      if (isLogo) {
+        setIsUploadingLogo(false);
+      } else {
+        setIsUploadingAsset(false);
+      }
+      e.target.value = '';
+    }
+  };
+
+  // Load Voices on Mount from official library route
+  useEffect(() => {
+    let isMounted = true;
+    async function loadVoices() {
+      try {
+        const res = await fetch('/api/voice/library');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (isMounted && Array.isArray(data.voices) && data.voices.length > 0) {
+          setVoices(data.voices);
+          setSelectedVoiceId(data.voices[0].voiceId);
+          setSelectedVoiceName(data.voices[0].name);
+        }
+      } catch (err) {
+        console.warn('[AIDirectorPanel] Failed to load voice library:', err);
+      }
+    }
+    loadVoices();
+    return () => {
+      isMounted = false;
+      if (audioPreviewRef.current) {
+        audioPreviewRef.current.pause();
+      }
+    };
+  }, []);
+
+  // Audio preview playback toggle
+  const toggleAudioPreview = (rawUrl?: string) => {
+    if (!rawUrl) return;
+
+    if (playingAudioUrl === rawUrl) {
+      if (audioPreviewRef.current) {
+        audioPreviewRef.current.pause();
+      }
+      setPlayingAudioUrl(null);
+      return;
+    }
+
+    if (audioPreviewRef.current) {
+      audioPreviewRef.current.pause();
+    }
+
+    const targetSrc = rawUrl.startsWith('http')
+      ? `/api/asset-proxy?url=${encodeURIComponent(rawUrl)}`
+      : rawUrl;
+
+    const audio = new Audio(targetSrc);
+    audioPreviewRef.current = audio;
+    setPlayingAudioUrl(rawUrl);
+
+    audio.play().catch((err) => {
+      console.warn('[AIDirectorPanel] Audio preview play failed:', err);
+      setPlayingAudioUrl(null);
+    });
+
+    audio.onended = () => setPlayingAudioUrl(null);
+    audio.onerror = () => setPlayingAudioUrl(null);
+  };
+
+  // Human-readable current project aspect ratio badge
+  const currentProjectRatioLabel = React.useMemo(() => {
+    const preset = ASPECT_RATIO_PRESETS.find(p => p.id === studio.activePresetId);
+    return preset ? `${preset.name} (${preset.width}×${preset.height})` : (studio.activePresetId || '16:9');
+  }, [studio.activePresetId]);
+
+  // 1. Submit Request to AI Director
+  const handleGeneratePlan = async () => {
+    if (!prompt.trim()) {
+      toast.error('يرجى كتابة نص أو وصف للمشروع أولاً');
+      return;
+    }
+
+    setIsGenerating(true);
+    setGenerationError(null);
+
+    // Compile logo into brandAssets
+    const compiledBrandAssets: PreGenBrandAsset[] = [...brandAssets];
+    if (logoUrl.trim()) {
+      const existingLogoIdx = compiledBrandAssets.findIndex(a => a.role === 'logo');
+      const logoItem: PreGenBrandAsset = {
+        id: `logo_${Date.now()}`,
+        name: 'شعار العلامة التجارية (Brand Logo)',
+        role: 'logo',
+        mediaType: 'image',
+        url: logoUrl.trim(),
+        required: true,
+        reusable: true,
+        logoPlacement: {
+          position: logoPlacement,
+          sizePercent: logoSizePercent,
+          marginPercent: logoMarginPercent,
+        },
+      };
+      if (existingLogoIdx >= 0) {
+        compiledBrandAssets[existingLogoIdx] = logoItem;
+      } else {
+        compiledBrandAssets.unshift(logoItem);
+      }
+    }
+
+    try {
+      const response = await fetch('/api/ai/director/generate-plan', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(studio.token ? { Authorization: `Bearer ${studio.token}` } : {}),
+        },
+        body: JSON.stringify({
+          prompt: prompt.trim(),
+          targetDuration: duration,
+          aspectRatio,
+          stylePreset,
+          includeStockMedia: includeStock,
+          voiceId: selectedVoiceId,
+          voiceName: selectedVoiceName,
+          generateNarrationAudio: generateNarrationAuto,
+          projectId: studio.projectId,
+          brandAssets: compiledBrandAssets,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.error || 'فشل في توليد الخطة الإخراجية');
+      }
+
+      setGeneratedPlan(data.plan);
+      setStage('review');
+      toast.success('تم إعداد خطة المشاهد والصوت بنجاح! راجع الخطة ثم طبقها.', { icon: '✨' });
+    } catch (err: any) {
+      console.error('[AIDirectorPanel] Error:', err);
+      setGenerationError(err.message || 'حدث خطأ غير متوقع أثناء المعالجة');
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  // 2. On-demand Voiceover generation for single scene in review
+  const handleGenerateVoiceoverForScene = async (sceneId: string) => {
+    if (!generatedPlan) return;
+    const targetScene = generatedPlan.scenes.find(s => s.sceneId === sceneId);
+    if (!targetScene || !targetScene.scriptSegment) return;
+
+    setGeneratingVoiceSceneId(sceneId);
+    try {
+      const res = await fetch('/api/ai/director/generate-voiceover', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(studio.token ? { Authorization: `Bearer ${studio.token}` } : {}),
+        },
+        body: JSON.stringify({
+          sceneId,
+          text: targetScene.scriptSegment,
+          voiceId: selectedVoiceId,
+          voiceName: selectedVoiceName,
+          projectId: studio.projectId,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'فشل توليد التعليق الصوتي');
+      }
+
+      setGeneratedPlan(prev => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          scenes: prev.scenes.map(s => {
+            if (s.sceneId !== sceneId) return s;
+            return {
+              ...s,
+              audioIntent: {
+                ...s.audioIntent,
+                narration: {
+                  ...s.audioIntent.narration,
+                  audioUrl: data.audioUrl,
+                  assetId: data.assetId,
+                  generationId: data.generationId,
+                  status: 'generated',
+                  errorMessage: undefined,
+                },
+              },
+            };
+          }),
+        };
+      });
+
+      toast.success('تم توليد التعليق الصوتي بنجاح!', { icon: '🎙️' });
+    } catch (err: any) {
+      console.error('[AIDirectorPanel] Voiceover error:', err);
+      toast.error(err?.message || 'فشل توليد التعليق الصوتي');
+    } finally {
+      setGeneratingVoiceSceneId(null);
+    }
+  };
+
+  // 3. Batch Voiceover generation for all scenes
+  const handleGenerateAllVoiceovers = async () => {
+    if (!generatedPlan) return;
+    const scenesToGenerate = generatedPlan.scenes.filter(
+      s => s.scriptSegment && s.audioIntent?.narration?.status !== 'generated'
+    );
+    if (scenesToGenerate.length === 0) {
+      toast('جميع المشاهد تحتوي بالفعل على تعليق صوتي جاهز.', { icon: 'ℹ️' });
+      return;
+    }
+
+    setIsGeneratingAllVoice(true);
+    try {
+      const res = await fetch('/api/ai/director/generate-voiceover', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(studio.token ? { Authorization: `Bearer ${studio.token}` } : {}),
+        },
+        body: JSON.stringify({
+          scenes: scenesToGenerate.map(s => ({
+            sceneId: s.sceneId,
+            text: s.scriptSegment,
+            voiceId: selectedVoiceId,
+            voiceName: selectedVoiceName,
+          })),
+          projectId: studio.projectId,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'فشل توليد التعليقات الصوتية');
+      }
+
+      const resultMap = new Map<string, any>();
+      (data.results || []).forEach((r: any) => {
+        resultMap.set(r.sceneId, r);
+      });
+
+      setGeneratedPlan(prev => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          scenes: prev.scenes.map(s => {
+            const r = resultMap.get(s.sceneId);
+            if (!r || !r.success) return s;
+            return {
+              ...s,
+              audioIntent: {
+                ...s.audioIntent,
+                narration: {
+                  ...s.audioIntent.narration,
+                  audioUrl: r.audioUrl,
+                  assetId: r.assetId,
+                  generationId: r.generationId,
+                  status: 'generated',
+                  errorMessage: undefined,
+                },
+              },
+            };
+          }),
+        };
+      });
+
+      toast.success('تم توليد جميع المقاطع الصوتية بنجاح!', { icon: '🎙️' });
+    } catch (err: any) {
+      console.error('[AIDirectorPanel] Batch voice error:', err);
+      toast.error(err?.message || 'فشل توليد المقاطع الصوتية');
+    } finally {
+      setIsGeneratingAllVoice(false);
+    }
+  };
+
+  // 4. Apply Approved Plan to Native Studio Project
+  const handleApplyPlan = () => {
+    if (!generatedPlan) return;
+
+    try {
+      const result = DirectorProjectBuilder.buildProject({
+        plan: generatedPlan,
+        projectId: studio.projectId,
+        activePresetId: studio.activePresetId,
+        mode: applyMode,
+        existingItems: studio.videoTrackItems,
+        existingLayers: studio.layersState,
+        existingCards: studio.cards,
+        existingScenes: studio.scenes,
+        existingSlots: studio.assetSlots,
+      });
+
+      // Transactional State Update
+      studio.setVideoTrackItems(result.timelineItems);
+      studio.setLayersState(result.layers);
+      studio.setManualLayerCount(result.manualLayerCount);
+      studio.setCards(result.cards);
+      studio.setScenes(result.scenes);
+      studio.setAssetSlots(result.assetSlots);
+      studio.setStyleTokens(result.styleTokens);
+      studio.setAiMetadata(result.aiMetadata);
+
+      // Only update preset ratio if user explicitly chose Replace mode
+      if (applyMode === 'replace' && result.activePresetId) {
+        studio.setActivePresetId(result.activePresetId);
+      }
+
+      // Record History Snapshot for Single-Action Undo
+      studio.recordHistory(
+        result.cards,
+        result.timelineItems,
+        result.layers,
+        result.manualLayerCount,
+        result.scenes,
+        result.assetSlots
+      );
+
+      studio.setHasDismissedEmptyOverlay(true);
+
+      toast.success(
+        applyMode === 'replace'
+          ? 'تم إنشاء المشروع وتطبيقه مع المؤثرات الصوتية على المسار الزمني!'
+          : 'تمت إضافة المشاهد والصوتيات الجديدة إلى المسار الزمني بنجاح!',
+        { icon: '🎬' }
+      );
+
+      studio.setActiveLeftTool('properties');
+    } catch (applyErr: any) {
+      console.error('[AIDirectorPanel] Apply error:', applyErr);
+      toast.error(`فشل تطبيق الخطة: ${applyErr.message}`);
+    }
+  };
+
+  return (
+    <div className="h-full flex flex-col bg-[#0A121D] text-white overflow-hidden select-none" dir="rtl">
+      {/* Top Banner Header */}
+      <div className="p-4 border-b border-white/10 bg-[#0E1726]/80 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-2.5">
+          <div className="p-2 rounded-xl bg-gradient-to-br from-[#00B4D8]/20 to-[#90E0EF]/10 border border-[#00B4D8]/30 text-[#00B4D8]">
+            <Wand2 className="w-5 h-5 animate-pulse" />
+          </div>
+          <div>
+            <h3 className="font-bold text-sm tracking-wide text-white flex items-center gap-1.5">
+              مخرج الفيديو الذكي
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#00B4D8]/20 text-[#00B4D8] font-mono">
+                Phase 4
+              </span>
+            </h3>
+            <p className="text-[11px] text-gray-400">
+              {stage === 'brief'
+                ? 'الخطوة 1: إعداد السيناريو والتوجيه الإبداعي والأبعاد'
+                : stage === 'assets'
+                ? 'الخطوة 2: إعداد أصول وشعار العلامة التجارية واشتراطات المشاهد'
+                : 'الخطوة 4: مراجعة اللوحة القصصية والأصول المرئية والصوتية'}
+            </p>
+          </div>
+        </div>
+
+        {stage === 'review' && (
+          <button
+            onClick={() => setStage('assets')}
+            className="flex items-center gap-1 text-xs text-gray-400 hover:text-white px-2.5 py-1 rounded-lg hover:bg-white/5 transition-all"
+          >
+            <ArrowRight className="w-3.5 h-3.5" />
+            تعديل الأصول
+          </button>
+        )}
+      </div>
+
+      {/* 5-Step Visual Wizard Progress Bar */}
+      <div className="px-4 py-2 border-b border-white/5 bg-[#09111c] flex items-center justify-between text-[11px] shrink-0">
+        <button
+          type="button"
+          onClick={() => setStage('brief')}
+          className={`flex items-center gap-1.5 transition-colors ${stage === 'brief' ? 'text-[#00B4D8] font-bold' : 'text-gray-400 hover:text-gray-200'}`}
+        >
+          <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] ${stage === 'brief' ? 'bg-[#00B4D8] text-white font-bold' : 'bg-white/10'}`}>1</span>
+          <span>السيناريو</span>
+        </button>
+        <ChevronLeft className="w-3.5 h-3.5 text-gray-600" />
+        <button
+          type="button"
+          onClick={() => {
+            if (prompt.trim()) setStage('assets');
+          }}
+          className={`flex items-center gap-1.5 transition-colors ${stage === 'assets' ? 'text-[#00B4D8] font-bold' : 'text-gray-400 hover:text-gray-200'}`}
+        >
+          <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] ${stage === 'assets' ? 'bg-[#00B4D8] text-white font-bold' : 'bg-white/10'}`}>2</span>
+          <span>أصول العلامة</span>
+        </button>
+        <ChevronLeft className="w-3.5 h-3.5 text-gray-600" />
+        <div className={`flex items-center gap-1.5 ${stage === 'review' ? 'text-[#00B4D8] font-bold' : 'text-gray-500'}`}>
+          <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] ${stage === 'review' ? 'bg-[#00B4D8] text-white font-bold' : 'bg-white/10'}`}>3</span>
+          <span>اللوحة القصصية</span>
+        </div>
+        <ChevronLeft className="w-3.5 h-3.5 text-gray-600" />
+        <div className="flex items-center gap-1.5 text-gray-500">
+          <span className="w-4 h-4 rounded-full bg-white/10 text-gray-400 flex items-center justify-center text-[10px]">4</span>
+          <span>التطبيق</span>
+        </div>
+      </div>
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-4 space-y-5">
+        {/* ============================================================ */}
+        {/* STAGE 1: SCRIPT & CREATIVE BRIEF                             */}
+        {/* ============================================================ */}
+        {stage === 'brief' && (
+          <>
+            {/* Script / Prompt Textarea */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-gray-300 flex items-center gap-1.5">
+                  <Film className="w-3.5 h-3.5 text-[#00B4D8]" />
+                  النص أو الفكرة الأساسية للفيديو
+                </label>
+                <span className="text-[10px] text-gray-500 font-mono">
+                  {prompt.length} حرف
+                </span>
+              </div>
+              <textarea
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                placeholder="اكتب هنا النص الكامل للفيديو، أو ملخصاً للموضوع الذي ترغب في صناعة فيديو عنه بالتفصيل..."
+                rows={4}
+                disabled={isGenerating}
+                className="w-full bg-[#121E2E] border border-white/10 rounded-xl p-3 text-xs text-gray-100 placeholder-gray-500 focus:outline-none focus:border-[#00B4D8] focus:ring-1 focus:ring-[#00B4D8] transition-all resize-none leading-relaxed"
+              />
+
+              {/* Sample Prompt Chips */}
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {SAMPLE_PROMPTS.map((sample, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setPrompt(sample)}
+                    disabled={isGenerating}
+                    className="text-[10px] bg-white/5 hover:bg-white/10 text-gray-400 hover:text-gray-200 border border-white/5 px-2 py-1 rounded-md transition-all text-right truncate max-w-full"
+                  >
+                    💡 {sample}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Target Duration */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-gray-300 flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-[#00B4D8]" />
+                  المدة المستهدفة
+                </label>
+                <span className="text-xs font-mono font-bold text-[#00B4D8]">
+                  {duration} ثانية
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {DURATION_PRESETS.map((dur) => (
+                  <button
+                    key={dur}
+                    type="button"
+                    onClick={() => setDuration(dur)}
+                    disabled={isGenerating}
+                    className={`py-1.5 text-xs rounded-lg font-medium transition-all ${
+                      duration === dur
+                        ? 'bg-[#00B4D8] text-white shadow-md shadow-[#00B4D8]/20'
+                        : 'bg-[#121E2E] text-gray-400 hover:bg-[#1A283B] hover:text-white border border-white/5'
+                    }`}
+                  >
+                    {dur}ث
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Aspect Ratio */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-gray-300 flex items-center gap-1.5">
+                  <Layout className="w-3.5 h-3.5 text-[#00B4D8]" />
+                  أبعاد الفيديو
+                </label>
+                <span className="text-[10px] text-gray-400 bg-white/5 px-2 py-0.5 rounded border border-white/5">
+                  المشروع الحالي: {currentProjectRatioLabel}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {ASPECT_RATIOS.map((ratio) => (
+                  <button
+                    key={ratio.id}
+                    type="button"
+                    onClick={() => setAspectRatio(ratio.id)}
+                    disabled={isGenerating}
+                    className={`p-2 rounded-xl border text-right transition-all flex flex-col gap-0.5 ${
+                      aspectRatio === ratio.id
+                        ? 'bg-[#00B4D8]/15 border-[#00B4D8] text-white'
+                        : 'bg-[#121E2E] border-white/5 text-gray-400 hover:bg-[#1A283B] hover:border-white/10'
+                    }`}
+                  >
+                    <span className="text-xs font-bold">{ratio.label}</span>
+                    <span className="text-[10px] text-gray-400">{ratio.desc}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Style Preset */}
+            <div className="space-y-2">
+              <label className="text-xs font-semibold text-gray-300 flex items-center gap-1.5">
+                <Palette className="w-3.5 h-3.5 text-[#00B4D8]" />
+                النمط الإخراجي والبصري
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {STYLE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setStylePreset(preset.id)}
+                    disabled={isGenerating}
+                    className={`p-2 rounded-xl border text-right transition-all flex flex-col gap-0.5 ${
+                      stylePreset === preset.id
+                        ? 'bg-[#00B4D8]/15 border-[#00B4D8] text-white'
+                        : 'bg-[#121E2E] border-white/5 text-gray-400 hover:bg-[#1A283B] hover:border-white/10'
+                    }`}
+                  >
+                    <span className="text-xs font-bold">{preset.label}</span>
+                    <span className="text-[10px] text-gray-400 leading-tight">{preset.desc}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Audio & Voice Direction Controls (Milestone 2) */}
+            <div className="space-y-2.5 p-3.5 rounded-xl bg-[#121E2E] border border-white/5">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-gray-200 flex items-center gap-1.5">
+                  <Mic className="w-4 h-4 text-emerald-400" />
+                  إعدادات الصوت والتعليق (Audio Direction)
+                </label>
+                <span className="text-[10px] text-emerald-400 bg-emerald-400/10 px-2 py-0.5 rounded font-mono">
+                  ElevenLabs + SFXMint
+                </span>
+              </div>
+
+              {/* Voice Selector */}
+              <div className="space-y-1">
+                <label className="text-[11px] text-gray-400">الصوت المعتمد للتعليق:</label>
+                <select
+                  value={selectedVoiceId}
+                  onChange={(e) => {
+                    setSelectedVoiceId(e.target.value);
+                    const v = voices.find(voice => voice.voiceId === e.target.value);
+                    if (v) setSelectedVoiceName(v.name);
+                  }}
+                  disabled={isGenerating}
+                  className="w-full bg-[#0A121D] border border-white/10 rounded-lg p-2 text-xs text-gray-200 focus:outline-none focus:border-[#00B4D8]"
+                >
+                  {voices.length > 0 ? (
+                    voices.map((v) => (
+                      <option key={v.voiceId} value={v.voiceId}>
+                        {v.name} ({v.voiceId.slice(0, 8)}...)
+                      </option>
+                    ))
+                  ) : (
+                    <option value="21m00Tcm4TlvDq8ikWAM">Rachel (ElevenLabs افتراضي)</option>
+                  )}
+                </select>
+              </div>
+
+              {/* Voiceover Generation Toggle */}
+              <div className="flex items-center justify-between pt-1 border-t border-white/5">
+                <div className="space-y-0.5">
+                  <div className="text-xs text-gray-300 font-medium">
+                    توليد الصوت فورياً أثناء إنشاء الخطة
+                  </div>
+                  <div className="text-[10px] text-gray-500">
+                    يمكنك تركه غير مفعل لتوليد الصوت بعد مراجعة النصوص مجاناً
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={generateNarrationAuto}
+                  onChange={(e) => setGenerateNarrationAuto(e.target.checked)}
+                  className="w-4 h-4 rounded accent-emerald-500 cursor-pointer"
+                />
+              </div>
+
+              {/* Providers Status Indicators */}
+              <div className="grid grid-cols-3 gap-1.5 pt-2 text-[10px]">
+                <div className="p-1.5 rounded bg-black/20 border border-white/5 flex flex-col items-center text-center">
+                  <span className="text-emerald-400 font-bold flex items-center gap-1">
+                    <Mic className="w-3 h-3" /> تعليق
+                  </span>
+                  <span className="text-gray-400">ElevenLabs</span>
+                </div>
+                <div className="p-1.5 rounded bg-black/20 border border-white/5 flex flex-col items-center text-center">
+                  <span className="text-blue-400 font-bold flex items-center gap-1">
+                    <Volume2 className="w-3 h-3" /> مؤثرات
+                  </span>
+                  <span className="text-gray-400">SFXMint CC0</span>
+                </div>
+                <div className="p-1.5 rounded bg-black/20 border border-white/5 flex flex-col items-center text-center">
+                  <span className="text-gray-400 font-bold flex items-center gap-1">
+                    <Music className="w-3 h-3" /> موسيقى
+                  </span>
+                  <span className="text-amber-400/80">غير مثبت</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Stock Media Toggle */}
+            <div className="flex items-center justify-between p-3 rounded-xl bg-[#121E2E] border border-white/5">
+              <div className="flex items-center gap-2">
+                <Search className="w-4 h-4 text-[#00B4D8]" />
+                <div>
+                  <div className="text-xs font-medium text-gray-200">
+                    البحث عن وسائط مرئية تلقائياً
+                  </div>
+                  <div className="text-[10px] text-gray-400">
+                    مطابقة لقطات مجانية لكل مشهد من Pixabay
+                  </div>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={includeStock}
+                onChange={(e) => setIncludeStock(e.target.checked)}
+                className="w-4 h-4 rounded accent-[#00B4D8] cursor-pointer"
+              />
+            </div>
+
+            {/* Error Banner */}
+            {generationError && (
+              <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-200 text-xs flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-semibold text-red-300">تعذر إكمال التوليد</div>
+                  <div className="text-[11px] leading-relaxed text-red-200/90">{generationError}</div>
+                </div>
+              </div>
+            )}
+
+            {/* Actions for Step 1 */}
+            <div className="space-y-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!prompt.trim()) {
+                    toast.error('يرجى كتابة نص أو فكرة الفيديو أولاً');
+                    return;
+                  }
+                  setStage('assets');
+                }}
+                disabled={isGenerating}
+                className="w-full py-3.5 rounded-xl font-bold text-xs bg-gradient-to-r from-[#00B4D8] to-[#0077B6] hover:from-[#00B4D8]/90 hover:to-[#0077B6]/90 text-white shadow-lg shadow-[#00B4D8]/20 flex items-center justify-center gap-2 transition-all cursor-pointer"
+              >
+                <span>التالي: إعداد أصول وشعار العلامة التجارية واشتراطات المشاهد</span>
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleGeneratePlan}
+                disabled={isGenerating || !prompt.trim()}
+                className="w-full py-2.5 rounded-xl text-xs text-gray-400 hover:text-white hover:bg-white/5 transition-all text-center flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                {isGenerating ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>جارٍ تجهيز الخطة والمشاهد...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                    <span>تخطي إلى التوليد المباشر بمكتبة بيكساباي الافتراضية</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </>
+        )}
+
+        {/* ============================================================ */}
+        {/* STAGE 2: BRAND ASSETS & SHOT REQUIREMENTS (PHASE 1)          */}
+        {/* ============================================================ */}
+        {stage === 'assets' && (
+          <div className="space-y-5 animate-in fade-in duration-200">
+            {/* Header info */}
+            <div className="p-3 rounded-xl bg-[#121E2E] border border-white/5 space-y-1">
+              <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-[#00B4D8]" />
+                <span>إعداد الأصول الخاصة وشعار العلامة (Brand Assets Setup)</span>
+              </div>
+              <p className="text-[11px] text-gray-400 leading-relaxed">
+                حدد الشعار وأصول منتجاتك أو لقطات الشاشة هنا قبل التوليد. سيقوم المخرج الذكي بدمجها وترتيب ظهورها في المشاهد المناسبة بالاشتراك مع مكتبة الوسائط الخارجية.
+              </p>
+            </div>
+
+            {/* 1. Brand Logo Setup & Placement */}
+            <div className="space-y-3 p-3.5 rounded-xl bg-[#121E2E] border border-white/5">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-gray-200 flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-amber-400" />
+                  شعار العلامة التجارية (Brand Logo)
+                </label>
+                <span className="text-[10px] text-amber-400/90 bg-amber-400/10 px-2 py-0.5 rounded font-medium">
+                  طبقة مستقلة طوال الفيديو
+                </span>
+              </div>
+
+              {/* Logo URL / File upload */}
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={logoUrl}
+                  onChange={(e) => setLogoUrl(e.target.value)}
+                  placeholder="رابط الشعار (PNG شفاف) أو ارفع ملف من جهازك..."
+                  className="flex-1 bg-[#0A121D] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-gray-200 focus:outline-none focus:border-[#00B4D8]"
+                />
+                <label className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-gray-300 hover:text-white cursor-pointer flex items-center gap-1 shrink-0 transition-colors">
+                  {isUploadingLogo ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00B4D8]" /> : <UploadCloud className="w-3.5 h-3.5 text-[#00B4D8]" />}
+                  {isUploadingLogo ? 'جارٍ الرفع...' : 'رفع'}
+                  <input type="file" accept="image/*" disabled={isUploadingLogo} onChange={(e) => handleFileUpload(e, true)} className="hidden" />
+                </label>
+              </div>
+
+              {/* Placement & Interactive Live Preview Box */}
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                {/* Placement Controls */}
+                <div className="space-y-2">
+                  <label className="text-[11px] text-gray-400 font-medium">موضع الشعار في الإطار:</label>
+                  <div className="grid grid-cols-2 gap-1 text-[10px]">
+                    {(['top-right', 'top-left', 'bottom-right', 'bottom-left'] as const).map(p => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setLogoPlacement(p)}
+                        className={`p-1.5 rounded border text-center transition-all cursor-pointer ${
+                          logoPlacement === p
+                            ? 'bg-[#00B4D8]/20 border-[#00B4D8] text-white font-bold'
+                            : 'bg-black/20 border-white/5 text-gray-400 hover:bg-white/5'
+                        }`}
+                      >
+                        {p === 'top-right' ? 'أعلى اليمين' : p === 'top-left' ? 'أعلى اليسار' : p === 'bottom-right' ? 'أسفل اليمين' : 'أسفل اليسار'}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="space-y-1 pt-1">
+                    <div className="flex justify-between text-[10px] text-gray-400">
+                      <span>حجم الشعار:</span>
+                      <span className="font-mono text-white font-bold">{logoSizePercent}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="8"
+                      max="24"
+                      value={logoSizePercent}
+                      onChange={(e) => setLogoSizePercent(Number(e.target.value))}
+                      className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-[#00B4D8]"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[10px] text-gray-400">
+                      <span>الهامش عن الحافة:</span>
+                      <span className="font-mono text-white font-bold">{logoMarginPercent}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min="2"
+                      max="8"
+                      value={logoMarginPercent}
+                      onChange={(e) => setLogoMarginPercent(Number(e.target.value))}
+                      className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-[#00B4D8]"
+                    />
+                  </div>
+                </div>
+
+                {/* Simulated Live Preview Box */}
+                <div className="flex flex-col items-center justify-center p-2 rounded-lg bg-black/40 border border-white/10">
+                  <div className="text-[10px] text-gray-400 mb-1.5 font-medium">معاينة موضع وحجم الشعار:</div>
+                  <div
+                    className={`w-32 bg-[#0B1522] border border-dashed border-[#00B4D8]/40 rounded relative overflow-hidden flex items-center justify-center shadow-inner transition-all ${
+                      aspectRatio === '9:16' ? 'h-44' : aspectRatio === '1:1' ? 'h-32' : 'h-20'
+                    }`}
+                  >
+                    <span className="text-[9px] text-gray-600 select-none">فيديو المشهد</span>
+                    {/* Render logo positioned in simulated canvas */}
+                    <div
+                      className="absolute z-10 flex items-center justify-center transition-all pointer-events-none"
+                      style={{
+                        top: logoPlacement.startsWith('top') ? `${logoMarginPercent * 1.8}%` : 'auto',
+                        bottom: logoPlacement.startsWith('bottom') ? `${logoMarginPercent * 1.8}%` : 'auto',
+                        right: logoPlacement.endsWith('right') ? `${logoMarginPercent * 1.8}%` : 'auto',
+                        left: logoPlacement.endsWith('left') ? `${logoMarginPercent * 1.8}%` : 'auto',
+                        maxWidth: `${logoSizePercent * 2.2}%`,
+                      }}
+                    >
+                      {logoUrl ? (
+                        <img src={logoUrl} alt="Logo preview" className="max-w-full max-h-7 object-contain drop-shadow" />
+                      ) : (
+                        <span className="px-1 py-0.5 rounded bg-[#00B4D8]/30 border border-[#00B4D8] text-[8px] font-bold text-white shadow-sm">
+                          LOGO
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* 2. Additional Brand Assets & Shot Requirements */}
+            <div className="space-y-3 p-3.5 rounded-xl bg-[#121E2E] border border-white/5">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-gray-200 flex items-center gap-1.5">
+                  <ImageIcon className="w-4 h-4 text-purple-400" />
+                  أصول ولقطات المشاهد الخاصة (Shot Media)
+                </label>
+                <span className="text-[10px] text-purple-400/90 bg-purple-400/10 px-2 py-0.5 rounded font-mono">
+                  {brandAssets.filter(a => a.role !== 'logo').length} أصول مجهزة
+                </span>
+              </div>
+
+              <p className="text-[11px] text-gray-400 leading-relaxed">
+                أضف صور منتجاتك، أو لقطات شاشة لتطبيقك، أو مقاطع فيديو خاصة. سيفضل المخرج الذكي إسنادها للمشاهد المناسبة بدقة قبل البحث عن لقطات تكميلية.
+              </p>
+
+              {/* Form to add an asset */}
+              <div className="space-y-2 p-2.5 rounded-lg bg-black/20 border border-white/5 text-xs">
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[10px] text-gray-400">الدور الدلالي للأصل:</label>
+                    <select
+                      value={newAssetRole}
+                      onChange={(e) => {
+                        const role = e.target.value as PreGenAssetRole;
+                        setNewAssetRole(role);
+                        if (role === 'main_footage') setNewAssetType('video');
+                      }}
+                      className="w-full bg-[#0A121D] border border-white/10 rounded p-1.5 text-xs text-gray-200 mt-1"
+                    >
+                      <option value="product_image">صورة منتج (Product Image)</option>
+                      <option value="ui_screenshot">لقطة شاشة للتطبيق (UI Screenshot)</option>
+                      <option value="main_footage">فيديو رئيسي (Main Footage)</option>
+                      <option value="supporting_visual">لقطة داعمة (Supporting Visual)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-gray-400">اسم أو وصف مختصر للأصل:</label>
+                    <input
+                      type="text"
+                      value={newAssetName}
+                      onChange={(e) => setNewAssetName(e.target.value)}
+                      placeholder="مثال: واجهة لوحة تحكم التطبيق"
+                      className="w-full bg-[#0A121D] border border-white/10 rounded p-1.5 text-xs text-gray-200 mt-1"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex gap-2 items-center">
+                  <input
+                    type="text"
+                    value={newAssetUrl}
+                    onChange={(e) => setNewAssetUrl(e.target.value)}
+                    placeholder="رابط الصورة أو الفيديو أو ارفع ملف من جهازك..."
+                    className="flex-1 bg-[#0A121D] border border-white/10 rounded p-1.5 text-xs text-gray-200"
+                  />
+                  <label className="px-2.5 py-1.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-gray-300 hover:text-white cursor-pointer flex items-center gap-1 shrink-0 transition-colors">
+                    {isUploadingAsset ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00B4D8]" /> : <UploadCloud className="w-3.5 h-3.5 text-[#00B4D8]" />}
+                    {isUploadingAsset ? 'جارٍ الرفع...' : 'رفع'}
+                    <input type="file" accept="image/*,video/*" disabled={isUploadingAsset} onChange={(e) => handleFileUpload(e, false)} className="hidden" />
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-between pt-1">
+                  <div className="flex items-center gap-4 text-[11px] text-gray-300">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newAssetRequired}
+                        onChange={(e) => setNewAssetRequired(e.target.checked)}
+                        className="w-3.5 h-3.5 rounded accent-[#00B4D8]"
+                      />
+                      <span>أصل إلزامي (Required)</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newAssetReusable}
+                        onChange={(e) => setNewAssetReusable(e.target.checked)}
+                        className="w-3.5 h-3.5 rounded accent-[#00B4D8]"
+                      />
+                      <span>قابل للتكرار في أكثر من مشهد</span>
+                    </label>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleAddBrandAsset}
+                    disabled={!newAssetUrl.trim()}
+                    className="px-3 py-1 rounded-lg bg-[#00B4D8] hover:bg-[#00B4D8]/90 text-white font-bold text-xs flex items-center gap-1 disabled:opacity-40 cursor-pointer transition-all"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    إضافة الأصل
+                  </button>
+                </div>
+              </div>
+
+              {/* Added Assets List */}
+              {brandAssets.filter(a => a.role !== 'logo').length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  {brandAssets.filter(a => a.role !== 'logo').map((asset) => (
+                    <div
+                      key={asset.id}
+                      className="flex items-center justify-between p-2 rounded-lg bg-black/20 border border-white/5 text-[11px]"
+                    >
+                      <div className="flex items-center gap-2 truncate max-w-[75%]">
+                        <span className="w-6 h-6 rounded bg-black/40 border border-white/10 flex items-center justify-center shrink-0 overflow-hidden">
+                          {asset.mediaType === 'image' ? (
+                            <img src={asset.url} alt={asset.name} className="w-full h-full object-cover" />
+                          ) : (
+                            <Video className="w-3.5 h-3.5 text-blue-400" />
+                          )}
+                        </span>
+                        <span className="font-medium text-white truncate">{asset.name}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 text-[9px]">
+                          {asset.role === 'product_image' ? 'منتج' : asset.role === 'ui_screenshot' ? 'واجهة' : 'فيديو'}
+                        </span>
+                        {asset.required && (
+                          <span className="px-1 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[9px]">
+                            إلزامي
+                          </span>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setBrandAssets(prev => prev.filter(x => x.id !== asset.id))}
+                        className="p-1 rounded hover:bg-red-500/20 text-gray-400 hover:text-red-400 transition-colors cursor-pointer"
+                        title="حذف الأصل"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Error Banner */}
+            {generationError && (
+              <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-200 text-xs flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="font-semibold text-red-300">تعذر إكمال التوليد</div>
+                  <div className="text-[11px] leading-relaxed text-red-200/90">{generationError}</div>
+                </div>
+              </div>
+            )}
+
+            {/* Step 2 Actions */}
+            <div className="space-y-2 pt-2">
+              <button
+                type="button"
+                onClick={handleGeneratePlan}
+                disabled={isGenerating}
+                className="w-full py-3.5 rounded-xl font-bold text-xs bg-gradient-to-r from-[#00B4D8] to-[#0077B6] hover:from-[#00B4D8]/90 hover:to-[#0077B6]/90 text-white shadow-lg shadow-[#00B4D8]/20 flex items-center justify-center gap-2 transition-all disabled:opacity-50 cursor-pointer"
+              >
+                {isGenerating ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>جارٍ تحليل النص وتوزيع الأصول والمؤثرات الصوتية...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4" />
+                    <span>توليد الخطة الإخراجية واللوحة القصصية (Generate Storyboard)</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setStage('brief')}
+                disabled={isGenerating}
+                className="w-full py-2.5 rounded-xl text-xs text-gray-400 hover:text-white hover:bg-white/5 transition-all text-center flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <ArrowRight className="w-3.5 h-3.5" />
+                <span>الرجوع لتعديل السيناريو والأبعاد</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================ */}
+        {/* STAGE 3: REVIEW SCENE PLAN WITH AUDIO & VISUAL BREAKDOWN     */}
+        {/* ============================================================ */}
+        {stage === 'review' && generatedPlan && (
+          <div className="space-y-4 animate-in fade-in duration-200">
+            {/* Plan Summary Card */}
+            <div className="p-3.5 rounded-xl bg-[#121E2E] border border-white/10 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  {generatedPlan.title}
+                </span>
+                <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#00B4D8]/20 text-[#00B4D8] font-mono">
+                  {generatedPlan.totalDuration} ثانية
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2 text-[10px] text-gray-400">
+                <span className="bg-white/5 px-2 py-0.5 rounded">
+                  المشاهد: {generatedPlan.scenes.length}
+                </span>
+                <span className="bg-white/5 px-2 py-0.5 rounded">
+                  الأبعاد: {generatedPlan.aspectRatio}
+                </span>
+                <span className="bg-white/5 px-2 py-0.5 rounded capitalize">
+                  النمط: {generatedPlan.stylePreset}
+                </span>
+                <span className="bg-emerald-500/10 text-emerald-300 px-2 py-0.5 rounded">
+                  المؤثرات الصوتية: {generatedPlan.audioSummary?.resolvedSoundEffectsCount || 0} جاهزة
+                </span>
+              </div>
+            </div>
+
+            {/* Global Audio Actions in Review */}
+            <div className="p-3 rounded-xl bg-[#101B2B] border border-emerald-500/20 flex items-center justify-between">
+              <div className="space-y-0.5">
+                <div className="text-xs font-semibold text-gray-200 flex items-center gap-1.5">
+                  <Mic className="w-3.5 h-3.5 text-emerald-400" />
+                  التعليق الصوتي الإجمالي
+                </div>
+                <div className="text-[10px] text-gray-400">
+                  {generatedPlan.scenes.filter(s => s.audioIntent?.narration?.status === 'generated').length} من أصل {generatedPlan.scenes.length} مشاهد مولّدة صوتياً
+                </div>
+              </div>
+
+              <button
+                onClick={handleGenerateAllVoiceovers}
+                disabled={isGeneratingAllVoice}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
+              >
+                {isGeneratingAllVoice ? (
+                  <>
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <span>جارٍ التوليد...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3 h-3" />
+                    <span>توليد كل الأصوات (ElevenLabs)</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* Music Bed Status Notice (Honest Capability Reporting) */}
+            <div className="p-2.5 rounded-xl bg-amber-500/5 border border-amber-500/20 flex items-start gap-2 text-[11px] text-amber-200/90">
+              <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-semibold text-amber-300 block">الموسيقى الخلفية (Music Bed):</span>
+                <span>
+                  محددة بالخطة ({generatedPlan.musicPlan?.genre || 'سينمائية'} - إيقاع {generatedPlan.musicPlan?.tempo || 'معتدل'} مع خفض تلقائي). مزود التوليد غير متاح بالمستودع حالياً، لذا لم يتم إنشاء وسائط وهمية.
+                </span>
+              </div>
+            </div>
+
+            {/* Scenes Timeline Breakdown */}
+            <div className="space-y-3">
+              <label className="text-xs font-semibold text-gray-300 flex items-center justify-between">
+                <span>توزيع المشاهد والأصول الصوتية ({generatedPlan.scenes.length})</span>
+                <span className="text-[10px] text-gray-500 font-normal">
+                  مرئيات + نصوص + تعليق + مؤثرات
+                </span>
+              </label>
+
+              {generatedPlan.scenes.map((scene, idx) => {
+                const narration = scene.audioIntent?.narration;
+                const hasVoiceAudio = Boolean(narration?.audioUrl);
+                const sfxList = scene.audioIntent?.soundEffects || [];
+
+                return (
+                  <div
+                    key={scene.sceneId || idx}
+                    className="p-3 rounded-xl bg-[#121E2E] border border-white/10 hover:border-white/20 transition-all space-y-2.5"
+                  >
+                    {/* Scene Header */}
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className="w-5 h-5 rounded-full bg-[#00B4D8]/20 text-[#00B4D8] text-[10px] font-bold flex items-center justify-center font-mono">
+                          {idx + 1}
+                        </span>
+                        <span className="text-xs font-bold text-gray-100">
+                          {scene.name}
+                        </span>
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-white/5 text-gray-400 capitalize">
+                          {scene.narrativeStage}
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-mono text-gray-400 bg-black/30 px-2 py-0.5 rounded">
+                        {scene.duration}ث
+                      </span>
+                    </div>
+
+                    {/* Headline Title */}
+                    {scene.headlineText && (
+                      <div className="flex items-center gap-1.5 text-[11px] text-[#00B4D8] bg-[#00B4D8]/10 px-2.5 py-1 rounded-md">
+                        <Type className="w-3 h-3 shrink-0" />
+                        <span className="font-semibold">{scene.headlineText}</span>
+                      </div>
+                    )}
+
+                    {/* Narration Script & Audio Controls */}
+                    {scene.scriptSegment && (
+                      <div className="text-[11px] text-gray-300 bg-black/25 p-2.5 rounded-lg space-y-2 border-r-2 border-emerald-400">
+                        <div className="flex items-center justify-between">
+                          <span className="text-emerald-400 text-[10px] font-bold flex items-center gap-1">
+                            <Mic className="w-3 h-3" /> التعليق الصوتي:
+                          </span>
+
+                          <div className="flex items-center gap-1.5">
+                            {hasVoiceAudio ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleAudioPreview(narration?.audioUrl)}
+                                  className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 transition-all cursor-pointer"
+                                >
+                                  {playingAudioUrl === narration?.audioUrl ? (
+                                    <>
+                                      <Pause className="w-3 h-3" /> إيقاف
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Play className="w-3 h-3" /> استماع
+                                    </>
+                                  )}
+                                </button>
+                                <span className="text-[9px] bg-emerald-500/10 text-emerald-400 px-1.5 py-0.5 rounded">
+                                  جاهز
+                                </span>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleGenerateVoiceoverForScene(scene.sceneId)}
+                                disabled={generatingVoiceSceneId === scene.sceneId}
+                                className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition-all cursor-pointer disabled:opacity-50"
+                              >
+                                {generatingVoiceSceneId === scene.sceneId ? (
+                                  <>
+                                    <Loader2 className="w-3 h-3 animate-spin" /> جارٍ التوليد...
+                                  </>
+                                ) : (
+                                  <>
+                                    <Sparkles className="w-3 h-3" /> توليد الصوت
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <p className="leading-relaxed text-gray-200">"{scene.scriptSegment}"</p>
+                      </div>
+                    )}
+
+                    {/* Sound Effects Section (Milestone 2) */}
+                    {sfxList.length > 0 && (
+                      <div className="space-y-1.5 pt-1">
+                        <span className="text-[10px] text-gray-400 font-semibold flex items-center gap-1">
+                          <Volume2 className="w-3 h-3 text-blue-400" />
+                          المؤثرات الصوتية المرتبطة بالمشهد:
+                        </span>
+
+                        <div className="space-y-1">
+                          {sfxList.map((sfx, sfxIdx) => (
+                            <div
+                              key={sfx.id || sfxIdx}
+                              className="flex items-center justify-between p-2 rounded-lg bg-black/20 border border-white/5 text-[10px]"
+                            >
+                              <div className="flex items-center gap-2 truncate max-w-[70%]">
+                                <span className="px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 font-mono text-[9px]">
+                                  +{sfx.startOffsetSec.toFixed(1)}ث
+                                </span>
+                                <span className="text-gray-200 truncate font-medium">
+                                  {sfx.title || sfx.description}
+                                </span>
+                                <span className="text-gray-500 text-[9px] font-mono">
+                                  ({sfx.durationSec.toFixed(1)}ث)
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                <span className="text-[9px] px-1 py-0.5 rounded bg-white/5 text-gray-400">
+                                  CC0
+                                </span>
+
+                                {sfx.audioUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleAudioPreview(sfx.audioUrl)}
+                                    className="p-1 rounded bg-white/5 hover:bg-white/10 text-gray-300 hover:text-white transition-all cursor-pointer"
+                                    title="معاينة المؤثر الصوتي"
+                                  >
+                                    {playingAudioUrl === sfx.audioUrl ? (
+                                      <Pause className="w-3 h-3 text-emerald-400" />
+                                    ) : (
+                                      <Play className="w-3 h-3" />
+                                    )}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Visual Asset Requirement & Status (Phase 1 & 4) */}
+                    <div className="space-y-1.5 pt-1.5 border-t border-white/5">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <div className="flex items-center gap-1.5 truncate max-w-[65%]">
+                          {scene.visualAssetType === 'image' ? (
+                            <ImageIcon className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                          ) : (
+                            <Video className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                          )}
+                          <span className="truncate text-gray-300">{scene.visualPrompt}</span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {scene.assetSlot.sourceType === 'user_provided' || (scene.assetSlot.sourceType as any) === 'user' ? (
+                            <span className="text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded flex items-center gap-1 font-medium border border-emerald-500/20">
+                              <CheckCircle2 className="w-3 h-3" />
+                              أصل خاص ({scene.assetSlot.userAssetRole || 'مرفوع'})
+                            </span>
+                          ) : scene.assetSlot.status === 'unresolved' ? (
+                            <span className="text-amber-400 bg-amber-500/10 px-1.5 py-0.5 rounded flex items-center gap-1 border border-amber-500/20 font-medium">
+                              <AlertCircle className="w-3 h-3" />
+                              غير متوفر (يحتاج إسناد)
+                            </span>
+                          ) : scene.assetSlot.defaultAssetUrl ? (
+                            <span className="text-sky-400 bg-sky-500/10 px-1.5 py-0.5 rounded flex items-center gap-1 font-medium border border-sky-500/20">
+                              <CheckCircle2 className="w-3 h-3" />
+                              بيكساباي (Stock)
+                            </span>
+                          ) : (
+                            <span className="text-gray-400 bg-white/5 px-1.5 py-0.5 rounded">
+                              خانة للاستبدال
+                            </span>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (replacingSceneId === scene.sceneId) {
+                                setReplacingSceneId(null);
+                              } else {
+                                setReplacingSceneId(scene.sceneId);
+                                setReplacingUrl(scene.assetSlot.defaultAssetUrl || '');
+                              }
+                            }}
+                            className="text-[9px] px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition-colors"
+                          >
+                            {replacingSceneId === scene.sceneId ? 'إلغاء' : 'استبدال'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Inline Slot Replacement Tool */}
+                      {replacingSceneId === scene.sceneId && (
+                        <div className="flex gap-1.5 items-center p-2 rounded-lg bg-black/40 border border-[#00B4D8]/30">
+                          <input
+                            type="text"
+                            value={replacingUrl}
+                            onChange={(e) => setReplacingUrl(e.target.value)}
+                            placeholder="رابط الصورة أو الفيديو البديل..."
+                            className="flex-1 bg-[#0A121D] border border-white/10 rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-[#00B4D8]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!replacingUrl.trim()) return;
+                              setGeneratedPlan(prev => {
+                                if (!prev) return prev;
+                                return {
+                                  ...prev,
+                                  scenes: prev.scenes.map(s => {
+                                    if (s.sceneId !== scene.sceneId) return s;
+                                    return {
+                                      ...s,
+                                      visualAssetUrl: replacingUrl.trim(),
+                                      assetSlot: {
+                                        ...s.assetSlot,
+                                        defaultAssetUrl: replacingUrl.trim(),
+                                        sourceType: 'user_provided',
+                                        status: 'resolved',
+                                      },
+                                    };
+                                  }),
+                                };
+                              });
+                              setReplacingSceneId(null);
+                              toast.success('تم استبدال أصل المشهد بنجاح');
+                            }}
+                            className="px-2.5 py-1 rounded bg-[#00B4D8] hover:bg-[#00B4D8]/90 text-white text-xs font-bold shrink-0 cursor-pointer"
+                          >
+                            حفظ البديل
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Target Application Mode */}
+            <div className="space-y-1.5 pt-2">
+              <label className="text-xs font-semibold text-gray-300">
+                طريقة التطبيق على المشروع
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setApplyMode('replace')}
+                  className={`p-2.5 rounded-xl border text-right transition-all flex flex-col gap-0.5 ${
+                    applyMode === 'replace'
+                      ? 'bg-[#00B4D8]/20 border-[#00B4D8] text-white'
+                      : 'bg-[#121E2E] border-white/5 text-gray-400 hover:bg-[#1A283B]'
+                  }`}
+                >
+                  <span className="text-xs font-bold">استبدال المشروع بالكامل</span>
+                  <span className="text-[10px] text-gray-400">تطبيق المسارات المرئية والصوتية</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setApplyMode('append')}
+                  className={`p-2.5 rounded-xl border text-right transition-all flex flex-col gap-0.5 ${
+                    applyMode === 'append'
+                      ? 'bg-[#00B4D8]/20 border-[#00B4D8] text-white'
+                      : 'bg-[#121E2E] border-white/5 text-gray-400 hover:bg-[#1A283B]'
+                  }`}
+                >
+                  <span className="text-xs font-bold">إضافة إلى المخطط الحالي</span>
+                  <span className="text-[10px] text-gray-400">إلحاق المشاهد بنهاية المسار</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="space-y-2 pt-2">
+              <button
+                onClick={handleApplyPlan}
+                className="w-full py-3.5 rounded-xl font-bold text-xs bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2 transition-all cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>اعتماد وتطبيق الخطة والصوتيات على المسار الزمني</span>
+              </button>
+
+              <button
+                onClick={() => setStage('brief')}
+                className="w-full py-2.5 rounded-xl text-xs text-gray-400 hover:text-white hover:bg-white/5 transition-all"
+              >
+                الرجوع لتعديل الطلب
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default AIDirectorPanel;

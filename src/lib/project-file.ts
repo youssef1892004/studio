@@ -62,11 +62,13 @@ export async function createMuejamFile(
     for (let i = 0; i < processedItems.length; i++) {
         const item = processedItems[i];
 
-        // Content (Image/Video URL)
+        // Content & URL (Image/Video/Scene URL)
         if (item.type === 'image' || item.type === 'video' || item.type === 'scene') {
-            // Sometimes content is the URL
+            if (item.url && (item.url.startsWith('http') || item.url.startsWith('blob:'))) {
+                item.url = await processAsset(item.url, `${item.type}-url-${i}`);
+            }
             if (item.content && (item.content.startsWith('http') || item.content.startsWith('blob:'))) {
-                item.content = await processAsset(item.content, `${item.type}-${i}`);
+                item.content = await processAsset(item.content, `${item.type}-content-${i}`);
             }
         }
 
@@ -148,9 +150,19 @@ export async function parseMuejamFile(file: File): Promise<MuejamProjectFile> {
     // Restore Timeline Items
     for (const item of projectData.content.timelineItems) {
         if (item.type === 'image' || item.type === 'video' || item.type === 'scene') {
-            const resolvedUrl = await getAssetUrl(item.content);
-            if (resolvedUrl) {
-                item.content = resolvedUrl;
+            if (item.url) {
+                const resolvedUrl = await getAssetUrl(item.url);
+                if (resolvedUrl) item.url = resolvedUrl;
+            }
+            if (item.content) {
+                const resolvedContent = await getAssetUrl(item.content);
+                if (resolvedContent) item.content = resolvedContent;
+            }
+            if (!item.url && item.content && (item.content.startsWith('blob:') || item.content.startsWith('http') || item.content.startsWith('/'))) {
+                item.url = item.content;
+            }
+            if (!item.content && item.url) {
+                item.content = item.url;
             }
         }
         if (item.audioUrl) {

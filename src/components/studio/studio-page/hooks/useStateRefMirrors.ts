@@ -17,6 +17,18 @@ export function useStateRefMirrors(state: StudioState) {
     activeCardIdRef,
     layersStateRef,
     manualLayerCountRef,
+    scenes,
+    scenesRef,
+    assetSlots,
+    assetSlotsRef,
+    styleTokens,
+    styleTokensRef,
+    aiMetadata,
+    aiMetadataRef,
+    schemaRevision,
+    schemaRevisionRef,
+    isBuffering,
+    isBufferingRef,
   } = state;
 
   useEffect(() => {
@@ -37,4 +49,28 @@ export function useStateRefMirrors(state: StudioState) {
   useEffect(() => {
     manualLayerCountRef.current = manualLayerCount;
   }, [manualLayerCount]);
+
+  useEffect(() => {
+    scenesRef.current = scenes;
+  }, [scenes]);
+
+  useEffect(() => {
+    assetSlotsRef.current = assetSlots;
+  }, [assetSlots]);
+
+  useEffect(() => {
+    styleTokensRef.current = styleTokens;
+  }, [styleTokens]);
+
+  useEffect(() => {
+    aiMetadataRef.current = aiMetadata;
+  }, [aiMetadata]);
+
+  useEffect(() => {
+    schemaRevisionRef.current = schemaRevision;
+  }, [schemaRevision]);
+
+  useEffect(() => {
+    isBufferingRef.current = isBuffering;
+  }, [isBuffering]);
 }

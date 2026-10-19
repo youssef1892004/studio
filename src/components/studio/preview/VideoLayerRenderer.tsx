@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useMemo, useState } from 'react';
 import { CanonicalLayer, EvaluatedVisualLayer, DEFAULT_PLAYBACK_SYNC_OPTIONS } from '@/lib/composition';
-import { getBufferedAssetUrl, useAssetBuffer } from '@/components/studio/hooks/useAssetBuffer';
+import { getBufferedAssetUrl } from '@/components/studio/hooks/useAssetBuffer';
 
 export interface VideoLayerRendererProps {
   readonly layer: CanonicalLayer;
@@ -8,6 +8,8 @@ export interface VideoLayerRendererProps {
   readonly isPlaying: boolean;
   readonly playbackRate: number;
   readonly videoPool?: Map<string, HTMLVideoElement>;
+  readonly isPremounted?: boolean;
+  readonly onBufferingChange?: (layerId: string, isBuffering: boolean) => void;
 }
 
 /**
@@ -25,7 +27,7 @@ export function resolvePlayableMediaUrl(rawUrl?: string, overrideBlob?: string):
     return rawUrl;
   }
 
-  // 2. Prioritize in-memory buffered asset blob if already buffered by useAssetBuffer
+  // 2. Prioritize in-memory buffered asset blob if already buffered in memory
   const buffered = getBufferedAssetUrl(rawUrl);
   if (buffered) {
     return buffered;
@@ -49,6 +51,13 @@ export function resolvePlayableMediaUrl(rawUrl?: string, overrideBlob?: string):
     return `/api/asset-proxy?url=${encodeURIComponent(fullWasabi)}`;
   }
 
+  // 6. External HTTP/HTTPS URLs (Stock media CDNs, Pixabay, Unsplash, etc.)
+  // Under COEP: require-corp, external media must be proxied through same-origin asset-proxy
+  // to attach CORP headers and avoid CSP connect-src / media-src blocking.
+  if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
+    return `/api/asset-proxy?url=${encodeURIComponent(rawUrl)}`;
+  }
+
   return rawUrl;
 }
 
@@ -66,15 +75,16 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoElementRef = useRef<HTMLVideoElement | null>(null);
   const pendingSeekTimeRef = useRef<number | null>(null);
+  const isSeekingRef = useRef<boolean>(false);
   const currentSlotKeyRef = useRef<string | null>(null);
+  const seekGenRef = useRef<number>(0);
+  const lastTargetTimeRef = useRef<number>(-1);
   const [isFrameReady, setIsFrameReady] = useState(false);
 
   const rawUrl = layer.source?.url || '';
-  // Hook background asset buffer so if the asset finishes buffering, we adopt the blob URL
-  const bufferedBlob = useAssetBuffer(rawUrl);
   const resolvedUrl = useMemo(
-    () => resolvePlayableMediaUrl(rawUrl, bufferedBlob),
-    [rawUrl, bufferedBlob]
+    () => resolvePlayableMediaUrl(rawUrl),
+    [rawUrl]
   );
 
   const isMuted = layer.audioData?.isMuted ?? false;
@@ -85,9 +95,8 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
   const objectFitValue = fitMode === 'native' ? 'none' : fitMode;
 
   // 1. Acquire or reuse video element using persistent Slot Pooling
-  // This preserves decoder state across splits and cuts (0ms connection, no re-downloading moov header),
-  // while safely isolating independent video elements when two clips from the same source
-  // are visible simultaneously during transitions.
+  // Preserves decoder state across splits and cuts while safely isolating independent video elements
+  // when multiple clips from the same source are visible simultaneously during transitions.
   useEffect(() => {
     if (!resolvedUrl || !containerRef.current) return;
 
@@ -175,6 +184,7 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
 
     const targetTime = Math.max(0, evaluated.sourceTimeSeconds);
     const syncOpts = DEFAULT_PLAYBACK_SYNC_OPTIONS;
+    const currentGen = ++seekGenRef.current;
 
     // Sync Audio Volume & Mute State
     if (video.muted !== isMuted) {
@@ -185,6 +195,8 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
     }
 
     const applySeek = () => {
+      if (seekGenRef.current !== currentGen) return;
+
       const safeTargetTime =
         video.duration && Number.isFinite(video.duration) && video.duration > 0
           ? Math.min(targetTime, Math.max(0, video.duration - 0.001))
@@ -193,17 +205,31 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
       if (isPlaying) {
         const drift = Math.abs(video.currentTime - safeTargetTime);
 
-        if (drift > syncOpts.hardSeekThreshold) {
-          if (!video.seeking) {
-            video.currentTime = safeTargetTime;
+        // 1. Major desync (e.g. playhead scrub or jump): hard seek to target
+        if (drift > 0.8) {
+          if (!video.seeking && !isSeekingRef.current) {
+            if (Math.abs(lastTargetTimeRef.current - safeTargetTime) > 0.02) {
+              lastTargetTimeRef.current = safeTargetTime;
+              isSeekingRef.current = true;
+              video.currentTime = safeTargetTime;
+            }
           } else {
             pendingSeekTimeRef.current = safeTargetTime;
           }
-          video.playbackRate = playbackRate;
-        } else if (drift > syncOpts.toleranceThreshold) {
+          if (video.playbackRate !== playbackRate) {
+            video.playbackRate = playbackRate;
+          }
+        }
+        // 2. Moderate drift (0.15s - 0.8s): gentle rate adjustment with hysteresis to prevent audio flutter/clicking
+        else if (drift > 0.15) {
           const driftSign = video.currentTime < safeTargetTime ? 1 : -1;
-          video.playbackRate = playbackRate * (1 + driftSign * 0.05);
-        } else {
+          const targetRate = playbackRate * (1 + driftSign * 0.03);
+          if (Math.abs(video.playbackRate - targetRate) > 0.01) {
+            video.playbackRate = targetRate;
+          }
+        }
+        // 3. In sync or within deadband (< 0.08s): maintain nominal playback rate smoothly
+        else if (drift < 0.08) {
           if (video.playbackRate !== playbackRate) {
             video.playbackRate = playbackRate;
           }
@@ -213,14 +239,19 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
           video.play().catch(() => {});
         }
       } else {
+        // Paused state: sync directly to frame
         if (!video.paused) {
           video.pause();
         }
 
         const drift = Math.abs(video.currentTime - safeTargetTime);
         if (drift > 0.02) {
-          if (!video.seeking) {
-            video.currentTime = safeTargetTime;
+          if (!video.seeking && !isSeekingRef.current) {
+            if (Math.abs(lastTargetTimeRef.current - safeTargetTime) > 0.02) {
+              lastTargetTimeRef.current = safeTargetTime;
+              isSeekingRef.current = true;
+              video.currentTime = safeTargetTime;
+            }
           } else {
             pendingSeekTimeRef.current = safeTargetTime;
           }
@@ -228,46 +259,63 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
       }
     };
 
-    // Coalesce in-flight seeks so rapid scrubbing does not flood the network
+    // Coalesce in-flight seeks so rapid scrubbing does not flood the network or decoders
     const onSeeked = () => {
+      isSeekingRef.current = false;
+      if (seekGenRef.current !== currentGen) return;
       setIsFrameReady(true);
+
       if (pendingSeekTimeRef.current !== null) {
         const nextTime = pendingSeekTimeRef.current;
         pendingSeekTimeRef.current = null;
         if (Math.abs(video.currentTime - nextTime) > 0.02) {
-          video.currentTime = nextTime;
+          lastTargetTimeRef.current = nextTime;
+          isSeekingRef.current = true;
+          // Guarded asynchronous scheduling to strictly prevent synchronous call stack recursion
+          requestAnimationFrame(() => {
+            if (seekGenRef.current === currentGen && videoElementRef.current === video) {
+              video.currentTime = nextTime;
+            } else {
+              isSeekingRef.current = false;
+            }
+          });
         }
       }
     };
 
-    const onLoadedData = () => {
+    const onFrameAvailable = () => {
+      if (seekGenRef.current !== currentGen) return;
       setIsFrameReady(true);
     };
 
-    video.addEventListener('seeked', onSeeked);
-    video.addEventListener('loadeddata', onLoadedData);
-    video.addEventListener('canplay', onLoadedData);
+    const onError = () => {
+      isSeekingRef.current = false;
+      pendingSeekTimeRef.current = null;
+      setIsFrameReady(true); // Don't blank out UI
+    };
 
+    video.addEventListener('seeked', onSeeked);
+    video.addEventListener('loadeddata', onFrameAvailable);
+    video.addEventListener('canplay', onFrameAvailable);
+    video.addEventListener('error', onError);
+
+    let onMetadata: (() => void) | null = null;
     if (video.readyState >= 1) {
       applySeek();
     } else {
-      const onReady = () => {
+      onMetadata = () => {
+        if (seekGenRef.current !== currentGen) return;
         applySeek();
-        video.removeEventListener('loadedmetadata', onReady);
       };
-      video.addEventListener('loadedmetadata', onReady);
-      return () => {
-        video.removeEventListener('loadedmetadata', onReady);
-        video.removeEventListener('seeked', onSeeked);
-        video.removeEventListener('loadeddata', onLoadedData);
-        video.removeEventListener('canplay', onLoadedData);
-      };
+      video.addEventListener('loadedmetadata', onMetadata, { once: true });
     }
 
     return () => {
+      if (onMetadata) video.removeEventListener('loadedmetadata', onMetadata);
       video.removeEventListener('seeked', onSeeked);
-      video.removeEventListener('loadeddata', onLoadedData);
-      video.removeEventListener('canplay', onLoadedData);
+      video.removeEventListener('loadeddata', onFrameAvailable);
+      video.removeEventListener('canplay', onFrameAvailable);
+      video.removeEventListener('error', onError);
     };
   }, [isPlaying, playbackRate, evaluated.sourceTimeSeconds, resolvedUrl, isMuted, volume]);
 
