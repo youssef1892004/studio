@@ -28,6 +28,8 @@ export function useStudioState() {
   const [videoTrackItems, setVideoTrackItems] = useState<TimelineItem[]>([]);
   const [showExportModal, setShowExportModal] = useState(false);
   const [showThumbnailStudio, setShowThumbnailStudio] = useState(false);
+  const [showSaveTemplateModal, setShowSaveTemplateModal] = useState(false);
+  const [showAssetReplacementModal, setShowAssetReplacementModal] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null); // Quick Upload Ref
   const [activePresetId, setActivePresetId] = useState("tiktok");
   const [nativeDimensions, setNativeDimensions] = useState<
@@ -143,6 +145,10 @@ export function useStudioState() {
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
   const activeVideoId = selectedItemIds.length > 0 ? selectedItemIds[0] : null; // Computed for compatibility
 
+  // Phase 7D.5: Element-level and Group-level selection inside Motion Graphics
+  const [selectedMotionElementId, setSelectedMotionElementId] = useState<string | null>(null);
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+
   // Context Menu State
   const [contextMenu, setContextMenu] = useState({
     visible: false,
@@ -189,6 +195,10 @@ export function useStudioState() {
     setShowExportModal,
     showThumbnailStudio,
     setShowThumbnailStudio,
+    showSaveTemplateModal,
+    setShowSaveTemplateModal,
+    showAssetReplacementModal,
+    setShowAssetReplacementModal,
     fileInputRef,
     activePresetId,
     setActivePresetId,
@@ -279,6 +289,10 @@ export function useStudioState() {
     selectedItemIds,
     setSelectedItemIds,
     activeVideoId,
+    selectedMotionElementId,
+    setSelectedMotionElementId,
+    selectedGroupId,
+    setSelectedGroupId,
     contextMenu,
     setContextMenu,
     studioClipboard,

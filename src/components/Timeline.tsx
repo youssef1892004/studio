@@ -6,6 +6,7 @@ import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react'
 import { MediaClassifier } from '@/lib/media/MediaClassifier';
 import { useAssetBuffer, ensureAssetBuffered } from './studio/hooks/useAssetBuffer';
 import { resolvePlayableMediaUrl } from './studio/preview/VideoLayerRenderer';
+import { isActualMediaUrl } from '@/lib/media-streaming';
 import { useVideoThumbnail } from './studio/hooks/useVideoThumbnail';
 import { PerformanceHUD, generateStressTestClips } from './timeline/PerformanceHUD';
 import { v4 as uuidv4 } from 'uuid';
@@ -778,34 +779,43 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
     isBuffering = false,
 }, ref) => {
 
-    // [FIX] Centralized media URL helper - supports http, blob, relative paths, and UUIDs
+    // [FIX] Centralized media URL helper - strictly validates media URLs and never returns plain text headlines or keys
     const getMediaUrl = (item: TimelineItem): string | null => {
-        const a = typeof item.audioUrl === 'string' && item.audioUrl.trim();
-        const u = typeof item.url === 'string' && item.url.trim();
-        const c = typeof item.content === 'string' && item.content.trim();
+        if (!item) return null;
 
-        // Prioritize explicit URLs before falling back to content string
-        const urlToResolve = a || u || c;
-
-        if (!urlToResolve) return null;
-
-        // allow blob, relative, http(s), and relative without leading /
-        if (urlToResolve.startsWith('http') || urlToResolve.startsWith('blob:') || urlToResolve.startsWith('/') || urlToResolve.startsWith('uploads/')) return urlToResolve;
-
-        // [FIX] Reconstruct Wasabi S3 URLs for legacy or mobile-dropped assets saved as bare UUIDs
-        if (urlToResolve.match(/^[a-f0-9-]{36}(\.[a-zA-Z0-9]+)?$/i)) {
-            // Attempt to extract project ID from current URL pathname
-            const projectIdMatch = document.location.pathname.match(/\/studio\/([a-f0-9-]+)/i);
-            const projectId = projectIdMatch ? projectIdMatch[1] : null;
-            // [SEC-003] Removed hardcoded fallback bucket name — fail loudly if env vars are missing
-            const endpoint = process.env.NEXT_PUBLIC_AWS_S3_ENDPOINT;
-            const bucket = process.env.NEXT_PUBLIC_AWS_S3_BUCKET_NAME;
-            if (projectId && endpoint && bucket) {
-                return `${endpoint}/${bucket}/studio-uploads/${projectId}/${urlToResolve}`;
-            }
+        // Native text clips never have media URLs
+        if (item.type === 'text' || item.type === 'subtitle') {
+            return null;
         }
 
-        return urlToResolve;
+        const a = typeof item.audioUrl === 'string' && item.audioUrl.trim();
+        const u = typeof item.url === 'string' && item.url.trim();
+
+        if (a && isActualMediaUrl(a)) return a;
+        if (u && isActualMediaUrl(u)) return u;
+
+        // Native programmatic motion graphics or remotion scenes do not require external media URLs
+        if (item.type === 'scene' && (item.motionGraphics || (item as any).remotionScene)) {
+            return null;
+        }
+
+        // Only fall back to content if it is strictly an actual media reference or URL, NEVER text/headlines
+        const c = typeof item.content === 'string' && item.content.trim();
+        if (c && isActualMediaUrl(c)) {
+            // [FIX] Reconstruct Wasabi S3 URLs for legacy or mobile-dropped assets saved as bare UUIDs
+            if (c.match(/^[a-f0-9-]{36}(\.[a-zA-Z0-9]+)?$/i)) {
+                const projectIdMatch = typeof document !== 'undefined' ? document.location.pathname.match(/\/studio\/([a-f0-9-]+)/i) : null;
+                const projectId = projectIdMatch ? projectIdMatch[1] : null;
+                const endpoint = process.env.NEXT_PUBLIC_AWS_S3_ENDPOINT;
+                const bucket = process.env.NEXT_PUBLIC_AWS_S3_BUCKET_NAME;
+                if (projectId && endpoint && bucket) {
+                    return `${endpoint}/${bucket}/studio-uploads/${projectId}/${c}`;
+                }
+            }
+            return c;
+        }
+
+        return null;
     };
 
     // Helper to resolve clean display name for audio clips
@@ -912,7 +922,9 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
         const patchById = new Map<string, Partial<TimelineItem>>();
 
         for (const item of videoTrackItems) {
+            const isProgrammatic = Boolean(item.motionGraphics || (item as any).remotionScene);
             const isDurationResolvable =
+                !isProgrammatic &&
                 (item.type === 'video' || item.type === 'scene' || item.type === 'music' || item.type === 'voice' || item.type === 'audio') &&
                 !MediaClassifier.isImage(item);
 
@@ -2968,68 +2980,88 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                                 </div>
                                                             </div>
                                                         ) : (
-                                                            <div className="animate-pulse bg-white/5 w-full h-full rounded-md border border-white/10" />
+                                                            <div className="w-full h-full rounded-md border flex items-center justify-center p-2 bg-[#0e1726]/95 border-[#1e293b] text-gray-400 text-xs">
+                                                                <span className="truncate">{getAudioDisplayName(item)}</span>
+                                                            </div>
                                                         )
                                                     ) : (track.type === 'image' || track.type === 'video') ? (
-                                                        <div className={`w-full h-full flex items-center justify-center overflow-hidden relative rounded-sm ${isSelected ? 'ring-2 ring-primary ring-inset shadow-md' : ''} ${item.type === 'text' ? 'bg-primary/20 border-primary/50 text-primary-foreground' : 'bg-muted border-white/10'}`}>
-                                                            {(() => {
-                                                                // [FIX] Use centralized getMediaUrl for consistent URL handling
-                                                                const mediaUrl = getMediaUrl(item);
+                                                            <div className={`w-full h-full flex items-center justify-center overflow-hidden relative rounded-sm ${isSelected ? 'ring-2 ring-primary ring-inset shadow-md' : ''} ${item.type === 'text' ? 'bg-primary/20 border-primary/50 text-primary-foreground' : 'bg-muted border-white/10'}`}>
+                                                                {(() => {
+                                                                    if (item.type === 'text') {
+                                                                        // Text Item Preview
+                                                                        return (
+                                                                            <div className="w-full h-full flex px-2 items-center overflow-hidden">
+                                                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                                                    <span className="flex-shrink-0 w-4 h-4 rounded bg-primary text-[10px] uppercase font-bold text-white flex items-center justify-center">T</span>
+                                                                                    <span className="truncate text-xs font-medium text-white/90 drop-shadow-md">
+                                                                                        {item.content || 'Text'}
+                                                                                    </span>
+                                                                                </div>
+                                                                            </div>
+                                                                        );
+                                                                    }
 
-                                                                if (item.type === 'text') {
-                                                                    // Text Item Preview
-                                                                    return (
-                                                                        <div className="w-full h-full flex px-2 items-center overflow-hidden">
-                                                                            <div className="flex items-center gap-1.5 min-w-0">
-                                                                                <span className="flex-shrink-0 w-4 h-4 rounded bg-primary text-[10px] uppercase font-bold text-white flex items-center justify-center">T</span>
-                                                                                <span className="truncate text-xs font-medium text-white/90 drop-shadow-md">
-                                                                                    {item.content || 'Text'}
+                                                                    if (item.type === 'voice' || item.type === 'audio' || item.type === 'sfx' || item.type === 'music') {
+                                                                        return (
+                                                                            <div className="w-full h-full flex px-2 items-center overflow-hidden bg-indigo-600/20 border-t border-b border-indigo-500/30">
+                                                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                                                    <span className="flex-shrink-0 w-4 h-4 rounded bg-indigo-500 text-[10px] uppercase font-bold text-white flex items-center justify-center">🎤</span>
+                                                                                    <span className="truncate text-xs font-medium text-white/90 drop-shadow-md">
+                                                                                        {item.content || 'Voice Audio'}
+                                                                                    </span>
+                                                                                </div>
+                                                                            </div>
+                                                                        );
+                                                                    }
+
+                                                                    if (item.motionGraphics || (item as any).remotionScene) {
+                                                                        const sceneTitle = item.motionGraphics?.name || item.name || item.content || 'Motion Scene';
+                                                                        return (
+                                                                            <div className="w-full h-full flex items-center px-2 bg-gradient-to-r from-amber-500/20 via-orange-500/15 to-transparent border border-amber-500/30 overflow-hidden">
+                                                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                                                    <span className="flex-shrink-0 px-1 py-0.5 rounded bg-amber-500 text-[9px] font-bold text-black uppercase">
+                                                                                        {(item as any).remotionScene ? 'REMOTION' : 'MOTION'}
+                                                                                    </span>
+                                                                                    <span className="truncate text-xs font-semibold text-amber-200 drop-shadow-sm">
+                                                                                        {sceneTitle}
+                                                                                    </span>
+                                                                                </div>
+                                                                            </div>
+                                                                        );
+                                                                    }
+
+                                                                    // [FIX] Use centralized getMediaUrl for consistent URL handling
+                                                                    const mediaUrl = getMediaUrl(item);
+
+                                                                    if (!mediaUrl) {
+                                                                        // Fallback unresolved asset indicator
+                                                                        return (
+                                                                            <div className="w-full h-full flex items-center justify-center bg-gray-950/70 border border-gray-800 text-gray-400 px-2">
+                                                                                <span className="text-[10px] font-mono truncate text-gray-400">
+                                                                                    {item.name || (item.type === 'image' ? 'Image' : 'Video')}
                                                                                 </span>
                                                                             </div>
-                                                                        </div>
-                                                                    );
-                                                                }
+                                                                        );
+                                                                    }
 
-                                                                if (item.type === 'voice' || item.type === 'audio') {
+                                                                    const isVideo = item.type === 'video' || item.type === 'scene' ||
+                                                                        /\.(mp4|mov|webm|m4v|avi|mkv)$/i.test(mediaUrl);
+
                                                                     return (
-                                                                        <div className="w-full h-full flex px-2 items-center overflow-hidden bg-indigo-600/20 border-t border-b border-indigo-500/30">
-                                                                            <div className="flex items-center gap-1.5 min-w-0">
-                                                                                <span className="flex-shrink-0 w-4 h-4 rounded bg-indigo-500 text-[10px] uppercase font-bold text-white flex items-center justify-center">🎤</span>
-                                                                                <span className="truncate text-xs font-medium text-white/90 drop-shadow-md">
-                                                                                    {item.content || 'Voice Audio'}
-                                                                                </span>
+                                                                        <>
+                                                                            <BufferedTimelineMedia mediaUrl={mediaUrl} isVideo={isVideo} item={item} />
+
+                                                                            <div className="absolute bottom-1 left-1 flex flex-col max-w-full pointer-events-none z-10">
+                                                                                {item.type === 'scene' && (
+                                                                                    <span className="text-[9px] bg-blue-600/80 text-white px-1 rounded mb-0.5 w-fit">VIDEO</span>
+                                                                                )}
+                                                                                <span className="text-[10px] text-white/90 truncate bg-black/50 px-1 rounded">{mediaUrl.split('/').pop()}</span>
                                                                             </div>
-                                                                        </div>
+                                                                        </>
                                                                     );
-                                                                }
-
-                                                                if (!mediaUrl) {
-                                                                    // Fallback loading indicator
-                                                                    return (
-                                                                        <div className="w-full h-full flex items-center justify-center">
-                                                                            <div className="animate-pulse rounded-full w-6 h-6 bg-white/20" />
-                                                                        </div>
-                                                                    );
-                                                                }
-
-                                                                const isVideo = item.type === 'video' || item.type === 'scene' ||
-                                                                    /\.(mp4|mov|webm|m4v|avi|mkv)$/i.test(mediaUrl);
-
-                                                                return (
-                                                                    <>
-                                                                        <BufferedTimelineMedia mediaUrl={mediaUrl} isVideo={isVideo} item={item} />
-
-                                                                        <div className="absolute bottom-1 left-1 flex flex-col max-w-full pointer-events-none z-10">
-                                                                            {item.type === 'scene' && (
-                                                                                <span className="text-[9px] bg-blue-600/80 text-white px-1 rounded mb-0.5 w-fit">VIDEO</span>
-                                                                            )}
-                                                                            <span className="text-[10px] text-white/90 truncate bg-black/50 px-1 rounded">{mediaUrl.split('/').pop()}</span>
-                                                                        </div>
-                                                                    </>
-                                                                );
-                                                            })()}
-                                                        </div>
-                                                    ) : (
+                                                                })()}
+                                                            </div>
+                                                        ) : (
                                                         <div className="p-2 text-xs truncate text-gray-300">
                                                             {item.content}
                                                         </div>

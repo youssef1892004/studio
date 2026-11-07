@@ -37,6 +37,10 @@ export interface PreviewPlayerProps {
   onContainerRef?: (el: HTMLDivElement | null) => void;
   isBuffering?: boolean;
   onBufferingChange?: (isBuffering: boolean) => void;
+  // Phase 7D.5: Motion Graphics element level selection & transforms
+  selectedMotionElementId?: string | null;
+  onSelectMotionElement?: (elementId: string | null) => void;
+  onUpdateMotionElement?: (layerId: string, elementId: string, newTransform: any, isCommit?: boolean) => void;
 }
 
 export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
@@ -63,6 +67,9 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
   onContainerRef,
   isBuffering = false,
   onBufferingChange,
+  selectedMotionElementId,
+  onSelectMotionElement,
+  onUpdateMotionElement,
 }) => {
   // Normalize incoming items to standard TimelineItem[]
   const timelineItems: TimelineItem[] = useMemo(() => {
@@ -109,6 +116,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
           transition: (layer as any).transition,
           transitionIn: (layer as any).transitionIn,
           transitionOut: (layer as any).transitionOut,
+          motionGraphics: layer.motionGraphics,
         };
       });
 
@@ -190,6 +198,9 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
         onContainerRef={onContainerRef}
         isBuffering={isBuffering}
         onBufferingChange={onBufferingChange}
+        selectedMotionElementId={selectedMotionElementId}
+        onSelectMotionElement={onSelectMotionElement}
+        onUpdateMotionElement={onUpdateMotionElement}
       />
     </div>
   );

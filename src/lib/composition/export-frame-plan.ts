@@ -78,16 +78,38 @@ export class ExportFramePlanBuilder {
       }
     }
 
-    // Audio tracks from visual layers with audio + canonicalAudioLayers
+    // Audio tracks from media-backed visual layers with audio + canonicalAudioLayers.
+    // Programmatic Motion Graphics / Remotion scenes and layers without a valid media URL must never be treated as audio sources.
     const allAudioSources = [
-      ...composition.layers.filter((l) => (l.type === 'video' || l.type === 'scene') && l.audioData && l.audioData.volume > 0 && !l.hidden),
-      ...composition.audioLayers.filter((l) => !l.hidden && l.visible),
+      ...composition.layers.filter(
+        (l) =>
+          (l.type === 'video' || l.type === 'scene') &&
+          !l.motionGraphics &&
+          !(l as any).remotionScene &&
+          !l.hidden &&
+          l.visible !== false &&
+          Boolean(l.source?.url && l.source.url.trim().length > 0) &&
+          Boolean(l.audioData && !l.audioData.isMuted && l.audioData.volume > 0)
+      ),
+      ...composition.audioLayers.filter(
+        (l) =>
+          !l.hidden &&
+          l.visible !== false &&
+          Boolean(l.source?.url && l.source.url.trim().length > 0) &&
+          (l.audioData ? !l.audioData.isMuted && l.audioData.volume > 0 : true)
+      ),
     ];
 
     for (const layer of allAudioSources) {
-      const sourceUrl = layer.source?.url || '';
+      const sourceUrl = (layer.source?.url || '').trim();
+      if (!sourceUrl) continue;
+
+      const volume = layer.audioData?.isMuted ? 0 : (layer.audioData?.volume ?? 1.0);
+      if (volume <= 0) continue;
+
       const delayMs = Math.round((layer.startFrame / composition.fps) * 1000);
       const durationSeconds = (layer.endFrame - layer.startFrame) / composition.fps;
+      if (durationSeconds <= 0) continue;
 
       audioStreams.push({
         layerId: layer.id,
@@ -96,7 +118,7 @@ export class ExportFramePlanBuilder {
         endFrame: layer.endFrame,
         sourceStartFrame: layer.sourceStartFrame,
         playbackRate: layer.audioData?.playbackRate ?? 1.0,
-        volume: layer.audioData?.volume ?? 1.0,
+        volume,
         fadeInFrames: layer.audioData?.fadeInFrames ?? 0,
         fadeOutFrames: layer.audioData?.fadeOutFrames ?? 0,
         delayMs,

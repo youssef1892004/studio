@@ -203,6 +203,10 @@ export interface CanonicalLayer {
     readonly in?: CanonicalLayer['transition'];
     readonly out?: CanonicalLayer['transition'];
   };
+  /** Motion Graphics Engine document if type === 'scene' */
+  readonly motionGraphics?: import('../motion-graphics/types').MotionGraphicsDocument;
+  /** Remotion Scene Document if type === 'scene' (Phase 7A PoC) */
+  readonly remotionScene?: import('../remotion/types').RemotionSceneDocument;
 }
 
 export interface CanonicalAdjustments {

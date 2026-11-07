@@ -43,18 +43,34 @@ async function getUserByEmail(email: string): Promise<HasuraUser | undefined> {
 
   console.log(`[Auth] Fetching user from: ${url}`);
 
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-hasura-admin-secret': secret!,
-    },
-    body: JSON.stringify({ query: GET_USER_QUERY, variables: { email } }),
-  });
+  let response: Response | undefined;
+  let attempts = 0;
+  const maxAttempts = 3;
+  let lastError: any = null;
 
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(`Hasura returned HTTP status ${response.status}: ${text.slice(0, 100)}`);
+  while (attempts < maxAttempts) {
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-hasura-admin-secret': secret!,
+        },
+        body: JSON.stringify({ query: GET_USER_QUERY, variables: { email } }),
+      });
+      break;
+    } catch (err: any) {
+      attempts++;
+      lastError = err;
+      console.warn(`[Auth] Hasura connection attempt ${attempts} failed (${err?.message || err})...`);
+      if (attempts >= maxAttempts) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 800));
+    }
+  }
+
+  if (!response || !response.ok) {
+    const text = response ? await response.text() : String(lastError);
+    throw new Error(`Hasura returned HTTP status ${response?.status || 500}: ${text.slice(0, 100)}`);
   }
 
   const data = await response.json();
@@ -148,17 +164,17 @@ export async function POST(request: NextRequest) {
 
     const token = jwt.sign(claims, jwtSecretObject.key, {
       algorithm: 'HS256',
-      expiresIn: '1d',
+      expiresIn: rememberMe ? '7d' : '7d',
     });
 
     const response = NextResponse.json({
       accessToken: token,
-      user: { 
-        id: user.id, 
-        displayName: user.displayName, 
-        email: user.email, 
-        emailVerified: user.emailVerified, 
-        roles: allowedRoles, 
+      user: {
+        id: user.id,
+        displayName: user.displayName,
+        email: user.email,
+        emailVerified: user.emailVerified,
+        roles: allowedRoles,
         avatarUrl: user.avatarUrl,
         onboarding_completed: user.onboarding_completed,
         profession: user.profession

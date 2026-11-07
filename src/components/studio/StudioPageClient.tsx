@@ -4,9 +4,12 @@ import { PerformanceProvider } from "@/contexts/PerformanceContext";
 import { ASPECT_RATIO_PRESETS } from "@/lib/types";
 import ExportModal from "./ExportModal";
 import { ThumbnailStudioModal } from "./thumbnail-studio/ThumbnailStudioModal";
+import SaveAsTemplateModal from "./templates/SaveAsTemplateModal";
+import AssetReplacementModal from "./templates/AssetReplacementModal";
 import { StudioLayout } from "./studio-page/components/StudioLayout";
 import { StudioLoadingOverlay } from "./studio-page/components/StudioLoadingOverlay";
 import { useStudioController } from "./studio-page/hooks/useStudioController";
+import toast from "react-hot-toast";
 
 /**
  * Studio editor page (client side).
@@ -78,6 +81,39 @@ export default function StudioPageClient() {
               { url: assetUrl, type: "image", name: "YouTube Thumbnail" },
             ]);
           }
+        }}
+      />
+      <SaveAsTemplateModal
+        isOpen={studio.showSaveTemplateModal}
+        onClose={() => studio.setShowSaveTemplateModal(false)}
+        projectId={studio.project?.id}
+        projectTitle={studio.projectTitle || studio.project?.name || ''}
+        projectDescription={studio.projectDescription || studio.project?.description || ''}
+        activePresetId={studio.activePresetId}
+        items={studio.videoTrackItems}
+        layersState={studio.layersState}
+        manualLayerCount={studio.manualLayerCount}
+        scenes={studio.scenes}
+        assetSlots={studio.assetSlots}
+        styleTokens={studio.styleTokens}
+        aiMetadata={studio.aiMetadata}
+        cards={studio.cards}
+        token={studio.token || undefined}
+        onTemplateSaved={(tpl) => {
+          toast.success(`تم حفظ القالب "${tpl.name}" بنجاح!`);
+        }}
+      />
+      <AssetReplacementModal
+        isOpen={studio.showAssetReplacementModal}
+        onClose={() => studio.setShowAssetReplacementModal(false)}
+        projectId={studio.project?.id}
+        items={studio.videoTrackItems}
+        slots={studio.assetSlots}
+        onItemsUpdated={(newItems) => {
+          studio.handleVideoTrackUpdate(newItems);
+        }}
+        onSlotsUpdated={(newSlots) => {
+          studio.handleAssetSlotsUpdate(newSlots);
         }}
       />
       {isCriticalLoading && (

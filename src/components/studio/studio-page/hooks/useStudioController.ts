@@ -38,7 +38,7 @@ export function useStudioController() {
   useStateRefMirrors(state);
   const history = useEditorHistory(state);
   const selection = useSelection(state);
-  useToolShortcuts(state);
+  useToolShortcuts(state, history);
   const panelResize = usePanelResize(state);
   useGlobalContextMenu(state);
   useProjectLoader(state, history);

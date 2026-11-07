@@ -3,6 +3,7 @@ import { ASPECT_RATIO_PRESETS } from "@/lib/types";
 import { DEFAULT_TRANSFORM } from "../constants";
 import type { StudioController } from "../hooks/useStudioController";
 import { EmptyProjectOverlay } from "./EmptyProjectOverlay";
+import { compileMotionGraphicsDocument } from "@/lib/motion-graphics/compiler";
 
 interface PreviewAreaProps {
   studio: StudioController;
@@ -36,7 +37,44 @@ export function PreviewArea({ studio }: PreviewAreaProps) {
     previewZoomMode,
     setPreviewZoomMode,
     previewContainerRef,
+    selectedMotionElementId,
+    setSelectedMotionElementId,
   } = studio;
+
+  const handleUpdateMotionElement = (layerId: string, elementId: string, newTransform: any, isCommit = true) => {
+    handleVideoTrackUpdate(
+      (prev) =>
+        prev.map((item) => {
+          if (item.id !== layerId || !item.motionGraphics) return item;
+          const doc = item.motionGraphics;
+          const updatedElements = doc.elements.map((el) => {
+            if (el.id !== elementId) return el;
+            return {
+              ...el,
+              coordinateSpace: 'px' as const,
+              x: newTransform.x !== undefined ? Math.round(newTransform.x) : el.x,
+              y: newTransform.y !== undefined ? Math.round(newTransform.y) : el.y,
+              width: newTransform.width !== undefined ? Math.round(newTransform.width) : el.width,
+              height: newTransform.height !== undefined ? Math.round(newTransform.height) : el.height,
+              scale: newTransform.scale !== undefined ? newTransform.scale : el.scale,
+              rotation: newTransform.rotation !== undefined ? Math.round(newTransform.rotation) : el.rotation,
+            };
+          });
+          const updatedDoc = { ...doc, elements: updatedElements };
+          const compiled = compileMotionGraphicsDocument(updatedDoc);
+          return {
+            ...item,
+            motionGraphics: {
+              ...updatedDoc,
+              compiledHtml: compiled.fullDocument,
+              compiledCss: compiled.css,
+              compiledJs: compiled.js,
+            },
+          };
+        }),
+      isCommit
+    );
+  };
 
   return (
     <div className="flex-1 flex flex-col items-center justify-center relative overflow-hidden z-10 p-4">
@@ -80,6 +118,7 @@ export function PreviewArea({ studio }: PreviewAreaProps) {
             setActiveLeftTool("properties"); // Auto-switch to properties
           } else {
             setSelectedItemIds([]);
+            setSelectedMotionElementId(null);
           }
           if (type === "text")
             window.dispatchEvent(new Event("studio:focus-text"));
@@ -105,6 +144,9 @@ export function PreviewArea({ studio }: PreviewAreaProps) {
         onContainerRef={(el) => {
           previewContainerRef.current = el;
         }}
+        selectedMotionElementId={selectedMotionElementId}
+        onSelectMotionElement={setSelectedMotionElementId}
+        onUpdateMotionElement={handleUpdateMotionElement}
       />
 
       {/* Empty Project Overlay */}

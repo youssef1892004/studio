@@ -32,6 +32,8 @@ import {
 } from '../types';
 import { GeneratedDirectorPlan, GeneratedDirectorScene } from '@/server/ai/director/SceneDirectorService';
 import { validateScenesAndSlots } from '../asset-slots';
+import { resolvePresetStyles, CAPTION_PRESET_CONFIGS } from '@/server/ai/editing/captions/CaptionDesignPresets';
+import { CaptionDesignPreset, SemanticCaptionRole } from '@/server/ai/editing/captions/caption-design.types';
 
 export interface BuiltDirectorProjectResult {
   readonly timelineItems: TimelineItem[];
@@ -84,24 +86,40 @@ export class DirectorProjectBuilder {
       } else if (plan.aspectRatio === '16:9') {
         activePresetId = 'youtube';
       }
-    }
-
-    // 3. Resolve Layer Identities
-    const visualLayerId = isAppend && options.existingLayers?.find(l => l.order === 0)
-      ? options.existingLayers.find(l => l.order === 0)!.id
+    }    // 3. Resolve Layer Identities & Roles
+    // Visual layers (0: Visual, 1: Text, 2: Logo)
+    const visualLayerId = isAppend && options.existingLayers?.find(l => l.order === 0 && l.type !== 'audio')
+      ? options.existingLayers.find(l => l.order === 0 && l.type !== 'audio')!.id
       : `visual-layer-0-${uuidv4().slice(0, 6)}`;
 
-    const textLayerId = isAppend && options.existingLayers?.find(l => l.order === 1)
-      ? options.existingLayers.find(l => l.order === 1)!.id
+    const textLayerId = isAppend && options.existingLayers?.find(l => l.order === 1 && l.type !== 'audio')
+      ? options.existingLayers.find(l => l.order === 1 && l.type !== 'audio')!.id
       : `visual-layer-1-${uuidv4().slice(0, 6)}`;
 
-    const voiceLayerId = isAppend && options.existingLayers?.find(l => l.order === 2 && l.type === 'audio')
-      ? options.existingLayers.find(l => l.order === 2 && l.type === 'audio')!.id
+    const logoLayerId = isAppend && options.existingLayers?.find(l => l.type !== 'audio' && (l.order === 2 || l.name?.includes('Logo') || l.name?.includes('شعار')))
+      ? options.existingLayers.find(l => l.type !== 'audio' && (l.order === 2 || l.name?.includes('Logo') || l.name?.includes('شعار')))! .id
+      : `visual-layer-logo-${uuidv4().slice(0, 6)}`;
+
+    // Check if background music is configured/provided
+    const musicSource = plan.musicPlan?.audioUrl
+      ? { url: plan.musicPlan.audioUrl, title: plan.musicPlan.prompt || 'Background Music Bed' }
+      : plan.brandAssets?.find(a => (a.role === 'background_music' || a.mediaType === 'audio') && a.url);
+    const hasMusic = Boolean(musicSource?.url);
+
+    // Audio layers (0: Voiceover, 1: Music, 2: SFX)
+    const voiceLayerId = isAppend && options.existingLayers?.find(l => l.type === 'audio' && (l.order === 0 || l.name?.includes('Voice') || l.name?.includes('تعليق')))
+      ? options.existingLayers.find(l => l.type === 'audio' && (l.order === 0 || l.name?.includes('Voice') || l.name?.includes('تعليق')))! .id
       : `audio-layer-voice-${uuidv4().slice(0, 6)}`;
 
-    const sfxLayerId = isAppend && options.existingLayers?.find(l => l.order === 3 && l.type === 'audio')
-      ? options.existingLayers.find(l => l.order === 3 && l.type === 'audio')!.id
+    const musicLayerId = isAppend && options.existingLayers?.find(l => l.type === 'audio' && (l.order === 1 || l.name?.includes('Music') || l.name?.includes('موسيقى')))
+      ? options.existingLayers.find(l => l.type === 'audio' && (l.order === 1 || l.name?.includes('Music') || l.name?.includes('موسيقى')))! .id
+      : `audio-layer-music-${uuidv4().slice(0, 6)}`;
+
+    const sfxLayerId = isAppend && options.existingLayers?.find(l => l.type === 'audio' && (l.name?.includes('SFX') || l.name?.includes('مؤثرات') || (hasMusic ? l.order === 2 : l.order === 1)))
+      ? options.existingLayers.find(l => l.type === 'audio' && (l.name?.includes('SFX') || l.name?.includes('مؤثرات') || (hasMusic ? l.order === 2 : l.order === 1)))! .id
       : `audio-layer-sfx-${uuidv4().slice(0, 6)}`;
+
+    const sfxLayerIndex = hasMusic ? 2 : 1;
 
     const newItems: TimelineItem[] = [];
     const newScenes: VideoSceneDefinition[] = [];
@@ -121,7 +139,9 @@ export class DirectorProjectBuilder {
       const slotId = scene.assetSlot?.slotId || `slot_${sceneId}_media`;
 
       const visualClipId = `clip_${sceneId}_visual_${uuidv4().slice(0, 6)}`;
-      const textClipId = scene.headlineText ? `clip_${sceneId}_text_${uuidv4().slice(0, 6)}` : undefined;
+
+      const hasTextOrCaption = Boolean(scene.headlineText || scene.scriptSegment || scene.captionText);
+      const textClipId = hasTextOrCaption ? `clip_${sceneId}_text_${uuidv4().slice(0, 6)}` : undefined;
 
       const linkedClipIds: string[] = [visualClipId];
       if (textClipId) linkedClipIds.push(textClipId);
@@ -129,136 +149,301 @@ export class DirectorProjectBuilder {
       // 4a. Visual Timeline Item (Layer 0)
       // Muted (isMuted: true, volume: 0) to prevent embedded stock video audio from clashing with voiceover/music
       const slotRole = scene.assetSlot?.userAssetRole;
-      const isForegroundRole = slotRole === 'product_image' || slotRole === 'ui_screenshot';
-      const isFitContain = scene.assetSlot?.fit === 'contain';
-      const isBg = !(isForegroundRole || isFitContain);
+      const isScreenshot = slotRole === 'ui_screenshot';
+      const isProduct = slotRole === 'product_image';
+      const isLogoAsset = slotRole === 'logo' || (scene.narrativeStage === 'cta' && (scene.assetSlot?.defaultAssetUrl?.includes('logo') || scene.assetSlot?.label?.includes('شعار')));
+      const isProductDemo = isScreenshot || (isProduct && (scene.narrativeStage === 'core_explanation' || scene.narrativeStage === 'solution' || scene.narrativeStage === 'setup' || scene.narrativeStage === 'problem'));
+      const isForegroundRole = isScreenshot || isProduct || isLogoAsset;
+      const isFitContain = scene.assetSlot?.fit === 'contain' || isForegroundRole;
+      const isBg = !isForegroundRole;
 
-      const baseWidth = isForegroundRole ? (slotRole === 'ui_screenshot' ? 80 : 60) : 100;
-      const baseHeight = isForegroundRole ? (slotRole === 'ui_screenshot' ? 80 : 60) : 100;
+      const isMotionScene = scene.visualAssetType === 'motion' || scene.visualAssetType === 'scene' || Boolean((scene as any).motionGraphics);
+
+      let baseWidth = 100;
+      let baseHeight = 100;
+      let visualY = 50;
+
+      if (isMotionScene) {
+        // Full composition canvas contract: Motion graphics documents manage their own internal layout,
+        // margins, badges, and card bounds. They must always occupy 100% of the canvas at (50, 50).
+        // Scaling a motion scene down to 42% causes the entire scene to render in a shrunken box with black borders!
+        baseWidth = 100;
+        baseHeight = 100;
+        visualY = 50;
+      } else if (isProductDemo) {
+        // High-readability product UI framing: maximize width and height to fill canvas cleanly without massive black voids
+        baseWidth = plan.aspectRatio === '9:16' ? 96 : 96;
+        baseHeight = plan.aspectRatio === '9:16' ? 82 : 92;
+        visualY = plan.aspectRatio === '9:16' ? 50 : 52;
+      } else if (isLogoAsset) {
+        // Dedicated centered brand card presentation for raw logo image clips (non-motion)
+        baseWidth = plan.aspectRatio === '9:16' ? 52 : 42;
+        baseHeight = plan.aspectRatio === '9:16' ? 52 : 42;
+        visualY = plan.aspectRatio === '9:16' ? 36 : 38;
+      } else if (isProduct) {
+        baseWidth = 80;
+        baseHeight = 80;
+        visualY = 50;
+      }
+
+      // ANIMATION & TRANSITION CONTINUITY:
+      // 1. Scene 1 (idx === 0) MUST have in: undefined so frame 0 renders at 100% full opacity immediately!
+      // 2. The closing outro card must not have an entrance opacity delay that creates a black gap!
+      // 3. Outro card must remain fully visible through the final frame of the 30s project (animOut: undefined).
+      // 4. If a scene has a transition to the next scene, mark role: 'out' and calculate explicit frame boundaries at the end of the scene.
+      const isFirstScene = idx === 0;
+      const isOutroScene = idx === plan.scenes.length - 1;
+      const hasTransitionNext = Boolean(scene.transitionToNext) && idx < plan.scenes.length - 1;
+
+      let animIn: any = undefined;
+      if (!isFirstScene) {
+        if (isProductDemo) {
+          // Subtle, supported motion: gentle scale entrance so interface feels dynamic without being disorienting
+          animIn = {
+            type: 'scale',
+            duration: 0.5,
+            easing: 'easeOut',
+          };
+        } else if (isOutroScene) {
+          animIn = {
+            type: 'fade',
+            duration: 0.4,
+          };
+        } else {
+          animIn = scene.animation?.in ? {
+            type: scene.animation.in.type || 'slide',
+            direction: scene.animation.in.direction || 'up',
+            duration: scene.animation.in.duration || 0.4,
+          } : undefined;
+        }
+      }
+
+      let animOut: any = undefined;
+      if (!hasTransitionNext && !isOutroScene && scene.animation?.out) {
+        animOut = {
+          type: scene.animation.out.type || 'fade',
+          direction: scene.animation.out.direction,
+          duration: scene.animation.out.duration || 0.3,
+        };
+      }
+
+      // TRANSITION CONTINUITY:
+      // Ensure outgoing transitions are correctly bounded to the scene exit and never trigger at frame 0.
+      const transDuration = Math.min(0.5, sceneDuration * 0.2);
+      const nextScene = plan.scenes[idx + 1];
+      const isNextMotion = nextScene && (nextScene.visualAssetType === 'motion' || nextScene.visualAssetType === 'scene' || Boolean((nextScene as any).motionGraphics));
+      const transNext = (scene.transitionToNext && idx < plan.scenes.length - 1) ? {
+        presetId: ((idx === plan.scenes.length - 2 || isNextMotion) && scene.transitionToNext.presetId === 'fade_black')
+          ? 'cross_dissolve'
+          : (scene.transitionToNext.presetId || 'cross_dissolve'),
+        duration: transDuration,
+        direction: scene.transitionToNext.direction,
+        role: 'out' as const,
+        transitionStartFrame: Math.max(0, Math.round((sceneStart + sceneDuration - transDuration) * ((plan as any).fps || 30))),
+        transitionEndFrame: Math.round((sceneStart + sceneDuration) * ((plan as any).fps || 30)),
+      } : undefined;
+
+      const visualItemType = isMotionScene
+        ? 'scene'
+        : (scene.visualAssetType === 'image' ? 'image' : 'video');
 
       const visualItem: TimelineItem = {
         id: visualClipId,
-        name: `${scene.name} (Visual)`,
-        type: scene.visualAssetType === 'image' ? 'image' : 'video',
+        type: visualItemType,
         start: sceneStart,
         duration: sceneDuration,
+        sourceDuration: sceneDuration,
+        isDurationResolved: true,
+        mediaStartOffset: 0,
+        trimStart: 0,
+        trimEnd: sceneDuration,
         layerIndex: 0,
         layerId: visualLayerId,
         slotId,
         sceneId,
-        url: scene.assetSlot?.defaultAssetUrl || '',
-        content: scene.assetSlot?.defaultAssetUrl || '',
+        name: scene.name || scene.headlineText,
+        url: isMotionScene ? '' : (scene.assetSlot?.defaultAssetUrl || ''),
+        content: isMotionScene ? '' : (scene.assetSlot?.defaultAssetUrl || ''),
+        motionGraphics: isMotionScene ? (scene as any).motionGraphics : undefined,
+        remotionScene: (scene as any).remotionScene,
         visible: true,
         isBackground: isBg,
         isMuted: true, // Prevents unintended double playback between background video sound & narration
         volume: 0,
+        opacity: 1,
         transform: {
           x: 50, // 50% = horizontal center of composition canvas
-          y: 50, // 50% = vertical center of composition canvas
+          y: visualY,
           baseWidthPercent: baseWidth,
           baseHeightPercent: baseHeight,
           scale: 1,
-          scaleX: 1,
-          scaleY: 1,
           rotation: 0,
-          opacity: 1,
-          anchorX: 0.5,
-          anchorY: 0.5,
-          fit: isBg ? 'cover' : 'contain',
         },
-        animation: scene.animation ? {
-          in: scene.animation.in ? {
-            type: scene.animation.in.type || 'slide',
-            direction: scene.animation.in.direction || 'up',
-            duration: scene.animation.in.duration || 0.5,
-          } : undefined,
-          out: scene.animation.out ? {
-            type: scene.animation.out.type || 'fade',
-            direction: scene.animation.out.direction,
-            duration: scene.animation.out.duration || 0.4,
-          } : undefined,
-        } : {
-          in: { type: 'slide', direction: 'up', duration: 0.5 },
-          out: { type: 'fade', duration: 0.4 },
-        },
-        transition: scene.transitionToNext ? {
-          presetId: scene.transitionToNext.presetId || 'cross_dissolve',
-          duration: scene.transitionToNext.duration || 0.5,
-          direction: scene.transitionToNext.direction,
+        animation: (animIn || animOut) ? {
+          in: animIn,
+          out: animOut,
         } : undefined,
+        transition: transNext,
       };
       newItems.push(visualItem);
 
-      // 4b. Text / Headline Overlay Timeline Item (Layer 1)
-      if (textClipId && scene.headlineText) {
-        const textDuration = Math.min(sceneDuration, 4.5);
-        const textItem: TimelineItem = {
-          id: textClipId,
-          name: scene.headlineText,
-          type: 'text',
-          start: sceneStart,
-          duration: textDuration,
-          layerIndex: 1,
-          layerId: textLayerId,
-          sceneId,
-          content: scene.headlineText,
-          visible: true,
-          textStyle: {
-            fontFamily: plan.styleTokens.typography?.headlineFont || 'Cairo',
-            fontSize: plan.aspectRatio === '9:16' ? 34 : 44,
-            fontWeight: 'bold',
-            color: plan.styleTokens.palette?.primary || '#FFFFFF',
-            backgroundColor: 'rgba(0, 0, 0, 0.40)',
-            padding: 10,
-            borderRadius: 8,
-            textAlign: 'center',
-            lineHeight: 1.25,
-            xPosition: 50,
-            yPosition: plan.aspectRatio === '9:16' ? 35 : 30,
-            textShadow: {
-              enabled: true,
-              color: 'rgba(0, 0, 0, 0.95)',
-              blur: 12,
-              x: 2,
-              y: 3,
-            },
-          },
-          transform: {
-            x: 50, // 50% = horizontal center of composition canvas
-            y: plan.aspectRatio === '9:16' ? 35 : 30, // vertical position percent
-            baseWidthPercent: 85, // allow 85% width so text doesn't overflow or clip canvas
-            scale: 1,
-            scaleX: 1,
-            scaleY: 1,
-            rotation: 0,
+      // 4b. Subtitle / Caption Overlay Timeline Item (Layer 1)
+      // Uses the native Caption Design System (CaptionDesignPresets) with full Arabic RTL support,
+      // contrasting background plate, emphasis words, text shadow, and narrative-aligned styling.
+      if (textClipId) {
+        // Content determination:
+        // In a motion scene, the motion graphics document already renders its kinetic headline in the upper/center area.
+        // Therefore, Layer 1 displays the spoken narration (scene.scriptSegment) or captionText to provide synchronized subtitles without duplicating the headline!
+        // In a non-motion scene (b-roll footage or screenshot), Layer 1 displays the narration (or headlineText if no narration).
+        let captionContent = '';
+        if (isMotionScene) {
+          if (scene.scriptSegment && scene.scriptSegment !== scene.headlineText) {
+            captionContent = scene.scriptSegment;
+          } else if (scene.captionText && scene.captionText !== scene.headlineText) {
+            captionContent = scene.captionText;
+          }
+        } else {
+          captionContent = scene.scriptSegment || scene.captionText || scene.headlineText || '';
+        }
+
+        // Outro CTA branding overrides
+        if (isOutroScene && (!captionContent || !isMotionScene)) {
+          const isArabicPlan = plan.language === 'ar' || /[\u0600-\u06FF]/.test(plan.aiMetadata.generationPrompt || '') || /[\u0600-\u06FF]/.test(captionContent || scene.headlineText || '');
+          if (isArabicPlan) {
+            captionContent = 'جرّب معجم ستوديو مجاناً | studio.muejam.com';
+          } else if (!captionContent.includes('muejam.com')) {
+            captionContent = `${captionContent || scene.headlineText} | studio.muejam.com`;
+          }
+        }
+
+        if (captionContent) {
+          // Resolve Caption Design Preset & Semantic Role
+          const visualSpec = (scene as any).visualDesign;
+          const captionSpec = visualSpec?.captionSpec;
+
+          const preset: CaptionDesignPreset = captionSpec?.preset || (
+            isOutroScene ? 'clean_professional' :
+            isFirstScene ? 'dynamic_creator' :
+            (scene.narrativeStage === 'proof' || (scene.headlineText || '').includes('%')) ? 'educational' :
+            plan.stylePreset === 'cinematic' ? 'cinematic' :
+            'clean_professional'
+          );
+
+          const semanticRole: SemanticCaptionRole = captionSpec?.semanticRole || (
+            isOutroScene ? 'call_to_action' :
+            isFirstScene ? 'hook' :
+            (scene.narrativeStage === 'proof' || (scene.headlineText || '').includes('%')) ? 'statistic' :
+            'normal'
+          );
+
+          const resolvedStyles = resolvePresetStyles(preset, semanticRole, isFirstScene);
+
+          // Positioning:
+          // Keep captions in lower perimeter to guarantee ZERO overlap with interface controls,
+          // timelines, center cards, counters, and outro brand buttons.
+          let captionY = plan.aspectRatio === '9:16' ? 86 : 82;
+          if (isProductDemo) {
+            captionY = plan.aspectRatio === '9:16' ? 90 : 92;
+          } else if (isOutroScene) {
+            captionY = plan.aspectRatio === '9:16' ? 90 : 92;
+          }
+
+          // Timing:
+          // Keep active throughout scene, or up through final project frame on outro
+          const captionDuration = isOutroScene ? sceneDuration : Math.max(2.0, sceneDuration - 0.3);
+
+          const isArabicText = plan.language === 'ar' || /[\u0600-\u06FF]/.test(captionContent);
+
+          // Emphasis words:
+          const emphasisList: Array<{ words: string[]; color?: string; fontWeight?: string | number }> = [];
+          if (Array.isArray(captionSpec?.emphasisWords) && captionSpec.emphasisWords.length > 0) {
+            emphasisList.push({
+              words: captionSpec.emphasisWords,
+              color: resolvedStyles.accentColor || '#FBBF24',
+              fontWeight: '800',
+            });
+          }
+
+          const textItem: TimelineItem = {
+            id: textClipId,
+            type: 'subtitle',
+            start: sceneStart,
+            duration: captionDuration,
+            sourceDuration: captionDuration,
+            isDurationResolved: true,
+            layerIndex: 1,
+            layerId: textLayerId,
+            sceneId,
+            content: captionContent,
+            visible: true,
             opacity: 1,
-            anchorX: 0.5,
-            anchorY: 0.5,
-          },
-          animation: {
-            in: { type: 'slide', direction: 'up', duration: 0.4 },
-            out: { type: 'fade', duration: 0.3 },
-          },
-        };
-        newItems.push(textItem);
+            textStyle: {
+              fontFamily: resolvedStyles.fontFamily || plan.styleTokens.typography?.headlineFont || 'Cairo, sans-serif',
+              fontSize: plan.aspectRatio === '9:16'
+                ? Math.round((resolvedStyles.fontSize || 28) * 1.15)
+                : Math.max(32, Math.round((resolvedStyles.fontSize || 26) * 1.25)),
+              fontWeight: '800',
+              color: '#FFFFFF',
+              backgroundColor: 'rgba(7, 21, 45, 0.88)',
+              backgroundOpacity: 0.90,
+              padding: '10px 24px',
+              borderRadius: 12,
+              textAlign: 'center',
+              direction: isArabicText ? 'rtl' : 'ltr',
+              lineHeight: 1.4,
+              xPosition: 50,
+              yPosition: captionY,
+              textShadow: resolvedStyles.textShadow || {
+                enabled: true,
+                color: 'rgba(0, 0, 0, 0.95)',
+                blur: 10,
+                x: 0,
+                y: 2,
+              },
+              textStroke: resolvedStyles.textStroke,
+              emphasis: emphasisList.length > 0 ? emphasisList : undefined,
+            },
+            transform: {
+              x: 50,
+              y: captionY,
+              baseWidthPercent: 88,
+              scale: 1,
+              rotation: 0,
+            },
+            animation: resolvedStyles.animation || {
+              in: { type: 'slide', direction: 'up', duration: 0.35 },
+              out: isOutroScene ? undefined : { type: 'fade', duration: 0.25 },
+            },
+          };
+          newItems.push(textItem);
+        }
       }
 
-      // 4c. Voiceover Audio Timeline Item (Layer 2)
+      // 4c. Voiceover Audio Timeline Item (Audio Track 0)
       // Materialized when narration audio is generated via ElevenLabs
       const narrationIntent = scene.audioIntent?.narration;
       const cardId = scene.scriptSegment ? uuidv4() : undefined;
 
       if (narrationIntent?.audioUrl) {
         const voiceClipId = `clip_${sceneId}_voice_${uuidv4().slice(0, 6)}`;
-        const voiceDuration = sceneDuration;
+        // Natural 150ms breathing offset after scene entrance cut
+        const voiceStart = sceneStart + 0.15;
+        const actualSpeechDuration = narrationIntent.targetDuration && narrationIntent.targetDuration > 0
+          ? narrationIntent.targetDuration
+          : Math.max(1.5, sceneDuration * 0.8);
+        const maxDurationInScene = Math.max(1.0, sceneDuration - 0.25);
+        const voiceDuration = Math.min(maxDurationInScene, actualSpeechDuration);
+
         const voiceItem: TimelineItem = {
           id: voiceClipId,
-          name: `${scene.name} (تعليق صوتي)`,
           type: 'voice',
-          start: sceneStart,
+          start: voiceStart,
           duration: voiceDuration,
-          sourceDuration: narrationIntent.targetDuration || voiceDuration,
-          layerIndex: 2,
+          sourceDuration: actualSpeechDuration,
+          isDurationResolved: true,
+          trimStart: 0,
+          trimEnd: voiceDuration,
+          layerIndex: 0, // Audio Track 0: Voiceover
           layerId: voiceLayerId,
           sceneId,
           blockId: cardId,
@@ -278,7 +463,7 @@ export class DirectorProjectBuilder {
         linkedClipIds.push(voiceClipId);
       }
 
-      // 4d. Sound Effects Timeline Items (Layer 3)
+      // 4d. Sound Effects Timeline Items (Audio Track 2 or 1)
       // Materialized from real CC0 SFXMint assets at specified scene offsets
       if (scene.audioIntent?.soundEffects && scene.audioIntent.soundEffects.length > 0) {
         scene.audioIntent.soundEffects.forEach((sfx, sfxIdx) => {
@@ -292,18 +477,20 @@ export class DirectorProjectBuilder {
 
             const sfxItem: TimelineItem = {
               id: sfxClipId,
-              name: sfx.title || sfx.description || `${scene.name} (SFX)`,
               type: 'sfx',
               start: sfxStart,
               duration: sfxDuration,
-              sourceDuration: sfx.durationSec || 1.5,
-              layerIndex: 3,
+              sourceDuration: sfx.durationSec || sfxDuration,
+              isDurationResolved: true,
+              trimStart: 0,
+              trimEnd: sfxDuration,
+              layerIndex: sfxLayerIndex, // Audio Track (1 or 2): Sound Effects
               layerId: sfxLayerId,
               sceneId,
               url: sfx.audioUrl,
               audioUrl: sfx.audioUrl,
               content: sfx.title || sfx.description,
-              volume: Math.max(0.10, Math.min(0.35, sfx.volume || 0.25)),
+              volume: Math.max(0.10, Math.min(0.25, sfx.volume || 0.20)), // Kept subordinate to voiceover
               fadeIn: 0.05,
               fadeOut: 0.1,
               isMuted: false,
@@ -328,7 +515,7 @@ export class DirectorProjectBuilder {
         assignedContent: scene.assetSlot?.defaultAssetUrl,
         targetClipId: visualClipId,
         timelineItemId: visualClipId,
-        fit: scene.assetSlot?.fit || 'cover',
+        fit: isFitContain ? 'contain' : 'cover',
         aspectRatioPreference: plan.aspectRatio === '9:16' ? 0.5625 : (plan.aspectRatio === '1:1' ? 1.0 : 1.777),
         requiredDuration: sceneDuration,
         isReplaced: Boolean(scene.assetSlot?.defaultAssetUrl),
@@ -399,14 +586,20 @@ export class DirectorProjectBuilder {
       currentTime += sceneDuration;
     });
 
-    // 4h. Persistent Brand Logo Overlay Item (Layer 4)
+    // 4h. Persistent Brand Logo Overlay Item (Visual Layer 2)
+    // Runs persistently across initial scenes, ending cleanly before the dedicated closing brand card
     const logoAsset = plan.brandAssets?.find(a => a.role === 'logo');
-    const logoLayerId = isAppend && options.existingLayers?.find(l => l.name.includes('Logo') || l.order === 4)
-      ? options.existingLayers.find(l => l.name.includes('Logo') || l.order === 4)!.id
-      : `visual-layer-logo-${uuidv4().slice(0, 6)}`;
 
     if (logoAsset && logoAsset.url) {
-      const totalPlanDuration = Math.max(1.5, currentTime - baseTime);
+      const targetDuration = plan.targetDuration || 30;
+      const lastScene = plan.scenes[plan.scenes.length - 1];
+      const hasOutroCard = lastScene && (lastScene.narrativeStage === 'cta' || lastScene.assetSlot?.userAssetRole === 'logo');
+      const outroDuration = hasOutroCard ? Number(lastScene.duration) || 4.0 : 0;
+      // End the corner logo at the exact moment the outro scene starts so it yields cleanly to the centered outro card
+      const totalLogoDuration = hasOutroCard
+        ? Math.max(1.5, (currentTime - baseTime) - outroDuration)
+        : Math.min(targetDuration, Math.max(1.5, currentTime - baseTime));
+
       const placement = logoAsset.logoPlacement || { position: 'top-right', sizePercent: 14, marginPercent: 4 };
       const margin = placement.marginPercent ?? 4;
       const size = placement.sizePercent ?? 14;
@@ -440,38 +633,61 @@ export class DirectorProjectBuilder {
       const logoClipId = `clip_logo_${uuidv4().slice(0, 6)}`;
       const logoItem: TimelineItem = {
         id: logoClipId,
-        name: `${logoAsset.name || 'Logo'} (شعار العلامة)`,
         type: 'image',
         start: baseTime,
-        duration: totalPlanDuration,
-        layerIndex: 4,
+        duration: totalLogoDuration,
+        sourceDuration: totalLogoDuration,
+        isDurationResolved: true,
+        layerIndex: 2, // Visual Layer 2: Brand Logo
         layerId: logoLayerId,
         url: logoAsset.url,
         content: logoAsset.url,
         visible: true,
         isBackground: false,
+        opacity: placement.opacity ?? 1.0,
         transform: {
           x: logoX,
           y: logoY,
           baseWidthPercent: size,
           baseHeightPercent: size,
           scale: 1,
-          scaleX: 1,
-          scaleY: 1,
           rotation: 0,
-          opacity: placement.opacity ?? 1.0,
-          anchorX: logoAnchorX,
-          anchorY: logoAnchorY,
-          fit: 'contain',
         },
       };
       newItems.push(logoItem);
     }
 
-    // 5. Construct layers (Visual, Text, Voiceover, Sound Effects, Logo)
+    // 4i. Background Music Bed Timeline Item (Audio Track 1)
+    // Continuous soundtrack spanning the complete project duration
+    if (musicSource && musicSource.url) {
+      const musicDuration = Math.min(plan.targetDuration || 30, Math.max(5.0, currentTime - baseTime));
+      const musicClipId = `clip_music_bed_${uuidv4().slice(0, 6)}`;
+      const musicItem: TimelineItem = {
+        id: musicClipId,
+        type: 'music',
+        start: baseTime,
+        duration: musicDuration,
+        sourceDuration: musicDuration,
+        isDurationResolved: true,
+        trimStart: 0,
+        trimEnd: musicDuration,
+        layerIndex: 1, // Audio Track 1: Background Music
+        layerId: musicLayerId,
+        url: musicSource.url,
+        audioUrl: musicSource.url,
+        content: musicSource.url,
+        volume: 0.15, // Ducked clearly under voiceover (0.85)
+        fadeIn: 0.8, // Smooth 0.8s entrance fade
+        fadeOut: 1.2, // Smooth 1.2s exit fade
+        isMuted: false,
+        visible: true,
+      };
+      newItems.push(musicItem);
+    }
+
+    // 5. Construct layers (Contiguous order with zero empty tracks)
     let finalLayers: TimelineLayer[] = [];
     if (isAppend && options.existingLayers && options.existingLayers.length > 0) {
-      // Map existing layers and append clips
       const updatedExisting = options.existingLayers.map(l => {
         const addedClips = newItems.filter(item => item.layerId === l.id);
         return {
@@ -480,29 +696,39 @@ export class DirectorProjectBuilder {
         };
       });
 
-      // Ensure voice and sfx layers exist if clips were created for them
-      const hasVoiceLayer = updatedExisting.some(l => l.id === voiceLayerId);
-      if (!hasVoiceLayer) {
+      if (!updatedExisting.some(l => l.id === voiceLayerId)) {
         const voiceClips = newItems.filter(i => i.layerId === voiceLayerId);
         updatedExisting.push({
           id: voiceLayerId,
           name: 'التعليق الصوتي (Voiceover)',
           type: 'audio',
-          order: 2,
+          order: 0,
           isLocked: false,
           isVisible: true,
           clips: voiceClips,
         });
       }
 
-      const hasSfxLayer = updatedExisting.some(l => l.id === sfxLayerId);
-      if (!hasSfxLayer) {
+      if (hasMusic && !updatedExisting.some(l => l.id === musicLayerId)) {
+        const musicClips = newItems.filter(i => i.layerId === musicLayerId);
+        updatedExisting.push({
+          id: musicLayerId,
+          name: 'الموسيقى التصويرية (Background Music)',
+          type: 'audio',
+          order: 1,
+          isLocked: false,
+          isVisible: true,
+          clips: musicClips,
+        });
+      }
+
+      if (!updatedExisting.some(l => l.id === sfxLayerId)) {
         const sfxClips = newItems.filter(i => i.layerId === sfxLayerId);
         updatedExisting.push({
           id: sfxLayerId,
           name: 'المؤثرات الصوتية (Sound Effects)',
           type: 'audio',
-          order: 3,
+          order: sfxLayerIndex,
           isLocked: false,
           isVisible: true,
           clips: sfxClips,
@@ -515,7 +741,7 @@ export class DirectorProjectBuilder {
           id: logoLayerId,
           name: 'شعار العلامة التجارية (Brand Logo)',
           type: 'visual',
-          order: 4,
+          order: 2,
           isLocked: false,
           isVisible: true,
           clips: logoClips,
@@ -537,29 +763,11 @@ export class DirectorProjectBuilder {
         {
           id: textLayerId,
           name: 'النصوص والعناوين (Text & Titles)',
-          type: 'text',
+          type: 'visual',
           order: 1,
           isLocked: false,
           isVisible: true,
           clips: newItems.filter(i => i.layerId === textLayerId),
-        },
-        {
-          id: voiceLayerId,
-          name: 'التعليق الصوتي (Voiceover)',
-          type: 'audio',
-          order: 2,
-          isLocked: false,
-          isVisible: true,
-          clips: newItems.filter(i => i.layerId === voiceLayerId),
-        },
-        {
-          id: sfxLayerId,
-          name: 'المؤثرات الصوتية (Sound Effects)',
-          type: 'audio',
-          order: 3,
-          isLocked: false,
-          isVisible: true,
-          clips: newItems.filter(i => i.layerId === sfxLayerId),
         },
       ];
 
@@ -568,13 +776,65 @@ export class DirectorProjectBuilder {
           id: logoLayerId,
           name: 'شعار العلامة التجارية (Brand Logo)',
           type: 'visual',
-          order: 4,
+          order: 2,
           isLocked: false,
           isVisible: true,
           clips: newItems.filter(i => i.layerId === logoLayerId),
         });
       }
+
+      // Audio layers
+      finalLayers.push({
+        id: voiceLayerId,
+        name: 'التعليق الصوتي (Voiceover)',
+        type: 'audio',
+        order: 0,
+        isLocked: false,
+        isVisible: true,
+        clips: newItems.filter(i => i.layerId === voiceLayerId),
+      });
+
+      if (hasMusic) {
+        finalLayers.push({
+          id: musicLayerId,
+          name: 'الموسيقى التصويرية (Background Music)',
+          type: 'audio',
+          order: 1,
+          isLocked: false,
+          isVisible: true,
+          clips: newItems.filter(i => i.layerId === musicLayerId),
+        });
+      }
+
+      finalLayers.push({
+        id: sfxLayerId,
+        name: 'المؤثرات الصوتية (Sound Effects)',
+        type: 'audio',
+        order: sfxLayerIndex,
+        isLocked: false,
+        isVisible: true,
+        clips: newItems.filter(i => i.layerId === sfxLayerId),
+      });
     }
+
+    // 5b. Strict Target Duration Clamping Guard
+    // Prevents accidental duration inflation across all layers and items
+    const targetDurationBudget = Math.max(10, Number(plan.targetDuration) || 30);
+    const maxAllowedTimelineEnd = isAppend ? (baseTime + targetDurationBudget) : targetDurationBudget;
+
+    newItems.forEach((item) => {
+      item.isDurationResolved = true;
+      if (!Number.isFinite(item.sourceDuration) || (item.sourceDuration ?? 0) <= 0) {
+        item.sourceDuration = item.duration;
+      }
+      const itemStart = Number(item.start) || 0;
+      if (itemStart + item.duration > maxAllowedTimelineEnd + 0.05) {
+        const clampedDur = Math.max(0.5, Number((maxAllowedTimelineEnd - itemStart).toFixed(2)));
+        (item as any).duration = clampedDur;
+        (item as any).sourceDuration = clampedDur;
+        (item as any).trimEnd = clampedDur;
+      }
+    });
 
     // 6. Merge with existing collections if appending
     const finalItems = isAppend && options.existingItems

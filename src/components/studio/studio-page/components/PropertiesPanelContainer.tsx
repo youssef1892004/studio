@@ -1,5 +1,7 @@
 import PropertiesPanel from "@/components/studio/PropertiesPanel";
 import type { StudioController } from "../hooks/useStudioController";
+import { v4 as uuidv4 } from "uuid";
+import { TimelineItem } from "@/lib/types";
 
 interface PropertiesPanelContainerProps {
   studio: StudioController;
@@ -36,6 +38,14 @@ export function PropertiesPanelContainer({
     handleAnalyzeVideo,
     handleApplyAutoCut,
     handleUpdateItemSpeed,
+    selectedMotionElementId,
+    setSelectedMotionElementId,
+    currentTime,
+    canUndo,
+    canRedo,
+    handleUndo,
+    handleRedo,
+    handleAddMotionGraphicsScene,
   } = studio;
 
   return (
@@ -52,8 +62,68 @@ export function PropertiesPanelContainer({
       onUpdateText={handleUpdateText}
       onApplyStyleToAllText={handleApplyStyleToAllText}
       projectId={studio.project?.id}
+      projectAssets={studio.project?.assets}
       contextItems={studio.videoTrackItems}
       onApplyCaptionDesignPlan={studio.handleApplyCaptionDesignPlan}
+      selectedMotionElementId={selectedMotionElementId}
+      onSelectMotionElementId={setSelectedMotionElementId}
+      currentTime={currentTime}
+      canUndo={canUndo}
+      canRedo={canRedo}
+      onUndo={handleUndo}
+      onRedo={handleRedo}
+      onApplyMotionScene={(newDoc: any, dur: number) => {
+        const item: TimelineItem = {
+          id: uuidv4(),
+          type: "scene",
+          start: currentTime || 0,
+          duration: dur || newDoc.duration || 10,
+          content: newDoc.name || "مشهد موشن جرافيك بالذكاء الاصطناعي",
+          motionGraphics: newDoc,
+          visible: true,
+          transform: {
+            x: (newDoc.width || 1920) / 2,
+            y: (newDoc.height || 1080) / 2,
+            scale: 1,
+            rotation: 0,
+          },
+          metadata: {
+            isCodeAuthored: true,
+            contractSchemaVersion: "1.0",
+            source: {
+              html: newDoc.compiledHtml,
+              css: newDoc.compiledCss,
+              js: newDoc.compiledJs,
+              fullDocument: newDoc.compiledHtml,
+            },
+          },
+        };
+        handleAddMotionGraphicsScene(item);
+      }}
+      onUpdateMotionGraphics={(updated: any, isCommit: boolean = true) => {
+        if (activeVideoId) {
+          handleVideoTrackUpdate(
+            (prev) =>
+              prev.map((item) => {
+                if (item.id !== activeVideoId) return item;
+                if (updated && updated.motionGraphics) {
+                  return {
+                    ...item,
+                    duration: updated.duration ?? item.duration,
+                    motionGraphics: updated.motionGraphics,
+                    metadata: updated.metadata ?? item.metadata,
+                  };
+                }
+                return {
+                  ...item,
+                  duration: updated?.duration ?? item.duration,
+                  motionGraphics: updated,
+                };
+              }),
+            isCommit
+          );
+        }
+      }}
       onUpdateTransform={(newTransform: any) => {
         if (activeVideoId) {
           handleVideoTrackUpdate((prev) =>

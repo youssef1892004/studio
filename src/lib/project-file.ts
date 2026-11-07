@@ -31,7 +31,13 @@ export async function createMuejamFile(
     cards: StudioBlock[],
     timelineItems: any[],
     activePresetId: string,
-    layersState?: TimelineLayer[]
+    layersState?: TimelineLayer[],
+    extraContent?: {
+        scenes?: any[];
+        assetSlots?: Record<string, any>;
+        styleTokens?: any;
+        aiMetadata?: any;
+    }
 ): Promise<Blob> {
     const zip = new JSZip();
     const assetsFolder = zip.folder("assets");
@@ -39,6 +45,7 @@ export async function createMuejamFile(
     // Deep copy to avoid mutation
     const processedItems = JSON.parse(JSON.stringify(timelineItems));
     const processedCards = JSON.parse(JSON.stringify(cards));
+    const processedSlots = extraContent?.assetSlots ? JSON.parse(JSON.stringify(extraContent.assetSlots)) : undefined;
 
     // Helper to process asset
     const processAsset = async (url: string | undefined, prefix: string): Promise<string | undefined> => {
@@ -86,6 +93,19 @@ export async function createMuejamFile(
         }
     }
 
+    // 3. Process Asset Slots (if provided)
+    if (processedSlots) {
+        for (const slotKey of Object.keys(processedSlots)) {
+            const slot = processedSlots[slotKey];
+            if (slot.defaultAssetUrl) {
+                slot.defaultAssetUrl = await processAsset(slot.defaultAssetUrl, `slot-default-${slotKey}`);
+            }
+            if (slot.currentAssetUrl) {
+                slot.currentAssetUrl = await processAsset(slot.currentAssetUrl, `slot-current-${slotKey}`);
+            }
+        }
+    }
+
     const projectFile: MuejamProjectFile = {
         version: "1.0.0",
         metadata: {
@@ -100,7 +120,11 @@ export async function createMuejamFile(
         content: {
             voiceBlocks: processedCards,
             timelineItems: processedItems,
-            layersState: layersState
+            layersState: layersState,
+            scenes: extraContent?.scenes,
+            assetSlots: processedSlots,
+            styleTokens: extraContent?.styleTokens,
+            aiMetadata: extraContent?.aiMetadata
         }
     };
 
@@ -181,6 +205,27 @@ export async function parseMuejamFile(file: File): Promise<MuejamProjectFile> {
             const resolvedAudio = await getAssetUrl(card.audioUrl);
             if (resolvedAudio) {
                 card.audioUrl = resolvedAudio;
+            }
+        }
+    }
+
+    // Restore Asset Slots (if present in archive)
+    if (projectData.content.assetSlots) {
+        for (const slotKey of Object.keys(projectData.content.assetSlots)) {
+            const slot = projectData.content.assetSlots[slotKey];
+            if (slot.defaultAssetUrl) {
+                const resolved = await getAssetUrl(slot.defaultAssetUrl);
+                if (resolved) {
+                    slot.defaultAssetUrl = resolved;
+                    slot.defaultContent = resolved;
+                }
+            }
+            if (slot.currentAssetUrl) {
+                const resolved = await getAssetUrl(slot.currentAssetUrl);
+                if (resolved) {
+                    slot.currentAssetUrl = resolved;
+                    slot.assignedContent = resolved;
+                }
             }
         }
     }

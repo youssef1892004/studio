@@ -15,6 +15,7 @@ import {
   Minimize2,
   Shield,
   LayoutTemplate,
+  Layers,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Subscription, ASPECT_RATIO_PRESETS } from "@/lib/types";
@@ -65,6 +66,9 @@ export interface ProjectHeaderProps {
   onToggleAssistant?: () => void;
   isAssistantOpen?: boolean;
   onOpenThumbnailStudio?: () => void;
+  onSaveAsTemplate?: () => void;
+  onOpenAssetSlots?: () => void;
+  assetSlotsCount?: number;
 
   // Preview controls (optional — only shown when passed)
   currentTime?: number;
@@ -99,6 +103,9 @@ export default function ProjectHeader({
   onToggleAssistant,
   isAssistantOpen,
   onOpenThumbnailStudio,
+  onSaveAsTemplate,
+  onOpenAssetSlots,
+  assetSlotsCount,
   // Preview controls
   currentTime = 0,
   fps = 30,
@@ -326,6 +333,28 @@ export default function ProjectHeader({
             title="Save Project"
           >
             <Save className="w-5 h-5 text-studio-text" />
+          </button>
+        )}
+
+        {onOpenAssetSlots && (
+          <button
+            onClick={onOpenAssetSlots}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-purple-500/10 hover:bg-purple-500/20 border border-purple-500/30 hover:border-purple-500/60 text-purple-300 hover:text-white rounded-lg transition-all text-xs font-semibold shadow-sm hover:scale-105 active:scale-95"
+            title="استبدال أصول القالب الذكية (Asset Slots)"
+          >
+            <Layers className="w-3.5 h-3.5 text-purple-400" />
+            <span>خانات الاستبدال{assetSlotsCount ? ` (${assetSlotsCount})` : ''}</span>
+          </button>
+        )}
+
+        {onSaveAsTemplate && (
+          <button
+            onClick={onSaveAsTemplate}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-[#00A6FB]/20 to-blue-600/20 hover:from-[#00A6FB]/30 hover:to-blue-600/30 border border-[#00A6FB]/50 hover:border-[#00A6FB] text-cyan-300 hover:text-white rounded-lg transition-all text-xs font-bold shadow-sm hover:scale-105 active:scale-95"
+            title="حفظ المشروع كقالب شخصي قابل لإعادة الاستخدام (Save as Template)"
+          >
+            <LayoutTemplate className="w-3.5 h-3.5 text-[#00A6FB]" />
+            <span>حفظ كقالب</span>
           </button>
         )}
 

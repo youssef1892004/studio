@@ -23,6 +23,7 @@ import {
 import { FrameTime, FrameRoundingPolicy } from './frame-time';
 import { TransformEngine } from './transform';
 import { CompositionValidator } from './validator';
+import { isActualMediaUrl } from '../media-streaming';
 
 export interface TimelineNormalizationOptions {
   readonly projectId: string;
@@ -69,7 +70,7 @@ export class TimelineNormalizer {
     // 2. Identify Lowest Visual Layer for Background Fill
     let minLayerIndex = Infinity;
     for (const item of visualItems) {
-      if (item.type === 'video' || item.type === 'scene' || item.type === 'image') {
+      if (item.type === 'video' || item.type === 'scene' || item.type === 'image' || item.type === 'motionGraphics' || item.motionGraphics) {
         const lIndex = item.layerIndex ?? 0;
         if (lIndex < minLayerIndex) minLayerIndex = lIndex;
       }
@@ -99,7 +100,7 @@ export class TimelineNormalizer {
 
     // 4b. Voice Card Blocks (only if no timeline voice items exist to prevent duplicate voice layers and trailing duration)
     const hasTimelineVoice = audioTimelineItems.some(
-      (item) => item.type === 'voice' || (item as any).blockId || (item.name && item.name.includes('تعليق'))
+      (item) => item.type === 'voice' || (item as any).blockId || ((item as any).name && (item as any).name.includes('تعليق'))
     );
 
     if (!hasTimelineVoice && options.voiceBlocks && options.voiceBlocks.length > 0) {
@@ -242,47 +243,58 @@ export class TimelineNormalizer {
     const endFrame = startFrame + durationFrames;
     const sourceStartFrame = FrameTime.secondsToFrame(trimSec, fps, FrameRoundingPolicy.ROUND_NEAREST);
 
+    // Programmatic scenes (Motion Graphics / Remotion) represent the complete 1920x1080 canvas
+    const isProgrammaticScene = Boolean(item.motionGraphics || (item as any).remotionScene);
     const isExplicitlyForeground = itemAny.isBackground === false || itemAny.slotRole === 'logo' || itemAny.slotRole === 'product_image' || itemAny.slotRole === 'ui_screenshot';
-    const isBg = !isExplicitlyForeground && (
+    const isBg = isProgrammaticScene || (!isExplicitlyForeground && (
       !!itemAny.isBackground || (
         (item.layerIndex ?? 0) === minLayerIndex && (type === 'video' || type === 'scene' || type === 'image')
       )
-    );
+    ));
 
     const legacyTransform = {
       ...(item.transform || {}),
-      width: (item.transform as any)?.width ?? item.width ?? itemAny.width,
-      height: (item.transform as any)?.height ?? item.height ?? itemAny.height,
+      width: (item.transform as any)?.width ?? itemAny.width,
+      height: (item.transform as any)?.height ?? itemAny.height,
       fit: (item.transform as any)?.fit ?? itemAny.fit,
       anchorX: (item.transform as any)?.anchorX ?? itemAny.anchorX,
       anchorY: (item.transform as any)?.anchorY ?? itemAny.anchorY,
     };
 
-    // Transform normalization
-    const transform = TransformEngine.fromLegacy(
-      legacyTransform as any,
-      compositionWidth,
-      compositionHeight,
-      isBg,
-      itemAny.fit || (isBg ? 'cover' : 'contain')
-    );
+    // Transform normalization: programmatic motion scenes always span the canonical composition canvas
+    const transform = isProgrammaticScene
+      ? {
+          x: compositionWidth / 2,
+          y: compositionHeight / 2,
+          width: compositionWidth,
+          height: compositionHeight,
+          scaleX: 1.0,
+          scaleY: 1.0,
+          rotation: 0,
+          anchorX: 0.5,
+          anchorY: 0.5,
+          opacity: 1.0,
+          fit: 'cover' as const,
+          isBackground: true,
+        }
+      : TransformEngine.fromLegacy(
+          legacyTransform as any,
+          compositionWidth,
+          compositionHeight,
+          isBg,
+          itemAny.fit || (isBg ? 'cover' : 'contain')
+        );
 
-    // Media Source
-    const url =
-      item.url ||
-      item.audioUrl ||
-      itemAny.src ||
-      itemAny.file ||
-      (typeof item.content === 'string' &&
-      (item.content.startsWith('http') ||
-        item.content.startsWith('blob:') ||
-        item.content.startsWith('/') ||
-        item.content.startsWith('data:') ||
-        item.content.startsWith('wasabi:'))
-        ? item.content
-        : type !== 'text' && type !== 'subtitle' && typeof item.content === 'string'
-        ? item.content
-        : '');
+    // Media Source: Only treat content as URL if it has a valid media protocol or extension
+    // Scene and Motion Graphics names (e.g. "Muejam Studio SaaS Ad") must NEVER be treated as S3 keys
+    const isActual = typeof item.content === 'string' && isActualMediaUrl(item.content);
+
+    const explicitUrl = (typeof item.url === 'string' && isActualMediaUrl(item.url) ? item.url : '') ||
+      (typeof item.audioUrl === 'string' && isActualMediaUrl(item.audioUrl) ? item.audioUrl : '') ||
+      (typeof itemAny.src === 'string' && isActualMediaUrl(itemAny.src) ? itemAny.src : '') ||
+      (typeof itemAny.file === 'string' && isActualMediaUrl(itemAny.file) ? itemAny.file : '');
+
+    const url = explicitUrl || (!isProgrammaticScene && type !== 'text' && type !== 'subtitle' && isActual ? item.content : '');
 
     const source: MediaSourceRef | undefined = url
       ? {
@@ -325,9 +337,11 @@ export class TimelineNormalizer {
       };
     }
 
-    // Audio Data
+    // Audio Data: Do not assign audioData to programmatic Motion Graphics / Remotion scenes.
+    // A scene with motionGraphics and no actual media URL must remain strictly visual-only.
+    // Only media-backed visual items (video or media-backed scene) with a legitimate source URL may participate in audio extraction.
     let audioData: CanonicalAudioData | undefined = undefined;
-    if (type === 'video' || type === 'scene' || item.volume !== undefined) {
+    if (!isProgrammaticScene && Boolean(source?.url) && (type === 'video' || type === 'scene')) {
       audioData = {
         volume: item.isMuted ? 0 : (item.volume ?? 1.0),
         isMuted: !!item.isMuted,
@@ -450,6 +464,8 @@ export class TimelineNormalizer {
           easing: item.animation.out.easing,
         } : undefined,
       } : undefined,
+      motionGraphics: item.motionGraphics,
+      remotionScene: (item as any).remotionScene,
     };
   }
 
@@ -474,7 +490,13 @@ export class TimelineNormalizer {
     const endFrame = startFrame + durationFrames;
     const sourceStartFrame = FrameTime.secondsToFrame(trimSec, fps, FrameRoundingPolicy.ROUND_FLOOR);
 
-    const url = item.audioUrl || item.url || (typeof item.content === 'string' && item.content.startsWith('http') ? item.content : '');
+    const url = (typeof item.audioUrl === 'string' && isActualMediaUrl(item.audioUrl) ? item.audioUrl : '') ||
+      (typeof item.url === 'string' && isActualMediaUrl(item.url) ? item.url : '') ||
+      (typeof item.content === 'string' && isActualMediaUrl(item.content) ? item.content : '');
+
+    if (!url) return null;
+
+    const isHidden = itemAny.hidden === true || item.visible === false;
 
     const audioData: CanonicalAudioData = {
       volume: item.isMuted ? 0 : (item.volume ?? 1.0),
@@ -496,9 +518,10 @@ export class TimelineNormalizer {
       durationFrames,
       sourceStartFrame,
       zIndex: item.layerIndex ?? index,
-      visible: true,
+      visible: !isHidden,
+      hidden: isHidden,
       transform: TransformEngine.createDefault(1920, 1080),
-      source: url ? { url, assetId: item.id } : undefined,
+      source: { url, assetId: item.id },
       audioData,
     };
   }

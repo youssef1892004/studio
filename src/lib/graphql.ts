@@ -3,6 +3,16 @@ import { SubscriptionClient } from 'subscriptions-transport-ws';
 import { Project, StudioBlock } from "./types";
 import { getEnv } from "./env";
 
+// Configure Node.js DNS to prefer IPv4 over IPv6 to prevent ConnectTimeoutError (UND_ERR_CONNECT_TIMEOUT) on external GraphQL endpoints
+if (typeof window === 'undefined') {
+  try {
+    const dns = require('node:dns');
+    if (dns && typeof dns.setDefaultResultOrder === 'function') {
+      dns.setDefaultResultOrder('ipv4first');
+    }
+  } catch (_) {}
+}
+
 // Helper to safely extract client JWT token
 const getClientAuthToken = (): string | null => {
   if (typeof window === 'undefined') return null;

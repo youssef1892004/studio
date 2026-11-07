@@ -12,6 +12,7 @@ export const ADD_SUB_TOOLS = [
   { id: "voice", label: "صوت AI" },
   { id: "text", label: "نص" },
   { id: "image", label: "صورة" },
+  { id: "motion", label: "موشن جرافيك" },
 ];
 
 /** Tabs of the "Library" tool in the left panel. */

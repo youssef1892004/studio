@@ -34,7 +34,7 @@ export function structureTimelineData(
     existingLayers: TimelineLayer[] = [],
     metadata?: TimelineMetadataBundle
 ): ProjectDataV2 {
-    const isAudioType = (t: string) => t === 'audio' || t === 'voice' || t === 'music';
+    const isAudioType = (t: string) => t === 'audio' || t === 'voice' || t === 'music' || t === 'sfx';
     const visualItems = items.filter(i => !isAudioType(i.type));
     const audioItems = items.filter(i => isAudioType(i.type));
 

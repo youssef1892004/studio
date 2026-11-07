@@ -1,11 +1,11 @@
 import { useState, useRef, useCallback, useMemo } from "react";
 import { resolveMediaDimensions } from "@/components/Timeline";
+import { isActualMediaUrl } from "@/lib/media-streaming";
 import { ExportSettings } from "@/components/studio/ExportModal";
 import toast from "react-hot-toast";
 import { ASPECT_RATIO_PRESETS } from "@/lib/types";
 import {
   buildVisualItemsForExport,
-  buildVoiceExportItems,
   resolveExportDimensions,
 } from "../utils/exportPlan";
 import { downloadBlob } from "../utils/downloadBlob";
@@ -47,15 +47,14 @@ export function useExportActions(state: StudioState) {
 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Compute accurate total timeline duration
+  // Compute accurate total timeline duration from placed timeline items only
   const projectDuration = useMemo(() => {
-    const voiceDur = cards.reduce((acc, c) => acc + (c.duration || 0), 0);
     const trackDur = videoTrackItems.reduce(
       (acc, i) => Math.max(acc, (i.start || 0) + (i.duration || 0)),
       0
     );
-    return Math.max(voiceDur, trackDur, 0);
-  }, [cards, videoTrackItems]);
+    return Math.max(trackDur, 0);
+  }, [videoTrackItems]);
 
   const resetExportState = useCallback(() => {
     if (timerRef.current) {
@@ -84,7 +83,12 @@ export function useExportActions(state: StudioState) {
 
     if (visualItems.length > 0) {
       const primary = visualItems[0] as any;
-      const url = primary.url || primary.src || primary.content;
+      const rawCandidate = primary.url || primary.src;
+      const url = isActualMediaUrl(rawCandidate)
+        ? rawCandidate
+        : isActualMediaUrl(primary.content)
+        ? primary.content
+        : undefined;
       setPrimaryMediaUrl(url);
 
       if (url) {
@@ -142,11 +146,64 @@ export function useExportActions(state: StudioState) {
 
       const targetFps = settings.fps || 30;
 
-      // Prepare Items for Export (Scale + Layer Order + Visibility)
+      const activeLayers = layersStateRef.current || [];
+      const audioLayers = activeLayers.filter((l) => l.type === "audio");
+      const visualLayers = activeLayers.filter((l) => l.type !== "audio");
+
+      const findParentLayer = (item: any, isAudioTrackItem: boolean) => {
+        if (item.layerId) {
+          const byId = activeLayers.find((l) => l.id === item.layerId);
+          if (byId) return byId;
+        }
+        const idx = Number.isFinite(item.layerIndex) ? item.layerIndex : 0;
+        return isAudioTrackItem
+          ? audioLayers[idx] || audioLayers.find((l) => l.order === idx)
+          : visualLayers.find((l) => l.order === idx);
+      };
+
+      const isParentTrackVisible = (item: any, isAudioTrackItem: boolean): boolean => {
+        const parentLayer = findParentLayer(item, isAudioTrackItem);
+        if (!parentLayer) return true;
+        return parentLayer.isVisible !== false && (parentLayer as any).isHidden !== true;
+      };
+
+      const isParentTrackMuted = (item: any, isAudioTrackItem: boolean): boolean => {
+        const parentLayer = findParentLayer(item, isAudioTrackItem);
+        if (!parentLayer) return false;
+        return (parentLayer as any).isMuted === true;
+      };
+
+      // Prepare Visual Items for Export (Scale + Layer Order + Visibility + Parent Track Mute)
       const visualItemsForExport = buildVisualItemsForExport(
         videoTrackItems,
-        layersStateRef.current,
-      );
+        activeLayers,
+      )
+        .filter((i) => (i as any).hidden !== true && isParentTrackVisible(i, false))
+        .map((i) =>
+          isParentTrackMuted(i, false)
+            ? { ...i, isMuted: true, volume: 0 }
+            : i
+        );
+
+      // Prepare Placed & Enabled Audio Items for Export (Identical for WebCodecs and FFmpeg; excludes unplaced state.cards)
+      const enabledAudioItemsForExport = videoTrackItems.filter((i) => {
+        const isAudioType =
+          i.type === "music" ||
+          i.type === "audio" ||
+          i.type === "voice" ||
+          i.type === "sfx";
+        if (!isAudioType) return false;
+        if (i.visible === false || (i as any).hidden === true) return false;
+        if (!isParentTrackVisible(i, true) || isParentTrackMuted(i, true)) return false;
+        if (i.isMuted || (i.volume ?? 1) <= 0) return false;
+        if ((i.duration ?? 0) <= 0) return false;
+
+        const candidateUrl =
+          i.audioUrl ||
+          i.url ||
+          (typeof i.content === "string" ? i.content : "");
+        return Boolean(candidateUrl && isActualMediaUrl(candidateUrl));
+      });
 
       // 1. Probe GPU Hardware Acceleration (WebCodecs + WebGPU)
       const { ExportAccelerationDetector } = await import("@/lib/composition/acceleration-detector");
@@ -167,14 +224,13 @@ export function useExportActions(state: StudioState) {
 
         const allItemsForComposition = [
           ...visualItemsForExport,
-          ...videoTrackItems.filter((i) => i.type === "music" || i.type === "audio" || i.type === "voice" || i.type === "sfx"),
+          ...enabledAudioItemsForExport,
         ];
 
         const composition = TimelineNormalizer.normalize({
           projectId: project?.id || "studio-project",
           projectName: projectTitle,
           timelineItems: allItemsForComposition,
-          voiceBlocks: cards,
           preset: currentPreset,
           customDimensions: { width, height },
           canvasSettings,
@@ -274,12 +330,7 @@ export function useExportActions(state: StudioState) {
         throw err;
       }
 
-      const voiceItems = buildVoiceExportItems(cards);
-      const musicItems = videoTrackItems.filter((i) => i.type === "music");
-      const audioTimelineItems = videoTrackItems.filter(
-        (i) => i.type === "audio" || i.type === "sfx" || (i.type === "voice" && !voiceItems.some(v => v.id === i.id))
-      );
-      const allAudioItems = [...voiceItems, ...musicItems, ...audioTimelineItems];
+      const allAudioItems = enabledAudioItemsForExport;
 
       const blob = await renderTimelineToVideo(
         visualItemsForExport,

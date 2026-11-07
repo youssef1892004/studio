@@ -33,8 +33,10 @@ export interface PropertiesPanelProps {
         trimStart?: number;
         mediaStartOffset?: number;
         duration?: number;
+        motionGraphics?: import('@/lib/motion-graphics/types').MotionGraphicsDocument;
     } | null;
     currentGlobalSpeed: number;
+    onUpdateMotionGraphics?: (doc: any, isCommit?: boolean) => void;
     onUpdateVolume: (val: number) => void;
     onUpdateSpeed: (val: number) => void;
     onDelete: (id?: string) => void;
@@ -79,8 +81,17 @@ export interface PropertiesPanelProps {
     activePresetId?: string;
     onUpdatePreset?: (presetId: string) => void;
     projectId?: string;
+    projectAssets?: any[];
     contextItems?: any[];
     onApplyCaptionDesignPlan?: (plan: any, selectedIds?: string[]) => void;
+    selectedMotionElementId?: string | null;
+    onSelectMotionElementId?: (id: string | null) => void;
+    currentTime?: number;
+    canUndo?: boolean;
+    canRedo?: boolean;
+    onUndo?: () => void;
+    onRedo?: () => void;
+    onApplyMotionScene?: (doc: any, duration: number) => void;
 }
 
 export type SelectedItem = NonNullable<PropertiesPanelProps['selectedItem']>;

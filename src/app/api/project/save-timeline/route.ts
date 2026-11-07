@@ -36,7 +36,18 @@ export async function POST(request: NextRequest) {
             headers: { 'x-hasura-admin-secret': adminSecret },
         });
 
-        let existingBlocks = existingRes.data?.Voice_Studio_projects_by_pk?.blocks_json || {};
+        if (existingRes.errors && existingRes.errors.length > 0) {
+            console.error('Hasura error reading existing project blocks:', existingRes.errors);
+            return NextResponse.json({ error: 'Failed to read project state from database' }, { status: 500 });
+        }
+
+        const projectRecord = existingRes.data?.Voice_Studio_projects_by_pk;
+        if (!projectRecord) {
+            console.error('Project not found in Hasura database:', projectId);
+            return NextResponse.json({ error: 'Project record not found' }, { status: 404 });
+        }
+
+        let existingBlocks = projectRecord.blocks_json || {};
         if (typeof existingBlocks === 'string') {
             try { existingBlocks = JSON.parse(existingBlocks); } catch {}
         }
@@ -45,7 +56,7 @@ export async function POST(request: NextRequest) {
             ? { ...existingBlocks, ...blocksJson }
             : blocksJson;
 
-        const response = await executeGraphQL({
+        const response = await executeGraphQL<any>({
             query: UPDATE_PROJECT_BLOCKS,
             variables: {
                 id: projectId,
@@ -56,15 +67,21 @@ export async function POST(request: NextRequest) {
             },
         });
 
-        if (response.errors) {
+        if (response.errors && response.errors.length > 0) {
             console.error('Hasura Error saving timeline (blocks_json):', response.errors);
-            return NextResponse.json({ error: 'Failed to update timeline' }, { status: 500 });
+            return NextResponse.json({ error: 'Failed to update timeline in database' }, { status: 500 });
         }
 
-        return NextResponse.json({ message: 'Timeline saved successfully' }, { status: 200 });
+        const updatedRecord = response.data?.update_Voice_Studio_projects_by_pk;
+        if (!updatedRecord || !updatedRecord.id) {
+            console.error('Hasura mutation returned 0 updated rows for project:', projectId);
+            return NextResponse.json({ error: 'Database update failed: record not updated' }, { status: 500 });
+        }
 
-    } catch (error) {
-        console.error('Save Timeline API Error:', error);
-        return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
+        return NextResponse.json({ message: 'Timeline saved successfully', projectId: updatedRecord.id }, { status: 200 });
+
+    } catch (error: any) {
+        console.error('Save Timeline API Error:', error?.message || error);
+        return NextResponse.json({ error: error?.message || 'Internal Server Error' }, { status: 500 });
     }
 }

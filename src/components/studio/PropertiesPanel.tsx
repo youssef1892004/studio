@@ -5,11 +5,14 @@ import { CanvasPropertiesView } from "./properties-panel/CanvasPropertiesView";
 import { MediaControls } from "./properties-panel/MediaControls";
 import { PropertiesHeader } from "./properties-panel/PropertiesHeader";
 import { TextControls } from "./properties-panel/TextControls";
+import { MotionGraphicsInspector } from "./motion-graphics/MotionGraphicsInspector";
+import { RemotionInspector } from "./remotion/RemotionInspector";
 import type { PropertiesPanelProps } from "./properties-panel/types";
 
 const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   selectedItem,
   currentGlobalSpeed,
+  onUpdateMotionGraphics,
   onUpdateVolume,
   onUpdateSpeed,
   onDelete,
@@ -33,10 +36,18 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   activePresetId = "tiktok",
   onUpdatePreset,
   projectId,
+  projectAssets,
   contextItems,
   onApplyCaptionDesignPlan,
+  selectedMotionElementId,
+  onSelectMotionElementId,
+  currentTime = 0,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
+  onApplyMotionScene,
 }) => {
-  const [animationTab, setAnimationTab] = React.useState<"in" | "out">("in");
   const [openSections, setOpenSections] = React.useState<string[]>([
     "composition",
     "background",
@@ -62,19 +73,10 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   };
 
   useEffect(() => {
-    const handleFocus = () => {
-      const input = document.getElementById("properties-text-editor");
-      if (input) {
-        input.focus();
-        (input as HTMLTextAreaElement).select();
-        if (!openSections.includes("content")) {
-          setOpenSections((prev) => [...prev, "content"]);
-        }
-      }
-    };
-    window.addEventListener("studio:focus-text", handleFocus);
-    return () => window.removeEventListener("studio:focus-text", handleFocus);
-  }, [openSections]);
+    if (selectedItem?.type === "text" || selectedItem?.type === "subtitle") {
+      setOpenSections((prev) => Array.from(new Set([...prev, "typography", "content", "transform", "style"])));
+    }
+  }, [selectedItem?.id, selectedItem?.type]);
 
   if (!selectedItem) {
     return (
@@ -90,14 +92,16 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   }
 
   return (
-    <div className="h-full w-full bg-studio-panel flex flex-col text-gray-300 select-none border-l border-[#333]/30">
-      {/* Header */}
-      <PropertiesHeader selectedItem={selectedItem} onDelete={onDelete} />
+    <div className="flex flex-col h-full bg-[#03131F] border-l border-white/10 select-none text-white overflow-hidden shadow-2xl">
+      <PropertiesHeader
+        selectedItem={selectedItem}
+        onDelete={onDelete}
+        onUpdateVisibility={onUpdateVisibility}
+      />
 
-      {/* Content */}
-      <div className="flex-1 overflow-y-auto custom-scrollbar pb-8">
+      <div className="flex-1 overflow-y-auto px-4 py-2 space-y-3 custom-scrollbar">
         {/* 1. TEXT CONTROLS */}
-        {(selectedItem.type === "text" || selectedItem.type === "subtitle") && onUpdateText && (
+        {(selectedItem.type === "text" || selectedItem.type === "subtitle") && (
           <TextControls
             selectedItem={selectedItem}
             onUpdateText={onUpdateText}
@@ -110,48 +114,94 @@ const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           />
         )}
 
+        {/* 1b. MOTION GRAPHICS INSPECTOR */}
+        {selectedItem.motionGraphics && (
+          <MotionGraphicsInspector
+            item={selectedItem as any}
+            currentTime={currentTime}
+            selectedElementId={selectedMotionElementId || undefined}
+            onSelectElementId={onSelectMotionElementId}
+            projectId={projectId}
+            projectAssets={projectAssets}
+            canUndo={canUndo}
+            canRedo={canRedo}
+            onUndo={onUndo}
+            onRedo={onRedo}
+            onApplyMotionScene={onApplyMotionScene}
+            onUpdateItem={(updated, isCommit = true) => {
+              if (onUpdateMotionGraphics) {
+                onUpdateMotionGraphics(updated, isCommit);
+              }
+              if (onUpdateTransform && updated.transform) {
+                onUpdateTransform(updated.transform as any);
+              }
+            }}
+          />
+        )}
+
+        {/* 1c. REMOTION INSPECTOR (Phase 7A PoC) */}
+        {(selectedItem as any).remotionScene && (
+          <RemotionInspector
+            item={selectedItem as any}
+            projectId={projectId}
+            onUpdateItem={(updated) => {
+              if (onUpdateTransform && updated.transform) {
+                onUpdateTransform(updated.transform as any);
+              }
+              if (onUpdateAnimation) {
+                // Notifies editor of item state update
+              }
+            }}
+          />
+        )}
+
         {/* 2. MEDIA CONTROLS (Video, Image, Scene) */}
-        {(selectedItem.type === "video" ||
-          selectedItem.type === "image" ||
-          selectedItem.type === "scene") && (
+        {!selectedItem.motionGraphics &&
+          !(selectedItem as any).remotionScene &&
+          (selectedItem.type === "video" ||
+            selectedItem.type === "image" ||
+            selectedItem.type === "scene") && (
           <MediaControls
             selectedItem={selectedItem}
             onUpdateTransform={onUpdateTransform}
             onUpdateCrop={onUpdateCrop}
             onUpdateAdjustments={onUpdateAdjustments}
-            onApplyAutoCut={onApplyAutoCut}
-            onAnalyzeVideo={onAnalyzeVideo}
+            onUpdateAnimation={onUpdateAnimation}
+            openSections={openSections}
+            toggleSection={toggleSection}
+            projectId={projectId}
+          />
+        )}
+
+        {/* 3. AUDIO CONTROLS */}
+        {(selectedItem.type === "voice" ||
+          selectedItem.type === "video" ||
+          selectedItem.type === "scene" ||
+          selectedItem.type === "music") && (
+          <AudioControls
+            selectedItem={selectedItem}
             currentGlobalSpeed={currentGlobalSpeed}
-            onUpdateSpeed={onUpdateSpeed}
             onUpdateVolume={onUpdateVolume}
+            onUpdateSpeed={onUpdateSpeed}
+            onUpdateMute={onUpdateMute}
+            onUpdateFade={onUpdateFade}
+            onUpdateTrimStart={onUpdateTrimStart}
             onDetachAudio={onDetachAudio}
             openSections={openSections}
             toggleSection={toggleSection}
           />
         )}
 
-        {/* 3. AUDIO ONLY (Voice/Music) */}
-        {(selectedItem.type === "voice" || selectedItem.type === "music") && (
-          <AudioControls
-            selectedItem={selectedItem}
-            onUpdateMute={onUpdateMute}
-            onUpdateVolume={onUpdateVolume}
-            onUpdateSpeed={onUpdateSpeed}
-            onSplitAtPlayhead={onSplitAtPlayhead}
-            onAutoRemoveSilence={onAutoRemoveSilence}
-            onUpdateFade={onUpdateFade}
-            openSections={openSections}
-            toggleSection={toggleSection}
-          />
-        )}
-
-        {/* 4. ANIMATION (Generic) */}
-        {onUpdateAnimation && (
+        {/* 4. ANIMATION CONTROLS (Non-motionGraphics items) */}
+        {!selectedItem.motionGraphics &&
+          !(selectedItem as any).remotionScene &&
+          (selectedItem.type === "video" ||
+            selectedItem.type === "image" ||
+            selectedItem.type === "text" ||
+            selectedItem.type === "subtitle") && (
           <AnimationControls
             selectedItem={selectedItem}
             onUpdateAnimation={onUpdateAnimation}
-            animationTab={animationTab}
-            setAnimationTab={setAnimationTab}
             openSections={openSections}
             toggleSection={toggleSection}
           />

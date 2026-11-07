@@ -30,6 +30,50 @@ export function isStreamingCapableVideoUrl(url: string): boolean {
 }
 
 /**
+ * Strictly validates whether a value represents a genuine media URL or storage asset reference.
+ * Prevents plain text, headlines, titles, or scripts from being treated as URLs or S3 keys.
+ */
+export function isActualMediaUrl(value?: string | null): boolean {
+  if (!value || typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+
+  // 1. Explicit supported protocols
+  if (
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('wasabi:')
+  ) {
+    return true;
+  }
+
+  // 2. Known durable storage key prefixes
+  if (
+    trimmed.startsWith('studio-uploads/') ||
+    trimmed.startsWith('voicestudio/') ||
+    trimmed.startsWith('uploads/')
+  ) {
+    return true;
+  }
+
+  // 3. Known media file extensions (strip query strings and hash anchors)
+  const clean = trimmed.split('?')[0].split('#')[0];
+  if (/\.(mp4|webm|mov|mkv|avi|m4v|jpg|jpeg|png|webp|gif|svg|mp3|wav|m4a|aac|ogg|flac)$/i.test(clean)) {
+    return true;
+  }
+
+  // 4. UUID-formatted asset identifiers (36 chars with optional media extension)
+  if (/^[a-f0-9-]{36}(\.[a-zA-Z0-9]+)?$/i.test(trimmed)) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
  * Resolves a media URL into an optimal streaming endpoint.
  * In development or production, if it points to an S3/Wasabi origin that doesn't support
  * client-side Range requests or CORS, it wraps it with the streaming proxy endpoint.
@@ -37,41 +81,56 @@ export function isStreamingCapableVideoUrl(url: string): boolean {
 export function resolvePlayableMediaUrl(rawUrl: string): string {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
   const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
 
-  // If it's already a blob or data URL, return as-is
+  // 1. Guard against non-media text (scene headlines, titles, script text)
+  if (!isActualMediaUrl(trimmed)) {
+    return '';
+  }
+
+  // 2. If it's already a blob or data URL, return as-is
   if (isBlobOrLocalUrl(trimmed)) {
     return trimmed;
   }
 
-  // If it's already using the streaming proxy endpoint, keep it
+  // 3. If it's already using the streaming proxy endpoint, keep it
   if (trimmed.includes('/api/media/stream') || trimmed.includes('/api/asset-proxy')) {
     return trimmed;
   }
 
-  // If it's a relative path starting with / or uploads/
+  // 4. If it's a relative path starting with / or uploads/
   if (trimmed.startsWith('/') || trimmed.startsWith('uploads/')) {
     return trimmed;
   }
 
-  // Wasabi / AWS S3 storage URLs require proxy for authentication & Range streaming
+  // 5. Wasabi / AWS S3 storage URLs require proxy for authentication & Range streaming
   if (trimmed.includes('wasabisys.com') || trimmed.includes('amazonaws.com')) {
     return `/api/asset-proxy?url=${encodeURIComponent(trimmed)}`;
   }
 
-  // Raw S3 keys without protocol (e.g. 'voicestudio/...' or 'studio-uploads/...')
+  // 6. Raw S3 keys without protocol (only when explicitly starting with storage prefix, UUID, or valid media extension)
   if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
-    const fullWasabi = `https://s3.eu-south-1.wasabisys.com/voicestudio/${trimmed.replace(/^\/+/, '')}`;
-    return `/api/asset-proxy?url=${encodeURIComponent(fullWasabi)}`;
+    if (
+      trimmed.startsWith('voicestudio/') ||
+      trimmed.startsWith('studio-uploads/') ||
+      trimmed.startsWith('uploads/') ||
+      /^[a-f0-9-]{36}(\.[a-zA-Z0-9]+)?$/i.test(trimmed) ||
+      /\.(mp4|webm|mov|mkv|avi|m4v|jpg|jpeg|png|webp|gif|svg|mp3|wav|m4a|aac|ogg|flac)$/i.test(trimmed.split('?')[0])
+    ) {
+      const fullWasabi = `https://s3.eu-south-1.wasabisys.com/voicestudio/${trimmed.replace(/^\/+/, '')}`;
+      return `/api/asset-proxy?url=${encodeURIComponent(fullWasabi)}`;
+    }
+    return '';
   }
 
-  // External HTTP/HTTPS URLs (Stock media CDNs, Pixabay, Unsplash, etc.)
+  // 7. External HTTP/HTTPS URLs (Stock media CDNs, Pixabay, Unsplash, etc.)
   // Under COEP: require-corp, external media must be proxied through same-origin asset-proxy
   // to attach CORP headers and avoid CSP connect-src / media-src blocking.
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
     return `/api/asset-proxy?url=${encodeURIComponent(trimmed)}`;
   }
 
-  return trimmed;
+  return '';
 }
 
 // Deduplication cache and in-flight tracking for bounded range prefetches

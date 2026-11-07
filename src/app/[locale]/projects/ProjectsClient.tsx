@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence } from "framer-motion";
 import posthog from "posthog-js";
 import toast from "react-hot-toast";
-import { ChevronDown, Folder, Plus, LoaderCircle } from "lucide-react";
+import { ChevronDown, Folder, Plus, LoaderCircle, LayoutTemplate } from "lucide-react";
 
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -19,6 +19,7 @@ import {
 import { Project } from "@/lib/types";
 import { OtpVerificationModal } from "@/components/auth/OtpVerificationModal";
 import CreateProjectWizard from "@/components/CreateProjectWizard";
+import { PersonalTemplatesView } from "@/components/projects/templates/PersonalTemplatesView";
 
 // Extracted Components
 import { ViewMode, UsageStats } from "@/components/projects/types";
@@ -81,11 +82,15 @@ export default function ProjectsClient() {
   const [visibleCount, setVisibleCount] = useState(PROJECTS_PAGE_SIZE);
   const [isVerifyModalOpen, setIsVerifyModalOpen] = useState(false);
   const [showUpgradeBanner, setShowUpgradeBanner] = useState(false);
+  const [activeMainTab, setActiveMainTab] = useState<"projects" | "templates">("projects");
 
-  // Open the creation wizard automatically when arriving via ?new=true or ?action=create
+  // Open the creation wizard automatically when arriving via ?new=true or ?action=create, or open templates tab via ?tab=templates
   useEffect(() => {
     if (typeof window !== "undefined") {
       const searchParams = new URLSearchParams(window.location.search);
+      if (searchParams.get("tab") === "templates") {
+        setActiveMainTab("templates");
+      }
       if (
         searchParams.get("new") === "true" ||
         searchParams.get("action") === "create"
@@ -310,35 +315,72 @@ export default function ProjectsClient() {
           <div className="container mx-auto px-4 sm:px-8 py-12 max-w-[1200px]">
             <PopularFeaturesHero t={t} onQuickAction={openCreateModal} />
 
-            {/* Project Quota Status Bar */}
-            <div className="mb-6 flex items-center justify-between p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 text-xs text-slate-300">
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-slate-200">مشاريعك:</span>
-                <span className="font-mono px-2 py-0.5 rounded-md bg-blue-500/10 border border-blue-500/30 text-blue-400 font-bold">
-                  {projects.length} / 3
+            {/* Main Navigation Tabs: Projects vs Personal Templates */}
+            <div className="mb-6 flex items-center gap-2 p-1.5 rounded-2xl bg-[#091522] border border-[#1E3A5F] w-fit shadow-lg">
+              <button
+                onClick={() => setActiveMainTab("projects")}
+                className={`px-5 py-2 rounded-xl font-bold text-xs flex items-center gap-2 transition-all ${
+                  activeMainTab === "projects"
+                    ? "bg-[#00A6FB] text-white shadow-md shadow-[#00A6FB]/25"
+                    : "text-slate-400 hover:text-white hover:bg-white/5"
+                }`}
+              >
+                <Folder className="w-4 h-4" />
+                <span>المشاريع ({projects.length})</span>
+              </button>
+
+              <button
+                onClick={() => setActiveMainTab("templates")}
+                className={`px-5 py-2 rounded-xl font-bold text-xs flex items-center gap-2 transition-all ${
+                  activeMainTab === "templates"
+                    ? "bg-gradient-to-r from-[#00A6FB] to-blue-600 text-white shadow-md shadow-[#00A6FB]/25"
+                    : "text-slate-400 hover:text-white hover:bg-white/5"
+                }`}
+              >
+                <LayoutTemplate className="w-4 h-4" />
+                <span>قوالبي الشخصية (Templates)</span>
+                <span className="px-1.5 py-0.2 rounded-full bg-white/20 text-[10px] font-mono">
+                  جديد
                 </span>
-                <span className="text-slate-400">مشاريع مستخدمة</span>
-              </div>
-              {projects.length >= 3 ? (
-                <span className="text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2.5 py-0.5 rounded-full font-medium">
-                  تم استهلاك الحد الأقصى (3 مشاريع)
-                </span>
-              ) : (
-                <span className="text-[11px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-full font-medium">
-                  متاح إنشاء {3 - projects.length} مشروع إضافي
-                </span>
-              )}
+              </button>
             </div>
 
-            <ProjectsToolbar
-              t={t}
-              locale={locale}
-              viewMode={viewMode}
-              searchQuery={searchQuery}
-              onCreateClick={openCreateModal}
-              onViewModeChange={setViewMode}
-              onSearchChange={setSearchQuery}
-            />
+            {activeMainTab === "templates" ? (
+              <PersonalTemplatesView
+                token={authContext.token || undefined}
+                onNavigateToProjects={() => setActiveMainTab("projects")}
+              />
+            ) : (
+              <>
+                {/* Project Quota Status Bar */}
+                <div className="mb-6 flex items-center justify-between p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 text-xs text-slate-300">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-slate-200">مشاريعك:</span>
+                    <span className="font-mono px-2 py-0.5 rounded-md bg-blue-500/10 border border-blue-500/30 text-blue-400 font-bold">
+                      {projects.length} / 3
+                    </span>
+                    <span className="text-slate-400">مشاريع مستخدمة</span>
+                  </div>
+                  {projects.length >= 3 ? (
+                    <span className="text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2.5 py-0.5 rounded-full font-medium">
+                      تم استهلاك الحد الأقصى (3 مشاريع)
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-full font-medium">
+                      متاح إنشاء {3 - projects.length} مشروع إضافي
+                    </span>
+                  )}
+                </div>
+
+                <ProjectsToolbar
+                  t={t}
+                  locale={locale}
+                  viewMode={viewMode}
+                  searchQuery={searchQuery}
+                  onCreateClick={openCreateModal}
+                  onViewModeChange={setViewMode}
+                  onSearchChange={setSearchQuery}
+                />
 
             {filteredProjects.length > 0 ? (
               <>
@@ -396,7 +438,9 @@ export default function ProjectsClient() {
                 </button>
               </div>
             )}
-          </div>
+          </>
+        )}
+      </div>
         </main>
       </div>
 

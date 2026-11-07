@@ -10,6 +10,7 @@ import {
   Folder,
   HelpCircle,
   Home,
+  LayoutTemplate,
   LogOut,
   Mail,
   Search,
@@ -167,6 +168,12 @@ export function ProjectsSidebar({
             label={t.projects.home}
             href="/projects"
             active={isProjectsActive}
+          />
+          <SidebarItem
+            icon={LayoutTemplate}
+            label={locale === "ar" ? "قوالبي الشخصية" : "Personal Templates"}
+            href="/projects?tab=templates"
+            badge={locale === "ar" ? "جديد" : "New"}
           />
           <SidebarItem
             icon={YouTubeNavIcon}

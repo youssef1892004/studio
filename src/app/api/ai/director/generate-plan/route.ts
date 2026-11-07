@@ -62,6 +62,11 @@ export async function POST(req: NextRequest) {
       includeStockMedia: body.includeStockMedia !== false,
       brandAssets: body.brandAssets,
       generateVisualFallbacks: body.generateVisualFallbacks,
+      backgroundMusicUrl: body.backgroundMusicUrl,
+      backgroundMusicName: body.backgroundMusicName,
+      referenceStyleProfile: body.referenceStyleProfile,
+      referenceStyleStrength: body.referenceStyleStrength,
+      enableReferenceStyling: body.enableReferenceStyling,
     });
 
     return NextResponse.json({

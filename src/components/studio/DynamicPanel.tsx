@@ -15,6 +15,7 @@ import AIAuditPanel from './panels/AIAuditPanel';
 import AIReviewPanel from './panels/AIReviewPanel';
 import TransitionsPanel from './panels/TransitionsPanel';
 import AIDirectorPanel from './panels/AIDirectorPanel';
+import { MotionGraphicsPanel } from './panels/MotionGraphicsPanel';
 
 interface DynamicPanelProps {
     activeTool: string;
@@ -133,6 +134,20 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({
                 return <FiltersPanel activeFilter={activeGlobalFilter || 'none'} onUpdateFilter={onUpdateGlobalFilter || (() => { })} />;
             case 'media':
                 return <MediaPanel project={project} onAssetsUpdated={onAssetsUpdated} onAddAsset={onAddImage} />;
+            case 'motion':
+                return (
+                    <MotionGraphicsPanel
+                        onInsertScene={(item) => {
+                            if (studio?.handleAddMotionGraphicsScene) {
+                                studio.handleAddMotionGraphicsScene(item);
+                            } else if (studio?.onInsertMotionGraphics) {
+                                studio.onInsertMotionGraphics(item);
+                            } else if (onVideoTrackUpdate) {
+                                onVideoTrackUpdate([...videoTrackItems, item]);
+                            }
+                        }}
+                    />
+                );
             case 'ai_assistant':
                 return null; // AIAssistantPanel rendered persistently outside switch
             case 'ai_audit':

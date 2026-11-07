@@ -253,6 +253,15 @@ export async function GET(request: NextRequest) {
             return NextResponse.json({ error: 'Invalid file key traversal' }, { status: 400 });
         }
 
+        // Guard: Reject keys that do not match valid storage references (e.g. arbitrary text/scene headlines leaked as keys)
+        const cleanKey = key.split('?')[0].split('#')[0];
+        const hasValidKeyExtension = /\.(mp4|webm|mov|mkv|avi|m4v|mp3|wav|ogg|m4a|aac|flac|png|jpg|jpeg|webp|gif|svg|json|bin)$/i.test(cleanKey);
+        const isUuidKey = /^[a-f0-9-]{36}(\.[a-zA-Z0-9]+)?$/i.test(cleanKey.split('/').pop() || '');
+        if (!hasValidKeyExtension && !isUuidKey) {
+            console.warn('[asset-proxy] Rejected S3 key without valid media extension or UUID structure:', key);
+            return NextResponse.json({ error: 'Invalid asset reference format' }, { status: 400 });
+        }
+
         console.log('[asset-proxy] Extracted key:', key, 'from:', fileUrl);
 
 

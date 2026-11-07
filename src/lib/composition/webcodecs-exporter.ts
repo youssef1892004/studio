@@ -293,26 +293,43 @@ export class WebCodecsAcceleratedExporter {
       encoder.configure(validatedConfig);
       sessionState.encoderState = 'READY';
 
-      // 6.5. Image Asset Preflight — decode all image layers into GPU ImageBitmaps before frame loop
+      // 6.5. Image Asset Preflight — decode all image layers AND motion graphics image elements into GPU ImageBitmaps before frame loop
       emitProgress('RENDERING_FRAMES', 0.28, 0, 'Preflight: decoding image assets for GPU compositor...');
       checkCancelled('RENDERING_FRAMES');
 
-      const imageLayers = composition.layers.filter((l) => l.type === 'image' && l.visible && l.source?.url);
-      if (imageLayers.length > 0) {
-        console.log(`[EXPORT] IMAGE PREFLIGHT: ${imageLayers.length} image layer(s) to decode.`);
+      const standaloneImageLayers = composition.layers.filter((l) => l.type === 'image' && l.visible && l.source?.url);
+
+      const embeddedMotionImages: Array<{ id: string; url: string; assetId?: string }> = [];
+      for (const layer of composition.layers) {
+        if (layer.visible && layer.motionGraphics?.elements) {
+          for (const el of layer.motionGraphics.elements) {
+            if (el.type === 'image') {
+              const u = (el as any).src || (el as any).mediaUrl || (el as any).content || (el as any).url;
+              if (u && typeof u === 'string' && u.length > 5) {
+                embeddedMotionImages.push({ id: el.id, url: u, assetId: (el as any).assetId });
+              }
+            }
+          }
+        }
+      }
+
+      const allImageTargets = [
+        ...standaloneImageLayers.map((l) => ({ id: l.id, url: l.source!.url, assetId: l.source?.assetId })),
+        ...embeddedMotionImages,
+      ];
+
+      if (allImageTargets.length > 0) {
+        console.log(`[EXPORT] IMAGE PREFLIGHT: ${allImageTargets.length} image asset(s) to decode (${standaloneImageLayers.length} standalone, ${embeddedMotionImages.length} embedded in motion scenes).`);
         const imagePreflightResults = await Promise.allSettled(
-          imageLayers.map(async (imgLayer) => {
-            const url = imgLayer.source!.url;
-            const assetId = imgLayer.source?.assetId;
+          allImageTargets.map(async (target) => {
             try {
-              await compositor!.preloadImageAsset(imgLayer.id, url, assetId);
+              await compositor!.preloadImageAsset(target.id, target.url, target.assetId);
             } catch (err) {
-              // Non-fatal per-layer: log loudly, mark as failed, continue
               console.error(
-                `[EXPORT] IMAGE PREFLIGHT FAILED for layer '${imgLayer.id}' (${url}):`,
+                `[EXPORT] IMAGE PREFLIGHT FAILED for target '${target.id}' (${target.url}):`,
                 err
               );
-              throw err; // bubble to allSettled
+              throw err;
             }
           })
         );
@@ -320,12 +337,10 @@ export class WebCodecsAcceleratedExporter {
         const failed = imagePreflightResults.filter((r) => r.status === 'rejected');
         if (failed.length > 0) {
           console.error(
-            `[EXPORT] ${failed.length}/${imageLayers.length} image layer(s) failed to preload. ` +
-            `These layers will be missing from the export.`
+            `[EXPORT] ${failed.length}/${allImageTargets.length} image target(s) failed to preload.`
           );
-          // Treat as non-fatal: continue so that video/text layers still render
         } else {
-          console.log(`[EXPORT] IMAGE PREFLIGHT complete: all ${imageLayers.length} image layer(s) ready.`);
+          console.log(`[EXPORT] IMAGE PREFLIGHT complete: all ${allImageTargets.length} image target(s) ready.`);
         }
       }
 

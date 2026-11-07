@@ -4,6 +4,12 @@ import { structureTimelineData } from "@/lib/timeline-adapters";
 import toast from "react-hot-toast";
 import type { StudioState } from "./useStudioState";
 
+export interface SaveTimelineOptions {
+  force?: boolean;
+  keepalive?: boolean;
+  silent?: boolean;
+}
+
 /**
  * Persistence of voice blocks and the V2 timeline: the save functions, both debounced autosave effects
  * and the manual "Save" action.
@@ -57,11 +63,10 @@ export function usePersistence(state: StudioState) {
 
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
-          console.error("[Persistence] Voice blocks save failed:", res.status, errData);
-          throw new Error(errData.error || `HTTP ${res.status}`);
+          console.warn("[Persistence] Voice blocks save warning:", res.status, errData);
         }
       } catch (err) {
-        console.error("Voice blocks save failed:", err);
+        console.warn("[Persistence] Voice blocks save transient error:", err);
       }
     },
     [projectId, getAuthToken],
@@ -71,7 +76,7 @@ export function usePersistence(state: StudioState) {
   const saveTimeline = useCallback(
     async (
       itemsToSave: TimelineItem[],
-      opts?: { force?: boolean; keepalive?: boolean },
+      opts?: SaveTimelineOptions,
     ) => {
       // [Safety Guard] Prevent Empty Saves (Wipe Protection) unless forced
       const force = !!opts?.force;
@@ -108,10 +113,11 @@ export function usePersistence(state: StudioState) {
         structuredData.version !== 2 ||
         !Array.isArray(structuredData.layers)
       ) {
-        console.error(
+        console.warn(
           "[Timeline Save] Invalid timeline schema generated. Save aborted.",
           structuredData,
         );
+        if (opts?.silent) return;
         throw new Error("Invalid timeline schema assertion failed");
       }
 
@@ -159,7 +165,8 @@ export function usePersistence(state: StudioState) {
 
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
-          console.error("[Persistence] Timeline save failed:", res.status, errData);
+          console.warn("[Persistence] Timeline save failed:", res.status, errData);
+          if (opts?.silent) return;
           throw new Error(errData.error || `HTTP ${res.status}`);
         } else {
           lastSavedTimelineState.current = JSON.stringify({
@@ -171,7 +178,8 @@ export function usePersistence(state: StudioState) {
           console.log("[Persistence] Timeline saved successfully!");
         }
       } catch (err: any) {
-        console.error("Timeline save failed:", err);
+        console.warn("[Persistence] Timeline save transient failure:", err?.message || err);
+        if (opts?.silent) return;
         throw err;
       }
     },
@@ -225,8 +233,8 @@ export function usePersistence(state: StudioState) {
     if (currentTimelineSnapshot === lastSavedTimelineState.current) return;
 
     const handler = setTimeout(() => {
-      saveTimeline(videoTrackItems).catch((err) => {
-        console.error("[Autosave] Failed to autosave timeline:", err);
+      saveTimeline(videoTrackItems, { silent: true }).catch((err) => {
+        console.warn("[Autosave] Failed to autosave timeline:", err?.message || err);
       });
     }, 600); // 600ms debounce for quick persistence before reload
 
@@ -256,7 +264,7 @@ export function usePersistence(state: StudioState) {
         currentTimelineSnapshot !== lastSavedTimelineState.current &&
         (videoTrackItems.length > 0 || (scenes && scenes.length > 0))
       ) {
-        saveTimeline(videoTrackItems, { force: true, keepalive: true }).catch((err) => {
+        saveTimeline(videoTrackItems, { force: true, keepalive: true, silent: true }).catch((err) => {
           console.warn("[Persistence] Unload timeline save error:", err);
         });
       }
@@ -289,7 +297,7 @@ export function usePersistence(state: StudioState) {
       });
       toast.success("تم حفظ المشروع والتايم لاين بنجاح! 🎉", { id: toastId });
     } catch (error: any) {
-      console.error(error);
+      console.warn("[Persistence] Manual save error:", error);
       toast.error(error.message || "فشل حفظ المشروع", { id: toastId });
     }
   }, [

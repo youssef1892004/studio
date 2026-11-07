@@ -714,6 +714,36 @@ export function useAddTimelineItems(
     [recordHistory],
   );
 
+  /** Inserts a generated Motion Graphics Scene into the visual track. */
+  const handleAddMotionGraphicsScene = useCallback(
+    (item: TimelineItem) => {
+      const { layerId, layerIndex } = resolveTargetLayer("visual", layersState);
+      const start = currentTime || 0;
+      const duration = item.duration || 5.0;
+
+      const preparedItem: TimelineItem = {
+        ...item,
+        id: item.id || uuidv4(),
+        layerId,
+        layerIndex,
+        start,
+        duration,
+        type: 'scene',
+      };
+
+      setVideoTrackItems((prev) => {
+        const next = [...prev, preparedItem];
+        recordHistory(undefined, next);
+        return next;
+      });
+
+      setSelectedItemIds([preparedItem.id]);
+      toast.success("تمت إضافة مشهد الموشن جرافيك للتايم لاين");
+      return preparedItem.id;
+    },
+    [currentTime, layersState, recordHistory, resolveTargetLayer, setSelectedItemIds, setVideoTrackItems],
+  );
+
   return {
     resolveTargetLayer,
     handleAddText,
@@ -724,6 +754,7 @@ export function useAddTimelineItems(
     handleAddSubtitles,
     handleInsertAIStockClip,
     handleRemoveAIClip,
+    handleAddMotionGraphicsScene,
   };
 }
 

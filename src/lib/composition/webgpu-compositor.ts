@@ -20,6 +20,8 @@ import { Input, ALL_FORMATS, BlobSource, VideoSampleSink, VideoSample } from 'me
 import { SharedTextLayoutEngine, TextLayoutOptions, ComputedTextLayout } from './text-layout';
 import { VideoLayerStreamManager } from './video-stream-manager';
 import { TransitionRenderer } from '../transitions/TransitionRenderer';
+import { DeterministicMotionGraphicsCanvasRenderer } from '../motion-graphics/canvas-renderer';
+import { isActualMediaUrl } from '../media-streaming';
 
 export interface VideoSinkEntry {
   input: Input;
@@ -55,36 +57,47 @@ export interface CompositedFrameResult {
  * Guarantees 100% parity between PreviewPlayer and Exporter.
  */
 export function resolvePlayableMediaUrl(rawUrl?: string): string {
-  if (!rawUrl) return '';
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed || !isActualMediaUrl(trimmed)) return '';
 
   // 1. Blob, Data, or already proxied API URLs pass through directly
-  if (rawUrl.startsWith('blob:') || rawUrl.startsWith('data:') || rawUrl.startsWith('/api/')) {
-    return rawUrl;
+  if (trimmed.startsWith('blob:') || trimmed.startsWith('data:') || trimmed.startsWith('/api/')) {
+    return trimmed;
   }
 
   // 2. Wasabi / AWS S3 storage URLs require proxy for authentication & Range streaming
-  if (rawUrl.includes('wasabisys.com') || rawUrl.includes('amazonaws.com')) {
-    return `/api/asset-proxy?url=${encodeURIComponent(rawUrl)}`;
+  if (trimmed.includes('wasabisys.com') || trimmed.includes('amazonaws.com')) {
+    return `/api/asset-proxy?url=${encodeURIComponent(trimmed)}`;
   }
 
   // 3. Relative local paths
-  if (rawUrl.startsWith('/')) {
-    return rawUrl;
+  if (trimmed.startsWith('/')) {
+    return trimmed;
   }
 
-  // 4. Raw S3 keys (e.g. 'studio-uploads/...' or 'uploads/...' or 'filename.mp4')
-  if (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://')) {
-    const fullWasabi = `https://s3.eu-south-1.wasabisys.com/voicestudio/${rawUrl.replace(/^\/+/, '')}`;
-    return `/api/asset-proxy?url=${encodeURIComponent(fullWasabi)}`;
+  // 4. Raw S3 keys with storage prefix, UUID, or valid media file extension
+  if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+    if (
+      trimmed.startsWith('voicestudio/') ||
+      trimmed.startsWith('studio-uploads/') ||
+      trimmed.startsWith('uploads/') ||
+      /^[a-f0-9-]{36}(\.[a-zA-Z0-9]+)?$/i.test(trimmed) ||
+      /\.(mp4|webm|mov|mkv|avi|m4v|jpg|jpeg|png|webp|gif|svg|mp3|wav|m4a|aac|ogg|flac)$/i.test(trimmed.split('?')[0])
+    ) {
+      const fullWasabi = `https://s3.eu-south-1.wasabisys.com/voicestudio/${trimmed.replace(/^\/+/, '')}`;
+      return `/api/asset-proxy?url=${encodeURIComponent(fullWasabi)}`;
+    }
+    return '';
   }
 
   // 5. External HTTP/HTTPS URLs (Stock media CDNs, Pixabay, etc.)
   // Under COEP: require-corp, external media must be proxied through same-origin asset-proxy
-  if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
-    return `/api/asset-proxy?url=${encodeURIComponent(rawUrl)}`;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return `/api/asset-proxy?url=${encodeURIComponent(trimmed)}`;
   }
 
-  return rawUrl;
+  return '';
 }
 
 export class WebGPUCompositor {
@@ -410,7 +423,7 @@ export class WebGPUCompositor {
 
         const transIn = (layer as any).transitions?.in;
         const transOut = (layer as any).transitions?.out;
-        let activeTransition = layer.transition;
+        let activeTransition: any = undefined;
 
         if (transIn || transOut) {
           const currentFrame = layer.startFrame + visual.localFrame;
@@ -418,8 +431,32 @@ export class WebGPUCompositor {
             activeTransition = transIn;
           } else if (transOut && currentFrame >= transOut.transitionStartFrame && currentFrame <= transOut.transitionEndFrame) {
             activeTransition = transOut;
+          }
+        } else if (layer.transition) {
+          const t = layer.transition;
+          if (
+            typeof t.transitionStartFrame === 'number' &&
+            typeof t.transitionEndFrame === 'number'
+          ) {
+            const currentFrame = layer.startFrame + visual.localFrame;
+            if (currentFrame >= t.transitionStartFrame && currentFrame <= t.transitionEndFrame) {
+              activeTransition = t;
+            }
           } else {
-            activeTransition = transIn || transOut;
+            const transDuration = t.duration || 0.5;
+            const compFps = composition.fps || fps || 30;
+            const transFrames = Math.max(1, Math.round(transDuration * compFps));
+            const totalFrames = layer.durationFrames || compFps;
+            if (t.role === 'out') {
+              const startOutFrame = Math.max(0, totalFrames - transFrames);
+              if (visual.localFrame >= startOutFrame && visual.localFrame <= totalFrames) {
+                activeTransition = t;
+              }
+            } else {
+              if (visual.localFrame >= 0 && visual.localFrame <= transFrames) {
+                activeTransition = t;
+              }
+            }
           }
         }
 
@@ -444,9 +481,19 @@ export class WebGPUCompositor {
           } else {
             const transDuration = activeTransition.duration || 0.5;
             const localTime = visual.localTimeSeconds ?? 0;
-            if (localTime >= 0 && localTime < transDuration) {
-              inTransition = true;
-              p = Math.max(0, Math.min(1, localTime / Math.max(0.001, transDuration)));
+            const compFps = composition.fps || fps || 30;
+            const totalDurationSec = (layer.durationFrames || compFps) / compFps;
+            if (activeTransition.role === 'out') {
+              const startOutSec = Math.max(0, totalDurationSec - transDuration);
+              if (localTime >= startOutSec && localTime <= totalDurationSec) {
+                inTransition = true;
+                p = Math.max(0, Math.min(1, (localTime - startOutSec) / Math.max(0.001, transDuration)));
+              }
+            } else {
+              if (localTime >= 0 && localTime < transDuration) {
+                inTransition = true;
+                p = Math.max(0, Math.min(1, localTime / Math.max(0.001, transDuration)));
+              }
             }
           }
 
@@ -879,7 +926,20 @@ export class WebGPUCompositor {
           this.ctx.filter = transFilter;
         }
 
-        if (layer.type === 'video' || layer.type === 'scene') {
+        if (layer.motionGraphics) {
+          // 2a. Deterministic Motion Graphics Scene Rasterization for exact WebCodecs export parity
+          const compFps = composition.fps || fps || 30;
+          const localTime = visual.localTimeSeconds ?? (visual.localFrame / compFps);
+          this.ctx.translate(drawX, drawY);
+          DeterministicMotionGraphicsCanvasRenderer.renderScene(
+            this.ctx,
+            layer.motionGraphics,
+            localTime,
+            tf.width,
+            tf.height,
+            this.textureCache
+          );
+        } else if (layer.type === 'video' || layer.type === 'scene') {
           // 2a. Real Video Layer Demux & WebCodecs Decode via Mediabunny VideoSampleSink
           const assetKey = layer.id || layer.source?.assetId || layer.source?.url || '';
           let entry = this.videoSinkPool.get(assetKey) ||

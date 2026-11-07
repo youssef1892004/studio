@@ -5,6 +5,8 @@ import { CanonicalLayer, EvaluatedVisualLayer, evaluateLayerAnimation } from '@/
 import { VideoLayerRenderer } from './VideoLayerRenderer';
 import { ImageLayerRenderer } from './ImageLayerRenderer';
 import { TextLayerRenderer } from './TextLayerRenderer';
+import { MotionGraphicsLayerRenderer } from './MotionGraphicsLayerRenderer';
+import { RemotionLayerRenderer } from './RemotionLayerRenderer';
 import { TransitionRenderer } from '@/lib/transitions/TransitionRenderer';
 
 // Helper to compute genuine fan sector polygon for radial reveal starting at 12 o'clock sweeping clockwise
@@ -135,8 +137,16 @@ export const LayerRenderer: React.FC<LayerRendererProps> = ({
     } else {
       const transDuration = t.duration || 0.5;
       const transFrames = Math.max(1, Math.round(transDuration * 30));
-      if (evaluated.localFrame >= 0 && evaluated.localFrame <= transFrames) {
-        activeTransition = t;
+      const totalFrames = layer.durationFrames || 30;
+      if (t.role === 'out') {
+        const startOutFrame = Math.max(0, totalFrames - transFrames);
+        if (evaluated.localFrame >= startOutFrame && evaluated.localFrame <= totalFrames) {
+          activeTransition = t;
+        }
+      } else {
+        if (evaluated.localFrame >= 0 && evaluated.localFrame <= transFrames) {
+          activeTransition = t;
+        }
       }
     }
   }
@@ -166,9 +176,18 @@ export const LayerRenderer: React.FC<LayerRendererProps> = ({
     } else {
       const transDuration = activeTransition.duration || 0.5;
       const localTime = evaluated.localTimeSeconds ?? 0;
-      if (localTime >= 0 && localTime <= transDuration) {
-        inTransition = true;
-        p = Math.max(0, Math.min(1, localTime / Math.max(0.001, transDuration)));
+      const totalDurationSec = (layer.durationFrames || 30) / 30;
+      if (activeTransition.role === 'out') {
+        const startOutSec = Math.max(0, totalDurationSec - transDuration);
+        if (localTime >= startOutSec && localTime <= totalDurationSec) {
+          inTransition = true;
+          p = Math.max(0, Math.min(1, (localTime - startOutSec) / Math.max(0.001, transDuration)));
+        }
+      } else {
+        if (localTime >= 0 && localTime <= transDuration) {
+          inTransition = true;
+          p = Math.max(0, Math.min(1, localTime / Math.max(0.001, transDuration)));
+        }
       }
     }
 
@@ -631,11 +650,22 @@ export const LayerRenderer: React.FC<LayerRendererProps> = ({
     }
   }
 
+  const isMotionScene = Boolean(layer.motionGraphics || (layer as any).remotionScene);
   const anchorXPercent = tf.anchorX * 100;
   const anchorYPercent = tf.anchorY * 100;
   const transformString = `translate(-${anchorXPercent}%, -${anchorYPercent}%) translate(${animTranslateX}px, ${animTranslateY}px) scale(${tf.scaleX * animScale}, ${tf.scaleY * animScale}) rotate(${tf.rotation}deg)${animSkewX ? ` skewX(${animSkewX.toFixed(1)}deg)` : ''}`;
 
-  const containerStyle: React.CSSProperties = {
+  // Programmatic Motion Graphics / Remotion scenes span canonical composition (1920x1080) at (0, 0)
+  const containerStyle: React.CSSProperties = isMotionScene ? {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    width: `${compositionWidth}px`,
+    height: `${compositionHeight}px`,
+    transform: 'none',
+    opacity: animatedOpacity,
+    zIndex: effectiveZIndex,
+  } : {
     position: 'absolute',
     left: `${tf.x}px`,
     top: `${tf.y}px`,
@@ -767,10 +797,24 @@ export const LayerRenderer: React.FC<LayerRendererProps> = ({
         </div>
       )}
 
-
-
-      {/* 3. Video / Scene Layers */}
-      {(layer.type === 'video' || layer.type === 'scene') && (
+      {/* 3. Programmatic Scenes (Remotion PoC / Motion Graphics) / Video / Scene Layers */}
+      {(layer as any).remotionScene ? (
+        <RemotionLayerRenderer
+          layer={layer}
+          evaluated={evaluated}
+          isPlaying={isPlaying}
+          compositionWidth={compositionWidth}
+          compositionHeight={compositionHeight}
+        />
+      ) : layer.motionGraphics ? (
+        <MotionGraphicsLayerRenderer
+          layer={layer}
+          evaluated={evaluated}
+          isPlaying={isPlaying}
+          compositionWidth={compositionWidth}
+          compositionHeight={compositionHeight}
+        />
+      ) : (layer.type === 'video' || layer.type === 'scene') ? (
         <VideoLayerRenderer
           layer={layer}
           evaluated={evaluated}
@@ -778,7 +822,7 @@ export const LayerRenderer: React.FC<LayerRendererProps> = ({
           playbackRate={playbackRate}
           videoPool={videoPool}
         />
-      )}
+      ) : null}
 
       {/* 4. Image Layers */}
       {layer.type === 'image' && (

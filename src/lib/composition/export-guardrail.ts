@@ -63,7 +63,24 @@ export function auditCompositionForGpuExport(
     }
 
     // Video / Scene Layer requirements
-    if (layer.type === 'video' || layer.type === 'scene') {
+    if (layer.type === 'scene') {
+      if (layer.motionGraphics) {
+        if (!layer.motionGraphics.elements || !Array.isArray(layer.motionGraphics.elements)) {
+          reasons.push(`Motion Graphics scene [${layer.id}] is missing valid elements array`);
+          unsupportedLayerIds.push(layer.id);
+        }
+      } else if ((layer as any).remotionScene) {
+        // Remotion PoC scene capability handling
+        const rDoc = (layer as any).remotionScene;
+        if (!rDoc || !rDoc.compositionId) {
+          reasons.push(`Remotion scene [${layer.id}] is missing valid compositionId`);
+          unsupportedLayerIds.push(layer.id);
+        }
+      } else if (!layer.source?.url) {
+        reasons.push(`Scene layer [${layer.id}] has no valid motionGraphics document or source URL`);
+        unsupportedLayerIds.push(layer.id);
+      }
+    } else if (layer.type === 'video') {
       if (!layer.source?.url) {
         reasons.push(`Video layer [${layer.id}] has no valid source URL`);
         unsupportedLayerIds.push(layer.id);

@@ -1,4 +1,3 @@
-
 import { OutputData } from "@editorjs/editorjs";
 
 export interface Voice {
@@ -193,6 +192,7 @@ export type TrackType = 'image' | 'video' | 'scene' | 'effect' | 'text' | 'music
 
 export interface TimelineItem {
   id: string;
+  name?: string; // Clip / scene display name
   type: 'video' | 'image' | 'text' | 'subtitle' | 'audio' | 'scene' | 'voice' | 'effect' | 'music' | 'sfx';
   // Layer Logic
   layerIndex?: number; // @deprecated in V2 (UI only, derived from Layer.order)
@@ -217,6 +217,7 @@ export interface TimelineItem {
     baseHeightPercent?: number; // Base height as % of Canvas Height
     width?: number; // @deprecated in V2 (pixels)
     height?: number; // @deprecated in V2 (pixels)
+    fit?: 'cover' | 'contain' | 'fill' | 'native';
   };
   opacity?: number;
   hidden?: boolean;
@@ -224,6 +225,9 @@ export interface TimelineItem {
   volume?: number;
   playbackRate?: number;
   mediaStartOffset?: number; // Trimming offset
+  trimStart?: number; // Trimming start offset
+  trimEnd?: number; // Trimming end offset
+  isBackground?: boolean; // Background visual layer indicator
 
   // AI Voice Metadata
   sourceType?: 'ai_voice' | 'imported' | 'voice_clone' | 'dubbed';
@@ -258,7 +262,7 @@ export interface TimelineItem {
     backgroundColor?: string;
     backgroundOpacity?: number;
     fontFamily?: string;
-    fontWeight?: string | 'normal' | 'bold';
+    fontWeight?: string | number;
     fontStyle?: 'normal' | 'italic';
     textDecoration?: 'none' | 'underline';
     textAlign?: 'left' | 'center' | 'right';
@@ -324,6 +328,15 @@ export interface TimelineItem {
   // AI Video Creator & Asset Slot Association (Phase 1)
   slotId?: string; // Optional reference to AssetSlot.slotId (for replaceable media)
   sceneId?: string; // Optional reference to VideoSceneDefinition.sceneId
+
+  // AI Motion Graphics Engine (Phase 6)
+  motionGraphics?: import('./motion-graphics/types').MotionGraphicsDocument;
+
+  // Remotion Integration PoC (Phase 7A)
+  remotionScene?: import('./remotion/types').RemotionSceneDocument;
+
+  // Arbitrary & Code-Authored Metadata (Phase 7D)
+  metadata?: Record<string, any>;
 }
 
 export interface TimelineLayer {
@@ -417,7 +430,7 @@ export interface SharedStyleTokens {
     fontWeight?: number; // e.g. 800
   };
   motion?: {
-    defaultEasing?: 'easeOut' | 'easeInOut' | 'linear';
+    defaultEasing?: 'easeOut' | 'easeInOut' | 'linear' | string;
     defaultTransitionDuration?: number; // in seconds, e.g. 0.5
   };
 }
@@ -429,6 +442,8 @@ export interface ProjectAIMetadata {
   isTemplate?: boolean;
   templateCategory?: string;
   templateName?: string;
+  templateId?: string;
+  instantiatedAt?: string;
   generatedAt?: string;
 }
 

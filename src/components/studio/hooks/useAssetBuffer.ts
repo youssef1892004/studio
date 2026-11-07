@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { isActualMediaUrl } from '@/lib/media-streaming';
 
 /**
  * Global cache to persist across re-renders and component unmounts.
@@ -30,23 +31,36 @@ export function isStreamableVideoUrl(url?: string): boolean {
  * Resolves an asset URL into an optimal streaming proxy URL without downloading the file into memory.
  */
 export function getStreamingAssetUrl(url: string): string {
-    if (!url || url.startsWith('blob:') || url.startsWith('data:') || url.startsWith('/api/')) {
-        return url;
+    if (!url || typeof url !== 'string') return '';
+    const trimmed = url.trim();
+    if (!trimmed || !isActualMediaUrl(trimmed)) return '';
+
+    if (trimmed.startsWith('blob:') || trimmed.startsWith('data:') || trimmed.startsWith('/api/')) {
+        return trimmed;
     }
-    if (url.includes('wasabisys.com') || url.includes('amazonaws.com')) {
-        return `/api/asset-proxy?url=${encodeURIComponent(url)}`;
+    if (trimmed.includes('wasabisys.com') || trimmed.includes('amazonaws.com')) {
+        return `/api/asset-proxy?url=${encodeURIComponent(trimmed)}`;
     }
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-        const fullWasabi = `https://s3.eu-south-1.wasabisys.com/voicestudio/${url.replace(/^\/+/, '')}`;
-        return `/api/asset-proxy?url=${encodeURIComponent(fullWasabi)}`;
+    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+        if (
+            trimmed.startsWith('voicestudio/') ||
+            trimmed.startsWith('studio-uploads/') ||
+            trimmed.startsWith('uploads/') ||
+            /^[a-f0-9-]{36}(\.[a-zA-Z0-9]+)?$/i.test(trimmed) ||
+            /\.(mp4|webm|mov|mkv|avi|m4v|jpg|jpeg|png|webp|gif|svg|mp3|wav|m4a|aac|ogg|flac)$/i.test(trimmed.split('?')[0])
+        ) {
+            const fullWasabi = `https://s3.eu-south-1.wasabisys.com/voicestudio/${trimmed.replace(/^\/+/, '')}`;
+            return `/api/asset-proxy?url=${encodeURIComponent(fullWasabi)}`;
+        }
+        return '';
     }
     // External HTTP/HTTPS URLs (Stock media CDNs, Pixabay, Unsplash, etc.)
     // Under COEP: require-corp, external media must be proxied through same-origin asset-proxy
     // to attach CORP headers and avoid CSP connect-src / media-src blocking.
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-        return `/api/asset-proxy?url=${encodeURIComponent(url)}`;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+        return `/api/asset-proxy?url=${encodeURIComponent(trimmed)}`;
     }
-    return url;
+    return '';
 }
 
 /**

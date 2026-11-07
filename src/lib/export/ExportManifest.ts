@@ -207,7 +207,7 @@ export function buildExportManifest(
                     fontSize: item.textStyle?.fontSize ?? 24,
                     color: item.textStyle?.color ?? '#ffffff',
                     backgroundColor: item.textStyle?.backgroundColor ?? 'transparent',
-                    fontWeight: item.textStyle?.fontWeight ?? 'normal',
+                    fontWeight: String(item.textStyle?.fontWeight ?? 'normal'),
                     fontFamily: item.textStyle?.fontFamily,
                     textAlign: item.textStyle?.textAlign,
                     lineHeight: item.textStyle?.lineHeight,

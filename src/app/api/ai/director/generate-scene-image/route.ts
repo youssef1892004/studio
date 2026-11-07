@@ -54,8 +54,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Enhance prompt with style direction if not already detailed
-    const enhancedPrompt = `${cleanPrompt}, ${stylePreset} visual style, cinematic lighting, ultra-high resolution, 8k quality, sharp focus, professional color grading`;
+    // Enhance prompt with style direction if not already detailed, adding quality and aesthetic guardrails
+    const negativeCues = '--no explosions, fire, smoke, sci-fi cyborg, generic futuristic face, low quality, distorted anatomy';
+    const enhancedPrompt = `${cleanPrompt}, ${stylePreset} visual style, professional clean aesthetic, cinematic lighting, ultra-high resolution, 8k quality, sharp focus, professional color grading ${negativeCues}`;
 
     // 4. Generate image via DeepInfraImageProvider
     const provider = new DeepInfraImageProvider();

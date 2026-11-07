@@ -164,9 +164,10 @@ export function replaceSlotAsset(options: ReplaceAssetOptions): ReplaceAssetResu
       : { x: 50, y: 50, scale: 1, rotation: 0 };
 
     // Apply slot fit preference
+    const slotFit = targetSlot.fit === 'crop' ? 'cover' : (targetSlot.fit as 'cover' | 'contain' | 'fill' | 'native' | undefined);
     const updatedTransform = {
       ...existingTransform,
-      fit: targetSlot.fit,
+      fit: slotFit,
     };
 
     let mediaStartOffset = item.mediaStartOffset ?? 0;
@@ -210,7 +211,9 @@ export function replaceSlotAsset(options: ReplaceAssetOptions): ReplaceAssetResu
   return {
     success: true,
     updatedItems,
+    items: updatedItems,
     updatedSlots,
+    slots: updatedSlots,
     affectedItemIds,
     warnings,
   };

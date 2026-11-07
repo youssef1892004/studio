@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useMemo, useState } from 'react';
 import { CanonicalLayer, EvaluatedVisualLayer, DEFAULT_PLAYBACK_SYNC_OPTIONS } from '@/lib/composition';
 import { getBufferedAssetUrl } from '@/components/studio/hooks/useAssetBuffer';
+import { isActualMediaUrl } from '@/lib/media-streaming';
 
 export interface VideoLayerRendererProps {
   readonly layer: CanonicalLayer;
@@ -20,45 +21,61 @@ export function resolvePlayableMediaUrl(rawUrl?: string, overrideBlob?: string):
   if (overrideBlob && overrideBlob.startsWith('blob:')) {
     return overrideBlob;
   }
-  if (!rawUrl) return '';
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
 
-  // 1. Direct local Blob, Data, or already proxied API URLs pass through
-  if (rawUrl.startsWith('blob:') || rawUrl.startsWith('data:') || rawUrl.startsWith('/api/')) {
-    return rawUrl;
+  // 1. Guard against non-media text (scene headlines, titles, script text)
+  if (!isActualMediaUrl(trimmed)) {
+    return '';
   }
 
-  // 2. Prioritize in-memory buffered asset blob if already buffered in memory
-  const buffered = getBufferedAssetUrl(rawUrl);
+  // 2. Direct local Blob, Data, or already proxied API URLs pass through
+  if (trimmed.startsWith('blob:') || trimmed.startsWith('data:') || trimmed.startsWith('/api/')) {
+    return trimmed;
+  }
+
+  // 3. Prioritize in-memory buffered asset blob if already buffered in memory
+  const buffered = getBufferedAssetUrl(trimmed);
   if (buffered) {
     return buffered;
   }
 
-  // 3. Wasabi / AWS S3 storage URLs require proxy for authentication & Range streaming
-  if (rawUrl.includes('wasabisys.com') || rawUrl.includes('amazonaws.com')) {
-    return `/api/asset-proxy?url=${encodeURIComponent(rawUrl)}`;
+  // 4. Wasabi / AWS S3 storage URLs require proxy for authentication & Range streaming
+  if (trimmed.includes('wasabisys.com') || trimmed.includes('amazonaws.com')) {
+    return `/api/asset-proxy?url=${encodeURIComponent(trimmed)}`;
   }
 
-  // 4. Relative local paths
-  if (rawUrl.startsWith('/')) {
-    return rawUrl;
+  // 5. Relative local paths
+  if (trimmed.startsWith('/')) {
+    return trimmed;
   }
 
-  // 5. Raw S3 keys (e.g. 'studio-uploads/...' or 'uploads/...' or 'filename.mp4')
-  if (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://')) {
-    const fullWasabi = `https://s3.eu-south-1.wasabisys.com/voicestudio/${rawUrl.replace(/^\/+/, '')}`;
-    const bufferedWasabi = getBufferedAssetUrl(fullWasabi);
-    if (bufferedWasabi) return bufferedWasabi;
-    return `/api/asset-proxy?url=${encodeURIComponent(fullWasabi)}`;
+  // 6. Raw S3 keys with explicit storage prefix, UUID, or valid media file extension
+  if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+    if (
+      trimmed.startsWith('voicestudio/') ||
+      trimmed.startsWith('studio-uploads/') ||
+      trimmed.startsWith('uploads/') ||
+      /^[a-f0-9-]{36}(\.[a-zA-Z0-9]+)?$/i.test(trimmed) ||
+      /\.(mp4|webm|mov|mkv|avi|m4v|jpg|jpeg|png|webp|gif|svg|mp3|wav|m4a|aac|ogg|flac)$/i.test(trimmed.split('?')[0])
+    ) {
+      const fullWasabi = `https://s3.eu-south-1.wasabisys.com/voicestudio/${trimmed.replace(/^\/+/, '')}`;
+      const bufferedWasabi = getBufferedAssetUrl(fullWasabi);
+      if (bufferedWasabi) return bufferedWasabi;
+      return `/api/asset-proxy?url=${encodeURIComponent(fullWasabi)}`;
+    }
+    return '';
   }
 
-  // 6. External HTTP/HTTPS URLs (Stock media CDNs, Pixabay, Unsplash, etc.)
+  // 7. External HTTP/HTTPS URLs (Stock media CDNs, Pixabay, Unsplash, etc.)
   // Under COEP: require-corp, external media must be proxied through same-origin asset-proxy
   // to attach CORP headers and avoid CSP connect-src / media-src blocking.
-  if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
-    return `/api/asset-proxy?url=${encodeURIComponent(rawUrl)}`;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return `/api/asset-proxy?url=${encodeURIComponent(trimmed)}`;
   }
 
-  return rawUrl;
+  return '';
 }
 
 // Module-level tracking of active video element slot leases
@@ -321,8 +338,9 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
 
   if (!resolvedUrl) {
     return (
-      <div className="w-full h-full flex flex-col items-center justify-center bg-gray-900/60 border border-gray-700/50 rounded text-gray-400 p-2 text-center pointer-events-none">
-        <span className="text-[10px] font-mono truncate max-w-full">{layer.name || 'Video'}</span>
+      <div className="w-full h-full flex flex-col items-center justify-center bg-gray-950/80 border border-gray-800 rounded-lg text-gray-400 p-3 text-center pointer-events-none">
+        <span className="text-xs font-semibold text-gray-300 mb-1">{layer.name || 'أصل مرئي'}</span>
+        <span className="text-[10px] text-gray-500 font-mono">في انتظار تحديد الفيديو أو استبداله</span>
       </div>
     );
   }

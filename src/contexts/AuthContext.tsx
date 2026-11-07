@@ -14,7 +14,7 @@ interface AuthContextType {
   login: (email: string, password: string, rememberMe?: boolean) => Promise<void>;
   updateUser: (updatedFields: Partial<User>) => void;
   logout: () => void;
-  refreshSubscription: () => Promise<void>;
+  refreshSubscription: (overrideToken?: string | null) => Promise<void>;
 }
 // --- END: Define the shape of the context data ---
 
@@ -43,15 +43,24 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     });
   }, []);
 
-  const refreshSubscription = useCallback(async () => {
-    const currentToken = token || (typeof window !== 'undefined' ? localStorage.getItem('token') : null) || getCookie('token');
+  const refreshSubscription = useCallback(async (overrideToken?: string | null) => {
+    const rawToken =
+      overrideToken ||
+      token ||
+      (typeof window !== 'undefined' ? localStorage.getItem('token') : null) ||
+      getCookie('token');
+    const currentToken =
+      rawToken && rawToken !== 'undefined' && rawToken !== 'null' ? rawToken : null;
 
     try {
       const headers: Record<string, string> = {};
       if (currentToken) {
         headers['Authorization'] = `Bearer ${currentToken}`;
       }
-      const res = await fetch('/api/user/subscription', { headers });
+      const res = await fetch('/api/user/subscription', {
+        headers,
+        credentials: 'include',
+      });
       if (res.ok) {
         const { subscription: subData } = await res.json();
         console.log("Subscription data:", subData);
@@ -60,9 +69,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         console.warn("Auth token invalid/expired for subscription API. Logging out.");
         localStorage.removeItem('user');
         localStorage.removeItem('token');
-        fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+        fetch('/api/auth/logout', { method: 'POST' }).catch(() => { });
         document.cookie = 'token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
-        window.location.href = '/login';
+        setUser(null);
+        setToken(null);
+        setSubscription(null);
+        if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
+          window.location.href = '/login';
+        }
       }
     } catch (error) {
       console.error("Failed to refresh subscription:", error);
@@ -71,29 +85,41 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, [token]);
 
   useEffect(() => {
+    let isMounted = true;
     const loadAuthData = async () => {
       try {
         const storedUser = localStorage.getItem('user');
         const storedToken = localStorage.getItem('token') || getCookie('token');
         if (storedUser) {
-          setUser(JSON.parse(storedUser));
-          if (storedToken) {
-            setToken(storedToken);
+          if (isMounted) {
+            setUser(JSON.parse(storedUser));
           }
-          // Fetch subscription data after loading user
-          await refreshSubscription();
+          if (storedToken && storedToken !== 'undefined' && storedToken !== 'null') {
+            if (isMounted) {
+              setToken(storedToken);
+            }
+          }
+          // Fetch subscription data once after loading user
+          await refreshSubscription(storedToken);
         }
       } catch (error) {
         console.error("Failed to parse auth data from localStorage", error);
         localStorage.clear();
-        fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+        fetch('/api/auth/logout', { method: 'POST' }).catch(() => { });
         document.cookie = 'token=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
       } finally {
-        setIsLoading(false);
+        if (isMounted) {
+          setIsLoading(false);
+        }
       }
     };
     loadAuthData();
-  }, [refreshSubscription]);
+    return () => {
+      isMounted = false;
+    };
+    // Run once on initial mount to prevent duplicate /api/user/subscription requests when token state updates
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const login = useCallback(async (email: string, password: string, rememberMe: boolean = false) => {
     const response = await fetch('/api/auth/token', {
@@ -117,7 +143,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setToken(userToken);
 
     // Fetch subscription after logging in
-    await refreshSubscription();
+    await refreshSubscription(userToken);
   }, [refreshSubscription]);
 
   const router = useRouter();

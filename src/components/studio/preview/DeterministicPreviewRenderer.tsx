@@ -42,6 +42,10 @@ export interface DeterministicPreviewRendererProps {
   readonly onContainerRef?: (el: HTMLDivElement | null) => void;
   readonly isBuffering?: boolean;
   readonly onBufferingChange?: (isBuffering: boolean) => void;
+  // Phase 7D.5 / 7D.5.1: Motion Graphics element level selection & transforms
+  readonly selectedMotionElementId?: string | null;
+  readonly onSelectMotionElement?: (elementId: string | null) => void;
+  readonly onUpdateMotionElement?: (layerId: string, elementId: string, newTransform: any, isCommit?: boolean) => void;
 }
 
 // Module-level video pool to preserve hardware decoders across timeline changes
@@ -67,6 +71,9 @@ export const DeterministicPreviewRenderer: React.FC<DeterministicPreviewRenderer
   onContainerRef,
   isBuffering = false,
   onBufferingChange,
+  selectedMotionElementId,
+  onSelectMotionElement,
+  onUpdateMotionElement,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   // Safe zone — prefer lifted prop, fall back to canvasSettings
@@ -137,10 +144,13 @@ export const DeterministicPreviewRenderer: React.FC<DeterministicPreviewRenderer
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 4. Evaluate Active Frame Deterministically
+  // 4. Evaluate Active Frame Deterministically (clamp to last valid frame [0, durationFrames - 1] at timeline end)
   const currentFrame = useMemo(() => {
-    return FrameTime.secondsToFrame(currentTime, composition.fps);
-  }, [currentTime, composition.fps]);
+    const rawFrame = FrameTime.secondsToFrame(currentTime, composition.fps);
+    return composition.durationFrames > 0
+      ? Math.min(composition.durationFrames - 1, Math.max(0, rawFrame))
+      : rawFrame;
+  }, [currentTime, composition.fps, composition.durationFrames]);
 
   const evaluatedFrame: EvaluatedFrame = useMemo(() => {
     return FrameEvaluator.evaluate(composition, currentFrame);
@@ -182,7 +192,11 @@ export const DeterministicPreviewRenderer: React.FC<DeterministicPreviewRenderer
           selectedLayerId={activeId || undefined}
           onSelectLayer={onSelectLayer}
           onTransformCommit={onTransformUpdate}
+          onTransformChange={onTransformUpdate}
           activeSafeZone={activeSafeZone}
+          selectedMotionElementId={selectedMotionElementId}
+          onSelectMotionElement={onSelectMotionElement}
+          onUpdateMotionElement={onUpdateMotionElement}
         />
       </div>
     </div>

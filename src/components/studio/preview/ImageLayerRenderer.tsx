@@ -32,9 +32,10 @@ export const ImageLayerRenderer: React.FC<ImageLayerRendererProps> = ({ layer })
 
   if (!resolvedUrl || hasError) {
     return (
-      <div className="w-full h-full flex flex-col items-center justify-center bg-gray-900/60 border border-gray-700/50 rounded text-gray-400 p-2 text-center pointer-events-none">
+      <div className="w-full h-full flex flex-col items-center justify-center bg-gray-950/80 border border-gray-800 rounded-lg text-gray-400 p-3 text-center pointer-events-none">
         <ImageIcon className="w-6 h-6 mb-1 text-gray-500" />
-        <span className="text-[10px] font-mono truncate max-w-full">{layer.name || 'Image'}</span>
+        <span className="text-xs font-semibold text-gray-300 mb-0.5">{layer.name || 'صورة'}</span>
+        <span className="text-[10px] text-gray-500 font-mono">في انتظار تحديد الصورة أو استبدالها</span>
       </div>
     );
   }

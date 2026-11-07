@@ -16,6 +16,7 @@ import { RankedStockCandidate } from '@/server/ai/editing/search/stock-candidate
 import { SfxCandidate } from '@/server/providers/sfx/ISfxProvider';
 import { SfxSearchEngine } from '@/server/ai/editing/search/SfxSearchEngine';
 import { resolvePlayableMediaUrl } from '@/components/studio/preview/VideoLayerRenderer';
+import { isActualMediaUrl } from '@/lib/media-streaming';
 
 export function formatAspectRatio(ratio: number, width?: number, height?: number): string {
   if (width && height && width > 0 && height > 0) {
@@ -38,33 +39,44 @@ export function formatAspectRatio(ratio: number, width?: number, height?: number
  */
 export function getMainVideoSource(videoTrackItems: any[] = [], project?: any): { url: string; isVideo: boolean } | null {
   if (videoTrackItems && videoTrackItems.length > 0) {
-    // Look for layer 0 or video/scene item with valid media url
-    const videoItem = videoTrackItems.find((i: any) => 
-      (i.type === 'video' || i.type === 'scene' || !i.type) && 
-      (i.url || i.source || i.src || i.file || (typeof i.content === 'string' && (i.content.startsWith('http') || i.content.startsWith('blob:') || i.content.startsWith('/'))))
-    ) || videoTrackItems.find((i: any) => 
-      i.url || i.source || i.src || i.file || (typeof i.content === 'string' && (i.content.startsWith('http') || i.content.startsWith('blob:') || i.content.startsWith('/')))
-    );
+    const videoItem = videoTrackItems.find((i: any) => {
+      if (i.motionGraphics || i.remotionScene) return false;
+      const cand = i.url || i.source || i.src || i.file;
+      return isActualMediaUrl(cand) || isActualMediaUrl(i.content);
+    });
 
     if (videoItem) {
-      const url = videoItem.url || videoItem.source || videoItem.src || videoItem.file || videoItem.content;
-      return { url: resolvePlayableMediaUrl(url), isVideo: videoItem.type !== 'image' };
+      const cand = videoItem.url || videoItem.source || videoItem.src || videoItem.file;
+      const rawUrl = isActualMediaUrl(cand)
+        ? cand
+        : isActualMediaUrl(videoItem.content)
+        ? videoItem.content
+        : null;
+      if (rawUrl) {
+        const playable = resolvePlayableMediaUrl(rawUrl);
+        if (playable) {
+          return { url: playable, isVideo: videoItem.type !== 'image' };
+        }
+      }
     }
   }
 
   const projUrl = project?.video_url || project?.preview_url || project?.media_url || project?.source_url || project?.metadata?.videoUrl;
-  if (projUrl && typeof projUrl === 'string') {
-    return { url: resolvePlayableMediaUrl(projUrl), isVideo: true };
+  if (projUrl && typeof projUrl === 'string' && isActualMediaUrl(projUrl)) {
+    const playable = resolvePlayableMediaUrl(projUrl);
+    if (playable) return { url: playable, isVideo: true };
   }
 
   if (project?.blocks_json?.layers && Array.isArray(project.blocks_json.layers)) {
-    const layerItem = project.blocks_json.layers.find((l: any) => 
-      (l.type === 'video' || l.type === 'scene' || !l.type) && (l.url || l.content)
-    );
+    const layerItem = project.blocks_json.layers.find((l: any) => {
+      const cand = l.url || l.content;
+      return isActualMediaUrl(cand);
+    });
     if (layerItem) {
       const url = layerItem.url || layerItem.content;
-      if (typeof url === 'string' && (url.startsWith('http') || url.startsWith('blob:') || url.startsWith('/'))) {
-        return { url: resolvePlayableMediaUrl(url), isVideo: layerItem.type !== 'image' };
+      if (isActualMediaUrl(url)) {
+        const playable = resolvePlayableMediaUrl(url);
+        if (playable) return { url: playable, isVideo: layerItem.type !== 'image' };
       }
     }
   }

@@ -59,8 +59,10 @@ export function StudioTopHeader({ studio }: StudioTopHeaderProps) {
         activePresetId={activePresetId}
         setActivePresetId={setActivePresetId}
         onToggleAssistant={() => setIsAssistantOpen(!isAssistantOpen)}
-        isAssistantOpen={isAssistantOpen}
         onOpenThumbnailStudio={() => studio.setShowThumbnailStudio(true)}
+        onSaveAsTemplate={() => studio.setShowSaveTemplateModal(true)}
+        onOpenAssetSlots={() => studio.setShowAssetReplacementModal(true)}
+        assetSlotsCount={Object.keys(studio.assetSlots || {}).length}
         // Preview control props
         currentTime={currentTime}
         fps={30}
