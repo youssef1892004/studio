@@ -204,7 +204,7 @@ export class BrowserRenderService {
       muted: false,
       pageResponsiveness: 'medium',
       preferredEffectBackend: 'auto',
-      hardwareAcceleration: 'prefer-hardware',
+      hardwareAcceleration: 'no-preference',
       signal: options.signal || null,
       onProgress: (p) => {
         updateProgress('rendering', {

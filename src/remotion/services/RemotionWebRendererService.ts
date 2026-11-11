@@ -131,7 +131,7 @@ export class RemotionWebRendererService {
       signal: options.signal || null,
       onProgress: options.onProgress || null,
       preferredEffectBackend: 'auto',
-      hardwareAcceleration: 'prefer-hardware',
+      hardwareAcceleration: 'no-preference',
       pageResponsiveness: 'medium',
       licenseKey: null,
     });

@@ -413,7 +413,7 @@ export class BrowserRenderCompatibilityAnalyzer {
     error?: string;
   }> {
     if (typeof window === 'undefined') {
-      return { accessible: true, supportsRange: true, isProxied: false, status: 200 };
+      return { accessible: true, supportsRange: true, isProxied: url.includes('/api/asset-proxy'), status: 200 };
     }
 
     try {
