@@ -15,7 +15,7 @@
  * - Direct fallback to Native FFmpeg Export when incompatible
  */
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { MotionGraphicsDocument } from '../../lib/motion-graphics/types';
 import { TimelineItem } from '../../lib/types';
 import {
@@ -23,7 +23,10 @@ import {
   BrowserRenderProgress,
   BrowserRenderResult,
 } from '../../lib/remotion/browser-render.service';
-import { CompatibilityAnalysisResult } from '../browser-render-compatibility';
+import {
+  BrowserRenderCompatibilityAnalyzer,
+  CompatibilityAnalysisResult,
+} from '../browser-render-compatibility';
 import {
   Download,
   Play,
@@ -42,6 +45,8 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 
+const EMPTY_TIMELINE_ITEMS: TimelineItem[] = [];
+
 export interface RemotionWebExportCardProps {
   document?: MotionGraphicsDocument;
   timelineItems?: TimelineItem[];
@@ -51,7 +56,7 @@ export interface RemotionWebExportCardProps {
 
 export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
   document: doc,
-  timelineItems = [],
+  timelineItems = EMPTY_TIMELINE_ITEMS,
   title = 'Muejam Browser Render',
   className = '',
 }) => {
@@ -78,64 +83,117 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
   const [renderError, setRenderError] = useState<string | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const runningPreflightFingerprintRef = useRef<string | null>(null);
+  const completedPreflightFingerprintRef = useRef<string | null>(null);
+  const preflightAbortControllerRef = useRef<AbortController | null>(null);
 
   const width = doc?.width || 1920;
   const height = doc?.height || 1080;
   const fps = doc?.fps || 30;
   const duration = doc?.duration || 10;
 
-  // Run pre-flight compatibility, CORS probes, and project analysis
-  const runPreflightAnalysis = useCallback(async () => {
+  // Compute a stable, deterministic fingerprint of the project inputs
+  const preflightFingerprint = useMemo(() => {
+    const docId = doc?.id || 'no-doc';
+    const elementsSummary = (doc?.elements || [])
+      .map((el) => `${el.id}:${el.type}:${el.url || ''}`)
+      .join(';');
+    const itemsSummary = (timelineItems || [])
+      .map((it) => `${it.id}:${it.type}:${it.start}:${it.duration}:${it.url || it.audioUrl || ''}:${it.volume ?? 1}:${it.isMuted ? 1 : 0}`)
+      .join(';');
+    return `${docId}|${width}x${height}@${fps}|${duration}|d[${elementsSummary}]|t[${itemsSummary}]`;
+  }, [doc?.id, doc?.elements, timelineItems, width, height, fps, duration]);
+
+  // Execute pre-flight compatibility and CORS probes idempotently
+  useEffect(() => {
+    // Prevent duplicate preflight if already completed or actively in-flight for this exact fingerprint
+    if (
+      preflightFingerprint === completedPreflightFingerprintRef.current ||
+      preflightFingerprint === runningPreflightFingerprintRef.current
+    ) {
+      return;
+    }
+
+    // Cancel any obsolete in-flight preflight
+    if (preflightAbortControllerRef.current) {
+      preflightAbortControllerRef.current.abort();
+    }
+
+    const abortController = new AbortController();
+    preflightAbortControllerRef.current = abortController;
+    runningPreflightFingerprintRef.current = preflightFingerprint;
+
+    let isMounted = true;
     setCheckingCompat(true);
-    try {
-      const bRes = await BrowserRenderService.checkBrowserCapabilities({
-        width,
-        height,
-        container: 'mp4',
-        videoCodec: 'h264',
-        audioCodec: 'aac',
-      });
-      setBrowserCompat(bRes);
 
-      const pRes = BrowserRenderService.analyzeCompatibility({
-        timelineItems,
-        motionDoc: doc,
-        settings: { width, height, fps, duration },
-      });
-      setProjectCompat(pRes);
+    async function executePreflight() {
+      try {
+        const bRes = await BrowserRenderService.checkBrowserCapabilities({
+          width,
+          height,
+          container: 'mp4',
+          videoCodec: 'h264',
+          audioCodec: 'aac',
+        });
 
-      // Probe active media assets for CORS and Range request validity
-      const urlsToProbe = new Set<string>();
-      for (const item of timelineItems) {
-        const u = item.url || item.audioUrl || (item.type === 'image' || item.type === 'video' ? item.content : null);
-        if (u && typeof u === 'string' && u.length > 2) urlsToProbe.add(u);
-      }
-      if (doc?.elements) {
-        for (const el of doc.elements) {
-          if (el.url && typeof el.url === 'string') urlsToProbe.add(el.url);
+        if (abortController.signal.aborted || !isMounted) return;
+
+        const pRes = BrowserRenderService.analyzeCompatibility({
+          timelineItems,
+          motionDoc: doc,
+          settings: { width, height, fps, duration },
+        });
+
+        if (abortController.signal.aborted || !isMounted) return;
+
+        // Probe active media assets for CORS and Range request validity
+        const urlsToProbe = new Set<string>();
+        for (const item of timelineItems) {
+          const u = item.url || item.audioUrl || (item.type === 'image' || item.type === 'video' ? item.content : null);
+          if (u && typeof u === 'string' && u.length > 2) urlsToProbe.add(u);
+        }
+        if (doc?.elements) {
+          for (const el of doc.elements) {
+            if (el.url && typeof el.url === 'string') urlsToProbe.add(el.url);
+          }
+        }
+        if (urlsToProbe.size === 0) urlsToProbe.add('/feature.png');
+
+        const probeResults = await Promise.all(
+          Array.from(urlsToProbe).slice(0, 5).map(async (u) => {
+            const res = await BrowserRenderCompatibilityAnalyzer.probeAssetAccessibility(u);
+            return { url: u, ...res };
+          })
+        );
+
+        if (abortController.signal.aborted || !isMounted) return;
+
+        setBrowserCompat(bRes);
+        setProjectCompat(pRes);
+        setProbedAssets(probeResults);
+        completedPreflightFingerprintRef.current = preflightFingerprint;
+      } catch (err: any) {
+        if (!abortController.signal.aborted && isMounted) {
+          console.error('[RemotionWebExportCard] Preflight check failed:', err);
+        }
+      } finally {
+        if (!abortController.signal.aborted && isMounted) {
+          runningPreflightFingerprintRef.current = null;
+          setCheckingCompat(false);
         }
       }
-
-      // Add default POC asset if empty
-      if (urlsToProbe.size === 0) urlsToProbe.add('/feature.png');
-
-      const probeResults = await Promise.all(
-        Array.from(urlsToProbe).slice(0, 5).map(async (u) => {
-          const res = await BrowserRenderCompatibilityAnalyzer.probeAssetAccessibility(u);
-          return { url: u, ...res };
-        })
-      );
-      setProbedAssets(probeResults);
-    } catch (err: any) {
-      console.error('[RemotionWebExportCard] Preflight check failed:', err);
-    } finally {
-      setCheckingCompat(false);
     }
-  }, [doc, timelineItems, width, height, fps, duration]);
 
-  useEffect(() => {
-    runPreflightAnalysis();
-  }, [runPreflightAnalysis]);
+    executePreflight();
+
+    return () => {
+      isMounted = false;
+      abortController.abort();
+      if (runningPreflightFingerprintRef.current === preflightFingerprint) {
+        runningPreflightFingerprintRef.current = null;
+      }
+    };
+  }, [preflightFingerprint, doc, timelineItems, width, height, fps, duration]);
 
   // Handle export start
   const handleStartExport = async () => {

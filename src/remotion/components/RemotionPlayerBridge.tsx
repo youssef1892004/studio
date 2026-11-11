@@ -43,15 +43,31 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
   const [currentFrame, setCurrentFrame] = useState(0);
   const [isPlaying, setIsPlaying] = useState(autoPlay);
 
-  // Synchronize player frame events
+  // Stable ref for onFrameUpdate to prevent listener churn and parent loop cycles
+  const onFrameUpdateRef = useRef(onFrameUpdate);
+  useEffect(() => {
+    onFrameUpdateRef.current = onFrameUpdate;
+  }, [onFrameUpdate]);
+
+  // Track the last notified frame to deduplicate parent callbacks
+  const lastNotifiedFrameRef = useRef<number>(-1);
+
+  // Synchronize player frame events without infinite render loops
   useEffect(() => {
     const player = playerRef.current;
     if (!player) return;
 
     const onFrame = () => {
       const frame = player.getCurrentFrame();
-      setCurrentFrame(frame);
-      onFrameUpdate?.(frame, frame / fps);
+
+      // Deduplicate state update: only update when the frame actually differs
+      setCurrentFrame((prev) => (prev === frame ? prev : frame));
+
+      // Deduplicate parent notifications to prevent triggering parent re-render loops
+      if (lastNotifiedFrameRef.current !== frame) {
+        lastNotifiedFrameRef.current = frame;
+        onFrameUpdateRef.current?.(frame, frame / fps);
+      }
     };
 
     const onPlay = () => setIsPlaying(true);
@@ -66,7 +82,7 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
       player.removeEventListener('play', onPlay);
       player.removeEventListener('pause', onPause);
     };
-  }, [fps, onFrameUpdate]);
+  }, [fps]);
 
   const handleTogglePlay = useCallback(() => {
     const player = playerRef.current;
@@ -82,6 +98,11 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
     const player = playerRef.current;
     if (!player) return;
     player.seekTo(0);
+    setCurrentFrame((prev) => (prev === 0 ? prev : 0));
+    if (lastNotifiedFrameRef.current !== 0) {
+      lastNotifiedFrameRef.current = 0;
+      onFrameUpdateRef.current?.(0, 0);
+    }
     player.play();
   }, []);
 
@@ -89,9 +110,13 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const targetFrame = parseInt(e.target.value, 10);
       playerRef.current?.seekTo(targetFrame);
-      setCurrentFrame(targetFrame);
+      setCurrentFrame((prev) => (prev === targetFrame ? prev : targetFrame));
+      if (lastNotifiedFrameRef.current !== targetFrame) {
+        lastNotifiedFrameRef.current = targetFrame;
+        onFrameUpdateRef.current?.(targetFrame, targetFrame / fps);
+      }
     },
-    []
+    [fps]
   );
 
   const currentTimeSec = (currentFrame / fps).toFixed(2);
