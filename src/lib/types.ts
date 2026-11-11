@@ -217,8 +217,10 @@ export interface TimelineItem {
     baseHeightPercent?: number; // Base height as % of Canvas Height
     width?: number; // @deprecated in V2 (pixels)
     height?: number; // @deprecated in V2 (pixels)
-    fit?: 'cover' | 'contain' | 'fill' | 'native';
+    fit?: 'cover' | 'contain' | 'fill' | 'native' | 'crop';
   };
+  fit?: 'cover' | 'contain' | 'fill' | 'native' | 'crop';
+  uploadStatus?: 'uploading' | 'done' | 'error';
   opacity?: number;
   hidden?: boolean;
   locked?: boolean;
@@ -346,6 +348,7 @@ export interface TimelineLayer {
   name?: string;
   isLocked: boolean;
   isVisible: boolean;
+  isMuted?: boolean;
   clips: TimelineItem[];
 }
 
@@ -435,6 +438,95 @@ export interface SharedStyleTokens {
   };
 }
 
+export type AssetVisionCategory =
+  | 'company_logo'
+  | 'brand_symbol'
+  | 'product_image'
+  | 'product_packaging'
+  | 'company_identity'
+  | 'app_screenshot'
+  | 'website_screenshot'
+  | 'person'
+  | 'location'
+  | 'architecture'
+  | 'technology'
+  | 'business_visual'
+  | 'illustration'
+  | 'icon'
+  | 'infographic'
+  | 'chart'
+  | 'document'
+  | 'background_image'
+  | 'generic_reference'
+  | 'other';
+
+export type AssetVisionDetectedRole =
+  | 'logo'
+  | 'brand'
+  | 'product'
+  | 'screenshot'
+  | 'person'
+  | 'background'
+  | 'broll'
+  | 'illustration'
+  | 'icon'
+  | 'other'
+  // Legacy PreGenAssetRole compatibility
+  | 'product_image'
+  | 'main_footage'
+  | 'supporting_visual'
+  | 'ui_screenshot';
+
+export type AssetVisionStatus = 'pending' | 'analyzing' | 'completed' | 'failed';
+
+export interface AssetVisionAnalysis {
+  assetId: string;
+  assetUrl?: string;
+  assetName?: string;
+  status: AssetVisionStatus;
+  analyzedAt: string;
+  modelVersion: string;
+  contentHash?: string;
+  description: string;
+  categories: AssetVisionCategory[];
+  semanticTags: string[];
+  detectedRole: AssetVisionDetectedRole;
+  legacyRole?: 'logo' | 'product_image' | 'main_footage' | 'supporting_visual' | 'ui_screenshot';
+  extractedText?: string;
+  textLanguage?: string;
+  brandName?: string;
+  dominantColors?: string[];
+  aspectRatio?: string;
+  imageWidth?: number;
+  imageHeight?: number;
+  hasTransparency?: boolean;
+  composition?: {
+    framing?: string;
+    subjectPlacement?: string;
+    orientation?: 'landscape' | 'portrait' | 'square';
+    backgroundType?: string;
+  };
+  confidence: number;
+  errorMessage?: string;
+}
+
+export interface SceneAssetSelectionItem {
+  assetId: string;
+  assetName?: string;
+  assetUrl?: string;
+  role: 'logo' | 'primary_visual' | 'supporting_visual' | 'background' | 'product' | 'screenshot';
+  reason: string;
+  confidence: number;
+  confidenceTier?: 'high' | 'medium' | 'low';
+}
+
+export interface SceneAssetSelection {
+  sceneId: string;
+  purpose: string;
+  selectedAssets: SceneAssetSelectionItem[];
+  fallbackSource?: 'project_asset' | 'media_library' | 'stock_media' | 'ai_generated' | 'motion_graphics';
+}
+
 export interface ProjectAIMetadata {
   generationPrompt?: string;
   scriptText?: string;
@@ -445,6 +537,8 @@ export interface ProjectAIMetadata {
   templateId?: string;
   instantiatedAt?: string;
   generatedAt?: string;
+  assetAnalyses?: Record<string, AssetVisionAnalysis>;
+  excludedAssetIds?: string[];
 }
 
 export interface ProjectDataV2 {

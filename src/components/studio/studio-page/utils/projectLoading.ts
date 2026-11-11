@@ -33,7 +33,7 @@ export interface LoadedTimeline {
 export function parseTimelineFromBlocksJson(blocksJson: any): LoadedTimeline {
   let loadedItems: any[] = [];
   let loadedLayers: TimelineLayer[] = [];
-  let layerCount = 2;
+  let layerCount = 1;
   let activePresetId: string | undefined;
   let scenes: VideoSceneDefinition[] | undefined = undefined;
   let assetSlots: Record<string, AssetSlot> | undefined = undefined;
@@ -108,9 +108,14 @@ export function parseTimelineFromBlocksJson(blocksJson: any): LoadedTimeline {
           : 0,
     }));
 
-    // Calculate Max Layer
+    // Calculate Max Visual Layer
     loadedItems.forEach((item: any) => {
-      if (item.layerIndex !== undefined) {
+      const isAudio =
+        item.type === "music" ||
+        item.type === "audio" ||
+        item.type === "voice" ||
+        item.type === "sfx";
+      if (!isAudio && item.layerIndex !== undefined) {
         layerCount = Math.max(layerCount, item.layerIndex + 1);
       }
     });

@@ -354,11 +354,15 @@
     "perMonth": "/month",
     "perYear": "/year",
     "free": { "name": "Free" },
+    "test": { "name": "Test (5 EGP)" },
+    "starter": { "name": "Starter" },
     "creator": { "name": "Creator" },
     "pro": { "name": "Pro" },
     "business": { "name": "Business" },
     "cta": {
       "free": "Start for Free",
+      "test": "Pay 5 EGP Test",
+      "starter": "Subscribe Now",
       "creator": "Subscribe Now",
       "pro": "Subscribe Now",
       "business": "Contact Sales"

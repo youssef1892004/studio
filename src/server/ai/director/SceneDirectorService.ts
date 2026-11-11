@@ -29,6 +29,8 @@ import {
   NarrativeStage,
   SharedStyleTokens,
   ProjectAIMetadata,
+  SceneAssetSelection,
+  SceneAssetSelectionItem,
 } from '../../../lib/types';
 import { validateScenesAndSlots } from '../../../lib/asset-slots';
 import { MotionGraphicsDocument } from '../../../lib/motion-graphics/types';
@@ -38,6 +40,9 @@ import {
   ReferenceStyleStrength,
   validateAndSanitizeStyleProfile,
 } from '../../../lib/director/reference-style-types';
+import { BrandIdentityResolver, ResolvedBrandIdentity } from '../../../lib/director/brand-identity-resolver';
+import { defaultMaleArabicVoice } from '../../../lib/director/voice-profiles';
+import { AudioContinuityValidator } from './AudioContinuityValidator';
 import {
   SceneMotionDesigner,
   SceneVisualDesignSpec,
@@ -178,8 +183,11 @@ export interface GeneratedDirectorScene {
     readonly userAssetId?: string;
     readonly userAssetName?: string;
     readonly userAssetRole?: PreGenAssetRole;
+    readonly selectionReason?: string;
+    readonly selectionConfidence?: number;
     readonly status?: 'resolved' | 'unresolved' | 'pending';
   };
+  readonly assetManifest?: SceneAssetSelection;
   readonly animation?: {
     readonly in?: {
       readonly type: 'fade' | 'slide' | 'scale' | 'pop';
@@ -208,6 +216,23 @@ export interface StoryboardIntegrityReport {
   readonly warnings: string[];
 }
 
+export interface AssetSelectionDiagnostic {
+  readonly assetId: string;
+  readonly assetName: string;
+  readonly assetUrl: string;
+  readonly description: string;
+  readonly detectedRole: PreGenAssetRole;
+  readonly brandName?: string;
+  readonly analysisStatus: 'completed' | 'pending' | 'failed' | 'idle';
+  readonly isIncluded: boolean;
+  readonly wasSelected: boolean;
+  readonly selectedInSceneIds: string[];
+  readonly selectedInSceneNames: string[];
+  readonly wasInsertedIntoTimeline: boolean;
+  readonly reason: string;
+  readonly bestConfidenceScore: number;
+}
+
 export interface GeneratedDirectorPlan {
   readonly planId: string;
   readonly title: string;
@@ -219,6 +244,8 @@ export interface GeneratedDirectorPlan {
   readonly styleTokens: SharedStyleTokens;
   readonly aiMetadata: ProjectAIMetadata;
   readonly brandAssets?: PreGenBrandAsset[];
+  readonly selectedBrandLogoId?: string;
+  readonly assetSelectionDiagnostics?: AssetSelectionDiagnostic[];
   readonly musicPlan?: SceneMusicIntent;
   readonly audioSummary?: {
     readonly totalNarrationSegments: number;
@@ -231,6 +258,7 @@ export interface GeneratedDirectorPlan {
   readonly integrityReport?: StoryboardIntegrityReport;
   readonly referenceStyleProfile?: ReferenceVideoStyleProfile;
   readonly referenceStyleStrength?: ReferenceStyleStrength;
+  readonly resolvedBrandIdentity?: ResolvedBrandIdentity;
 }
 
 export class SceneDirectorService {
@@ -262,7 +290,15 @@ export class SceneDirectorService {
 
     const isArabic = request.language === 'ar' || (/[\u0600-\u06FF]/.test(prompt) && request.language !== 'en');
 
-    // 1b. Validate / sanitize reference style profile if provided and enabled
+    // 1b. Resolve authoritative project brand identity (Brand-Aware Isolation)
+    const selectedLogo = this.selectRelevantBrandLogo(request.brandAssets, prompt)?.asset;
+    const resolvedBrand = BrandIdentityResolver.resolve({
+      creativeBrief: prompt,
+      brandAssets: request.brandAssets,
+      selectedLogoUrl: selectedLogo?.url,
+    });
+
+    // 1c. Validate / sanitize reference style profile if provided and enabled
     let sanitizedReferenceProfile: ReferenceVideoStyleProfile | undefined;
     if (request.enableReferenceStyling !== false && request.referenceStyleProfile) {
       try {
@@ -284,20 +320,25 @@ export class SceneDirectorService {
       brandAssets: request.brandAssets,
       referenceStyleProfile: sanitizedReferenceProfile,
       referenceStyleStrength,
+      brandIdentity: resolvedBrand,
     });
 
     // 2b. CRITICAL INTEGRITY CHECK: Sanitize storyboard against brief pollution, diagnostic leaks, and language drift
     const { sanitizedScenes, integrityReport } = this.sanitizeAndValidateStoryboard(
       rawPlan.scenes,
       prompt,
+      isArabic,
+      resolvedBrand
+    );
+
+    // 3. Normalize scene durations to match targetDuration and enforce natural narration word budgets
+    const normalizedScenes = this.enforceSceneScriptBudget(
+      this.normalizeSceneTimings(sanitizedScenes, targetDuration),
       isArabic
     );
 
-    // 3. Normalize scene durations to match targetDuration exactly
-    const normalizedScenes = this.normalizeSceneTimings(sanitizedScenes, targetDuration);
-
     // 4. Resolve media and real audio assets (user assets, Pixabay for visuals, SFXMint for SFX, ElevenLabs if requested)
-    const scenesWithMediaAndAudio = await this.resolveMediaAndAudioForScenes({
+    const { resolvedScenes: scenesWithMediaAndAudio, assetSelectionDiagnostics } = await this.resolveMediaAndAudioForScenes({
       scenes: normalizedScenes,
       creativeBrief: prompt,
       aspectRatio,
@@ -314,11 +355,11 @@ export class SceneDirectorService {
     });
 
     // 5. Build style tokens matching requested style preset and reference style
-    const styleTokens = this.resolveStyleTokens(stylePreset, sanitizedReferenceProfile, referenceStyleStrength);
+    const styleTokens = this.resolveStyleTokens(stylePreset, resolvedBrand, sanitizedReferenceProfile, referenceStyleStrength);
 
-    // 6. Assemble complete plan
+    // 6. Assemble complete plan (using authoritative post-voiceover scene durations)
     const planId = `plan_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    const totalDuration = normalizedScenes.reduce((acc, s) => acc + s.duration, 0);
+    const totalDuration = scenesWithMediaAndAudio.reduce((acc, s) => acc + s.duration, 0);
 
     const generatedPlan: GeneratedDirectorPlan = {
       planId,
@@ -337,6 +378,9 @@ export class SceneDirectorService {
         generatedAt: new Date().toISOString(),
       },
       brandAssets: request.brandAssets,
+      selectedBrandLogoId: this.selectRelevantBrandLogo(request.brandAssets, prompt)?.asset.id,
+      resolvedBrandIdentity: resolvedBrand,
+      assetSelectionDiagnostics,
       integrityReport,
       musicPlan: (() => {
         const providedMusic = request.brandAssets?.find(a => a.role === 'background_music' || a.mediaType === 'audio')
@@ -405,7 +449,7 @@ export class SceneDirectorService {
       throw new Error('ELEVENLABS_API_KEY is not configured on the server. Please add your ElevenLabs API key to .env.local to generate voiceover.');
     }
 
-    const voiceId = params.voiceId || '21m00Tcm4TlvDq8ikWAM'; // Default ElevenLabs voice (Rachel)
+    const voiceId = params.voiceId || defaultMaleArabicVoice.voiceId; // Curated Male Arabic Voice (Bill)
     const adapter = new ElevenLabsAdapter();
     const assetService = new AudioAssetService();
 
@@ -472,6 +516,7 @@ export class SceneDirectorService {
     brandAssets?: PreGenBrandAsset[];
     referenceStyleProfile?: ReferenceVideoStyleProfile;
     referenceStyleStrength?: ReferenceStyleStrength;
+    brandIdentity?: ResolvedBrandIdentity;
   }): Promise<{
     title: string;
     creativeDirection?: string;
@@ -512,7 +557,7 @@ export class SceneDirectorService {
     // CRITICAL BRIEF ISOLATION: Sanitize vision analysis of brand assets before feeding into LLM.
     // Never allow internal diagnostics, stacktraces, or error strings from screenshots to enter the prompt.
     const userAssetsInfo = params.brandAssets && params.brandAssets.length > 0
-      ? `\nUser Provided Brand Assets (media placement references only):\n` +
+      ? `\nProject Media Library Assets (analyzed with AI Vision — assign via "assignedAssetId" ONLY when semantically relevant to the scene and matching the brand in the user's brief):\n` +
         params.brandAssets
           .map((a, idx) => {
             let line = `- Asset ${idx + 1} [ID: "${a.id}"]: "${a.name}" (Role: ${a.role}, Type: ${a.mediaType}, Required: ${!!a.required}${a.assignedSceneStage ? `, Assigned Stage: ${a.assignedSceneStage}` : ''})`;
@@ -524,11 +569,23 @@ export class SceneDirectorService {
                 .trim() || (a.role === 'ui_screenshot' ? 'Muejam Studio application user interface' : 'Brand media asset');
               const cleanStyle = a.visionAnalysis.style || 'visual';
               const stage = a.visionAnalysis.suggestedStage || 'core_explanation';
-              line += `\n  * Visual Reference: ${cleanDesc} | Style: ${cleanStyle} | Target Stage: ${stage}`;
+              const cats = Array.isArray(a.visionAnalysis.categories) && a.visionAnalysis.categories.length > 0
+                ? a.visionAnalysis.categories.join(', ')
+                : a.role;
+              const tags = Array.isArray(a.visionAnalysis.semanticTags) && a.visionAnalysis.semanticTags.length > 0
+                ? a.visionAnalysis.semanticTags.slice(0, 6).join(', ')
+                : '';
+              const brand = a.visionAnalysis.brandName ? ` | Brand: "${a.visionAnalysis.brandName}"` : '';
+              const ocrText = a.visionAnalysis.extractedText
+                ? ` | Visible Text: "${a.visionAnalysis.extractedText.replace(/\b(deepinfra|error|exception|stacktrace)\b.*/gi, '').slice(0, 80)}"`
+                : '';
+              const tech = `${a.visionAnalysis.aspectRatio ? ` | Ratio: ${a.visionAnalysis.aspectRatio}` : ''}${a.visionAnalysis.hasTransparency ? ' | Transparent PNG/WebP' : ''} | Confidence: ${Math.round((a.visionAnalysis.confidence || 0.85) * 100)}%`;
+              line += `\n  * Vision Analysis: ${cleanDesc} | Categories: [${cats}]${tags ? ` | Tags: [${tags}]` : ''}${brand}${ocrText} | Style: ${cleanStyle} | Target Stage: ${stage}${tech}`;
             }
             return line;
           })
-          .join('\n')
+          .join('\n') +
+        `\n  * BRAND DISAMBIGUATION RULE: If multiple logos or brand assets exist in the list above (e.g., Muejam Studio vs. Ghaymah), ONLY select the logo/asset whose Brand Name or Visible Text matches the brand requested in the user's Creative Brief. Never assign a weak or unrelated asset just because it exists in the project.`
       : '';
 
     const referenceStyleInfo = params.referenceStyleProfile
@@ -552,65 +609,79 @@ STRICT SEPARATION OF STYLE FROM CONTENT:
 - Extrapolate these design principles across the full ${params.targetDuration}s duration. Do not loop the reference video or repeat the same scene.`
       : '';
 
-    const systemPrompt = `You are the master AI Video Director of Muejam Studio (معجم ستوديو) — a professional video editing and AI media platform.
+    const brand = params.brandIdentity || BrandIdentityResolver.resolve({
+      creativeBrief: params.prompt,
+      brandAssets: params.brandAssets,
+    });
+
+    const isCloudBrand = brand.isCloudInfrastructure || brand.brandKey === 'ghaymah';
+
+    const systemPrompt = `You are the master AI Video Director of Muejam Studio — a professional video editing and AI media platform.
 Your task is to take the user's Creative Brief and generate an authoritative, scene-by-scene video blueprint with visual direction and audio intent.
 
+Client Brand Identity: ${brand.brandName} (${brand.brandNameEn})
+Official Brand Website: ${brand.websiteUrl}
+Primary Brand CTA: ${brand.ctaHeadlineAr} (${brand.ctaHeadlineEn})
 Target Total Duration: EXACTLY ${params.targetDuration} seconds.
 Target Scene Count: ${params.estimatedSceneCount} scenes.
 Target Aspect Ratio: ${params.aspectRatio}.
 Style Preset: ${params.stylePreset}.${userAssetsInfo}${referenceStyleInfo}
 
-CRITICAL BRIEF ISOLATION & INTEGRITY MANDATES:
-1. SOLE AUTHORITY OF THE USER'S CREATIVE BRIEF:
+CRITICAL BRIEF ISOLATION & BRAND MANDATES:
+1. SOLE AUTHORITY OF THE USER'S CREATIVE BRIEF & BRAND:
    - The user's Creative Brief provided below is the ABSOLUTE and EXCLUSIVE authority for the subject, narrative arc, narration script, and on-screen headlines of this video.
-   - NEVER allow any visible text, error message, debugging dialog, code snippet, API issue, or diagnostic string from an uploaded screenshot or vision analysis to become the topic of the video or appear in any headline, script, or search keywords!
-   - If an uploaded UI screenshot happens to show code, a terminal, an error, or technical text, treat it STRICTLY as a visual background asset showing the user's software. DO NOT make the video about debugging, errors, code tracing, or internal troubleshooting unless the creative brief explicitly and specifically asks for a programming tutorial.
+   - BRAND CONTAMINATION PROHIBITION: This video belongs to ${brand.brandName}. NEVER include "Muejam", "studio.muejam.com", or video editor references unless the client is specifically Muejam Studio!
+   - NEVER allow any visible text, error message, debugging dialog, code snippet, API issue, or diagnostic string from an uploaded screenshot to become the topic of the video!
 
-2. DOMAIN RELEVANCE & VISUAL DIVERSITY:
-   For software, SaaS, apps, video editing tools, and Muejam Studio commercials:
-   - Visual imagery MUST depict diverse creator perspectives across scenes: professional video editing suites, wide workstation desks with active dual monitors, macro details of video timelines and waveform cuts, software project libraries, creative director workstations, and the user's actual product interface screenshot.
-   - AVOID REPETITIVE KEYBOARD FOOTAGE: Do NOT select multiple scenes showing hands typing on a keyboard. The opening must NOT be dominated by repetitive typing clips. If a keyboard is shown at all, it must be limited to at most one brief cut; other footage must show timeline editing, software interfaces, dual screens, and video production setups.
-   - For Scene 1 (index 0): Show an active video editing workstation or creative studio suite.
-   - For Scene 2 (index 1): Show a modern video editing software timeline, waveforms, or project library.
-   - For the demonstration scene: Use the actual uploaded product screenshot (role: ui_screenshot).
-   - ABSOLUTE PROHIBITIONS: STRICTLY FORBIDDEN unless explicitly asked in the brief:
-     * Internal troubleshooting, error codes, "DeepInfra", "trace the image", "send real image", stack traces, and code bug fixes.
-     * Green terminal code, matrix code screens, and programming overlays (unless brief explicitly asks for coding/developer tools).
-     * Cosmetics, lipstick, makeup, beauty salon, mascara, skincare, jewelry, and fashion modeling clips.
-     * Empty office chairs, spinning chairs, and deserted, unpopulated office spaces.
-     * Explosions, fire, smoke, energy bursts, sci-fi cyborgs, generic futuristic faces with glowing headphones, fantasy landscapes, and unrelated action footage.
-   - DO NOT fabricate fake screenshots. When a product interface is shown, reference the uploaded user screenshot asset.
+2. DOMAIN RELEVANCE & SCENE DIVERSITY (CONTEXT-AWARE CREATIVE DIRECTION):
+   - You must independently analyze the client's industry domain (${brand.industryCategory.replace(/_/g, ' ')}), target audience, core product, and value proposition from the Creative Brief.
+   - Design an authentic, narrative-driven storyboard tailored specifically to this product—whether it is Cloud & Infrastructure, SaaS, E-Commerce, Fintech, Healthcare, Education, AI, or Consumer Goods.
+   - Every scene must serve a clear strategic narrative objective:
+     * Hook Scene: High-impact opening capturing the target audience's immediate attention.
+     * Problem / Landscape Scene: Articulate the pain point, operational bottleneck, or legacy friction.
+     * Solution / Core Architecture: Unveil ${brand.brandName}'s core breakthrough or solution model.
+     * Demonstration Scene: Authentically showcase the real product using the uploaded screenshot (role: ui_screenshot).
+     * Transformation / Proof / Scale: Demonstrate speed, reliability, uptime, savings, or user satisfaction with concrete metrics.
+     * Outro / CTA: Dedicated branded closing card featuring the official ${brand.brandName} logo, headline "${brand.ctaHeadlineAr}", and official website "${brand.websiteUrl}".
+   - STRICT STORYBOARD DIVERSITY MANDATES:
+     * NEVER repeat the same screenshot or visual asset across multiple scenes!
+     * Adjacent scenes MUST have different composition layouts and distinct visual treatments.
+     * Alternate between diverse visual concepts: dynamic motion graphics, workflow diagrams, metric counters, split compositions, feature highlights, and real product demonstrations.
+     * STRICTLY FORBIDDEN:
+       - DO NOT show video editing timelines, waveform tracks, video editing suites, or Muejam Studio interfaces unless the client is specifically Muejam Studio!
+       - DO NOT repeat the same website screenshot across multiple scenes!
+       - DO NOT show green matrix code, explosions, or irrelevant stock clips.
 
 3. LANGUAGE FIDELITY:
    ${isArabic ? `CRITICAL LANGUAGE REQUIREMENT: ARABIC.
    - ALL scene names, headlineTexts, scriptSegments, and calls to action MUST be in natural, fluent, professional Arabic.
-   - NEVER output English headlines (such as "Save. Browse. Reuse." or "Trace the Image Path") when language is Arabic.
-   - Closing CTA headline MUST be: "جرّب معجم ستوديو مجاناً | studio.muejam.com". NEVER output generic English CTAs like "Try Muejam Studio Free".` : `Language: English. All text in clean English.`}
+   - NEVER output English headlines when language is Arabic.
+   - Closing CTA headline MUST be: "${brand.ctaHeadlineAr} | ${brand.websiteUrl}".` : `Language: English. All text in clean English. Closing CTA: "${brand.ctaHeadlineEn} | ${brand.websiteUrl}".`}
 
-4. NARRATION PACING & CONTINUOUS AUDIO COVERAGE (TARGET: 75%–85% OF EACH SCENE):
-   - Narration is the central audio anchor of this video. To eliminate awkward dead silence or near-silent intervals:
-   - Every scene MUST have engaging, continuous narration covering approximately 75% to 85% of its duration.
-   - Arabic speech in ElevenLabs reads at approximately 2.3 to 2.6 words per second.
+4. NARRATION PACING & CONTINUOUS AUDIO COVERAGE (ZERO DEAD SILENCE):
+   - Narration is the central audio anchor of this video. To eliminate awkward dead silence between scenes:
+   - Every scene MUST have continuous, persuasive narration covering 80% to 90% of its duration.
+   - Arabic speech in ElevenLabs reads at approximately 2.4 to 2.7 words per second.
    - STRICT DURATION-TO-WORD CALIBRATION:
-     * 3.5 to 4.5 seconds scene (e.g. final CTA): 8 to 11 words (~3.2 - 4.0s speech).
-     * 5.0 to 6.5 seconds scene: 12 to 16 words (~4.5 - 5.5s speech).
-     * 7.0 to 8.5 seconds scene: 17 to 21 words (~6.0 - 7.5s speech).
-     * 9.0 to 11.0 seconds scene: 22 to 27 words (~8.0 - 9.5s speech).
-     * 11.5 to 14.0 seconds scene: 28 to 34 words (~10.0 - 12.0s speech).
-   - NEVER provide a tiny 4-word or 6-word sentence for an 8+ second scene. Write complete, persuasive Arabic sentences that elaborate on the feature or value proposition, finishing naturally 0.5–1.0s before the scene cut.
+     * 3.5 to 4.5 seconds scene: 9 to 12 words (~3.3 - 4.2s speech).
+     * 5.0 to 6.5 seconds scene: 13 to 17 words (~4.8 - 5.8s speech).
+     * 7.0 to 8.5 seconds scene: 18 to 22 words (~6.2 - 7.8s speech).
+     * 9.0 to 11.0 seconds scene: 23 to 28 words (~8.2 - 9.8s speech).
+   - NEVER provide a tiny 3-word or 4-word sentence for a 5+ second scene. Write complete, well-formed Arabic sentences that finish naturally 0.2–0.3s before the scene cut.
    - The final outro scene MUST have an inspiring, concise call-to-action resolving cleanly before the project's final frame.
 
 5. BRAND ASSET BINDING:
    - If user brand assets are provided, you MUST bind them to the appropriate scenes using "assignedAssetId": "<asset id>".
-   - An asset with role 'ui_screenshot' or 'product_image' MUST be assigned to the primary demonstration scene (narrativeStage: 'core_explanation' or 'solution').
+   - An asset with role 'ui_screenshot' or 'product_image' MUST be assigned to the demonstration scene.
    - An asset with role 'logo' MUST be assigned to the final closing brand card (narrativeStage: 'cta').
 
 6. DEDICATED CLOSING BRAND CARD (OUTRO):
    - The final scene (Scene ${params.estimatedSceneCount}) MUST be a dedicated closing brand card with narrativeStage: 'cta'.
    - Duration: 3.5 to 4.5 seconds (within the ${params.targetDuration}s budget).
-   - Headline: "${isArabic ? 'جرّب معجم ستوديو مجاناً | studio.muejam.com' : 'Try Muejam Studio Free | studio.muejam.com'}"
-   - Narration: An inspiring closing call to action that resolves cleanly before the final frame at exactly ${params.targetDuration}s.
-   - Visual: Clean, centered brand logo composition on a dark modern studio backdrop. No unrelated footage appended after it.
+   - Headline: "${isArabic ? `${brand.ctaHeadlineAr} | ${brand.websiteUrl}` : `${brand.ctaHeadlineEn} | ${brand.websiteUrl}`}"
+   - Official Brand URL: "${brand.websiteUrl}"
+   - Narration: Inspiring closing call to action inviting viewers to build with ${brand.brandName} at ${brand.websiteUrl}.
+   - Visual: Clean, centered ${brand.brandName} brand logo composition on a dark modern studio backdrop.
    - Transitions: The cut leading into this closing card MUST be 'cross_dissolve'. NEVER use 'fade_black' right before the closing outro card.
 
 7. SCENE-SPECIFIC VISUAL COMPOSITION & STORYBOARD DIVERSITY (32 SUPPORTED LAYOUTS):
@@ -834,6 +905,56 @@ JSON Schema format:
   }
 
   /**
+   * Ensures each scene's scriptSegment has a realistic word budget for its allocated duration
+   * (~2.0 words/sec for Arabic female narration, ~2.4 words/sec for English) while keeping
+   * complete grammatical clauses so voiceover finishes naturally with breathing room.
+   */
+  private static enforceSceneScriptBudget(rawScenes: any[], isArabic: boolean): any[] {
+    if (!rawScenes || rawScenes.length === 0) return [];
+    const wordsPerSec = isArabic ? 2.0 : 2.4;
+
+    return rawScenes.map((scene) => {
+      const dur = typeof scene.duration === 'number' && scene.duration > 0 ? scene.duration : 5.0;
+      const rawScript = (scene.scriptSegment || '').trim();
+      if (!rawScript) return scene;
+
+      const availableSpeechSec = Math.max(1.5, dur - 0.65);
+      const maxWords = Math.max(4, Math.floor(availableSpeechSec * wordsPerSec));
+      const words = rawScript.split(/\s+/).filter(Boolean);
+
+      if (words.length <= maxWords + 2) {
+        return scene;
+      }
+
+      // Trim cleanly at the nearest punctuation / clause boundary within budget if possible
+      const clauses = rawScript.split(/(?<=[.،!؟,;—])\s+/);
+      let accumulated = '';
+      for (const clause of clauses) {
+        const candidate = accumulated ? `${accumulated} ${clause}` : clause;
+        const count = candidate.split(/\s+/).filter(Boolean).length;
+        if (count <= maxWords + 1) {
+          accumulated = candidate;
+        } else {
+          break;
+        }
+      }
+
+      if (accumulated && accumulated.split(/\s+/).length >= 4) {
+        return {
+          ...scene,
+          scriptSegment: accumulated.replace(/[،,;—]+$/, '').trim(),
+        };
+      }
+
+      const trimmedWords = words.slice(0, maxWords).join(' ').replace(/[،,;—]+$/, '').trim();
+      return {
+        ...scene,
+        scriptSegment: trimmedWords,
+      };
+    });
+  }
+
+  /**
    * Validates storyboard scenes against the user's primary creative brief.
    * Strips any leaked diagnostic, troubleshooting, error, or stack-trace content,
    * enforcing language fidelity (Arabic when requested) and domain relevance.
@@ -841,7 +962,8 @@ JSON Schema format:
   private static sanitizeAndValidateStoryboard(
     rawScenes: any[],
     creativeBrief: string,
-    isArabic: boolean
+    isArabic: boolean,
+    brandIdentity?: ResolvedBrandIdentity
   ): {
     sanitizedScenes: any[];
     integrityReport: StoryboardIntegrityReport;
@@ -895,55 +1017,76 @@ JSON Schema format:
 
         if (wasSanitized) {
           sanitizedCount++;
+          const bName = brandIdentity?.brandName || (isArabic ? 'غيمة كلاود' : 'Ghaymah Cloud');
+          const bDomain = brandIdentity?.websiteUrl || 'ghaymah.systems';
+          const bCta = brandIdentity?.ctaHeadlineAr || (isArabic ? `ابدأ مشروعك مع ${bName} | ${bDomain}` : `Start with ${bName} | ${bDomain}`);
+
           // Replace hijacked diagnostic headline & script with clean marketing copy matching the narrative stage
           if (idx === 0) {
-            headline = isArabic ? 'أسرع تجربة مونتاج بالذكاء الاصطناعي' : 'Smart AI Video Creation Suite';
+            headline = isArabic ? `الحل المتكامل مع ${bName}` : `Smart Solutions with ${bName}`;
             script = isArabic
-              ? 'معجم ستوديو يمنحك القوة لتحويل أفكارك الإبداعية إلى مقاطع فيديو متكاملة واحترافية في ثوانٍ معدودة.'
-              : 'Muejam Studio empowers creators to transform ideas into stunning, production-ready videos in seconds.';
-            visualPrompt = 'Active content creator working at modern video editing workstation with dual timeline screens';
-            searchKeywords = ['video editing studio workspace', 'creative content production'];
+              ? `${bName} يمنحك القوة والمرونة لتحقيق أهدافك بكفاءة وسرعة وموثوقية عالية.`
+              : `${bName} empowers your workflow with high performance, scalability, and seamless efficiency.`;
+            visualPrompt = 'Modern high-tech workspace or infrastructure overview';
+            searchKeywords = ['cloud infrastructure', 'modern technology solutions'];
           } else if (idx === 1) {
-            headline = isArabic ? 'احفظ. تصفح. أعد الاستخدام.' : 'Save. Browse. Reuse.';
+            headline = isArabic ? 'أداء متفوق. سرعة. أمان.' : 'Performance. Speed. Security.';
             script = isArabic
-              ? 'تصفح مكتبة القوالب المتطورة، نظم أصولك، وأعد استخدام أفضل اللقطات بسلاسة تامة داخل مشاريعك.'
-              : 'Browse advanced template libraries, organize your creative assets, and reuse winning styles effortlessly.';
-            visualPrompt = 'Video editing software timeline, project media library browsing, smooth template organization';
-            searchKeywords = ['video editing timeline software', 'project media asset library'];
+              ? `بنية تحتية سحابية متقدمة تضمن استقرار أعمالك وأعلى مستويات الأمان والأداء المستمر.`
+              : `Advanced infrastructure delivering continuous uptime, high security, and exceptional performance.`;
+            visualPrompt = 'Modern cloud network architecture and secure data management';
+            searchKeywords = ['cloud network infrastructure', 'enterprise data technology'];
           } else if (idx === rawScenes.length - 1) {
-            headline = isArabic ? 'جرّب معجم ستوديو مجاناً | studio.muejam.com' : 'Try Muejam Studio Free | studio.muejam.com';
+            headline = bCta;
             script = isArabic
-              ? 'ابدأ مشروعك القادم الآن واكتشف مستقبل صناعة الفيديو الرقمي مع معجم ستوديو.'
-              : 'Start your next video project now and experience the future of AI video editing with Muejam Studio.';
-            visualPrompt = 'Prestigious centered brand logo card on sleek studio dark background';
-            searchKeywords = ['creative brand outro', 'studio motion background'];
+              ? `ابدأ مشروعك القادم الآن واكتشف إمكانيات ${bName} اللامحدودة.`
+              : `Launch your next project now and explore the full power of ${bName}.`;
+            visualPrompt = 'Prestigious centered brand logo card on sleek dark background';
+            searchKeywords = ['brand outro', 'modern technology background'];
           } else {
-            headline = isArabic ? 'واجهة ذكية مصممة خصيصاً للمبدعين' : 'Advanced Creative Studio Workflow';
+            headline = isArabic ? `حلول ذكية مصممة لنمو أعمالك` : `Built for Business Growth`;
             script = isArabic
-              ? 'أدوات مونتاج متقدمة، مؤثرات صوتية دقيقة، وتحكم كامل بكل تفاصيل الفيديو عبر منصة واحدة.'
-              : 'Advanced editing tools, precise audio mixing, and complete creative control in one unified platform.';
-            visualPrompt = 'Modern video editor timeline interface, professional color grading and waveform monitors';
-            searchKeywords = ['video editing software interface', 'creator workstation monitors'];
+              ? `أدوات متطورة وخدمات موثوقة تلبي احتياجاتك التقنية وتواكب تطلعاتك المستقبلية.`
+              : `Modern tools and reliable services designed to power your digital operations.`;
+            visualPrompt = 'Modern tech dashboard and digital monitoring monitors';
+            searchKeywords = ['cloud dashboard', 'tech enterprise monitoring'];
           }
         }
       }
 
-      // 2. Arabic Language Fidelity Enforcement
+      // 2. Arabic Language Fidelity & Brand Leakage Enforcement
       if (isArabic) {
-        // If headline is purely English or default English outro, rewrite in Arabic
-        if (headline.includes('Try Muejam Studio Free') || (idx === rawScenes.length - 1 && !headline.includes('معجم'))) {
-          headline = 'جرّب معجم ستوديو مجاناً | studio.muejam.com';
+        const isOutro = idx === rawScenes.length - 1;
+        const bName = brandIdentity?.brandName || 'غيمة';
+        const bDomain = brandIdentity?.websiteUrl || 'ghaymah.systems';
+        const bCta = brandIdentity?.ctaHeadlineAr || `ابدأ مشروعك مع ${bName} | ${bDomain}`;
+
+        if (isOutro) {
+          if (brandIdentity && brandIdentity.brandKey !== 'muejam') {
+            headline = bCta;
+          } else if (headline.includes('Try Muejam Studio Free') || !headline.includes('معجم')) {
+            headline = 'جرّب معجم ستوديو مجاناً | studio.muejam.com';
+          }
         } else if (headline === 'Save. Browse. Reuse.' || headline.toLowerCase().includes('save. browse')) {
-          headline = 'احفظ. تصفح. أعد الاستخدام.';
+          headline = 'أداء متفوق. سرعة. أمان.';
         } else if (!/[\u0600-\u06FF]/.test(headline)) {
-          // If headline has zero Arabic characters, provide a localized title
           headline = idx === 0
-            ? 'المونتاج الاحترافي بلمسة ذكاء اصطناعي'
-            : (idx === 1 ? 'احفظ. تصفح. أعد الاستخدام.' : 'أدوات متطورة لإنتاج أسرع');
+            ? `حلول ذكية مع ${bName}`
+            : (idx === 1 ? 'أداء فائق وموثوقية سحابية' : 'بنية تحتية متطورة لنموك');
         }
 
         if (!/[\u0600-\u06FF]/.test(script)) {
-          script = 'معجم ستوديو يمنحك كل ما تحتاجه لإنتاج فيديوهات احترافية مميزة تروي قصتك بأعلى جودة.';
+          script = `${bName} يمنحك كل ما تحتاجه للارتقاء بأعمالك ومشاريعك بأعلى جودة وموثوقية.`;
+        }
+
+        // Scrub any accidental Muejam leakage if this is an external brand project
+        if (brandIdentity && brandIdentity.brandKey !== 'muejam') {
+          headline = headline.replace(/studio\.muejam\.com/gi, bDomain);
+          headline = headline.replace(/جرّب\s*معجم\s*ستوديو\s*مجان[اًا]/gi, bCta);
+          headline = headline.replace(/معجم\s*ستوديو/gi, bName);
+          script = script.replace(/studio\.muejam\.com/gi, bDomain);
+          script = script.replace(/جرّب\s*معجم\s*ستوديو\s*مجان[اًا]/gi, bCta);
+          script = script.replace(/معجم\s*ستوديو/gi, bName);
         }
       }
 
@@ -1001,11 +1144,318 @@ JSON Schema format:
     primaryColor?: string;
     logoUrl?: string;
     screenshotUrl?: string;
+    websiteUrl?: string;
+    ctaButtonText?: string;
     referenceStyleProfile?: ReferenceVideoStyleProfile;
     referenceStyleStrength?: ReferenceStyleStrength;
     visualDesignSpec?: SceneVisualDesignSpec;
+    previousLayout?: any;
   }): MotionGraphicsDocument {
     return SceneMotionDesigner.designMotionDocumentForScene(params);
+  }
+
+  /**
+   * Disambiguates and selects the single relevant brand logo for the video brief
+   * when one or multiple company logos exist in the project's Media Library.
+   */
+  public static selectRelevantBrandLogo(
+    brandAssets?: PreGenBrandAsset[],
+    creativeBrief?: string
+  ): { asset: PreGenBrandAsset; confidence: number; reason: string } | undefined {
+    if (!brandAssets || brandAssets.length === 0) return undefined;
+
+    const logoCandidates = brandAssets.filter(
+      (a) =>
+        a.mediaType === 'image' &&
+        (a.role === 'logo' ||
+          a.visionAnalysis?.canonicalRole === 'logo' ||
+          a.visionAnalysis?.categories?.includes('company_logo') ||
+          a.visionAnalysis?.categories?.includes('brand_symbol'))
+    );
+
+    if (logoCandidates.length === 0) return undefined;
+
+    const briefLower = (creativeBrief || '').toLowerCase();
+    const BRAND_SYNONYM_GROUPS: string[][] = [
+      ['muejam', 'معجم', 'مُعجم', 'استوديو معجم', 'معجم ستوديو', 'muejam studio'],
+      ['ghaymah', 'غيمة', 'غيمه', 'سحابة غيمة', 'ghaymah cloud'],
+    ];
+
+    // Identify which brand groups are mentioned in the creative brief
+    const briefMentionedGroups = BRAND_SYNONYM_GROUPS.filter((group) =>
+      group.some((term) => briefLower.includes(term))
+    );
+
+    const scored = logoCandidates.map((logo) => {
+      const vision = logo.visionAnalysis;
+      const assetCorpus = [
+        logo.name || '',
+        vision?.brandName || '',
+        vision?.extractedText || '',
+        ...(vision?.visibleText || []),
+        vision?.description || '',
+        ...(vision?.semanticTags || []),
+      ]
+        .join(' ')
+        .toLowerCase();
+
+      let score = typeof vision?.confidence === 'number' ? vision.confidence * 0.6 + 0.25 : 0.78;
+      let reason = vision?.brandName
+        ? `شعار العلامة التجارية (${vision.brandName}) متوافق مع سياق الفيديو`
+        : `شعار العلامة التجارية المرفوع في أصول المشروع`;
+
+      // Check direct brand name match in brief
+      const detectedBrand = (vision?.brandName || '').trim().toLowerCase();
+      if (detectedBrand && detectedBrand.length >= 2 && briefLower.includes(detectedBrand)) {
+        score = Math.max(score, 0.94);
+        reason = `تطابق مباشر لشعار العلامة التجارية "${vision?.brandName}" مع موضوع الفيديو`;
+      }
+
+      // Check synonym group match / conflict
+      for (const group of BRAND_SYNONYM_GROUPS) {
+        const assetMatchesGroup = group.some((term) => assetCorpus.includes(term));
+        const briefMatchesGroup = group.some((term) => briefLower.includes(term));
+
+        if (assetMatchesGroup && briefMatchesGroup) {
+          score = Math.max(score, 0.95);
+          reason = `تم اختيار شعار "${vision?.brandName || group[1] || logo.name}" لتطابقه مع العلامة التجارية المذكورة في وصف الفيديو`;
+        } else if (assetMatchesGroup && !briefMatchesGroup && briefMentionedGroups.length > 0) {
+          // Explicit brand conflict (e.g., Ghaymah logo when brief is about Muejam Studio)
+          score = 0.20;
+          reason = `شعار لعلامة تجارية أخرى غير مذكورة في وصف الفيديو`;
+        }
+      }
+
+      // Also check if detectedBrand is explicitly a different brand not in brief while another logo matches
+      if (
+        detectedBrand &&
+        detectedBrand.length >= 3 &&
+        !briefLower.includes(detectedBrand) &&
+        logoCandidates.length > 1
+      ) {
+        const hasMatchingSibling = logoCandidates.some((other) => {
+          if (other.id === logo.id) return false;
+          const otherBrand = (other.visionAnalysis?.brandName || other.name || '').toLowerCase();
+          return otherBrand.length >= 2 && briefLower.includes(otherBrand);
+        });
+        if (hasMatchingSibling) {
+          score = Math.min(score, 0.30);
+        }
+      }
+
+      // Bonus for alpha transparency
+      if (vision?.hasTransparency) {
+        score = Math.min(0.99, score + 0.04);
+      }
+
+      return { asset: logo, confidence: Number(score.toFixed(2)), reason };
+    });
+
+    scored.sort((a, b) => b.confidence - a.confidence);
+    const best = scored[0];
+    if (!best || best.confidence < 0.50) {
+      return undefined;
+    }
+    return best;
+  }
+
+  /**
+   * Multi-factor semantic scoring of a project asset for a given scene.
+   * Enforces Confidence-Aware Selection:
+   * - High (>= 0.75): auto-select
+   * - Medium (0.50 - 0.74): select with concise reason
+   * - Low (< 0.50): reject (fall back to stock, generated visual, or Motion Graphics)
+   */
+  private static scoreAssetForScene(params: {
+    asset: PreGenBrandAsset;
+    rawScene: any;
+    sceneIndex: number;
+    totalScenes: number;
+    stage: NarrativeStage;
+    creativeBrief?: string;
+    usageCount: number;
+    selectedBrandLogoId?: string;
+  }): { score: number; confidenceTier: 'high' | 'medium' | 'low'; reason: string } {
+    const {
+      asset,
+      rawScene,
+      sceneIndex,
+      totalScenes,
+      stage,
+      creativeBrief,
+      usageCount,
+      selectedBrandLogoId,
+    } = params;
+
+    if (asset.role === 'background_music' || asset.mediaType === 'audio') {
+      return { score: 0, confidenceTier: 'low', reason: 'ملف صوتي' };
+    }
+
+    // If this asset is a logo, only allow the disambiguated relevant brand logo, and only on intro/outro scenes
+    if (
+      asset.role === 'logo' ||
+      asset.visionAnalysis?.canonicalRole === 'logo' ||
+      asset.visionAnalysis?.categories?.includes('company_logo')
+    ) {
+      if (selectedBrandLogoId && asset.id !== selectedBrandLogoId) {
+        return {
+          score: 0.15,
+          confidenceTier: 'low',
+          reason: 'شعار لعلامة تجارية غير مطابقة لموضوع الفيديو',
+        };
+      }
+      if (stage === 'cta' || sceneIndex === totalScenes - 1) {
+        return {
+          score: 0.92,
+          confidenceTier: 'high',
+          reason: `شعار العلامة التجارية في مشهد الختام والدعوة لاتخاذ إجراء (CTA)`,
+        };
+      }
+      if (stage === 'hook' && sceneIndex === 0 && rawScene.assignedAssetId === asset.id) {
+        return {
+          score: 0.84,
+          confidenceTier: 'high',
+          reason: `شعار العلامة التجارية في المشهد الافتتاحي`,
+        };
+      }
+      return {
+        score: 0.35,
+        confidenceTier: 'low',
+        reason: 'يُفضل وضع الشعار في الافتتاحية أو الختام أو كعلامة مائية فقط',
+      };
+    }
+
+    const vision = asset.visionAnalysis;
+    const briefLower = (creativeBrief || '').toLowerCase();
+
+    // Generic brand conflict check on non-logo assets (prevents platform or third-party asset cross-contamination)
+    const detectedBrand = (vision?.brandName || '').trim().toLowerCase();
+    if (detectedBrand && detectedBrand.length >= 3) {
+      const briefMentionsDetected = briefLower.includes(detectedBrand);
+      const isPlatformLeakage = (detectedBrand.includes('muejam') || detectedBrand.includes('معجم')) && !briefLower.includes('muejam') && !briefLower.includes('معجم');
+      if (isPlatformLeakage || (!briefMentionsDetected && (detectedBrand.includes('ghaymah') || detectedBrand.includes('غيمة')) && !briefLower.includes('ghaymah') && !briefLower.includes('غيمة'))) {
+        return {
+          score: 0.15,
+          confidenceTier: 'low',
+          reason: `الأصل ينتمي لعلامة تجارية مختلفة (${vision?.brandName}) عن موضوع الفيديو`,
+        };
+      }
+    }
+
+    let score = 0.35;
+    const reasons: string[] = [];
+
+    // 1. Direct LLM assignment boost
+    if (rawScene.assignedAssetId && rawScene.assignedAssetId === asset.id) {
+      score += 0.32;
+      reasons.push('مختار سياقياً لهذا المشهد');
+    }
+
+    // 2. Explicit user assignment by scene index or narrative stage
+    if (typeof asset.assignedSceneIndex === 'number' && asset.assignedSceneIndex === sceneIndex) {
+      score += 0.40;
+      reasons.push(`معيّن للمشهد رقم ${sceneIndex + 1}`);
+    } else if (asset.assignedSceneStage && asset.assignedSceneStage === stage) {
+      score += 0.28;
+      reasons.push(`مناسب لمرحلة المشهد (${stage})`);
+    }
+
+    // 3. Role & Narrative Stage alignment
+    const role = asset.role;
+    if (
+      role === 'ui_screenshot' &&
+      stage !== 'cta'
+    ) {
+      const isPrimaryDemoStage = stage === 'core_explanation' || stage === 'solution' || stage === 'setup' || stage === 'proof' || sceneIndex >= 1;
+      score += isPrimaryDemoStage ? 0.34 : 0.24;
+      reasons.push('لقطة شاشة لواجهة التطبيق توضح شرح الميزة عملياً');
+    } else if (
+      role === 'product_image' &&
+      stage !== 'cta'
+    ) {
+      score += 0.32;
+      reasons.push('صورة منتج تبرز الحل الرئيسي في المشهد');
+    } else if (role === 'main_footage' && (stage === 'hook' || stage === 'setup' || stage === 'problem')) {
+      score += 0.26;
+      reasons.push('لقطة مرئية رئيسية مناسبة لافتتاحية أو تمهيد المشهد');
+    } else if (role === 'supporting_visual' && stage !== 'cta') {
+      score += 0.24;
+      reasons.push('عنصر بصري داعم يعزز فكرة المشهد');
+    }
+
+    // 4. Vision suggestedStage alignment
+    if (vision?.suggestedStage && vision.suggestedStage === stage) {
+      score += 0.14;
+    }
+
+    // 5. Semantic keyword overlap between scene text and Vision analysis
+    const sceneText = [
+      rawScene.name || '',
+      rawScene.headlineText || '',
+      rawScene.scriptSegment || '',
+      rawScene.visualPrompt || '',
+      ...(Array.isArray(rawScene.searchKeywords) ? rawScene.searchKeywords : []),
+    ]
+      .join(' ')
+      .toLowerCase();
+
+    const assetTokens = [
+      asset.name || '',
+      vision?.description || '',
+      vision?.extractedText || '',
+      vision?.brandName || '',
+      ...(vision?.semanticTags || []),
+      ...(vision?.objects || []),
+    ]
+      .join(' ')
+      .toLowerCase()
+      .split(/[\s,،.|/_-]+/)
+      .filter((w) => w.length >= 3);
+
+    const uniqueAssetTokens = Array.from(new Set(assetTokens));
+    let matchedTokens = 0;
+    for (const token of uniqueAssetTokens) {
+      if (sceneText.includes(token)) {
+        matchedTokens++;
+      }
+    }
+    if (matchedTokens > 0) {
+      const semanticBoost = Math.min(0.24, matchedTokens * 0.06);
+      score += semanticBoost;
+      if (reasons.length === 0) {
+        reasons.push('تطابق دلالي بين محتوى الصورة وسيناريو المشهد');
+      }
+    }
+
+    // 6. Factor in Vision confidence & quality
+    if (typeof vision?.confidence === 'number') {
+      score = score * (0.78 + 0.22 * vision.confidence);
+    }
+    if (vision?.qualityIssues && vision.qualityIssues.length > 0) {
+      score -= 0.08;
+    }
+
+    // 7. Strong anti-duplication penalty so distinct screenshots are distributed across scenes
+    if (usageCount > 0 && (role as string) !== 'logo') {
+      score -= 0.55 * usageCount;
+    } else if (usageCount > 0 && asset.reusable) {
+      score -= 0.18 * usageCount;
+    }
+
+    const clampedScore = Number(Math.max(0, Math.min(0.99, score)).toFixed(2));
+    const confidenceTier: 'high' | 'medium' | 'low' =
+      clampedScore >= 0.75 ? 'high' : clampedScore >= 0.50 ? 'medium' : 'low';
+
+    const finalReason =
+      reasons.length > 0
+        ? reasons[0]
+        : vision?.suggestedUsageRationale || 'مناسب بصرياً لسياق المشهد';
+
+    return {
+      score: clampedScore,
+      confidenceTier,
+      reason: finalReason,
+    };
   }
 
   /**
@@ -1025,7 +1475,10 @@ JSON Schema format:
     generateVisualFallbacks?: boolean;
     referenceStyleProfile?: ReferenceVideoStyleProfile;
     referenceStyleStrength?: ReferenceStyleStrength;
-  }): Promise<GeneratedDirectorScene[]> {
+  }): Promise<{
+    resolvedScenes: GeneratedDirectorScene[];
+    assetSelectionDiagnostics: AssetSelectionDiagnostic[];
+  }> {
     const { scenes, creativeBrief, aspectRatio, includeStock, voiceId, voiceName, generateNarration, projectId, rawMusicIntent, brandAssets, generateVisualFallbacks, referenceStyleProfile, referenceStyleStrength } = params;
 
     // 1. Stock Visual Provider (Pixabay)
@@ -1045,9 +1498,44 @@ JSON Schema format:
     const orientation = aspectRatio === '9:16' ? 'vertical' : (aspectRatio === '16:9' ? 'horizontal' : 'all');
     const resolvedScenes: GeneratedDirectorScene[] = [];
     const consumedAssetIds = new Set<string>();
+    const assetUsageCounts = new Map<string, number>();
+    const validBrandAssetIds = new Set<string>((brandAssets || []).map((a) => a.id).filter(Boolean));
+    const relevantLogoMatch = this.selectRelevantBrandLogo(brandAssets, creativeBrief);
+    const relevantLogoAsset = relevantLogoMatch?.asset;
+    const resolvedBrand = BrandIdentityResolver.resolve({
+      creativeBrief,
+      brandAssets,
+      selectedLogoUrl: relevantLogoAsset?.url,
+    });
     const usedStockUrls = new Set<string>();
     let hasUsedKeyboardClip = false;
     let previousLayout: any = undefined;
+    let matchedScreenshotSceneCounter = 0;
+
+    // Track per-asset diagnostics across all scenes
+    const assetDiagTracker = new Map<
+      string,
+      {
+        asset: PreGenBrandAsset;
+        bestScore: number;
+        bestReason: string;
+        selectedSceneIds: string[];
+        selectedSceneNames: string[];
+      }
+    >();
+
+    for (const ba of brandAssets || []) {
+      if (!ba.id || ba.role === 'background_music' || ba.mediaType === 'audio') continue;
+      assetDiagTracker.set(ba.id, {
+        asset: ba,
+        bestScore: 0,
+        bestReason: ba.visionStatus !== 'completed' && !ba.visionAnalysis
+          ? 'لم يتم اكتمال التحليل البصري (Vision Analysis) لهذا الأصل قبل التخطيط'
+          : 'لم يتجاوز عتبة التطابق الدلالي مع مشاهد الفيديو',
+        selectedSceneIds: [],
+        selectedSceneNames: [],
+      });
+    }
 
     for (let i = 0; i < scenes.length; i++) {
       const raw = scenes[i];
@@ -1061,9 +1549,64 @@ JSON Schema format:
         ? raw.narrativeStage
         : (i === 0 ? 'hook' : i === scenes.length - 1 ? 'cta' : 'core_explanation');
 
-      // Reference-guided visual fidelity: when referenceStyleProfile is active,
-      // narrative scenes default to 'motion' so the reference style's palette, typography,
-      // and motion primitives drive the visual design without stock video contamination.
+      // --- STEP A: AUTHORITATIVE VOICEOVER GENERATION FIRST ---
+      // Generate narration first so the actual spoken audio duration drives scene duration
+      // and Motion Graphics duration without ever truncating sentences.
+      const scriptText = (raw.scriptSegment || '').trim();
+      let narrationTargetDuration = raw.duration;
+      let narrationAudioUrl: string | undefined = undefined;
+      let narrationAssetId: string | undefined = undefined;
+      let narrationGenId: string | undefined = undefined;
+      let narrationStatus: 'generated' | 'pending' | 'not_requested' | 'failed' = 'pending';
+      let narrationError: string | undefined = undefined;
+
+      if (scriptText) {
+        if (generateNarration && process.env.ELEVENLABS_API_KEY) {
+          try {
+            const voiceResult = await this.generateVoiceoverForScene({
+              text: scriptText,
+              voiceId,
+              voiceName,
+              projectId,
+            });
+            narrationAudioUrl = voiceResult.audioUrl;
+            narrationAssetId = voiceResult.assetId;
+            narrationGenId = voiceResult.generationId;
+            narrationTargetDuration = voiceResult.duration;
+            narrationStatus = 'generated';
+          } catch (voiceErr: any) {
+            console.warn(`[SceneDirectorService] Voiceover generation failed for scene ${i + 1}:`, voiceErr?.message);
+            narrationStatus = 'failed';
+            narrationError = voiceErr?.message || 'Voiceover generation failed';
+          }
+        } else if (!process.env.ELEVENLABS_API_KEY) {
+          narrationStatus = 'pending';
+          narrationError = 'مفتاح ELEVENLABS_API_KEY غير مهيأ على الخادم';
+        } else {
+          narrationStatus = 'not_requested';
+        }
+      }
+
+      // Preserve visual scene duration to honor user-selected target duration and narrative structure.
+      // A short voiceover must NEVER collapse the visual scene!
+      // Only expand the scene if spoken narration is longer than planned duration, preventing audio truncation.
+      const effectiveSceneDuration =
+        narrationStatus === 'generated' && narrationTargetDuration > 0
+          ? Math.max(raw.duration, Number((0.10 + narrationTargetDuration + 0.20).toFixed(2)))
+          : raw.duration;
+
+      const narrationIntent: SceneNarrationIntent = {
+        text: scriptText,
+        voiceId,
+        voiceName,
+        targetDuration: narrationTargetDuration,
+        audioUrl: narrationAudioUrl,
+        assetId: narrationAssetId,
+        generationId: narrationGenId,
+        status: narrationStatus,
+        errorMessage: narrationError,
+      };
+
       const isReferenceDriven = Boolean(referenceStyleProfile);
       let visualType: 'video' | 'image' | 'motion' | 'scene' = (raw.visualAssetType === 'motion' || raw.visualAssetType === 'scene' || isReferenceDriven)
         ? 'motion'
@@ -1079,63 +1622,46 @@ JSON Schema format:
       let userAssetId: string | undefined = undefined;
       let userAssetName: string | undefined = undefined;
       let userAssetRole: PreGenAssetRole | undefined = undefined;
+      let selectionReason: string | undefined = undefined;
+      let selectionConfidence: number | undefined = undefined;
+      let selectionConfidenceTier: 'high' | 'medium' | 'low' | undefined = undefined;
       let resolvedMotionDoc: MotionGraphicsDocument | undefined = undefined;
 
-      // 1. Match User Provided Brand Assets
+      // 1. Confidence-Aware Semantic Asset Matching from Project Media Library
       let matchedUserAsset: PreGenBrandAsset | undefined = undefined;
       if (brandAssets && brandAssets.length > 0) {
-        // Direct LLM assignment via assignedAssetId
-        if (raw.assignedAssetId) {
-          matchedUserAsset = brandAssets.find(a => a.id === raw.assignedAssetId);
-        }
+        const candidates = brandAssets
+          .filter((a) => validBrandAssetIds.has(a.id) && a.url && a.role !== 'background_music' && a.mediaType !== 'audio')
+          .map((asset) => {
+            const evalRes = this.scoreAssetForScene({
+              asset,
+              rawScene: raw,
+              sceneIndex: i,
+              totalScenes: scenes.length,
+              stage,
+              creativeBrief,
+              usageCount: assetUsageCounts.get(asset.id) || 0,
+              selectedBrandLogoId: relevantLogoAsset?.id,
+            });
+            const tracked = assetDiagTracker.get(asset.id);
+            if (tracked && evalRes.score >= tracked.bestScore) {
+              tracked.bestScore = evalRes.score;
+              tracked.bestReason = evalRes.reason;
+            }
+            return { asset, ...evalRes };
+          })
+          .sort((a, b) => b.score - a.score);
 
-        // Dedicated Outro Brand Card: Bind user logo to final CTA scene
-        if (!matchedUserAsset && (stage === 'cta' || i === scenes.length - 1)) {
-          matchedUserAsset = brandAssets.find(a => a.role === 'logo');
-        }
-
-        // UI Screenshot or Product Demo: Bind to core demonstration scene
-        if (!matchedUserAsset && (stage === 'core_explanation' || stage === 'solution' || stage === 'setup' || i === 2)) {
-          matchedUserAsset = brandAssets.find(a =>
-            (a.role === 'ui_screenshot' || a.role === 'product_image') && !consumedAssetIds.has(a.id)
-          );
-        }
-
-        // Explicit scene index or narrative stage match
-        if (!matchedUserAsset) {
-          matchedUserAsset = brandAssets.find(a =>
-            a.role !== 'logo' && a.role !== 'background_music' && (
-              (typeof a.assignedSceneIndex === 'number' && a.assignedSceneIndex === i) ||
-              (a.assignedSceneStage && a.assignedSceneStage === stage)
-            )
-          );
-        }
-
-        // Vision analysis suggested stage match
-        if (!matchedUserAsset) {
-          matchedUserAsset = brandAssets.find(a =>
-            a.role !== 'logo' && a.role !== 'background_music' &&
-            !consumedAssetIds.has(a.id) &&
-            a.visionAnalysis?.suggestedStage === stage
-          );
-        }
-
-        // Fallback to unconsumed asset matching narrative role
-        if (!matchedUserAsset) {
-          matchedUserAsset = brandAssets.find(a =>
-            a.role !== 'logo' && a.role !== 'background_music' &&
-            !consumedAssetIds.has(a.id) &&
-            (
-              (a.role === 'main_footage' && (stage === 'hook' || stage === 'setup')) ||
-              (a.role === 'product_image' && (stage === 'solution' || stage === 'proof' || stage === 'core_explanation')) ||
-              (a.role === 'ui_screenshot' && (stage === 'core_explanation' || stage === 'setup')) ||
-              (a.role === 'supporting_visual')
-            )
-          );
+        const bestCandidate = candidates[0];
+        if (bestCandidate && bestCandidate.score >= 0.50) {
+          matchedUserAsset = bestCandidate.asset;
+          selectionReason = bestCandidate.reason;
+          selectionConfidence = bestCandidate.score;
+          selectionConfidenceTier = bestCandidate.confidenceTier;
         }
       }
 
-      if (matchedUserAsset) {
+      if (matchedUserAsset && validBrandAssetIds.has(matchedUserAsset.id)) {
         defaultVisualUrl = matchedUserAsset.url;
         visualType = matchedUserAsset.mediaType === 'audio' ? 'image' : matchedUserAsset.mediaType;
         slotFit = (matchedUserAsset.role === 'product_image' || matchedUserAsset.role === 'ui_screenshot' || matchedUserAsset.role === 'logo') ? 'contain' : 'cover';
@@ -1144,26 +1670,53 @@ JSON Schema format:
         userAssetId = matchedUserAsset.id;
         userAssetName = matchedUserAsset.name;
         userAssetRole = matchedUserAsset.role;
+        assetUsageCounts.set(matchedUserAsset.id, (assetUsageCounts.get(matchedUserAsset.id) || 0) + 1);
         if (!matchedUserAsset.reusable && matchedUserAsset.role !== 'logo') {
           consumedAssetIds.add(matchedUserAsset.id);
         }
 
-        if (matchedUserAsset.role === 'ui_screenshot' || raw.visualAssetType === 'motion' || raw.visualDesign?.compositionLayout === 'product_walkthrough' || raw.visualDesign?.compositionLayout === 'product_browser_frame') {
-          // Wrap UI screenshot in a high-fidelity desktop app / browser frame
+        const tracked = assetDiagTracker.get(matchedUserAsset.id);
+        if (tracked) {
+          tracked.selectedSceneIds.push(sceneId);
+          tracked.selectedSceneNames.push(raw.name || `المشهد ${i + 1}`);
+          tracked.bestReason = selectionReason || tracked.bestReason;
+        }
+
+        const isScreenshotOrProduct = matchedUserAsset.role === 'ui_screenshot' || matchedUserAsset.role === 'product_image';
+        if (isScreenshotOrProduct) {
+          matchedScreenshotSceneCounter++;
+        }
+
+        // Balance presentation across the video:
+        // Alternate between interactive Motion Graphics UI showcase frames (product_browser_frame / product_callout_annotations / product_feature_zoom)
+        // and native Timeline image clips with smooth scale/pan choreography so the user's uploaded images are both
+        // framed dynamically in scenes AND materialized as direct editable image clips on the Timeline.
+        const shouldUseMotionShowcase =
+          stage === 'cta' ||
+          matchedUserAsset.role === 'logo' ||
+          stage === 'core_explanation' ||
+          stage === 'solution' ||
+          (isScreenshotOrProduct && matchedScreenshotSceneCounter % 2 === 1);
+
+        if (shouldUseMotionShowcase) {
           visualType = 'motion';
           const isArabicText = /[\u0600-\u06FF]/.test(raw.headlineText || raw.name || raw.scriptSegment || creativeBrief || '');
           try {
             resolvedMotionDoc = this.generateMotionDocumentForScene({
-              scene: raw,
-              duration: raw.duration,
+              scene: { ...raw, order: i },
+              duration: effectiveSceneDuration,
               aspectRatio,
               isArabic: isArabicText,
-              primaryColor: referenceStyleProfile?.visualStyle?.palette?.primary || '#00B4D8',
-              logoUrl: brandAssets?.find(a => a.role === 'logo')?.url,
-              screenshotUrl: matchedUserAsset.url,
+              primaryColor: resolvedBrand.palette.primary || referenceStyleProfile?.visualStyle?.palette?.primary || '#0284C7',
+              brandName: resolvedBrand.brandName,
+              websiteUrl: resolvedBrand.websiteUrl,
+              ctaButtonText: resolvedBrand.ctaHeadlineAr,
+              logoUrl: relevantLogoAsset?.url || (matchedUserAsset.role === 'logo' ? matchedUserAsset.url : undefined),
+              screenshotUrl: matchedUserAsset.role !== 'logo' ? matchedUserAsset.url : undefined,
               referenceStyleProfile,
               referenceStyleStrength,
               visualDesignSpec: raw.visualDesign,
+              previousLayout,
             });
             slotSourceType = 'user_provided';
             slotStatus = 'resolved';
@@ -1171,33 +1724,67 @@ JSON Schema format:
               previousLayout = resolvedMotionDoc.layoutId;
             }
           } catch (mErr) {
-            console.warn(`[SceneDirectorService] Motion document compilation for UI screenshot failed:`, mErr);
+            console.warn(`[SceneDirectorService] Motion document compilation for user asset failed:`, mErr);
+            visualType = 'image';
           }
+        } else {
+          // Materialize directly as a native Timeline image clip with smooth scale/pan choreography
+          visualType = 'image';
+          resolvedMotionDoc = undefined;
         }
       } else if (visualType === 'motion') {
-        const logoAsset = brandAssets?.find(a => a.role === 'logo');
-        const screenshotAsset = brandAssets?.find(a => a.role === 'ui_screenshot' || a.role === 'product_image');
+        const logoAsset = relevantLogoAsset;
+        const isDemoStage = raw.stage === 'solution' || raw.stage === 'core_explanation' || raw.stage === 'demonstration';
+        const screenshotAsset = isDemoStage
+          ? brandAssets?.find(
+              (a) =>
+                (a.role === 'ui_screenshot' || a.role === 'product_image') &&
+                !consumedAssetIds.has(a.id)
+            )
+          : undefined;
+        if (screenshotAsset) {
+          consumedAssetIds.add(screenshotAsset.id);
+          assetUsageCounts.set(screenshotAsset.id, (assetUsageCounts.get(screenshotAsset.id) || 0) + 1);
+          matchedUserAsset = screenshotAsset;
+          defaultVisualUrl = screenshotAsset.url;
+          userAssetId = screenshotAsset.id;
+          userAssetName = screenshotAsset.name;
+          userAssetRole = screenshotAsset.role;
+          selectionReason = 'لقطة شاشة مناسبة للعرض التوضيحي للمشهد';
+          selectionConfidence = 0.78;
+          selectionConfidenceTier = 'high';
+          const tracked = assetDiagTracker.get(screenshotAsset.id);
+          if (tracked) {
+            tracked.selectedSceneIds.push(sceneId);
+            tracked.selectedSceneNames.push(raw.name || `المشهد ${i + 1}`);
+            tracked.bestScore = Math.max(tracked.bestScore, 0.78);
+            tracked.bestReason = selectionReason;
+          }
+        }
         const isArabicText = /[\u0600-\u06FF]/.test(raw.headlineText || raw.name || raw.scriptSegment || creativeBrief || '');
         try {
           resolvedMotionDoc = this.generateMotionDocumentForScene({
-            scene: raw,
-            duration: raw.duration,
+            scene: { ...raw, order: i },
+            duration: effectiveSceneDuration,
             aspectRatio,
             isArabic: isArabicText,
-            primaryColor: referenceStyleProfile?.visualStyle?.palette?.primary || '#00B4D8',
+            primaryColor: resolvedBrand.palette.primary || referenceStyleProfile?.visualStyle?.palette?.primary || '#2563EB',
+            brandName: resolvedBrand.brandName,
+            websiteUrl: resolvedBrand.websiteUrl,
+            ctaButtonText: resolvedBrand.ctaHeadlineAr,
             logoUrl: logoAsset?.url,
             screenshotUrl: screenshotAsset?.url,
             referenceStyleProfile,
             referenceStyleStrength,
             visualDesignSpec: raw.visualDesign,
+            previousLayout,
           });
-          slotSourceType = 'generated';
+          slotSourceType = screenshotAsset ? 'user_provided' : 'generated';
           const isDemoGenuinelyMissing = (stage === 'core_explanation' || stage === 'solution') && !screenshotAsset;
           slotStatus = isDemoGenuinelyMissing ? 'unresolved' : 'resolved';
           if (isDemoGenuinelyMissing) {
             userAssetRole = 'ui_screenshot';
           }
-          defaultVisualUrl = undefined;
           if (resolvedMotionDoc?.layoutId) {
             previousLayout = resolvedMotionDoc.layoutId;
           }
@@ -1406,56 +1993,7 @@ JSON Schema format:
         slotStatus = 'unresolved';
       }
 
-      // --- AUDIO INTENT RESOLUTION ---
-      // A. Narration (Voiceover)
-      const scriptText = (raw.scriptSegment || '').trim();
-      let narrationTargetDuration = raw.duration;
-      let narrationAudioUrl: string | undefined = undefined;
-      let narrationAssetId: string | undefined = undefined;
-      let narrationGenId: string | undefined = undefined;
-      let narrationStatus: 'generated' | 'pending' | 'not_requested' | 'failed' = 'pending';
-      let narrationError: string | undefined = undefined;
-
-      if (scriptText) {
-        if (generateNarration && process.env.ELEVENLABS_API_KEY) {
-          try {
-            const voiceResult = await this.generateVoiceoverForScene({
-              text: scriptText,
-              voiceId,
-              voiceName,
-              projectId,
-            });
-            narrationAudioUrl = voiceResult.audioUrl;
-            narrationAssetId = voiceResult.assetId;
-            narrationGenId = voiceResult.generationId;
-            narrationTargetDuration = voiceResult.duration;
-            narrationStatus = 'generated';
-          } catch (voiceErr: any) {
-            console.warn(`[SceneDirectorService] Voiceover generation failed for scene ${i + 1}:`, voiceErr?.message);
-            narrationStatus = 'failed';
-            narrationError = voiceErr?.message || 'Voiceover generation failed';
-          }
-        } else if (!process.env.ELEVENLABS_API_KEY) {
-          narrationStatus = 'pending';
-          narrationError = 'مفتاح ELEVENLABS_API_KEY غير مهيأ على الخادم';
-        } else {
-          narrationStatus = 'not_requested';
-        }
-      }
-
-      const narrationIntent: SceneNarrationIntent = {
-        text: scriptText,
-        voiceId,
-        voiceName,
-        targetDuration: narrationTargetDuration,
-        audioUrl: narrationAudioUrl,
-        assetId: narrationAssetId,
-        generationId: narrationGenId,
-        status: narrationStatus,
-        errorMessage: narrationError,
-      };
-
-      // B. Sound Effects (SFX via SFXMint CC0)
+      // --- B. Sound Effects (SFX via SFXMint CC0) ---
       const rawSfxList: any[] = Array.isArray(raw.soundEffects) && raw.soundEffects.length > 0
         ? raw.soundEffects
         : [
@@ -1509,8 +2047,8 @@ JSON Schema format:
           id: sfxId,
           description: rawSfx.description || `مؤثر صوتي للمشهد ${i + 1}`,
           searchKeywords: sfxKeywords,
-          startOffsetSec: Math.max(0, Math.min(raw.duration - 0.5, Number(rawSfx.startOffsetSec) || 0)),
-          durationSec: Math.min(raw.duration, matchedDuration),
+          startOffsetSec: Math.max(0, Math.min(effectiveSceneDuration - 0.5, Number(rawSfx.startOffsetSec) || 0)),
+          durationSec: Math.min(effectiveSceneDuration, matchedDuration),
           volume: Math.max(0.10, Math.min(0.35, Number(rawSfx.volume) || 0.25)),
           audioUrl: matchedAudioUrl,
           title: matchedTitle,
@@ -1544,9 +2082,11 @@ JSON Schema format:
         reasonUnavailable: 'لا يتوفر مزود توليد موسيقى (Music Provider) مثبت في مستودع المشروع حالياً.',
       };
 
-      // Valid animation
+      // Valid animation (for native image clips, prefer purposeful scale/pan entrance)
       const validAnimTypes = ['fade', 'slide', 'scale', 'pop'];
-      const inType = validAnimTypes.includes(raw.animationInType) ? raw.animationInType : 'slide';
+      const inType = visualType === 'image'
+        ? (i % 2 === 0 ? 'scale' : 'slide')
+        : (validAnimTypes.includes(raw.animationInType) ? raw.animationInType : 'slide');
       const validDirs = ['up', 'down', 'left', 'right'];
       const inDir = validDirs.includes(raw.animationInDirection) ? raw.animationInDirection : 'up';
 
@@ -1563,11 +2103,73 @@ JSON Schema format:
         transPreset = 'cross_dissolve';
       }
 
+      // Build SceneAssetSelection manifest with verified project asset IDs
+      const selectedManifestItems: SceneAssetSelectionItem[] = [];
+      if (matchedUserAsset && validBrandAssetIds.has(matchedUserAsset.id)) {
+        const mappedRole: SceneAssetSelectionItem['role'] =
+          matchedUserAsset.role === 'logo'
+            ? 'logo'
+            : matchedUserAsset.role === 'product_image'
+              ? 'product'
+              : matchedUserAsset.role === 'ui_screenshot'
+                ? 'screenshot'
+                : matchedUserAsset.role === 'main_footage'
+                  ? 'primary_visual'
+                  : 'supporting_visual';
+
+        selectedManifestItems.push({
+          assetId: matchedUserAsset.id,
+          assetName: matchedUserAsset.name,
+          assetUrl: matchedUserAsset.url,
+          role: mappedRole,
+          reason: selectionReason || 'مناسب لسياق المشهد',
+          confidence: selectionConfidence ?? 0.85,
+          confidenceTier: selectionConfidenceTier || 'high',
+        });
+      }
+
+      // Include relevant brand logo in the manifest when this scene features the brand logo (opening, product demo, or closing CTA)
+      if (
+        relevantLogoMatch &&
+        validBrandAssetIds.has(relevantLogoMatch.asset.id) &&
+        (!matchedUserAsset || matchedUserAsset.id !== relevantLogoMatch.asset.id) &&
+        (i === 0 || i === scenes.length - 1 || stage === 'cta' || stage === 'hook' || stage === 'solution')
+      ) {
+        selectedManifestItems.push({
+          assetId: relevantLogoMatch.asset.id,
+          assetName: relevantLogoMatch.asset.name,
+          assetUrl: relevantLogoMatch.asset.url,
+          role: 'logo',
+          reason:
+            i === scenes.length - 1 || stage === 'cta'
+              ? `${relevantLogoMatch.reason} (مشهد الختام)`
+              : `${relevantLogoMatch.reason} (علامة الهوية البصرية)`,
+          confidence: relevantLogoMatch.confidence,
+          confidenceTier: relevantLogoMatch.confidence >= 0.75 ? 'high' : 'medium',
+        });
+        const logoTracked = assetDiagTracker.get(relevantLogoMatch.asset.id);
+        if (logoTracked && !logoTracked.selectedSceneIds.includes(sceneId)) {
+          logoTracked.selectedSceneIds.push(sceneId);
+          logoTracked.selectedSceneNames.push(raw.name || `المشهد ${i + 1}`);
+          logoTracked.bestScore = Math.max(logoTracked.bestScore, relevantLogoMatch.confidence);
+          logoTracked.bestReason = relevantLogoMatch.reason;
+        }
+      }
+
+      const fallbackSource: SceneAssetSelection['fallbackSource'] =
+        matchedUserAsset
+          ? 'project_asset'
+          : slotSourceType === 'stock'
+            ? 'stock_media'
+            : visualType === 'motion'
+              ? 'motion_graphics'
+              : 'ai_generated';
+
       resolvedScenes.push({
         sceneId,
         name: raw.name || `المشهد ${i + 1}`,
         order: i,
-        duration: raw.duration,
+        duration: effectiveSceneDuration,
         narrativeStage: stage,
         scriptSegment: scriptText,
         voiceoverText: scriptText,
@@ -1599,12 +2201,20 @@ JSON Schema format:
           userAssetId,
           userAssetName,
           userAssetRole,
+          selectionReason,
+          selectionConfidence,
+        },
+        assetManifest: {
+          sceneId,
+          purpose: raw.name || stage,
+          selectedAssets: selectedManifestItems,
+          fallbackSource,
         },
         animation: {
           in: {
             type: inType as any,
             direction: inDir as any,
-            duration: 0.5,
+            duration: 0.6,
           },
           out: {
             type: 'fade',
@@ -1618,31 +2228,67 @@ JSON Schema format:
       });
     }
 
-    return resolvedScenes;
+    const assetSelectionDiagnostics: AssetSelectionDiagnostic[] = Array.from(assetDiagTracker.values()).map((entry) => {
+      const wasSelected = entry.selectedSceneIds.length > 0;
+      return {
+        assetId: entry.asset.id,
+        assetName: entry.asset.name,
+        assetUrl: entry.asset.url,
+        description: entry.asset.visionAnalysis?.description || 'صورة مرفوعة في مكتبة المشروع',
+        detectedRole: entry.asset.role,
+        brandName: entry.asset.visionAnalysis?.brandName,
+        analysisStatus: entry.asset.visionStatus === 'completed' || entry.asset.visionAnalysis ? 'completed' : 'idle',
+        isIncluded: true,
+        wasSelected,
+        selectedInSceneIds: entry.selectedSceneIds,
+        selectedInSceneNames: entry.selectedSceneNames,
+        wasInsertedIntoTimeline: wasSelected,
+        reason: entry.bestReason,
+        bestConfidenceScore: Number(entry.bestScore.toFixed(2)),
+      };
+    });
+
+    return {
+      resolvedScenes,
+      assetSelectionDiagnostics,
+    };
   }
 
   /**
-   * Resolves visual styling tokens (palette, typography, motion) based on stylePreset and referenceStyle.
+   * Resolves visual styling tokens (palette, typography, motion) based on brandIdentity, stylePreset and referenceStyle.
+   * Brand palette strictly defines the color identity, while stylePreset controls composition, motion, and typography.
    */
   private static resolveStyleTokens(
     preset: string,
+    brandIdentity?: ResolvedBrandIdentity,
     referenceStyle?: ReferenceVideoStyleProfile,
     strength?: ReferenceStyleStrength
   ): SharedStyleTokens {
+    // 1. Authoritative Brand Palette takes strict precedence over arbitrary preset colors
+    const brandPalette = brandIdentity?.palette;
+    const basePalette = brandPalette
+      ? {
+          primary: brandPalette.primary,
+          secondary: brandPalette.secondary,
+          accent: brandPalette.accent,
+          background: brandPalette.background,
+        }
+      : undefined;
+
     if (referenceStyle) {
       const palette = referenceStyle.visualStyle.palette;
       const typography = referenceStyle.visualStyle.typography;
       const motion = referenceStyle.visualStyle.motionLanguage;
 
       return {
-        palette: {
+        palette: basePalette || {
           primary: palette.primary,
           accent: palette.accent,
           background: palette.background,
         },
         typography: {
-          headlineFont: 'Cairo',
-          bodyFont: 'Almarai',
+          headlineFont: brandIdentity?.typography?.headlineFont || 'Cairo',
+          bodyFont: brandIdentity?.typography?.bodyFont || 'Almarai',
           fontWeight: typography.weight.includes('ultra') ? 900 : 800,
         },
         motion: {
@@ -1655,25 +2301,25 @@ JSON Schema format:
     switch (preset) {
       case 'modern':
         return {
-          palette: {
-            primary: '#00B4D8',
-            accent: '#90E0EF',
-            background: '#0A1128',
+          palette: basePalette || {
+            primary: '#0062A8',
+            accent: '#0084D6',
+            background: '#0B0F19',
           },
           typography: {
-            headlineFont: 'Cairo',
-            bodyFont: 'Almarai',
+            headlineFont: brandIdentity?.typography?.headlineFont || 'Cairo',
+            bodyFont: brandIdentity?.typography?.bodyFont || 'Almarai',
             fontWeight: 800,
           },
           motion: {
-            defaultEasing: 'easeOut',
-            defaultTransitionDuration: 0.5,
+            defaultEasing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+            defaultTransitionDuration: 0.45,
           },
         };
 
       case 'bold':
         return {
-          palette: {
+          palette: basePalette || {
             primary: '#FFD166',
             accent: '#EF476F',
             background: '#070A0E',
@@ -1684,17 +2330,17 @@ JSON Schema format:
             fontWeight: 900,
           },
           motion: {
-            defaultEasing: 'easeOut',
-            defaultTransitionDuration: 0.4,
+            defaultEasing: 'easeOutBack',
+            defaultTransitionDuration: 0.35,
           },
         };
 
       case 'minimal':
         return {
-          palette: {
+          palette: basePalette || {
             primary: '#FFFFFF',
-            accent: '#A0AEC0',
-            background: '#000000',
+            accent: '#64748B',
+            background: '#0B0F19',
           },
           typography: {
             headlineFont: 'Almarai',
@@ -1710,19 +2356,19 @@ JSON Schema format:
       case 'cinematic':
       default:
         return {
-          palette: {
-            primary: '#F6F8FA',
-            accent: '#38BDF8',
-            background: '#0B0F17',
+          palette: basePalette || {
+            primary: '#0062A8',
+            accent: '#0084D6',
+            background: '#0B0F19',
           },
           typography: {
-            headlineFont: 'Cairo',
-            bodyFont: 'Cairo',
+            headlineFont: brandIdentity?.typography?.headlineFont || 'Cairo',
+            bodyFont: brandIdentity?.typography?.bodyFont || 'Almarai',
             fontWeight: 800,
           },
           motion: {
-            defaultEasing: 'easeOut',
-            defaultTransitionDuration: 0.5,
+            defaultEasing: 'cubic-bezier(0.25, 0.1, 0.25, 1)',
+            defaultTransitionDuration: 0.65,
           },
         };
     }

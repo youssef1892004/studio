@@ -345,11 +345,15 @@
     "perMonth": "/شهر",
     "perYear": "/سنة",
     "free": { "name": "مجاني" },
+    "test": { "name": "تجربة (5 ج.م)" },
+    "starter": { "name": "Starter" },
     "creator": { "name": "Creator" },
     "pro": { "name": "Pro" },
     "business": { "name": "Business" },
     "cta": {
       "free": "ابدأ مجاناً",
+      "test": "ادفع 5 ج.م للتجربة",
+      "starter": "اشترك الآن",
       "creator": "اشترك الآن",
       "pro": "اشترك الآن",
       "business": "تواصل مع المبيعات"

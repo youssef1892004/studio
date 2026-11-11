@@ -1,11 +1,21 @@
 import { useCallback } from "react";
 import type { StudioState } from "./useStudioState";
+import type { EditorHistory } from "./useEditorHistory";
 
 /**
  * Media clip updates: project asset list, clip adjustments, crop, and duration metadata coming from the preview player.
  */
-export function useMediaClipActions(state: StudioState) {
-  const { project, setProject, setVideoTrackItems, activeVideoId } = state;
+export function useMediaClipActions(state: StudioState, history?: EditorHistory) {
+  const { project, setProject, setVideoTrackItems, activeVideoId, selectedItemIds, layersState } = state;
+
+  const isItemLayerLocked = useCallback(
+    (layerId?: string) => {
+      if (!layerId) return false;
+      const layer = layersState.find((l) => l.id === layerId);
+      return Boolean(layer?.isLocked);
+    },
+    [layersState],
+  );
 
   const handleAssetsUpdated = (newAssets: any[]) => {
     if (!project) return;
@@ -19,33 +29,66 @@ export function useMediaClipActions(state: StudioState) {
   };
 
   const handleUpdateAdjustments = useCallback(
-    (newAdjustments: any) => {
-      if (!activeVideoId) return;
-      setVideoTrackItems((prev) =>
-        prev.map((item) =>
-          item.id === activeVideoId
-            ? {
-                ...item,
-                adjustments: newAdjustments,
-                opacity: newAdjustments.opacity, // Sync top-level opacity for PreviewPlayer
-              }
-            : item,
-        ),
-      );
+    (newAdjustments: any, isCommit: boolean = true) => {
+      const targetIds =
+        selectedItemIds && selectedItemIds.length > 1
+          ? new Set(selectedItemIds)
+          : activeVideoId
+            ? new Set([activeVideoId])
+            : null;
+      if (!targetIds || targetIds.size === 0) return;
+
+      const updater = (prev: any[]) =>
+        prev.map((item) => {
+          if (!targetIds.has(item.id)) return item;
+          if (isItemLayerLocked(item.layerId)) return item;
+          const mergedAdjustments = {
+            ...(item.adjustments || {}),
+            ...newAdjustments,
+          };
+          return {
+            ...item,
+            adjustments: mergedAdjustments,
+            opacity:
+              mergedAdjustments.opacity !== undefined
+                ? mergedAdjustments.opacity
+                : item.opacity, // Sync top-level opacity for PreviewPlayer
+          };
+        });
+
+      if (history?.handleVideoTrackUpdate) {
+        history.handleVideoTrackUpdate(updater, isCommit);
+      } else {
+        setVideoTrackItems(updater);
+      }
     },
-    [activeVideoId],
+    [activeVideoId, selectedItemIds, isItemLayerLocked, history, setVideoTrackItems],
   );
 
   const handleUpdateCrop = useCallback(
-    (newCrop: any) => {
-      if (!activeVideoId) return;
-      setVideoTrackItems((prev) =>
-        prev.map((item) =>
-          item.id === activeVideoId ? { ...item, crop: newCrop } : item,
-        ),
-      );
+    (newCrop: any, isCommit: boolean = true) => {
+      const targetIds =
+        selectedItemIds && selectedItemIds.length > 1
+          ? new Set(selectedItemIds)
+          : activeVideoId
+            ? new Set([activeVideoId])
+            : null;
+      if (!targetIds || targetIds.size === 0) return;
+
+      const updater = (prev: any[]) =>
+        prev.map((item) => {
+          if (!targetIds.has(item.id)) return item;
+          if (isItemLayerLocked(item.layerId)) return item;
+          return { ...item, crop: newCrop };
+        });
+
+      if (history?.handleVideoTrackUpdate) {
+        history.handleVideoTrackUpdate(updater, isCommit);
+      } else {
+        setVideoTrackItems(updater);
+      }
     },
-    [activeVideoId],
+    [activeVideoId, selectedItemIds, isItemLayerLocked, history, setVideoTrackItems],
   );
 
   // [Fix] Handle Metadata Update from PreviewPlayer (Duration Fix)

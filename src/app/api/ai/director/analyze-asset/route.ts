@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
 
     // 3. Parse request payload
     const body = await req.json();
-    const { assetUrl, imageData, assetName, userRole, scriptContext, aspectRatio } = body || {};
+    const { assetId, assetUrl, imageData, assetName, userRole, scriptContext, aspectRatio } = body || {};
 
     const hasUrl = typeof assetUrl === 'string' && assetUrl.trim() !== '';
     const hasData = typeof imageData === 'string' && imageData.trim() !== '';
@@ -61,9 +61,40 @@ export async function POST(req: NextRequest) {
       aspectRatio,
     });
 
+    const canonicalAssetId =
+      typeof assetId === 'string' && assetId.trim()
+        ? assetId.trim()
+        : `asset_${analysis.contentHash.slice(0, 16)}`;
+
+    const assetVisionAnalysis = {
+      assetId: canonicalAssetId,
+      assetUrl: hasUrl ? assetUrl.trim() : undefined,
+      assetName: typeof assetName === 'string' ? assetName.trim() : undefined,
+      status: 'completed' as const,
+      analyzedAt: analysis.analyzedAt,
+      modelVersion: analysis.modelVersion,
+      contentHash: analysis.contentHash,
+      description: analysis.description,
+      categories: analysis.categories,
+      semanticTags: analysis.semanticTags,
+      detectedRole: analysis.canonicalRole,
+      legacyRole: analysis.detectedRole,
+      extractedText: analysis.extractedText,
+      textLanguage: analysis.textLanguage,
+      brandName: analysis.brandName,
+      dominantColors: analysis.dominantColors,
+      aspectRatio: analysis.aspectRatio,
+      imageWidth: analysis.imageWidth,
+      imageHeight: analysis.imageHeight,
+      hasTransparency: analysis.hasTransparency,
+      composition: analysis.composition,
+      confidence: analysis.confidence,
+    };
+
     return NextResponse.json({
       success: true,
       analysis,
+      assetVisionAnalysis,
     });
   } catch (error: any) {
     const errorMsg = error?.message || 'فشل تحليل الصورة بالذكاء الاصطناعي.';

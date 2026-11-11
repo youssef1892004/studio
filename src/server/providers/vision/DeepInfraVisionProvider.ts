@@ -1,23 +1,56 @@
 import OpenAI from 'openai';
+import crypto from 'crypto';
 import { PreGenAssetRole } from '../../ai/director/SceneDirectorService';
 import { ReferenceVideoStyleProfile, validateAndSanitizeStyleProfile } from '../../../lib/director/reference-style-types';
+import { AssetVisionCategory, AssetVisionDetectedRole } from '../../../lib/types';
 
 export const DEEPINFRA_GEMMA_VISION_MODEL = 'google/gemma-4-31B-it';
 export const DEEPINFRA_BASE_URL = 'https://api.deepinfra.com/v1/openai';
 
+export const VALID_VISION_CATEGORIES: readonly AssetVisionCategory[] = [
+  'company_logo',
+  'brand_symbol',
+  'product_image',
+  'product_packaging',
+  'company_identity',
+  'app_screenshot',
+  'website_screenshot',
+  'person',
+  'location',
+  'architecture',
+  'technology',
+  'business_visual',
+  'illustration',
+  'icon',
+  'infographic',
+  'chart',
+  'document',
+  'background_image',
+  'generic_reference',
+  'other',
+] as const;
+
 export interface VisionComposition {
   readonly framing?: 'close-up' | 'medium' | 'wide' | 'overhead' | 'flat-lay' | string;
   readonly subjectPlacement?: 'center' | 'left' | 'right' | 'top' | 'bottom' | string;
+  readonly orientation?: 'landscape' | 'portrait' | 'square';
+  readonly backgroundType?: 'transparent' | 'solid' | 'gradient' | 'scene' | 'ui' | string;
 }
 
 export interface VisionAnalysisResult {
   readonly description: string;
   readonly detectedRole: PreGenAssetRole;
+  readonly canonicalRole: AssetVisionDetectedRole;
+  readonly categories: AssetVisionCategory[];
+  readonly semanticTags: string[];
   readonly confidence: number;
   readonly objects: string[];
   readonly purpose: string;
   readonly visibleText?: string[];
+  readonly extractedText?: string;
+  readonly textLanguage?: string;
   readonly brandName?: string;
+  readonly isLogoCandidate?: boolean;
   readonly composition: VisionComposition;
   readonly dominantColors: string[];
   readonly style?: 'photographic' | 'illustration' | 'ui' | 'graphic' | '3d_render' | string;
@@ -25,8 +58,14 @@ export interface VisionAnalysisResult {
   readonly suggestedStage?: string;
   readonly suggestedUsageRationale: string;
   readonly qualityIssues?: string[];
+  readonly contentHash: string;
+  readonly imageWidth?: number;
+  readonly imageHeight?: number;
+  readonly aspectRatio?: string;
+  readonly hasTransparency?: boolean;
   readonly analyzedAt: string;
   readonly modelUsed: string;
+  readonly modelVersion: string;
 }
 
 import { downloadFromS3, parseS3Reference } from '../../../lib/s3-server';
@@ -157,6 +196,120 @@ export function detectAndValidateImage(buffer: Buffer, claimedMime?: string): Va
   }
 
   throw new Error('صيغة الصورة غير مدعومة أو تعذر قراءة الملف كصورة نقطية صالحة (JPEG, PNG, WebP, GIF).');
+}
+
+export interface BinaryImageMetadata {
+  readonly contentHash: string;
+  readonly width?: number;
+  readonly height?: number;
+  readonly aspectRatio?: string;
+  readonly orientation?: 'landscape' | 'portrait' | 'square';
+  readonly hasTransparency: boolean;
+}
+
+/**
+ * Deterministically inspects binary headers of PNG, JPEG, WebP, and GIF buffers
+ * to extract SHA-256 contentHash, dimensions, aspect ratio, orientation, and alpha transparency.
+ */
+export function inspectImageBinaryMetadata(
+  buffer: Buffer,
+  mimeType: ValidatedImageData['mimeType']
+): BinaryImageMetadata {
+  const contentHash = crypto.createHash('sha256').update(buffer).digest('hex');
+  let width: number | undefined;
+  let height: number | undefined;
+  let hasTransparency = false;
+
+  try {
+    if (mimeType === 'image/png' && buffer.length >= 29) {
+      width = buffer.readUInt32BE(16);
+      height = buffer.readUInt32BE(20);
+      const colorType = buffer[25];
+      // Color type 4 (grayscale + alpha) or 6 (RGBA) has alpha channel
+      if (colorType === 4 || colorType === 6) {
+        hasTransparency = true;
+      } else {
+        // Also check for tRNS chunk in indexed/RGB PNGs
+        const asciiSample = buffer.slice(0, Math.min(buffer.length, 4096)).toString('ascii');
+        if (asciiSample.includes('tRNS')) {
+          hasTransparency = true;
+        }
+      }
+    } else if (mimeType === 'image/gif' && buffer.length >= 10) {
+      width = buffer.readUInt16LE(6);
+      height = buffer.readUInt16LE(8);
+    } else if (mimeType === 'image/webp' && buffer.length >= 30) {
+      const chunkHeader = buffer.slice(12, 16).toString('ascii');
+      if (chunkHeader === 'VP8X' && buffer.length >= 30) {
+        const flags = buffer[20];
+        hasTransparency = (flags & 0x10) !== 0;
+        width = 1 + (buffer[24] | (buffer[25] << 8) | (buffer[26] << 16));
+        height = 1 + (buffer[27] | (buffer[28] << 8) | (buffer[29] << 16));
+      } else if (chunkHeader === 'VP8L' && buffer.length >= 25) {
+        const b0 = buffer[21];
+        const b1 = buffer[22];
+        const b2 = buffer[23];
+        const b3 = buffer[24];
+        width = 1 + (((b1 & 0x3F) << 8) | b0);
+        height = 1 + (((b3 & 0x0F) << 10) | (b2 << 2) | ((b1 & 0xC0) >> 6));
+        hasTransparency = (b3 & 0x10) !== 0;
+      } else if (chunkHeader === 'VP8 ' && buffer.length >= 30) {
+        width = buffer.readUInt16LE(26) & 0x3FFF;
+        height = buffer.readUInt16LE(28) & 0x3FFF;
+      }
+    } else if (mimeType === 'image/jpeg' && buffer.length > 4) {
+      let offset = 2;
+      while (offset + 9 < buffer.length) {
+        if (buffer[offset] !== 0xFF) {
+          offset++;
+          continue;
+        }
+        const marker = buffer[offset + 1];
+        // SOF0..SOF3, SOF5..SOF7, SOF9..SOF11, SOF13..SOF15
+        if (
+          (marker >= 0xC0 && marker <= 0xC3) ||
+          (marker >= 0xC5 && marker <= 0xC7) ||
+          (marker >= 0xC9 && marker <= 0xCB) ||
+          (marker >= 0xCD && marker <= 0xCF)
+        ) {
+          height = buffer.readUInt16BE(offset + 5);
+          width = buffer.readUInt16BE(offset + 7);
+          break;
+        }
+        if (marker === 0xD9 || marker === 0xDA) break;
+        const segLen = buffer.readUInt16BE(offset + 2);
+        if (segLen < 2) break;
+        offset += 2 + segLen;
+      }
+    }
+  } catch {
+    // Non-fatal header parse fallback
+  }
+
+  let aspectRatio: string | undefined;
+  let orientation: 'landscape' | 'portrait' | 'square' | undefined;
+  if (width && height && width > 0 && height > 0) {
+    const ratio = width / height;
+    if (Math.abs(ratio - 1) <= 0.08) {
+      orientation = 'square';
+      aspectRatio = '1:1';
+    } else if (ratio > 1) {
+      orientation = 'landscape';
+      aspectRatio = Math.abs(ratio - 16 / 9) < 0.15 ? '16:9' : Math.abs(ratio - 4 / 3) < 0.12 ? '4:3' : `${width}:${height}`;
+    } else {
+      orientation = 'portrait';
+      aspectRatio = Math.abs(ratio - 9 / 16) < 0.15 ? '9:16' : Math.abs(ratio - 4 / 5) < 0.12 ? '4:5' : `${width}:${height}`;
+    }
+  }
+
+  return {
+    contentHash,
+    width,
+    height,
+    aspectRatio,
+    orientation,
+    hasTransparency,
+  };
 }
 
 export class DeepInfraVisionProvider {
@@ -313,46 +466,57 @@ export class DeepInfraVisionProvider {
 
     // 1. Prepare and validate the image to a guaranteed Base64 Data URI
     const validatedImage = await this.prepareValidatedImage(params);
+    const binaryMeta = inspectImageBinaryMetadata(validatedImage.buffer, validatedImage.mimeType);
     console.log(
-      `[DeepInfraVisionProvider] Image prepared successfully: mime=${validatedImage.mimeType}, size=${(validatedImage.buffer.length / 1024).toFixed(1)}KB`
+      `[DeepInfraVisionProvider] Image prepared successfully: mime=${validatedImage.mimeType}, size=${(validatedImage.buffer.length / 1024).toFixed(1)}KB, dims=${binaryMeta.width || '?'}x${binaryMeta.height || '?'}, alpha=${binaryMeta.hasTransparency}`
     );
 
     const assetNameContext = params.assetName ? `Asset filename or label: "${params.assetName}".` : '';
     const userRoleContext = params.userRole ? `User suggested role: "${params.userRole}".` : '';
+    const binaryContext = `Image technical metadata: format=${validatedImage.mimeType}, dimensions=${binaryMeta.width ? `${binaryMeta.width}x${binaryMeta.height}` : 'unknown'}, orientation=${binaryMeta.orientation || 'unknown'}, hasAlphaTransparency=${binaryMeta.hasTransparency}.`;
     const scriptContext = params.scriptContext ? `Project Video Script / Creative Brief:\n"""\n${params.scriptContext.slice(0, 800)}\n"""` : '';
 
-    const systemInstruction = `You are an expert video director and brand asset analyst for Muejam Studio.
+    const systemInstruction = `You are an expert video director, OCR analyst, and brand asset intelligence engine for Muejam Studio.
 Your task is to analyze the provided image with high accuracy and return ONLY a valid JSON object matching the requested schema.
 
 Analysis Guidelines:
-1. "description": 1-2 concise, clear sentences describing the subject, background, and visual essence of the image.
-2. "detectedRole": Exactly one of ["logo", "product_image", "main_footage", "supporting_visual", "ui_screenshot"].
-   - "logo": Brand symbols, icon emblems, vector typography on solid/transparent background.
-   - "product_image": Physical product, packaging, merchandise in focus.
-   - "ui_screenshot": Mobile app, website, dashboard, software UI or screen recording grab.
-   - "main_footage": People, places, dynamic scenes, or primary real-world action.
-   - "supporting_visual": Graphic illustrations, abstract backgrounds, decorative cards, textures.
-3. "confidence": Number between 0.0 and 1.0.
-4. "objects": Array of 2-5 prominent physical objects or entities visible in the scene.
-5. "purpose": Why a marketer or content creator would use this asset in a video.
-6. "visibleText": Array of any legible words, titles, slogans, or labels detected in the image. Empty array if none.
-7. "brandName": Company or brand name if clearly detected, or null.
-8. "composition": Object with:
-   - "framing": "close-up" | "medium" | "wide" | "overhead" | "flat-lay"
-   - "subjectPlacement": "center" | "left" | "right" | "top" | "bottom"
-9. "dominantColors": Array of 2-4 dominant color names or hex strings (e.g. ["#0B132B", "emerald green", "white"]).
-10. "style": "photographic" | "illustration" | "ui" | "graphic" | "3d_render"
-11. "suggestedPlacement": "background" | "foreground" | "overlay" | "scene_specific"
-12. "suggestedStage": One of ["hook", "setup", "core_explanation", "solution", "proof", "climax", "cta", "any"]
-13. "suggestedUsageRationale": 1 clear sentence recommending which scene or moment in the video storyboard should feature this asset.
-14. "qualityIssues": Array of potential legibility or visual problems (e.g. ["low resolution", "heavy compression artifacts", "cropped text"]), or [] if high quality.
+1. "description": 1-2 concise, accurate sentences (in Arabic or bilingual if brand names are English) describing the main subject, visible objects, visual style, background type, and composition.
+2. "categories": Array of 1-4 applicable classification tags from ONLY this exact list:
+   ["company_logo", "brand_symbol", "product_image", "product_packaging", "company_identity", "app_screenshot", "website_screenshot", "person", "location", "architecture", "technology", "business_visual", "illustration", "icon", "infographic", "chart", "document", "background_image", "generic_reference", "other"]
+3. "canonicalRole": Exactly one primary role from ["logo", "brand", "product", "screenshot", "person", "background", "broll", "illustration", "icon", "other"].
+4. "detectedRole": Exactly one legacy-compatible role from ["logo", "product_image", "main_footage", "supporting_visual", "ui_screenshot"]:
+   - "logo": ONLY an isolated company logo, brand mark, emblem, or standalone wordmark file (typically centered on a transparent or solid clean backdrop with no application interface, no browser chrome, no multi-panel UI, and no dashboard controls). CRITICAL RULE: If an image is a software screenshot, website page, studio interface, timeline editor, or dashboard that happens to display a company logo in its header/corner/hero, you MUST classify it as "ui_screenshot" (canonicalRole: "screenshot"), NEVER as "logo".
+   - "product_image": Physical or digital product hero visual, marketing feature card, device mockup, packaging, or hardware/software product showcase in focus.
+   - "ui_screenshot": Mobile app screen, website interface, video editor studio workspace, software dashboard, or UI capture.
+   - "main_footage": People, locations, architecture, real-world photography, or primary scene visuals.
+   - "supporting_visual": Illustrations, icons, charts, infographics, abstract backgrounds, or decorative graphics.
+5. "semanticTags": Array of 3-8 specific semantic keywords describing what is in the image (in both Arabic and English when helpful, e.g. ["شعار شركة", "cloud computing", "لوحة تحكم"]).
+6. "confidence": Number between 0.0 and 1.0 representing your certainty in the role and classification.
+7. "objects": Array of 2-5 prominent visible objects or entities.
+8. "purpose": Why a video director would use this asset in a scene.
+9. "visibleText": Array of exact legible words, titles, brand names, or labels read from the image (OCR). Empty array [] if no readable text exists. NEVER invent text that is not visibly present.
+10. "extractedText": A single string joining all readable visible text in reading order, or "" if none.
+11. "textLanguage": Detected language of the visible text ("ar" | "en" | "mixed" | "none").
+12. "brandName": Specific company, organization, or product brand name if visibly identifiable from the wordmark, logo, or UI (e.g. "Muejam Studio", "Ghaymah", "غيمة", "معجم"), or null if none is identifiable.
+13. "isLogoCandidate": Boolean (true ONLY if this image is genuinely a company logo, brand mark, or official wordmark; false for ordinary icons, screenshots, or photos).
+14. "composition": Object with:
+    - "framing": "close-up" | "medium" | "wide" | "overhead" | "flat-lay"
+    - "subjectPlacement": "center" | "left" | "right" | "top" | "bottom"
+    - "backgroundType": "transparent" | "solid" | "gradient" | "scene" | "ui"
+15. "dominantColors": Array of 2-4 dominant hex color codes or color names (e.g. ["#0B132B", "#00B4D8", "#FFFFFF"]).
+16. "style": "photographic" | "illustration" | "ui" | "graphic" | "3d_render"
+17. "suggestedPlacement": "background" | "foreground" | "overlay" | "scene_specific"
+18. "suggestedStage": One of ["hook", "setup", "core_explanation", "solution", "proof", "climax", "cta", "any"]
+19. "suggestedUsageRationale": 1 clear sentence in Arabic recommending which scene or moment in the video should use this asset.
+20. "qualityIssues": Array of any legibility or quality problems, or [] if clean.
 
 Output Format:
 Return ONLY the raw JSON object. Do NOT wrap in markdown or include conversational text.`;
 
-    const userMessageText = `Please analyze this brand image for our video project storyboard.
+    const userMessageText = `Please analyze this project image asset accurately.
 ${assetNameContext}
 ${userRoleContext}
+${binaryContext}
 ${scriptContext}`.trim();
 
     let rawContent = '';
@@ -377,7 +541,7 @@ ${scriptContext}`.trim();
           },
         ],
         temperature: 0.15,
-        max_tokens: 1200,
+        max_tokens: 1400,
       });
 
       rawContent = response.choices?.[0]?.message?.content || '';
@@ -394,13 +558,17 @@ ${scriptContext}`.trim();
       throw new Error('أعاد نموذج الرؤية الذكية استجابة فارغة.');
     }
 
-    return this.parseAndValidateResponse(rawContent, params.userRole);
+    return this.parseAndValidateResponse(rawContent, binaryMeta, params.userRole);
   }
 
   /**
    * Robust JSON extractor and validator for LLM response
    */
-  private parseAndValidateResponse(raw: string, fallbackRole?: PreGenAssetRole): VisionAnalysisResult {
+  private parseAndValidateResponse(
+    raw: string,
+    binaryMeta: BinaryImageMetadata,
+    fallbackRole?: PreGenAssetRole
+  ): VisionAnalysisResult {
     // Strip markdown code fences if present
     let cleaned = raw.trim();
     if (cleaned.startsWith('```json')) {
@@ -423,34 +591,202 @@ ${scriptContext}`.trim();
     }
 
     const validRoles: PreGenAssetRole[] = ['logo', 'product_image', 'main_footage', 'supporting_visual', 'ui_screenshot'];
-    const detectedRole: PreGenAssetRole = validRoles.includes(parsed.detectedRole)
+    let detectedRole: PreGenAssetRole = validRoles.includes(parsed.detectedRole)
       ? parsed.detectedRole
       : (fallbackRole && validRoles.includes(fallbackRole) ? fallbackRole : 'supporting_visual');
+
+    const rawCategories: AssetVisionCategory[] = Array.isArray(parsed.categories)
+      ? parsed.categories
+          .map((c: any) => String(c).trim().toLowerCase() as AssetVisionCategory)
+          .filter((c: AssetVisionCategory) => VALID_VISION_CATEGORIES.includes(c))
+      : [];
+
+    // Guard against false logo classification when model says isLogoCandidate === false or when image is actually a UI screenshot / product image containing a logo
+    const textEvidence = [
+      typeof parsed.description === 'string' ? parsed.description : '',
+      typeof parsed.purpose === 'string' ? parsed.purpose : '',
+      ...(Array.isArray(parsed.semanticTags) ? parsed.semanticTags : []),
+      ...(Array.isArray(parsed.objects) ? parsed.objects : []),
+    ]
+      .join(' ')
+      .toLowerCase();
+
+    const screenshotIndicators = [
+      'واجهة',
+      'لقطة شاشة',
+      'لوحة تحكم',
+      'تايم لاين',
+      'شاشة',
+      'نافذة',
+      'متصفح',
+      'محرر',
+      'قائمة',
+      'أزرار',
+      'تطبيق',
+      'موقع',
+      'صفحة',
+      'screenshot',
+      'interface',
+      'dashboard',
+      'timeline',
+      'workspace',
+      'browser',
+      'sidebar',
+      'toolbar',
+      'editor',
+      'panel',
+      'window',
+      'ui ',
+      'app screen',
+    ];
+    const isolatedLogoIndicators = [
+      'شعار معزول',
+      'خلفية شفافة',
+      'شعار فقط',
+      'isolated logo',
+      'wordmark only',
+      'brand mark on',
+    ];
+
+    const hasScreenshotEvidence =
+      rawCategories.includes('app_screenshot') ||
+      rawCategories.includes('website_screenshot') ||
+      parsed.style === 'ui' ||
+      parsed.composition?.backgroundType === 'ui' ||
+      screenshotIndicators.some((kw) => textEvidence.includes(kw));
+
+    const isWideOpaque =
+      !binaryMeta.hasTransparency &&
+      Boolean(binaryMeta.width && binaryMeta.height && binaryMeta.width >= 900 && binaryMeta.width / binaryMeta.height >= 1.35);
+
+    const hasIsolatedLogoEvidence =
+      binaryMeta.hasTransparency ||
+      isolatedLogoIndicators.some((kw) => textEvidence.includes(kw)) ||
+      (binaryMeta.orientation === 'square' && !hasScreenshotEvidence);
+
+    let isLogoCandidate =
+      typeof parsed.isLogoCandidate === 'boolean'
+        ? parsed.isLogoCandidate
+        : detectedRole === 'logo' || rawCategories.includes('company_logo') || rawCategories.includes('brand_symbol');
+
+    if (detectedRole === 'logo' && (hasScreenshotEvidence || (isWideOpaque && !hasIsolatedLogoEvidence))) {
+      detectedRole = 'ui_screenshot';
+      isLogoCandidate = false;
+    } else if (
+      detectedRole === 'logo' &&
+      !isLogoCandidate &&
+      (rawCategories.includes('icon') || rawCategories.includes('app_screenshot') || rawCategories.includes('website_screenshot'))
+    ) {
+      detectedRole = rawCategories.includes('icon') ? 'supporting_visual' : 'ui_screenshot';
+    } else if (
+      detectedRole === 'supporting_visual' &&
+      (rawCategories.includes('product_image') || rawCategories.includes('product_packaging'))
+    ) {
+      detectedRole = 'product_image';
+    } else if (
+      detectedRole === 'supporting_visual' &&
+      hasScreenshotEvidence
+    ) {
+      detectedRole = 'ui_screenshot';
+    }
+
+    const validCanonicalRoles: AssetVisionDetectedRole[] = [
+      'logo',
+      'brand',
+      'product',
+      'screenshot',
+      'person',
+      'background',
+      'broll',
+      'illustration',
+      'icon',
+      'other',
+    ];
+    let canonicalRole: AssetVisionDetectedRole = validCanonicalRoles.includes(parsed.canonicalRole)
+      ? parsed.canonicalRole
+      : detectedRole === 'logo'
+        ? 'logo'
+        : detectedRole === 'product_image'
+          ? 'product'
+          : detectedRole === 'ui_screenshot'
+            ? 'screenshot'
+            : detectedRole === 'main_footage'
+              ? 'broll'
+              : 'other';
+
+    if (detectedRole === 'logo') {
+      canonicalRole = 'logo';
+    }
+
+    const categories: AssetVisionCategory[] =
+      rawCategories.length > 0
+        ? Array.from(new Set(rawCategories)).slice(0, 6)
+        : [
+            detectedRole === 'logo'
+              ? 'company_logo'
+              : detectedRole === 'product_image'
+                ? 'product_image'
+                : detectedRole === 'ui_screenshot'
+                  ? 'app_screenshot'
+                  : detectedRole === 'main_footage'
+                    ? 'business_visual'
+                    : 'generic_reference',
+          ];
+
+    const visibleText = Array.isArray(parsed.visibleText)
+      ? parsed.visibleText.map((t: any) => String(t).trim()).filter(Boolean).slice(0, 12)
+      : undefined;
+
+    const extractedTextRaw =
+      typeof parsed.extractedText === 'string' && parsed.extractedText.trim()
+        ? parsed.extractedText.trim()
+        : visibleText && visibleText.length > 0
+          ? visibleText.join(' | ')
+          : undefined;
+
+    const objects = Array.isArray(parsed.objects)
+      ? parsed.objects.map((o: any) => String(o).trim()).filter(Boolean).slice(0, 6)
+      : [];
+
+    const rawTags = Array.isArray(parsed.semanticTags)
+      ? parsed.semanticTags.map((t: any) => String(t).trim()).filter(Boolean)
+      : [];
+    const semanticTags = Array.from(new Set([...rawTags, ...objects, ...categories])).slice(0, 10);
 
     const validPlacements = ['background', 'foreground', 'overlay', 'scene_specific'] as const;
     const suggestedPlacement = validPlacements.includes(parsed.suggestedPlacement)
       ? parsed.suggestedPlacement
       : (detectedRole === 'logo' ? 'overlay' : (detectedRole === 'product_image' ? 'foreground' : 'scene_specific'));
 
+    const analyzedAt = new Date().toISOString();
+
     return {
       description: typeof parsed.description === 'string' && parsed.description.trim()
         ? parsed.description.trim()
-        : 'صورة مرئية للعلامة التجارية',
+        : 'صورة مرئية مرفوعة في مكتبة المشروع',
       detectedRole,
+      canonicalRole,
+      categories,
+      semanticTags,
       confidence: typeof parsed.confidence === 'number' && Number.isFinite(parsed.confidence)
         ? Math.min(1.0, Math.max(0.1, parsed.confidence))
         : 0.85,
-      objects: Array.isArray(parsed.objects)
-        ? parsed.objects.map((o: any) => String(o).trim()).filter(Boolean).slice(0, 6)
-        : [],
+      objects,
       purpose: typeof parsed.purpose === 'string' ? parsed.purpose.trim() : 'عرض محتوى مرئي داعم للمشروع',
-      visibleText: Array.isArray(parsed.visibleText)
-        ? parsed.visibleText.map((t: any) => String(t).trim()).filter(Boolean).slice(0, 10)
+      visibleText,
+      extractedText: extractedTextRaw,
+      textLanguage: typeof parsed.textLanguage === 'string' ? parsed.textLanguage.trim() : undefined,
+      brandName: typeof parsed.brandName === 'string' && parsed.brandName.trim() && parsed.brandName.trim().toLowerCase() !== 'null'
+        ? parsed.brandName.trim()
         : undefined,
-      brandName: typeof parsed.brandName === 'string' && parsed.brandName.trim() ? parsed.brandName.trim() : undefined,
+      isLogoCandidate,
       composition: {
         framing: typeof parsed.composition?.framing === 'string' ? parsed.composition.framing : 'medium',
         subjectPlacement: typeof parsed.composition?.subjectPlacement === 'string' ? parsed.composition.subjectPlacement : 'center',
+        orientation: binaryMeta.orientation || (typeof parsed.composition?.orientation === 'string' ? parsed.composition.orientation : undefined),
+        backgroundType: binaryMeta.hasTransparency
+          ? 'transparent'
+          : (typeof parsed.composition?.backgroundType === 'string' ? parsed.composition.backgroundType : undefined),
       },
       dominantColors: Array.isArray(parsed.dominantColors) && parsed.dominantColors.length > 0
         ? parsed.dominantColors.map((c: any) => String(c).trim()).filter(Boolean).slice(0, 5)
@@ -464,8 +800,14 @@ ${scriptContext}`.trim();
       qualityIssues: Array.isArray(parsed.qualityIssues)
         ? parsed.qualityIssues.map((q: any) => String(q).trim()).filter(Boolean)
         : [],
-      analyzedAt: new Date().toISOString(),
+      contentHash: binaryMeta.contentHash,
+      imageWidth: binaryMeta.width,
+      imageHeight: binaryMeta.height,
+      aspectRatio: binaryMeta.aspectRatio,
+      hasTransparency: binaryMeta.hasTransparency,
+      analyzedAt,
       modelUsed: this.model,
+      modelVersion: `${this.model}@v2.1`,
     };
   }
 

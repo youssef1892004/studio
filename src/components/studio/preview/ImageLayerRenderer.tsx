@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { CanonicalLayer, EvaluatedVisualLayer } from '@/lib/composition';
 import { Image as ImageIcon } from 'lucide-react';
 import { resolvePlayableMediaUrl } from './VideoLayerRenderer';
@@ -14,6 +14,10 @@ export const ImageLayerRenderer: React.FC<ImageLayerRendererProps> = ({ layer })
   const resolvedUrl = useMemo(() => resolvePlayableMediaUrl(rawUrl), [rawUrl]);
   const fitMode = layer.transform.fit || 'contain';
 
+  useEffect(() => {
+    setHasError(false);
+  }, [resolvedUrl]);
+
   const filterStyle = useMemo(() => {
     const parts: string[] = [];
     if (layer.adjustments) {
@@ -25,6 +29,9 @@ export const ImageLayerRenderer: React.FC<ImageLayerRendererProps> = ({ layer })
       }
       if (typeof layer.adjustments.saturation === 'number' && layer.adjustments.saturation !== 1) {
         parts.push(`saturate(${layer.adjustments.saturation})`);
+      }
+      if (typeof layer.adjustments.blur === 'number' && layer.adjustments.blur > 0) {
+        parts.push(`blur(${layer.adjustments.blur}px)`);
       }
     }
     return parts.length ? parts.join(' ') : undefined;
@@ -46,9 +53,12 @@ export const ImageLayerRenderer: React.FC<ImageLayerRendererProps> = ({ layer })
       alt={layer.name}
       draggable={false}
       onError={() => setHasError(true)}
-      className="w-full h-full select-none pointer-events-none"
+      className="w-full h-full select-none pointer-events-none block"
       style={{
+        width: '100%',
+        height: '100%',
         objectFit: fitMode === 'native' ? 'none' : fitMode,
+        objectPosition: 'center center',
         filter: filterStyle,
       }}
     />

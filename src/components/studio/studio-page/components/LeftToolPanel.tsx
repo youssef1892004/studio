@@ -30,32 +30,55 @@ export function LeftToolPanel({ studio }: LeftToolPanelProps) {
   } = studio;
 
   const isFullHeight =
-    activeLeftTool === "ai_assistant" ||
     activeLeftTool === "ai_audit" ||
     activeLeftTool === "transcript" ||
     activeLeftTool === "ai_director" ||
     activeLeftTool === "scenes" ||
     activeLeftTool === "motion" ||
-    currentDynamicToolName === "ai_assistant" ||
     currentDynamicToolName === "ai_audit" ||
     currentDynamicToolName === "transcript" ||
     currentDynamicToolName === "ai_director" ||
     currentDynamicToolName === "scenes" ||
     currentDynamicToolName === "motion";
 
+  const isAiDirector =
+    activeLeftTool === "ai_director" ||
+    activeLeftTool === "scenes" ||
+    currentDynamicToolName === "ai_director" ||
+    currentDynamicToolName === "scenes";
+
+  const panelWidthStyle = isAiDirector
+    ? {
+        width: `clamp(520px, ${leftPanelWidth}px, min(720px, calc(100vw - 380px)))`,
+        minWidth: "min(520px, 94vw)",
+        maxWidth: "min(720px, 96vw)",
+      }
+    : {
+        width: `${leftPanelWidth}px`,
+      };
+
   return (
     <div
       ref={dynamicPanelRef}
-      className={`flex-shrink-0 flex flex-col h-full overflow-hidden transition-all duration-75 relative z-10 ${!isSidebarOpen ? "hidden" : ""}`}
-      style={{ width: `${leftPanelWidth}px` }}
+      className={`flex-shrink-0 flex flex-col h-full overflow-hidden transition-[width] duration-75 relative z-10 max-md:!w-[95vw] max-md:!min-w-0 ${!isSidebarOpen ? "hidden" : ""}`}
+      style={panelWidthStyle}
     >
-      {/* Resize Handle */}
+      {/* Resize Handle (Right edge in LTR, interactive with visible grip indicator) */}
       <div
         onMouseDown={handleStartResize}
-        className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-studio-accent/50 z-50 group"
+        title="اسحب لتغيير عرض اللوحة (520px – 720px)"
+        className={`absolute right-0 top-0 bottom-0 w-2.5 cursor-col-resize z-50 group flex items-center justify-center transition-colors ${
+          isResizing
+            ? "bg-[#00B4D8]/30"
+            : "hover:bg-[#00B4D8]/20"
+        }`}
       >
         <div
-          className={`absolute top-1/2 -translate-y-1/2 right-1/2 translate-x-1/2 w-1 h-8 rounded-full bg-studio-border transition-colors ${isResizing ? "bg-studio-accent" : "group-hover:bg-studio-accent"}`}
+          className={`w-1 h-12 rounded-full transition-all ${
+            isResizing
+              ? "bg-[#00B4D8] h-16 shadow-[0_0_8px_#00B4D8]"
+              : "bg-white/25 group-hover:bg-[#00B4D8] group-hover:h-14"
+          }`}
         />
       </div>
 

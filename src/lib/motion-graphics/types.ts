@@ -128,6 +128,7 @@ export type TransitionPatternId =
 export type CompositionLayoutId =
   // Category A: Kinetic Typography & Editorial
   | 'kinetic_centered_headline'
+  | 'hero_showcase'
   | 'word_progressive_reveal'
   | 'highlight_keyword_sweep'
   | 'split_typography_statement'
@@ -135,6 +136,7 @@ export type CompositionLayoutId =
   | 'side_accent_statement'
   | 'oversized_numeric_statement'
   | 'kinetic_quote_trust'
+  | 'kinetic_quote'
   // Category B: Split-Screen & Media Choreography
   | 'split_full_to_bottom_two_thirds'
   | 'split_full_to_top_two_thirds'
@@ -142,12 +144,14 @@ export type CompositionLayoutId =
   | 'split_vertical_right_panel'
   | 'split_horizontal_50_50'
   | 'split_vertical_50_50_comparison'
+  | 'split_comparison'
   | 'pip_corner_callout'
   | 'pip_relocating_badge'
   | 'three_panel_editorial'
   | 'four_panel_grid'
   // Category C: Product Presentation & UI Explanations
   | 'product_browser_frame'
+  | 'product_walkthrough'
   | 'product_callout_annotations'
   | 'product_feature_zoom'
   | 'product_expanding_card'
@@ -156,12 +160,20 @@ export type CompositionLayoutId =
   | 'software_workflow_pipeline'
   // Category D: Explainer, Infographics & Data
   | 'workflow_sequential_steps'
+  | 'workflow_steps'
   | 'horizontal_process_timeline'
   | 'vertical_journey_timeline'
   | 'comparative_feature_matrix'
+  | 'comparison_matrix'
   | 'radial_metric_breakdown'
+  | 'metric_counter_progress'
+  | 'metric_highlight'
+  | 'waveform_audio_narration'
   | 'infographic_stat_grid'
   | 'interactive_step_hierarchy'
+  | 'brand_outro_cta'
+  | 'brand_outro'
+  | 'feature_grid'
   // Dynamic & AI-Authored
   | 'diagram_network'
   | 'editorial_showcase'
@@ -173,6 +185,8 @@ export interface TransformAnimation {
   startTime: number;
   duration: number;
   easing?: EasingType;
+  coordinateSpace?: CoordinateSpace;
+  timeSpace?: 'scene' | 'global' | 'viewport';
   from?: {
     x?: number;
     y?: number;

@@ -55,6 +55,7 @@ export function TimelineArea({ studio }: TimelineAreaProps) {
     handleTrackVolumeChange,
     handleDeleteSelection,
     handleRequestAddLayer,
+    handleRequestAddAudioLayer,
     handleLayerUpdate,
     handleLayerReorder,
     handleDeleteLayer,
@@ -86,6 +87,12 @@ export function TimelineArea({ studio }: TimelineAreaProps) {
         onZoomIn={handleZoomIn}
         onZoomOut={handleZoomOut}
         onZoomChange={setZoomLevel}
+        onFitToTimeline={() => {
+          const duration = Math.max(studio.projectDuration || 10, 5);
+          const availableWidth = Math.max(window.innerWidth - 260, 400);
+          const optimalZoom = Math.floor((availableWidth / (duration + 2)) / 5) * 5;
+          setZoomLevel(Math.min(200, Math.max(10, optimalZoom)));
+        }}
         activeTool={activeTool}
         onToolChange={setActiveTool}
         onUndo={handleUndo}
@@ -97,6 +104,7 @@ export function TimelineArea({ studio }: TimelineAreaProps) {
         canSplit={canSplitAtPlayhead}
         onAddLayer={handleAddLayer}
         currentTime={currentTime}
+        totalDuration={studio.projectDuration}
         isCreatorMode={isCreatorMode}
         onToggleCreatorMode={() => setIsCreatorMode(!isCreatorMode)}
         creatorPlatform={creatorPlatform}
@@ -141,8 +149,10 @@ export function TimelineArea({ studio }: TimelineAreaProps) {
           zoomLevel={zoomLevel}
           manualLayerCount={manualLayerCount}
           layers={layersState}
+          onLayersChange={studio.handleLayersStateChange}
           onLayerUpdate={handleLayerUpdate}
           onRequestAddLayer={handleRequestAddLayer}
+          onRequestAddAudioLayer={handleRequestAddAudioLayer}
           onLayerReorder={handleLayerReorder}
           onDeleteLayer={handleDeleteLayer}
           isCreatorMode={isCreatorMode}

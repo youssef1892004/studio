@@ -99,7 +99,7 @@ export default function PricingClient() {
           </div>
 
           {/* Pricing Cards Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6 justify-center">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-5 justify-center">
             {PLANS.map((plan) => {
               const isPopular = plan.highlighted;
               
@@ -115,6 +115,8 @@ export default function PricingClient() {
               // Usage examples string
               const usageExample = plan.id === 'free'
                 ? (isAr ? 'تغطي ~10 عمليات ذكاء اصطناعي أو 10 دقائق تفريغ' : '~10 AI ops or 10 min transcription')
+                : plan.id === 'test'
+                ? (isAr ? 'باقة تجريبية لاختبار الدفع الفعلي (5 ج.م)' : 'Test live payment verification (5 EGP)')
                 : plan.id === 'starter'
                 ? (isAr ? 'تغطي ~100 عملية ذكاء اصطناعي أو 10,000 حرف صوت' : '~100 AI ops or 10,000 voice chars')
                 : plan.id === 'creator'

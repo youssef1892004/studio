@@ -9,7 +9,6 @@ import TextPanel from './panels/TextPanel';
 import EffectsPanel from './panels/EffectsPanel';
 import FiltersPanel from './panels/FiltersPanel';
 import TranscriptPanel from './panels/TranscriptPanel';
-import AIAssistantPanel from './panels/AIAssistantPanel';
 import VoiceStudioPanel from './VoiceStudioPanel';
 import AIAuditPanel from './panels/AIAuditPanel';
 import AIReviewPanel from './panels/AIReviewPanel';
@@ -30,7 +29,7 @@ interface DynamicPanelProps {
     blockIndex?: number;
     voices?: any[];
     onAddText?: (type: string, customStyle?: any, customContent?: string) => void;
-    onAddImage?: (file: { url: string; width?: number; height?: number; type: string }) => void;
+    onAddImage?: (file: { url: string; name?: string; text?: string; width?: number; height?: number; duration?: number; type: string; assetId?: string; generationId?: string }) => void;
     activeGlobalFilter?: string;
     onUpdateGlobalFilter?: (filter: string) => void;
     // Transcript callbacks
@@ -124,16 +123,56 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({
             case 'characters':
                 return <GenericGridPanel title="Characters" description="Manage your AI characters" itemName="character" />;
             case 'uploads':
-                return <UploadsPanel project={project} onAssetsUpdated={onAssetsUpdated} onAddAsset={onAddImage} />;
+                return (
+                    <UploadsPanel
+                        project={project}
+                        onAssetsUpdated={onAssetsUpdated}
+                        onAddAsset={onAddImage}
+                        videoTrackItems={videoTrackItems}
+                        onPauseTimeline={() => {
+                            studio?.setIsPlaying?.(false);
+                            studio?.timelineRef?.current?.pause?.();
+                        }}
+                    />
+                );
             case 'assets':
-                return <GenericGridPanel title="Assets" description="Manage your project assets" itemName="asset" projectId={project?.id} />;
+                return (
+                    <GenericGridPanel
+                        title="Assets"
+                        description="Manage your project assets"
+                        itemName="asset"
+                        projectId={project?.id}
+                        project={project}
+                        cards={studio?.cards}
+                        videoTrackItems={videoTrackItems}
+                        onAddAsset={onAddImage}
+                        onAddVoice={onAddVoice}
+                        onPauseTimeline={() => {
+                            studio?.setIsPlaying?.(false);
+                            studio?.timelineRef?.current?.pause?.();
+                        }}
+                    />
+                );
             case 'templates':
                 // [FIX] Use dedicated EffectsPanel for sound effects routed to Audio/SFX track
                 return <EffectsPanel onAddToTimeline={handleAddEffectToTimeline} />;
             case 'filter':
                 return <FiltersPanel activeFilter={activeGlobalFilter || 'none'} onUpdateFilter={onUpdateGlobalFilter || (() => { })} />;
             case 'media':
-                return <MediaPanel project={project} onAssetsUpdated={onAssetsUpdated} onAddAsset={onAddImage} />;
+                return (
+                    <MediaPanel
+                        project={project}
+                        cards={studio?.cards}
+                        videoTrackItems={videoTrackItems}
+                        onAssetsUpdated={onAssetsUpdated}
+                        onAddAsset={onAddImage}
+                        onAddVoice={onAddVoice}
+                        onPauseTimeline={() => {
+                            studio?.setIsPlaying?.(false);
+                            studio?.timelineRef?.current?.pause?.();
+                        }}
+                    />
+                );
             case 'motion':
                 return (
                     <MotionGraphicsPanel
@@ -148,8 +187,6 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({
                         }}
                     />
                 );
-            case 'ai_assistant':
-                return null; // AIAssistantPanel rendered persistently outside switch
             case 'ai_audit':
                 return null; // AIAuditPanel rendered persistently outside switch
             case 'ai_review':
@@ -245,19 +282,12 @@ const DynamicPanel: React.FC<DynamicPanelProps> = ({
                     onAssetsUpdated={onAssetsUpdated}
                 />
             </div>
-            {/* AIAssistantPanel is ALWAYS mounted to preserve conversation state across tab switches */}
-            <div style={{ display: activeTool === 'ai_assistant' ? 'flex' : 'none' }} className="h-full flex-1 min-h-0 flex flex-col overflow-hidden">
-                <AIAssistantPanel 
-                    project={project} 
-                    videoTrackItems={videoTrackItems} 
-                />
-            </div>
             {/* AIDirectorPanel is ALWAYS mounted to preserve AI scene planning, prompt inputs, and review state across tab switches */}
             <div style={{ display: (activeTool === 'ai_director' || activeTool === 'scenes') ? 'flex' : 'none' }} className="h-full flex-1 min-h-0 flex flex-col overflow-hidden">
                 {studio && <AIDirectorPanel studio={studio} />}
             </div>
             {/* Other panels render normally */}
-            {activeTool !== 'text' && activeTool !== 'image' && activeTool !== 'transcript' && activeTool !== 'ai_audit' && activeTool !== 'ai_assistant' && activeTool !== 'ai_director' && activeTool !== 'scenes' && renderPanel()}
+            {activeTool !== 'text' && activeTool !== 'image' && activeTool !== 'transcript' && activeTool !== 'ai_audit' && activeTool !== 'ai_director' && activeTool !== 'scenes' && renderPanel()}
         </div>
     );
 };

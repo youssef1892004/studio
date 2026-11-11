@@ -24,6 +24,7 @@ import { useTextClipActions } from "./useTextClipActions";
 import { useAiVideoTools } from "./useAiVideoTools";
 import { useMediaClipActions } from "./useMediaClipActions";
 import { useStudioDerivedData } from "./useStudioDerivedData";
+import { useAIGenerationCenter } from "@/components/studio/ai-generation-center/useAIGenerationCenter";
 
 /**
  * Composition root of the studio page logic.
@@ -57,8 +58,12 @@ export function useStudioController() {
   const quickUpload = useQuickUpload(state, addItems);
   const textClip = useTextClipActions(state, history, persistence);
   const aiTools = useAiVideoTools(state);
-  const mediaClip = useMediaClipActions(state);
+  const mediaClip = useMediaClipActions(state, history);
   const derived = useStudioDerivedData(state);
+  const aiGenerationCenter = useAIGenerationCenter({
+    projectId: state.projectId,
+    token: state.token,
+  });
 
   return {
     ...state,
@@ -79,6 +84,7 @@ export function useStudioController() {
     ...aiTools,
     ...mediaClip,
     ...derived,
+    aiGenerationCenter,
   };
 }
 

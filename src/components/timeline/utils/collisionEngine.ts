@@ -1,7 +1,9 @@
 import { TimelineItem } from '@/lib/types';
 
+export const MIN_CLIP_DURATION = 0.2;
+
 export const isCollidableVisual = (t: TimelineItem['type']) =>
-    t === 'video' || t === 'scene' || t === 'image';
+    t === 'video' || t === 'scene' || t === 'image' || t === 'text' || t === 'subtitle';
 
 export const isAudioItemType = (t: TimelineItem['type']) =>
     t === 'music' || t === 'voice' || t === 'audio' || t === 'sfx';
@@ -14,18 +16,23 @@ export const resolveResizeCollision = (
     direction: 'start' | 'end'
 ): { start: number; duration: number } => {
     let newStart = Math.max(0, candidateStart);
-    let newDuration = Math.max(0.1, candidateDuration);
+    let newDuration = Math.max(MIN_CLIP_DURATION, candidateDuration);
     const candidateEnd = newStart + newDuration;
 
     const isAudio = isAudioItemType(targetItem.type);
+    const layerId = targetItem.layerId;
     const layerIndex = targetItem.layerIndex || 0;
 
-    // Find neighbors on the exact same layer within the same media family (audio vs visual)
-    const potentialCollisions = items.filter(i =>
-        i.id !== targetItem.id &&
-        (i.layerIndex || 0) === layerIndex &&
-        (isAudio ? isAudioItemType(i.type) : isCollidableVisual(i.type))
-    );
+    // Find neighbors on the exact same canonical layer (layerId first, layerIndex fallback) within the same media family
+    const potentialCollisions = items.filter(i => {
+        if (i.id === targetItem.id) return false;
+        const sameFamily = isAudio ? isAudioItemType(i.type) : isCollidableVisual(i.type);
+        if (!sameFamily) return false;
+        if (layerId && i.layerId) {
+            return i.layerId === layerId;
+        }
+        return (i.layerIndex || 0) === layerIndex;
+    });
 
     if (direction === 'end') {
         // Find nearest static neighbor to the right
@@ -33,7 +40,7 @@ export const resolveResizeCollision = (
         if (rightNeighbors.length > 0) {
             const minNeighborStart = Math.min(...rightNeighbors.map(i => i.start));
             if (candidateEnd > minNeighborStart) {
-                newDuration = Math.max(0.1, minNeighborStart - newStart);
+                newDuration = Math.max(MIN_CLIP_DURATION, minNeighborStart - newStart);
             }
         }
     } else if (direction === 'start') {
@@ -45,7 +52,7 @@ export const resolveResizeCollision = (
             const maxNeighborEnd = Math.max(...leftNeighbors.map(i => i.start + i.duration));
             if (newStart < maxNeighborEnd) {
                 newStart = maxNeighborEnd;
-                newDuration = Math.max(0.1, fixedEnd - newStart);
+                newDuration = Math.max(MIN_CLIP_DURATION, fixedEnd - newStart);
             }
         }
     }

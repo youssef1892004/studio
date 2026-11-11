@@ -22,12 +22,11 @@ export function StudioTopHeader({ studio }: StudioTopHeaderProps) {
     isExporting,
     activePresetId,
     setActivePresetId,
-    setIsAssistantOpen,
-    isAssistantOpen,
     handleExportClick,
     isGenerating,
     subscription,
     handleManualSave,
+    saveStatus,
     currentTime,
     canvasSettings,
     setCanvasSettings,
@@ -44,7 +43,7 @@ export function StudioTopHeader({ studio }: StudioTopHeaderProps) {
   );
 
   return (
-    <div className="h-[60px] bg-[#0A1C29] z-30 shrink-0">
+    <header className="h-[52px] bg-[#0b0e14] border-b border-[#1c2331] z-40 shrink-0 select-none">
       <ProjectHeader
         // Project props
         projectTitle={projectTitle}
@@ -55,14 +54,15 @@ export function StudioTopHeader({ studio }: StudioTopHeaderProps) {
         isGenerateDisabled={isExporting}
         handleDownloadAll={handleExportClick}
         handleSave={handleManualSave}
+        saveStatus={saveStatus}
         subscription={subscription}
         activePresetId={activePresetId}
         setActivePresetId={setActivePresetId}
-        onToggleAssistant={() => setIsAssistantOpen(!isAssistantOpen)}
         onOpenThumbnailStudio={() => studio.setShowThumbnailStudio(true)}
         onSaveAsTemplate={() => studio.setShowSaveTemplateModal(true)}
         onOpenAssetSlots={() => studio.setShowAssetReplacementModal(true)}
         assetSlotsCount={Object.keys(studio.assetSlots || {}).length}
+        aiGenerationCenter={studio.aiGenerationCenter}
         // Preview control props
         currentTime={currentTime}
         fps={30}
@@ -73,6 +73,6 @@ export function StudioTopHeader({ studio }: StudioTopHeaderProps) {
         onZoomChange={setPreviewZoomMode}
         fullscreenRef={previewContainerRef as React.RefObject<HTMLElement>}
       />
-    </div>
+    </header>
   );
 }

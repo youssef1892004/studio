@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import { getUserId } from '@/lib/server-auth';
 import { executeGraphQL } from '@/lib/graphql';
+import { PLANS } from '@/constants/plans';
 
 // Query 1: Get the basic subscription object with plan_id
 const GET_SUBSCRIPTION_WITH_PLAN_ID = `
@@ -20,13 +21,12 @@ const GET_SUBSCRIPTION_WITH_PLAN_ID = `
   }
 `;
 
-// Query 2: Get plan details by its ID
+// Query 2: Get plan details by its ID (Voice_Studio_Plans has id and name)
 const GET_PLAN_BY_ID = `
   query GetPlanById($planId: uuid!) {
     Voice_Studio_Plans_by_pk(id: $planId) {
       id
       name
-      max_chars
     }
   }
 `;
@@ -71,21 +71,32 @@ export async function GET(req: Request) {
         }
 
         // Step 2: Fetch the details of the plan using the plan_id from the subscription
-        const planResponse = await executeGraphQL<{ Voice_Studio_Plans_by_pk: any }>({
-            query: GET_PLAN_BY_ID,
-            variables: { planId: subscriptionBase.plan_id },
-        });
-
-        if (planResponse.errors) {
-            throw new Error(`Hasura plan query failed: ${planResponse.errors[0].message}`);
+        let planDetails: any = null;
+        try {
+            const planResponse = await executeGraphQL<{ Voice_Studio_Plans_by_pk: any }>({
+                query: GET_PLAN_BY_ID,
+                variables: { planId: subscriptionBase.plan_id },
+            });
+            if (planResponse.data?.Voice_Studio_Plans_by_pk) {
+                planDetails = planResponse.data.Voice_Studio_Plans_by_pk;
+            }
+        } catch (planErr) {
+            console.warn('[Subscription] Failed to query plan details from Hasura:', planErr);
         }
 
-        const planDetails = planResponse.data?.Voice_Studio_Plans_by_pk;
+        // Step 3: Combine subscription and plan metadata
+        const planName = planDetails?.name || 'starter';
+        const matchedPlan = PLANS.find((p) => p.id === planName || p.id === subscriptionBase.plan_id);
 
-        // Step 3: Combine the subscription and plan details into the final object
         const fullSubscription = {
             ...subscriptionBase,
-            plan: planDetails || { name: 'starter', max_chars: 10000 },
+            plan: {
+                id: planDetails?.id || subscriptionBase.plan_id,
+                name: planName,
+                displayName: matchedPlan?.id || planName,
+                max_chars: subscriptionBase.remaining_chars || matchedPlan?.monthlyCredits || 10000,
+                monthly_credits: matchedPlan?.monthlyCredits || 100,
+            },
         };
 
         return NextResponse.json({ subscription: fullSubscription });

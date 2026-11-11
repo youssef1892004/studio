@@ -38,7 +38,6 @@ export function useStudioState() {
 
   const [activeLeftTool, setActiveLeftTool] = useState<string>("media");
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-  const [isAssistantOpen, setIsAssistantOpen] = useState(false);
 
   const [canvasSettings, setCanvasSettings] = useState<{
     bgColor: string;
@@ -67,7 +66,7 @@ export function useStudioState() {
 
   // Lifted State for Middle Toolbar (Zoom & Layers)
   const [zoomLevel, setZoomLevel] = useState(50);
-  const [manualLayerCount, setManualLayerCount] = useState(2);
+  const [manualLayerCount, setManualLayerCount] = useState(1);
   const [masterVolume, setMasterVolume] = useState(1);
 
   // Preview viewport controls (lifted so header + renderer stay in sync)
@@ -208,8 +207,6 @@ export function useStudioState() {
     setActiveLeftTool,
     isSidebarOpen,
     setIsSidebarOpen,
-    isAssistantOpen,
-    setIsAssistantOpen,
     canvasSettings,
     setCanvasSettings,
     hasDismissedEmptyOverlay,

@@ -20,21 +20,37 @@ import {
   X,
   Check,
   Plus,
+  Sparkles,
+  RefreshCw,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import GenericGridPanel from "./GenericGridPanel";
 import { executeGraphQL, DELETE_ASSET } from "../../../lib/graphql";
+import {
+  MediaPreviewModal,
+  PreviewableMediaAsset,
+  rememberUploadedAssetMeta,
+  getRememberedAssetMeta,
+  isUuidLikeFilename,
+} from "./MediaPreviewModal";
+import { resolvePlayableMediaUrl } from "@/components/studio/preview/VideoLayerRenderer";
+import type { TimelineItem } from "@/lib/types";
+import { useProjectAssetIntelligence } from "@/lib/director/asset-intelligence-manager";
 
 interface UploadsPanelProps {
   project?: any;
   onAssetsUpdated?: (newAssets: any[]) => void;
   onAddAsset?: (file: {
     url: string;
+    name?: string;
     width?: number;
     height?: number;
+    duration?: number;
     type: string;
   }) => void;
-  isHeadless?: boolean; // Added Prop
+  videoTrackItems?: TimelineItem[];
+  onPauseTimeline?: () => void;
+  isHeadless?: boolean;
 }
 
 interface Asset {
@@ -44,8 +60,12 @@ interface Asset {
   name: string;
   type: string;
   size?: number;
+  duration?: number;
+  width?: number;
+  height?: number;
   created_at?: string;
   status: "uploading" | "pending" | "ready" | "error";
+  errorMessage?: string;
   localUrl?: string; // For cleanup
   uploadLoadedBytes?: number; // Progress tracking
 }
@@ -54,10 +74,13 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
   project,
   onAssetsUpdated,
   onAddAsset,
+  videoTrackItems = [],
+  onPauseTimeline,
   isHeadless = false,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [isDragOverDropzone, setIsDragOverDropzone] = useState(false);
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
   const [renamingAssetId, setRenamingAssetId] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
@@ -66,6 +89,13 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
   const [assets, setAssets] = useState<Asset[]>([]);
   const [s3Base, setS3Base] = useState<string>("");
   const [refreshKey, setRefreshKey] = useState(0); // Trigger for DB refetch
+
+  const {
+    analyses: assetVisionAnalyses,
+    enqueueAsset,
+    syncAndBackfillProjectAssets,
+    retryAsset,
+  } = useProjectAssetIntelligence(project?.id || "");
 
   // --- Blob Management (V3 Fix) ---
   const blobUrlsRef = useRef<Set<string>>(new Set());
@@ -99,36 +129,33 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
     getS3BaseUrl().then((url: string) => setS3Base(url));
   }, []);
 
-  // --- HELPER: Resolve Stable URL ---
+  // --- HELPER: Resolve Durable Remote URL (with Local Blob Fallback) ---
   const resolveAssetUrl = useCallback(
     (asset?: Asset | null) => {
       if (!asset) return "";
 
-      // 1. Optimistic/Fallback Local (V4 Fix: If local exists, use it!)
+      const rawUrl = typeof asset.url === "string" ? asset.url : "";
+
+      // 1. Prefer durable remote HTTP(S) URL once uploaded so Timeline persistence survives reloads
+      if (rawUrl.startsWith("http")) {
+        return rawUrl;
+      }
+
+      // 2. Relative S3 Key -> Full Durable S3 URL when s3Base is loaded
+      if (rawUrl && !rawUrl.startsWith("blob:") && s3Base) {
+        return `${s3Base}/${rawUrl.replace(/^\/+/, "")}`;
+      }
+
+      // 3. Optimistic/Fallback Local Blob URL while upload or S3 base resolution is pending
       if (asset.localUrl && typeof asset.localUrl === "string") {
         return asset.localUrl;
       }
 
-      const rawUrl = typeof asset.url === "string" ? asset.url : "";
-      if (!rawUrl) {
-        return "";
-      }
-
-      // 2. Already Full URL (HTTP/Blob) - IMPORTANT: Check this before S3 logic
-      if (rawUrl.startsWith("http") || rawUrl.startsWith("blob:")) {
+      if (rawUrl.startsWith("blob:")) {
         return rawUrl;
       }
 
-      // 3. S3 Base Check (V3 Fix: Prevent broken relative URLs)
-      if (!s3Base) {
-        console.warn("[UploadsPanel] S3 base not loaded yet, returning empty");
-        return ""; // Not ready yet
-      }
-
-      // 4. S3 Relative Key -> Full URL
-      // Note: The S3 key might already include the path structure
-      // Just prepend the base endpoint + bucket
-      return `${s3Base}/${rawUrl.replace(/^\/+/, "")}`;
+      return "";
     },
     [s3Base],
   );
@@ -176,8 +203,15 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
     if (Array.isArray(rawUrl)) rawUrl = rawUrl[0];
     const url = typeof rawUrl === "string" ? rawUrl : "";
 
-    // Fallback name parsing if not explicit
-    const name = item.name || (url ? url.split("/").pop() || "Asset" : item.id);
+    const remembered = getRememberedAssetMeta({ id: item.id, url });
+    const fallbackBasename = url
+      ? decodeURIComponent(url.split("/").pop()?.split("?")[0] || "Asset")
+      : item.id;
+    const name =
+      (item.name && !isUuidLikeFilename(item.name) ? item.name : undefined) ||
+      remembered?.name ||
+      item.name ||
+      fallbackBasename;
 
     return {
       clientId: item.id || url, // Stable ID preference
@@ -185,6 +219,11 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
       url: url,
       name: name,
       type: type,
+      size: item.size || remembered?.size,
+      width: item.width || remembered?.width,
+      height: item.height || remembered?.height,
+      duration: item.duration || remembered?.duration,
+      localUrl: remembered?.localUrl,
       created_at: item.created_at,
       status: "ready" as const,
     };
@@ -214,25 +253,26 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
         return p;
       }
 
-      // Found on server -> Ready!
+      // Preserve user-friendly original filename and probed local metadata over raw S3 UUID basenames
+      const preservedName =
+        p.name && !isUuidLikeFilename(p.name)
+          ? p.name
+          : hit.name && !isUuidLikeFilename(hit.name)
+            ? hit.name
+            : p.name || hit.name;
 
-      // V4 Logic: Conditional Revoke
-      const canResolveRemote =
-        hit.url?.startsWith("http") || (!!s3Base && !!project?.id);
-
-      if (canResolveRemote && p.localUrl) {
-        revokeBlob(p.localUrl);
-        return {
-          ...p,
-          ...hit,
-          clientId: p.clientId,
-          status: "ready" as const,
-          localUrl: undefined,
-        };
-      } else {
-        // Keep localUrl if can't resolve remote yet
-        return { ...p, ...hit, clientId: p.clientId, status: "ready" as const };
-      }
+      return {
+        ...p,
+        ...hit,
+        name: preservedName,
+        size: p.size || hit.size,
+        width: p.width || hit.width,
+        height: p.height || hit.height,
+        duration: p.duration || hit.duration,
+        localUrl: p.localUrl || hit.localUrl,
+        clientId: p.clientId,
+        status: "ready" as const,
+      };
     });
 
     // Refined Merge:
@@ -257,7 +297,7 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
     return [...finalPromoted, ...newItems];
   };
 
-  // 1. DB Fetch Effect (Primary Source)
+  // 1. DB Fetch Effect (Primary Source) + Cross-Panel Sync Listener
   useEffect(() => {
     if (!project?.id) return;
 
@@ -273,11 +313,18 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
           setAssets((prev) => mergeAssets(prev, dbAssets));
         }
       } catch (e) {
-        console.error("Failed to fetch DB assets for UpladsPanel", e);
+        console.error("Failed to fetch DB assets for UploadsPanel", e);
       }
     };
 
     fetchDBAssets();
+
+    const handleExternalSync = () => {
+      fetchDBAssets();
+    };
+    window.addEventListener("project-assets-updated", handleExternalSync);
+    return () =>
+      window.removeEventListener("project-assets-updated", handleExternalSync);
   }, [project?.id, refreshKey, s3Base]);
 
   // 2. Fallback Sync: project.image_url
@@ -309,17 +356,52 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
     setAssets((prev) => mergeAssets(prev, fallbackAssets));
   }, [serverSig, s3Base, project?.id]);
 
+  // 3. Automatic Vision Intelligence Backfill for Project Images
+  useEffect(() => {
+    if (!project?.id || assets.length === 0) return;
+    const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+    const imageDescriptors = assets
+      .filter((a) => {
+        if (a.status === "uploading" || a.status === "error") return false;
+        const kind = getNormalizedMediaKind(a.type, a.url || a.name);
+        if (kind !== "image") return false;
+        const fullUrl = resolveAssetUrl(a);
+        return Boolean(fullUrl && !fullUrl.startsWith("blob:"));
+      })
+      .map((a) => ({
+        assetId: a.id || a.clientId,
+        assetUrl: resolveAssetUrl(a),
+        assetName: a.name,
+      }));
+
+    if (imageDescriptors.length > 0) {
+      syncAndBackfillProjectAssets({
+        projectId: project.id,
+        assets: imageDescriptors,
+        token,
+      });
+    }
+  }, [assets, project?.id, resolveAssetUrl, syncAndBackfillProjectAssets]);
+
   const [previewAsset, setPreviewAsset] = useState<Asset | null>(null);
 
   // Helpers
-  const getFileIcon = (mimeType?: string) => {
-    if (!mimeType || typeof mimeType !== "string") return <File className="w-5 h-5 text-gray-400" />;
-    if (mimeType.startsWith("image"))
-      return <ImageIcon className="w-5 h-5 text-blue-400" />;
-    if (mimeType.startsWith("video"))
-      return <Video className="w-5 h-5 text-purple-400" />;
-    if (mimeType.startsWith("audio"))
-      return <Music className="w-5 h-5 text-green-400" />;
+  const getNormalizedMediaKind = (mimeOrType?: string, url?: string): "video" | "image" | "audio" => {
+    const raw = (mimeOrType || "").toLowerCase();
+    if (raw === "video" || raw.startsWith("video/") || (url && /\.(mp4|mov|webm|mkv)(\?|$)/i.test(url))) {
+      return "video";
+    }
+    if (raw === "audio" || raw === "voice" || raw.startsWith("audio/") || (url && /\.(mp3|wav|ogg|m4a|aac)(\?|$)/i.test(url))) {
+      return "audio";
+    }
+    return "image";
+  };
+
+  const getFileIcon = (mimeType?: string, url?: string) => {
+    const kind = getNormalizedMediaKind(mimeType, url);
+    if (kind === "image") return <ImageIcon className="w-5 h-5 text-emerald-400" />;
+    if (kind === "video") return <Video className="w-5 h-5 text-blue-400" />;
+    if (kind === "audio") return <Music className="w-5 h-5 text-amber-400" />;
     return <File className="w-5 h-5 text-gray-400" />;
   };
 
@@ -331,18 +413,40 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
     return Math.round(bytes / Math.pow(1024, i)) + " " + sizes[i];
   };
 
+  // Count how many Timeline clips currently reference a given asset
+  const getTimelineUsageCount = useCallback(
+    (assetItem?: Asset | null) => {
+      if (!assetItem || !videoTrackItems || videoTrackItems.length === 0) return 0;
+      const resolvedFull = resolveAssetUrl(assetItem);
+      const rawKey = assetItem.url;
+      return videoTrackItems.filter((clip) => {
+        const clipUrl = clip.url || clip.audioUrl || clip.content || "";
+        if (!clipUrl) return false;
+        if (resolvedFull && clipUrl === resolvedFull) return true;
+        if (rawKey && (clipUrl === rawKey || clipUrl.endsWith(rawKey))) return true;
+        return false;
+      }).length;
+    },
+    [videoTrackItems, resolveAssetUrl],
+  );
+
   const handleManageAsset = async (
     clientId: string,
     action: "delete" | "rename",
     newNameValue?: string,
   ) => {
     if (action === "delete") {
-      if (!confirm("Are you sure you want to delete this asset?")) return;
-      const toastId = toast.loading("Deleting...");
+      const item = assets.find((a) => a.clientId === clientId);
+      const usageCount = getTimelineUsageCount(item);
+      const confirmMsg =
+        usageCount > 0
+          ? `تنبيه: هذا الملف مستخدم حالياً في التايم لاين (${usageCount} مقطع).\nحذفه من المكتبة لن يحذف المقاطع الحالية من التايم لاين، لكن لن تتمكن من إضافته مرة أخرى. هل تريد المتابعة؟`
+          : "هل أنت متأكد من حذف هذا الملف من المكتبة؟";
+
+      if (!confirm(confirmMsg)) return;
+      const toastId = toast.loading("جاري حذف الملف...");
       try {
-        // Optimistic Delete
-        const item = assets.find((a) => a.clientId === clientId);
-        if (item) revokeBlob(item.localUrl); // Cleanup
+        if (item) revokeBlob(item.localUrl);
 
         // Server-side Delete (DB)
         if (item?.id) {
@@ -360,18 +464,29 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
           .map(({ localUrl, clientId, status, ...rest }) => rest);
 
         onAssetsUpdated?.(serverSchemaList);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("project-assets-updated"));
+        }
 
-        toast.success("Deleted", { id: toastId });
+        toast.success("تم حذف الملف بنجاح", { id: toastId });
       } catch (e: any) {
         console.error("Delete failed:", e);
-        toast.error("Failed to delete: " + (e.message || "Unknown error"), {
+        toast.error("فشل حذف الملف: " + (e.message || "خطأ غير معروف"), {
           id: toastId,
         });
-        // Revert optimistic update? (Optional, but safe to keep purely client-side if DB fail)
       }
     } else if (action === "rename" && newNameValue) {
+      const trimmed = newNameValue.trim();
+      if (!trimmed) return;
+      const target = assets.find((a) => a.clientId === clientId);
+      if (target) {
+        rememberUploadedAssetMeta(
+          { id: target.id, url: target.url },
+          { name: trimmed },
+        );
+      }
       const newAssets = assets.map((a) =>
-        a.clientId === clientId ? { ...a, name: newNameValue } : a,
+        a.clientId === clientId ? { ...a, name: trimmed } : a,
       );
       setAssets(newAssets);
 
@@ -381,38 +496,138 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
 
       onAssetsUpdated?.(serverSchemaList);
       setRenamingAssetId(null);
-      toast.success("Renamed");
+      toast.success("تم تحديث اسم الملف");
     }
     setActiveMenuId(null);
   };
 
-  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files || e.target.files.length === 0) return;
+  // Extract local file metadata (dimensions / duration) before/during upload so preview & timeline insertion are immediate
+  const probeLocalFileMetadata = (
+    file: File,
+    localUrl: string,
+  ): Promise<{ width?: number; height?: number; duration?: number }> => {
+    return new Promise((resolve) => {
+      if (typeof window === "undefined") {
+        resolve({});
+        return;
+      }
+      if (file.type.startsWith("image/")) {
+        const img = new Image();
+        img.onload = () =>
+          resolve({ width: img.naturalWidth, height: img.naturalHeight });
+        img.onerror = () => resolve({});
+        img.src = localUrl;
+        return;
+      }
+      if (file.type.startsWith("video/")) {
+        const video = document.createElement("video");
+        video.preload = "metadata";
+        video.onloadedmetadata = () =>
+          resolve({
+            width: video.videoWidth || undefined,
+            height: video.videoHeight || undefined,
+            duration: Number.isFinite(video.duration) ? video.duration : undefined,
+          });
+        video.onerror = () => resolve({});
+        video.src = localUrl;
+        return;
+      }
+      if (file.type.startsWith("audio/")) {
+        const audio = new Audio();
+        audio.preload = "metadata";
+        audio.onloadedmetadata = () =>
+          resolve({
+            duration: Number.isFinite(audio.duration) ? audio.duration : undefined,
+          });
+        audio.onerror = () => resolve({});
+        audio.src = localUrl;
+        return;
+      }
+      resolve({});
+    });
+  };
 
-    const files = Array.from(e.target.files);
+  const processFilesUpload = async (rawFiles: File[]) => {
+    if (!rawFiles || rawFiles.length === 0) return;
+
+    // Validate supported media types (image/*, video/*, audio/*)
+    const validFiles = rawFiles.filter((file) => {
+      const isSupported =
+        file.type.startsWith("image/") ||
+        file.type.startsWith("video/") ||
+        file.type.startsWith("audio/") ||
+        /\.(mp4|mov|webm|mkv|mp3|wav|ogg|m4a|aac|png|jpg|jpeg|webp|gif|svg)$/i.test(
+          file.name,
+        );
+      if (!isSupported) {
+        toast.error(`صيغة الملف غير مدعومة: ${file.name}`);
+      }
+      return isSupported;
+    });
+
+    if (validFiles.length === 0) return;
+
+    // Filter out duplicate files that are already actively uploading with same name & size
+    const deduplicatedFiles = validFiles.filter((file) => {
+      const isDuplicateUploading = assets.some(
+        (a) =>
+          a.status === "uploading" &&
+          a.name === file.name &&
+          a.size === file.size,
+      );
+      if (isDuplicateUploading) {
+        toast(`جاري رفع "${file.name}" بالفعل`, { icon: "⏳" });
+      }
+      return !isDuplicateUploading;
+    });
+
+    if (deduplicatedFiles.length === 0) return;
+
     setIsUploading(true);
-    const toastId = toast.loading(`Uploading ${files.length} files...`);
+    const toastId = toast.loading(
+      deduplicatedFiles.length === 1
+        ? `جاري رفع "${deduplicatedFiles[0].name}"...`
+        : `جاري رفع ${deduplicatedFiles.length} ملفات...`,
+    );
 
     // 1. Create Optimistic Assets
-    const newAssets = files.map((file) => {
+    const newAssets: Asset[] = deduplicatedFiles.map((file) => {
       const clientId = crypto.randomUUID();
       const localUrl = URL.createObjectURL(file);
       trackBlob(localUrl);
+      const kind = getNormalizedMediaKind(file.type, file.name);
       return {
         clientId,
         id: undefined,
         url: localUrl,
         name: file.name,
-        type: file.type,
+        type: file.type || kind,
         size: file.size,
         created_at: new Date().toISOString(),
         status: "uploading" as const,
         localUrl: localUrl,
+        uploadLoadedBytes: 0,
       };
     });
 
     // Add all to UI immediately
     setAssets((prev) => [...newAssets, ...prev]);
+
+    // Probe local metadata in background so width/height/duration are populated immediately
+    newAssets.forEach((asset, idx) => {
+      const file = deduplicatedFiles[idx];
+      if (asset.localUrl) {
+        probeLocalFileMetadata(file, asset.localUrl).then((meta) => {
+          if (meta.width || meta.height || meta.duration) {
+            setAssets((prev) =>
+              prev.map((a) =>
+                a.clientId === asset.clientId ? { ...a, ...meta } : a,
+              ),
+            );
+          }
+        });
+      }
+    });
 
     // Helper: Upload Single File
     const uploadSingle = async (asset: Asset, file: File) => {
@@ -449,9 +664,29 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
                 );
               }
 
+              rememberUploadedAssetMeta(
+                { id: data.id || asset.id, url: data.url },
+                {
+                  name: file.name,
+                  size: file.size,
+                  localUrl: asset.localUrl,
+                },
+              );
+
               setAssets((prev) =>
                 prev.map((a) => {
                   if (a.clientId === asset.clientId) {
+                    rememberUploadedAssetMeta(
+                      { id: data.id || a.id, url: data.url },
+                      {
+                        name: a.name || file.name,
+                        size: a.size || file.size,
+                        width: a.width,
+                        height: a.height,
+                        duration: a.duration,
+                        localUrl: a.localUrl,
+                      },
+                    );
                     return {
                       ...a,
                       id: data.id || a.id,
@@ -464,12 +699,34 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
                   return a;
                 }),
               );
+
+              // Automatically queue newly uploaded raster images for AI Vision analysis
+              const uploadedKind = getNormalizedMediaKind(file.type, data.url || file.name);
+              if (project?.id && uploadedKind === "image" && data.url) {
+                const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+                const resolvedRemote =
+                  data.url.startsWith("http")
+                    ? data.url
+                    : s3Base
+                      ? `${s3Base}/${String(data.url).replace(/^\/+/, "")}`
+                      : data.url;
+                enqueueAsset({
+                  projectId: project.id,
+                  asset: {
+                    assetId: data.id || asset.clientId,
+                    assetUrl: resolvedRemote,
+                    assetName: file.name,
+                  },
+                  token,
+                });
+              }
+
               resolve(data);
             } catch (err) {
               reject(err);
             }
           } else {
-            let errorMessage = `Upload failed with status ${xhr.status}`;
+            let errorMessage = `فشل الرفع (${xhr.status})`;
             try {
               const errorData = JSON.parse(xhr.responseText);
               errorMessage =
@@ -480,7 +737,12 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
             setAssets((prev) =>
               prev.map((a) =>
                 a.clientId === asset.clientId
-                  ? { ...a, status: "error", uploadLoadedBytes: undefined }
+                  ? {
+                      ...a,
+                      status: "error",
+                      errorMessage,
+                      uploadLoadedBytes: undefined,
+                    }
                   : a,
               ),
             );
@@ -493,7 +755,12 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
           setAssets((prev) =>
             prev.map((a) =>
               a.clientId === asset.clientId
-                ? { ...a, status: "error", uploadLoadedBytes: undefined }
+                ? {
+                    ...a,
+                    status: "error",
+                    errorMessage: "خطأ في الاتصال بالشبكة",
+                    uploadLoadedBytes: undefined,
+                  }
                 : a,
             ),
           );
@@ -504,34 +771,88 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
       });
     };
 
-    // 2. Process All
     try {
       await Promise.all(
-        newAssets.map((asset, i) => uploadSingle(asset, files[i])),
+        newAssets.map((asset, i) => uploadSingle(asset, deduplicatedFiles[i])),
       );
 
-      toast.success("Batch upload complete", { id: toastId });
+      toast.success(
+        deduplicatedFiles.length === 1
+          ? `تم رفع "${deduplicatedFiles[0].name}" بنجاح`
+          : `تم رفع ${deduplicatedFiles.length} ملفات بنجاح`,
+        { id: toastId },
+      );
 
-      // 3. Trigger DB Sync
+      // Trigger DB Sync & notify Assets tab (GenericGridPanel)
       setRefreshKey((k) => k + 1);
-
-      // 4. Notify Parent
-      // We do a rough sync here, but `onAssetsUpdated` might not be robust for batch updates if called repeatedly.
-      // Using a timeout/effect might be better, but let's do a single flush here if possible.
-      // The assets state is async updated. We rely above on `setAssets`.
-      // Let's rely on the user refreshing or useEffects for extensive sync, but trigger one callback.
-      // Or actually, `onAssetsUpdated` is usually for updating the "Project JSON" blob.
-      // If we use DB, this might be less critical.
-    } catch (error) {
-      toast.error("Some uploads failed", { id: toastId });
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("project-assets-updated"));
+      }
+    } catch (error: any) {
+      toast.error(error?.message || "تعذر رفع بعض الملفات", { id: toastId });
     } finally {
       setIsUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
 
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files || e.target.files.length === 0) return;
+    await processFilesUpload(Array.from(e.target.files));
+  };
+
+  const handleDropzoneDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragOverDropzone(false);
+    if (isUploading) return;
+    const droppedFiles = e.dataTransfer?.files
+      ? Array.from(e.dataTransfer.files)
+      : [];
+    if (droppedFiles.length > 0) {
+      await processFilesUpload(droppedFiles);
+    }
+  };
+
+  const handleExplicitAddToTimeline = useCallback(
+    (file: Asset, resolvedUrl: string) => {
+      if (!onAddAsset || !resolvedUrl) return;
+      const kind = getNormalizedMediaKind(file.type, resolvedUrl);
+
+      if (kind === "image" && (!file.width || !file.height)) {
+        const img = new Image();
+        const src = resolvePlayableMediaUrl(resolvedUrl, file.localUrl) || resolvedUrl;
+        img.src = src;
+        img.onload = () =>
+          onAddAsset({
+            url: resolvedUrl,
+            name: file.name,
+            type: "image",
+            width: img.naturalWidth,
+            height: img.naturalHeight,
+          });
+        img.onerror = () =>
+          onAddAsset({
+            url: resolvedUrl,
+            name: file.name,
+            type: "image",
+          });
+        return;
+      }
+
+      onAddAsset({
+        url: resolvedUrl,
+        name: file.name,
+        type: kind,
+        width: file.width,
+        height: file.height,
+        duration: file.duration,
+      });
+    },
+    [onAddAsset],
+  );
+
   return (
-    // <h1> Uploads Panel </h1>
     <div
       className={`h-full flex flex-col bg-transparent space-y-4 overflow-y-auto custom-scrollbar relative ${isHeadless ? "p-0" : "p-6"}`}
     >
@@ -576,14 +897,35 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
             description="أصول المشروع الجاهزة"
             itemName="asset"
             projectId={project?.id}
+            project={project}
+            onAddAsset={onAddAsset}
+            videoTrackItems={videoTrackItems}
+            onPauseTimeline={onPauseTimeline}
           />
         </div>
       ) : (
         <>
-          {/* Upload Area */}
+          {/* Upload Dropzone Area (Supports Click & Drag-and-Drop) */}
           <div
             onClick={() => !isUploading && fileInputRef.current?.click()}
-            className={` bg-[#03131F] rounded-xl p-5 flex flex-col items-center justify-center text-center transition-all cursor-pointer ${isUploading ? "opacity-50 cursor-not-allowed" : "hover:bg-[#03131F]/60 hover:border-[studio-border]"}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (!isUploading) setIsDragOverDropzone(true);
+            }}
+            onDragLeave={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setIsDragOverDropzone(false);
+            }}
+            onDrop={handleDropzoneDrop}
+            className={`rounded-xl p-5 flex flex-col items-center justify-center text-center transition-all cursor-pointer border-2 border-dashed ${
+              isUploading
+                ? "bg-[#03131F]/60 border-blue-500/30 opacity-70 cursor-wait"
+                : isDragOverDropzone
+                  ? "bg-blue-600/15 border-blue-400 scale-[1.01] shadow-lg shadow-blue-500/10"
+                  : "bg-[#03131F] border-white/10 hover:bg-[#03131F]/80 hover:border-blue-500/40"
+            }`}
           >
             <input
               type="file"
@@ -591,49 +933,68 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
               onChange={handleFileSelect}
               className="hidden"
               accept="image/*,audio/*,video/*"
-              multiple // Supported!
+              multiple
             />
-            <div className="p-3 bg-[studio-border]/50 rounded-full mb-1">
+            <div
+              className={`p-3 rounded-full mb-1.5 transition-colors ${
+                isDragOverDropzone
+                  ? "bg-blue-500/20 text-blue-300"
+                  : "bg-[studio-border]/50 text-studio-text"
+              }`}
+            >
               {isUploading ? (
-                <Loader2 className="w-6 h-6 text-studio-text animate-spin" />
+                <Loader2 className="w-6 h-6 text-blue-400 animate-spin" />
               ) : (
-                <UploadCloud className="w-6 h-6 text-studio-text" />
+                <UploadCloud className="w-6 h-6" />
               )}
             </div>
             <div className="space-y-1">
               <p className="text-sm font-medium text-studio-text">
-                {isUploading ? "جاري الرفع..." : "اضغط للرفع"}
+                {isUploading
+                  ? "جاري رفع الملفات..."
+                  : isDragOverDropzone
+                    ? "أفلت الملفات هنا للرفع الفوري"
+                    : "اضغط للرفع أو اسحب الملفات إلى هنا"}
               </p>
-              <p className="text-[10px] text-studio-text-muted">
-                صور، صوت، فيديو
+              <p className="text-[11px] text-studio-text-muted">
+                يدعم الفيديو (MP4, WebM, MOV) • الصور (PNG, JPG, WebP) • الصوت (MP3, WAV, M4A)
               </p>
             </div>
           </div>
 
           {/* File List */}
           <div className="space-y-3">
-            <h3 className="text-sm font-semibold text-studio-text-light dark:text-studio-text">
-              الملفات المرفوعة ({assets.length})
-            </h3>
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-studio-text-light dark:text-studio-text">
+                الملفات المرفوعة ({assets.length})
+              </h3>
+            </div>
             <div className="space-y-2 pb-20">
               {assets.length === 0 ? (
-                <p className="text-sm text-studio-text-light/50 dark:text-studio-text/50 text-center py-4">
-                  لا توجد ملفات مرفوعة
-                </p>
+                <div className="text-center py-8 px-4 rounded-xl border border-dashed border-white/[0.06] bg-white/[0.01]">
+                  <p className="text-xs text-studio-text-light/50 dark:text-studio-text/50">
+                    لا توجد ملفات مرفوعة بعد. ارفع ملفاتك أو اسحبها إلى المنطقة أعلاه.
+                  </p>
+                </div>
               ) : (
                 assets.map((file) => {
-                  // Resolve URL safely
                   const fullUrl = resolveAssetUrl(file);
-                  // V3/4: isReady if fullUrl is resolvable
                   const isResolved = !!fullUrl;
                   const isReady =
                     isResolved &&
                     file.status !== "uploading" &&
                     file.status !== "error";
+                  const mediaKind = getNormalizedMediaKind(file.type, fullUrl || file.name);
+                  const progressPct =
+                    file.status === "uploading" &&
+                    file.size &&
+                    file.uploadLoadedBytes !== undefined
+                      ? Math.min(100, Math.round((file.uploadLoadedBytes / file.size) * 100))
+                      : null;
 
                   return (
                     <div
-                      key={file.clientId} // KPI: Stable Client Key
+                      key={file.clientId}
                       draggable={isReady}
                       onDragStart={(e) => {
                         if (!isReady) {
@@ -642,204 +1003,319 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
                         }
                         const payload = JSON.stringify({
                           action: "add",
+                          id: file.id || file.clientId,
                           url: fullUrl,
                           name: file.name,
-                          type: file.type,
+                          type: mediaKind,
+                          duration: file.duration,
+                          width: file.width,
+                          height: file.height,
                         });
                         e.dataTransfer.setData("application/json", payload);
                         e.dataTransfer.setData("text/plain", payload);
+                        // Custom MIME token so Timeline dragover can detect track compatibility before drop
+                        e.dataTransfer.setData(
+                          `application/x-muejam-media-${mediaKind}`,
+                          mediaKind,
+                        );
                         e.dataTransfer.effectAllowed = "copy";
                       }}
                       onClick={() => {
-                        // [Mod] Click now only previews, does NOT add to timeline
+                        // Clicking opens Preview Modal (never auto-inserts into timeline)
                         if (!isReady) return;
                         setPreviewAsset(file);
                       }}
-                      className={`flex items-center gap-3 p-2 bg-[studio-panel] rounded-lg border border-[studio-border]/30 group hover:border-[studio-border] transition-all relative ${isReady ? "cursor-pointer active:scale-[0.98]" : "opacity-70 cursor-wait"}`}
+                      className={`flex flex-col gap-1.5 p-2.5 bg-[studio-panel] rounded-xl border border-[studio-border]/30 group hover:border-blue-500/40 transition-all relative ${
+                        isReady
+                          ? "cursor-pointer active:scale-[0.99]"
+                          : file.status === "error"
+                            ? "border-red-500/40 bg-red-500/5"
+                            : "opacity-75 cursor-wait"
+                      }`}
                       style={{
                         zIndex: activeMenuId === file.clientId ? 50 : 1,
                       }}
+                      title={isReady ? "انقر للمعاينة • اسحب إلى التايم لاين للإضافة" : undefined}
                     >
-                      <div className="p-2 bg-[studio-bg] rounded-md relative shrink-0">
-                        {/* Status Indicator */}
-                        {file.status === "uploading" && (
-                          <div className="absolute inset-0 bg-black/50 flex items-center justify-center rounded-md">
-                            <Loader2 className="w-3 h-3 animate-spin text-white" />
+                      <div className="flex items-center gap-3">
+                        <div className="p-2 bg-[studio-bg] rounded-lg relative shrink-0 border border-white/[0.05]">
+                          {file.status === "uploading" && (
+                            <div className="absolute inset-0 bg-black/60 flex items-center justify-center rounded-lg">
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" />
+                            </div>
+                          )}
+                          {file.status === "error" && (
+                            <div className="absolute inset-0 bg-red-500/20 flex items-center justify-center rounded-lg">
+                              <X className="w-3.5 h-3.5 text-red-400" />
+                            </div>
+                          )}
+                          {getFileIcon(file.type, fullUrl || file.name)}
+                        </div>
+
+                        {renamingAssetId === file.clientId ? (
+                          <div
+                            className="flex-1 flex items-center gap-1.5"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="text"
+                              value={newName}
+                              onChange={(e) => setNewName(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  handleManageAsset(
+                                    file.clientId,
+                                    "rename",
+                                    newName,
+                                  );
+                                } else if (e.key === "Escape") {
+                                  setRenamingAssetId(null);
+                                }
+                              }}
+                              className="flex-1 bg-muted border border-border rounded px-2 py-1 text-xs text-foreground focus:outline-none focus:border-primary"
+                              autoFocus
+                            />
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleManageAsset(
+                                  file.clientId,
+                                  "rename",
+                                  newName,
+                                );
+                              }}
+                              className="p-1 text-green-500 hover:bg-green-500/10 rounded"
+                              title="حفظ"
+                            >
+                              <Check className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setRenamingAssetId(null);
+                              }}
+                              className="p-1 text-red-500 hover:bg-red-500/10 rounded"
+                              title="إلغاء"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex-1 min-w-0">
+                            <p
+                              className="text-[13px] font-medium text-studio-text truncate"
+                              title={file.name}
+                            >
+                              {file.name}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-white/[0.05] text-gray-400 uppercase font-mono">
+                                {mediaKind === "video"
+                                  ? "فيديو"
+                                  : mediaKind === "audio"
+                                    ? "صوت"
+                                    : "صورة"}
+                              </span>
+                              {file.status === "uploading" &&
+                              file.uploadLoadedBytes !== undefined ? (
+                                <p className="text-[10px] text-blue-400 font-mono whitespace-nowrap">
+                                  {formatSize(file.uploadLoadedBytes)} /{" "}
+                                  {formatSize(file.size || 0)}
+                                  {progressPct !== null ? ` (${progressPct}%)` : ""}
+                                </p>
+                              ) : file.size ? (
+                                <p className="text-[10px] text-studio-text-muted font-mono">
+                                  {formatSize(file.size)}
+                                </p>
+                              ) : null}
+                              {file.duration && file.duration > 0 ? (
+                                <span className="text-[10px] text-gray-400 font-mono">
+                                  • {Math.round(file.duration * 10) / 10}s
+                                </span>
+                              ) : null}
+                              {file.width && file.height ? (
+                                <span className="text-[10px] text-gray-500 font-mono">
+                                  • {file.width}×{file.height}
+                                </span>
+                              ) : null}
+                              {file.status === "pending" && (
+                                <span className="text-[10px] text-yellow-500/80">
+                                  • مزامنة...
+                                </span>
+                              )}
+                              {file.status === "error" && (
+                                <span className="text-[10px] text-red-400 font-medium">
+                                  • {file.errorMessage || "فشل الرفع"}
+                                </span>
+                              )}
+                              {mediaKind === "image" && isReady && (() => {
+                                const canonicalId = file.id || file.clientId;
+                                const vision = assetVisionAnalyses[canonicalId];
+                                if (!vision) return null;
+                                if (vision.status === "pending") {
+                                  return (
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/20 flex items-center gap-1">
+                                      بانتظار التحليل
+                                    </span>
+                                  );
+                                }
+                                if (vision.status === "analyzing") {
+                                  return (
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/25 flex items-center gap-1">
+                                      <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                      جارٍ التحليل...
+                                    </span>
+                                  );
+                                }
+                                if (vision.status === "completed") {
+                                  const roleAr =
+                                    vision.detectedRole === "logo"
+                                      ? "شعار"
+                                      : vision.detectedRole === "product" || vision.detectedRole === "product_image"
+                                        ? "منتج"
+                                        : vision.detectedRole === "screenshot" || vision.detectedRole === "ui_screenshot"
+                                          ? "لقطة شاشة"
+                                          : "صورة محللة";
+                                  return (
+                                    <span
+                                      className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 flex items-center gap-1"
+                                      title={vision.description}
+                                    >
+                                      <Sparkles className="w-2.5 h-2.5" />
+                                      {roleAr}
+                                      {vision.brandName ? ` (${vision.brandName})` : ""}
+                                    </span>
+                                  );
+                                }
+                                if (vision.status === "failed") {
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+                                        retryAsset(
+                                          {
+                                            assetId: canonicalId,
+                                            assetUrl: fullUrl,
+                                            assetName: file.name,
+                                          },
+                                          token
+                                        );
+                                      }}
+                                      className="text-[10px] px-1.5 py-0.5 rounded bg-red-500/15 text-red-300 border border-red-500/25 hover:bg-red-500/25 flex items-center gap-1"
+                                      title={vision.errorMessage || "فشل التحليل - اضغط لإعادة المحاولة"}
+                                    >
+                                      <RefreshCw className="w-2.5 h-2.5" />
+                                      فشل التحليل • إعادة
+                                    </button>
+                                  );
+                                }
+                                return null;
+                              })()}
+                            </div>
                           </div>
                         )}
+
                         {file.status === "error" && (
-                          <div className="absolute inset-0 bg-red-500/20 flex items-center justify-center rounded-md">
-                            <X className="w-3 h-3 text-red-500" />
-                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setAssets((prev) =>
+                                prev.filter((a) => a.clientId !== file.clientId),
+                              );
+                            }}
+                            className="p-1.5 text-red-400 hover:bg-red-500/10 rounded-lg text-xs"
+                            title="إزالة الملف الفاشل"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
                         )}
-                        {getFileIcon(file.type || "")}
-                      </div>
 
-                      {renamingAssetId === file.clientId ? (
-                        <div
-                          className="flex-1 flex items-center gap-2"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <input
-                            type="text"
-                            value={newName}
-                            onChange={(e) => setNewName(e.target.value)}
-                            className="flex-1 bg-muted border border-border rounded px-2 py-1 text-sm text-foreground focus:outline-none focus:border-primary"
-                            autoFocus
-                          />
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleManageAsset(
-                                file.clientId,
-                                "rename",
-                                newName,
-                              );
-                            }}
-                            className="p-1 text-green-500 hover:bg-green-500/10 rounded"
-                          >
-                            <Check className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setRenamingAssetId(null);
-                            }}
-                            className="p-1 text-red-500 hover:bg-red-500/10 rounded"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex-1 min-w-0">
-                          <p
-                            className="text-[13px] font-medium text-studio-text truncate"
-                            title={file.name}
-                          >
-                            {file.name}
-                          </p>
-                          <div className="flex items-center gap-2">
-                            {file.status === "uploading" &&
-                            file.uploadLoadedBytes !== undefined ? (
-                              <p className="text-[10px] text-studio-text-muted whitespace-nowrap">
-                                {formatSize(file.uploadLoadedBytes)} /{" "}
-                                {formatSize(file.size || 0)}
-                              </p>
-                            ) : (
-                              <p className="text-[10px] text-studio-text-muted">
-                                {formatSize(file.size || 0)}
-                              </p>
-                            )}
-                            {file.status === "uploading" && (
-                              <span className="text-[10px] text-studio-text">
-                                جاري الرفع...
-                              </span>
-                            )}
-                            {file.status === "pending" && (
-                              <span className="text-[10px] text-yellow-500/70">
-                                مزامنة...
-                              </span>
-                            )}
-                            {file.status === "error" && (
-                              <span className="text-[10px] text-red-500">
-                                فشل الرفع
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      )}
+                        {isReady && (
+                          <div className="relative flex items-center gap-1 shrink-0">
+                            {/* Explicit Add to Timeline Button */}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleExplicitAddToTimeline(file, fullUrl);
+                              }}
+                              className="p-2 bg-primary/15 text-primary hover:bg-primary hover:text-white rounded-full transition-colors mr-0.5"
+                              title="إضافة إلى التايم لاين"
+                            >
+                              <Plus className="w-4 h-4" />
+                            </button>
 
-                      {isReady && (
-                        <div className="relative flex items-center gap-1">
-                          {/* [Mod] Add to Timeline Button */}
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (
-                                file.type?.startsWith("image") &&
-                                onAddAsset
-                              ) {
-                                const img = new Image();
-                                const src = fullUrl?.startsWith("blob:")
-                                  ? fullUrl
-                                  : fullUrl
-                                  ? `/api/asset-proxy?url=${encodeURIComponent(fullUrl)}`
-                                  : "";
-                                img.src = src;
-                                img.onload = () =>
-                                  onAddAsset({
-                                    ...file,
-                                    url: fullUrl,
-                                    width: img.naturalWidth,
-                                    height: img.naturalHeight,
-                                  });
-                                img.onerror = () =>
-                                  onAddAsset({ ...file, url: fullUrl });
-                              } else if (onAddAsset) {
-                                onAddAsset({ ...file, url: fullUrl });
-                              }
-                            }}
-                            className="p-2 bg-primary/10 text-primary hover:bg-primary hover:text-white rounded-full transition-colors mr-1"
-                            title="Add to Timeline"
-                          >
-                            <Plus className="w-4 h-4" />
-                          </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setActiveMenuId(
+                                  activeMenuId === file.clientId
+                                    ? null
+                                    : file.clientId,
+                                );
+                              }}
+                              className="p-2 text-studio-text-light/70 dark:text-studio-text/70 hover:text-studio-text-light dark:hover:text-studio-text hover:bg-black/5 dark:hover:bg-white/5 rounded-full transition-colors"
+                              title="خيارات الملف"
+                            >
+                              <MoreVertical className="w-4 h-4" />
+                            </button>
 
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setActiveMenuId(
-                                activeMenuId === file.clientId
-                                  ? null
-                                  : file.clientId,
-                              );
-                            }}
-                            className="p-2 text-studio-text-light/70 dark:text-studio-text/70 hover:text-studio-text-light dark:hover:text-studio-text hover:bg-black/5 dark:hover:bg-white/5 rounded-full transition-colors"
-                          >
-                            <MoreVertical className="w-4 h-4" />
-                          </button>
-
-                          {activeMenuId === file.clientId && (
-                            <>
-                              <div
-                                className="fixed inset-0 z-40"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setActiveMenuId(null);
-                                }}
-                              />
-                              <div className="absolute end-0 top-full mt-1 w-32 bg-studio-panel-light dark:bg-studio-panel border border-studio-border-light dark:border-studio-border rounded-lg shadow-lg z-50 overflow-hidden">
-                                <button
+                            {activeMenuId === file.clientId && (
+                              <>
+                                <div
+                                  className="fixed inset-0 z-40"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setRenamingAssetId(file.clientId);
-                                    setNewName(file.name);
                                     setActiveMenuId(null);
                                   }}
-                                  className="w-full text-start px-3 py-2 text-sm text-studio-text-light dark:text-studio-text hover:bg-black/5 dark:hover:bg-white/5 flex items-center gap-2"
-                                >
-                                  <Edit2 className="w-3 h-3" /> إعادة تسمية
-                                </button>
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (
-                                      confirm("هل أنت متأكد من حذف هذا الملف؟")
-                                    ) {
+                                />
+                                <div className="absolute end-0 top-full mt-1 w-36 bg-studio-panel-light dark:bg-studio-panel border border-studio-border-light dark:border-studio-border rounded-lg shadow-lg z-50 overflow-hidden">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setRenamingAssetId(file.clientId);
+                                      setNewName(file.name);
+                                      setActiveMenuId(null);
+                                    }}
+                                    className="w-full text-start px-3 py-2 text-xs text-studio-text-light dark:text-studio-text hover:bg-black/5 dark:hover:bg-white/5 flex items-center gap-2"
+                                  >
+                                    <Edit2 className="w-3.5 h-3.5" /> إعادة تسمية
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setActiveMenuId(null);
                                       handleManageAsset(
                                         file.clientId,
                                         "delete",
                                       );
-                                    }
-                                    setActiveMenuId(null);
-                                  }}
-                                  className="w-full text-start px-3 py-2 text-sm text-red-500 hover:bg-red-500/10 flex items-center gap-2"
-                                >
-                                  <Trash2 className="w-3 h-3" /> حذف
-                                </button>
-                              </div>
-                            </>
-                          )}
+                                    }}
+                                    className="w-full text-start px-3 py-2 text-xs text-red-500 hover:bg-red-500/10 flex items-center gap-2"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" /> حذف
+                                  </button>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Upload Progress Bar */}
+                      {file.status === "uploading" && (
+                        <div className="w-full h-1 bg-white/10 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-blue-500 transition-all duration-150"
+                            style={{
+                              width: `${progressPct !== null ? progressPct : 35}%`,
+                            }}
+                          />
                         </div>
                       )}
                     </div>
@@ -851,78 +1327,40 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
         </>
       )}
 
-      {/* Preview Modal */}
-      {previewAsset &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-[9999] bg-black/80 flex items-center justify-center p-4 backdrop-blur-sm"
-            onClick={() => setPreviewAsset(null)}
-          >
-            <div
-              className="bg-studio-panel-light dark:bg-studio-panel rounded-xl overflow-hidden w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl relative mx-4 animate-in fade-in zoom-in duration-200"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between p-4 border-b border-studio-border-light dark:border-studio-border">
-                <h3 className="font-medium text-studio-text-light dark:text-studio-text truncate max-w-md">
-                  {previewAsset.name}
-                </h3>
-                <button
-                  onClick={() => setPreviewAsset(null)}
-                  className="p-1 hover:bg-black/5 dark:hover:bg-white/5 rounded-full transition-colors"
-                >
-                  <X className="w-6 h-6 text-studio-text-light dark:text-studio-text" />
-                </button>
-              </div>
-              <div className="p-8 flex-1 overflow-auto flex items-center justify-center bg-black/5 dark:bg-black/20 min-h-[400px]">
-                {(() => {
-                  const url = resolveAssetUrl(previewAsset);
-                  const proxyUrl = url?.startsWith("blob:")
-                    ? url
-                    : url
-                    ? `/api/asset-proxy?url=${encodeURIComponent(url)}`
-                    : "";
-
-                  if (previewAsset.type?.startsWith("image")) {
-                    return (
-                      <img
-                        src={proxyUrl}
-                        alt={previewAsset.name}
-                        className="max-w-full max-h-[70vh] object-contain rounded"
-                      />
-                    );
-                  }
-                  if (previewAsset.type?.startsWith("video")) {
-                    return (
-                      <video
-                        src={proxyUrl}
-                        controls
-                        className="max-w-full max-h-[70vh] rounded"
-                      />
-                    );
-                  }
-                  if (previewAsset.type?.startsWith("audio")) {
-                    return (
-                      <div className="w-full max-w-md flex flex-col items-center gap-4">
-                        <div className="w-20 h-20 bg-purple-500/20 rounded-full flex items-center justify-center">
-                          <Music className="w-10 h-10 text-purple-500" />
-                        </div>
-                        <audio src={proxyUrl} controls className="w-full" />
-                      </div>
-                    );
-                  }
-                  return (
-                    <div className="flex flex-col items-center gap-2 text-studio-text-light/50 dark:text-studio-text/50">
-                      <File className="w-16 h-16" />
-                      <p>Preview not available</p>
-                    </div>
-                  );
-                })()}
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
+      {/* Rich Media Preview Modal */}
+      <MediaPreviewModal
+        asset={
+          previewAsset
+            ? {
+                id: previewAsset.id || previewAsset.clientId,
+                url: resolveAssetUrl(previewAsset),
+                localUrl: previewAsset.localUrl,
+                name: previewAsset.name,
+                type: getNormalizedMediaKind(
+                  previewAsset.type,
+                  resolveAssetUrl(previewAsset) || previewAsset.name,
+                ),
+                size: previewAsset.size,
+                duration: previewAsset.duration,
+                width: previewAsset.width,
+                height: previewAsset.height,
+              }
+            : null
+        }
+        onClose={() => setPreviewAsset(null)}
+        onPauseTimeline={onPauseTimeline}
+        onAddToTimeline={(resolvedPreviewAsset: PreviewableMediaAsset) => {
+          if (!onAddAsset) return;
+          onAddAsset({
+            url: resolvedPreviewAsset.url,
+            name: resolvedPreviewAsset.name,
+            type: resolvedPreviewAsset.type,
+            width: resolvedPreviewAsset.width,
+            height: resolvedPreviewAsset.height,
+            duration: resolvedPreviewAsset.duration,
+          });
+        }}
+      />
     </div>
   );
 };

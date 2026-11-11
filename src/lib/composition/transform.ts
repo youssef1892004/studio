@@ -118,7 +118,7 @@ export class TransformEngine {
     }
 
     if (isBackground) {
-      // Background layers span full composition canvas with anchor at center
+      // Full-composition layers span the composition canvas with anchor at center
       return {
         x: posX,
         y: posY,
@@ -130,7 +130,7 @@ export class TransformEngine {
         anchorX: 0.5,
         anchorY: 0.5,
         opacity: rawOpacity,
-        fit: 'cover',
+        fit: legacy.fit || fit || 'cover',
         isBackground: true,
       };
     }

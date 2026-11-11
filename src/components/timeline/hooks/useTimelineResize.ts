@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { TimelineItem } from '@/lib/types';
-import { resolveResizeCollision } from '../utils/collisionEngine';
+import { MIN_CLIP_DURATION, resolveResizeCollision } from '../utils/collisionEngine';
 import { MediaClassifier } from '@/lib/media/MediaClassifier';
 
 interface UseTimelineResizeProps {
@@ -8,6 +8,7 @@ interface UseTimelineResizeProps {
     timelineScrollRef?: React.RefObject<HTMLDivElement>;
     scrollLeftRef?: React.MutableRefObject<number>;
     videoTrackItems: TimelineItem[];
+    isItemLocked?: (item: TimelineItem) => boolean;
     onResizeUpdate: (item: TimelineItem, newStart: number, newDuration: number, finalOffset: number) => void;
     onResizeStart?: () => void;
     onResizeComplete: () => void;
@@ -18,6 +19,7 @@ export const useTimelineResize = ({
     timelineScrollRef,
     scrollLeftRef,
     videoTrackItems,
+    isItemLocked,
     onResizeUpdate,
     onResizeStart,
     onResizeComplete
@@ -31,12 +33,15 @@ export const useTimelineResize = ({
     const [initialItemDuration, setInitialItemDuration] = useState(0);
 
     // Keep track of the latest props without triggering re-renders in handleResize
-    const stateRef = useRef<{ zoomLevel: number, videoTrackItems: TimelineItem[], onResizeUpdate: Function, onResizeComplete: Function, onResizeStart?: Function }>({ zoomLevel, videoTrackItems, onResizeUpdate, onResizeComplete, onResizeStart });
-    stateRef.current = { zoomLevel, videoTrackItems, onResizeUpdate, onResizeComplete, onResizeStart };
+    const stateRef = useRef<{ zoomLevel: number, videoTrackItems: TimelineItem[], isItemLocked?: (item: TimelineItem) => boolean, onResizeUpdate: Function, onResizeComplete: Function, onResizeStart?: Function }>({ zoomLevel, videoTrackItems, isItemLocked, onResizeUpdate, onResizeComplete, onResizeStart });
+    stateRef.current = { zoomLevel, videoTrackItems, isItemLocked, onResizeUpdate, onResizeComplete, onResizeStart };
 
     const handleResizeStart = useCallback((e: React.MouseEvent, item: TimelineItem, handle: 'start' | 'end') => {
         e.preventDefault();
         e.stopPropagation();
+        if (stateRef.current.isItemLocked?.(item)) {
+            return;
+        }
         setIsResizing(true);
         setResizeItem(item);
         setResizeHandle(handle);
@@ -49,13 +54,14 @@ export const useTimelineResize = ({
 
     const handleResize = useCallback((e: MouseEvent) => {
         if (!isResizing || !resizeItem || !resizeHandle) return;
+        if (stateRef.current.isItemLocked?.(resizeItem)) return;
 
         const { zoomLevel, videoTrackItems, onResizeUpdate } = stateRef.current;
         const currentScrollLeft = scrollLeftRef?.current || 0;
         const scrollDelta = currentScrollLeft - initialScrollLeft;
         const deltaX = (e.clientX - initialMouseX + scrollDelta) / zoomLevel;
 
-        const minDur = 0.2;
+        const minDur = MIN_CLIP_DURATION;
         let proposedStart = initialItemStart;
         let proposedDuration = initialItemDuration;
         let proposedOffset = resizeItem.mediaStartOffset ?? 0;

@@ -13,9 +13,11 @@ interface UseKeyboardShortcutsProps {
     onSelectAll?: () => void;
     onCopy?: () => void;
     onPaste?: () => void;
+    onDuplicate?: () => void;
     onUndo?: () => void;
     onRedo?: () => void;
     onSplit?: () => void;
+    onToolChange?: (tool: 'select' | 'razor') => void;
 }
 
 export const useKeyboardShortcuts = ({
@@ -30,17 +32,28 @@ export const useKeyboardShortcuts = ({
     onSelectAll,
     onCopy,
     onPaste,
+    onDuplicate,
     onUndo,
     onRedo,
-    onSplit
+    onSplit,
+    onToolChange
 }: UseKeyboardShortcutsProps) => {
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
-            // Ignore if typing in an input
-            if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || (e.target as HTMLElement).isContentEditable) {
+            // Ignore if typing in an input, textarea, select, or contentEditable
+            const target = e.target as HTMLElement | null;
+            if (
+                target instanceof HTMLInputElement ||
+                target instanceof HTMLTextAreaElement ||
+                target instanceof HTMLSelectElement ||
+                target?.isContentEditable ||
+                Boolean(target?.closest?.('[contenteditable="true"]'))
+            ) {
                 return;
             }
 
+            // Note: Undo/Redo (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z) and single-key tool switches (V, C)
+            // are handled authoritatively by useToolShortcuts to prevent duplicate invocations.
             switch (e.code) {
                 case 'KeyC':
                     if (e.ctrlKey || e.metaKey) {
@@ -54,21 +67,15 @@ export const useKeyboardShortcuts = ({
                         onPaste?.();
                     }
                     break;
-                case 'KeyZ':
+                case 'KeyD':
                     if (e.ctrlKey || e.metaKey) {
                         e.preventDefault();
-                        if (e.shiftKey) {
-                            onRedo?.();
-                        } else {
-                            onUndo?.();
-                        }
+                        onDuplicate?.();
                     }
                     break;
-                case 'KeyY':
-                    if (e.ctrlKey || e.metaKey) {
-                        e.preventDefault();
-                        onRedo?.();
-                    }
+                case 'Home':
+                    e.preventDefault();
+                    handleSeek(0);
                     break;
                 case 'KeyA':
                     if (e.ctrlKey || e.metaKey) {
@@ -117,8 +124,10 @@ export const useKeyboardShortcuts = ({
         onSelectAll,
         onCopy,
         onPaste,
+        onDuplicate,
         onUndo,
         onRedo,
-        onSplit
+        onSplit,
+        onToolChange
     ]);
 };

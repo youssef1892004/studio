@@ -30,14 +30,14 @@ export function CanvasPropertiesView({
   toggleSection,
 }: CanvasPropertiesViewProps) {
   return (
-    <div className="h-full w-full bg-studio-panel flex flex-col text-gray-300 select-none border-l border-[#333]/30">
-      <div className="flex items-center justify-between p-4 border-b border-[#333]/50 bg-studio-bg">
+    <div className="h-full w-full bg-[#0d1117] flex flex-col text-slate-300 select-none border-l border-[#1e2636]">
+      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-[#1e2636] bg-[#111620]">
         <div className="flex flex-col justify-center">
-          <h2 className="text-sm font-semibold text-white tracking-wide">
-            Canvas Properties
+          <h2 className="text-xs font-semibold text-slate-100 uppercase tracking-wider">
+            Canvas &amp; Composition
           </h2>
-          <span className="text-[10px] text-gray-500 uppercase tracking-wider font-medium">
-            Composition & Global Settings
+          <span className="text-[10px] text-slate-500 font-medium">
+            No timeline clip selected • Global workspace settings
           </span>
         </div>
       </div>
@@ -81,8 +81,8 @@ export function CanvasPropertiesView({
                     onClick={() => onUpdatePreset?.(preset.id)}
                     className={`p-2 rounded-md text-left transition-all border ${
                       activePresetId === preset.id
-                        ? "bg-[#00B4D8]/15 border-[#00B4D8] text-white shadow-sm"
-                        : "bg-studio-bg border-white/10 text-gray-400 hover:text-gray-200 hover:bg-white/5"
+                        ? "bg-blue-500/15 border-blue-500 text-white shadow-sm"
+                        : "bg-[#151b26] border-[#252f42] text-slate-400 hover:text-slate-200 hover:bg-[#1c2433]"
                     }`}
                   >
                     <div className="text-xs font-medium">{preset.name}</div>
@@ -98,7 +98,7 @@ export function CanvasPropertiesView({
         {/* Background */}
         <AccordionItem
           title="Background"
-          isOpen={openSections.includes("background") || true}
+          isOpen={openSections.includes("background")}
           onToggle={() => toggleSection("background")}
         >
           <div className="space-y-4 pt-2">

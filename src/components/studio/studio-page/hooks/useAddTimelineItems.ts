@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from "uuid";
 import toast from "react-hot-toast";
 import { MAX_TIMELINE_DURATION } from "@/lib/constants";
 import { buildSubtitleSegments } from "@/lib/subtitleSegmentation";
+import { resolvePlayableMediaUrl } from "@/components/studio/preview/VideoLayerRenderer";
 import type { StudioState } from "./useStudioState";
 import type { EditorHistory } from "./useEditorHistory";
 
@@ -21,33 +22,184 @@ export function useAddTimelineItems(
     activePresetId,
     setManualLayerCount,
     manualLayerCount,
+    manualLayerCountRef,
     setLayersState,
     layersState,
+    layersStateRef,
     currentTime,
     setSelectedItemIds,
     transcriptVideoStartRef,
   } = state;
-  const { recordHistory } = history;
+  const { recordHistory, handleVideoTrackUpdate } = history;
+
+  const isAudioClipType = (t: string) =>
+    t === "audio" || t === "voice" || t === "music" || t === "sfx";
 
   const resolveTargetLayer = useCallback(
-    (itemType: "visual" | "audio" | "text", layers: TimelineLayer[]) => {
-      const matchingLayers = layers.filter((l) => l.type === itemType);
-      if (matchingLayers.length > 0) {
-        const target = matchingLayers.sort((a, b) => a.order - b.order).at(-1);
-        return { layerId: target!.id, layerIndex: target!.order };
+    (
+      itemType: "visual" | "audio" | "text",
+      layers: TimelineLayer[],
+      startTime: number = currentTime,
+      duration: number = 5,
+      itemsSnapshot: TimelineItem[] = videoTrackItems,
+    ) => {
+      const EPSILON = 0.005;
+      const clipStart = Math.max(0, startTime || 0);
+      const clipEnd = clipStart + Math.max(0.1, duration || 5);
+
+      // --- 1. AUDIO TRACK ALLOCATION (Strictly isolated from Visual tracks) ---
+      if (itemType === "audio") {
+        const audioLayers = layers
+          .filter((l) => l.type === "audio")
+          .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+        const audioItems = itemsSnapshot.filter((i) => isAudioClipType(i.type));
+
+        // Reuse the first unlocked existing audio track with no overlapping clip in [clipStart, clipEnd]
+        for (let aIdx = 0; aIdx < audioLayers.length; aIdx++) {
+          const candidate = audioLayers[aIdx];
+          if (candidate.isLocked) continue;
+
+          const hasOverlap = audioItems.some((item) => {
+            const onThisTrack = item.layerId
+              ? item.layerId === candidate.id
+              : (item.layerIndex ?? 0) === aIdx;
+            if (!onThisTrack) return false;
+            const iStart = item.start ?? 0;
+            const iEnd = iStart + (item.duration || 0.1);
+            return clipStart < iEnd - EPSILON && clipEnd > iStart + EPSILON;
+          });
+
+          if (!hasOverlap) {
+            return { layerId: candidate.id, layerIndex: aIdx };
+          }
+        }
+
+        // No existing audio track exists or all existing audio tracks collide at [clipStart, clipEnd]:
+        // Create exactly ONE demand-based audio track at index = audioLayers.length (0 for A1, 1 for A2, ...)
+        const newAudioOrder = audioLayers.length;
+        const newLayerId = `audio-layer-${newAudioOrder}-${uuidv4().slice(0, 8)}`;
+        const autoName = `Audio ${newAudioOrder + 1}`;
+
+        setLayersState((prev) => {
+          if (prev.some((l) => l.id === newLayerId)) return prev;
+          const prevAudioCount = prev.filter((l) => l.type === "audio").length;
+          const orderToUse = prevAudioCount;
+          const next = [
+            ...prev,
+            {
+              id: newLayerId,
+              name: `Audio ${orderToUse + 1}`,
+              order: orderToUse,
+              isVisible: true,
+              isLocked: false,
+              type: "audio" as const,
+              clips: [],
+            },
+          ];
+          layersStateRef.current = next;
+          return next;
+        });
+        // IMPORTANT: Never increment manualLayerCount (visual layer count) for an audio track!
+        return { layerId: newLayerId, layerIndex: newAudioOrder };
       }
-      const maxOrder = layers.reduce((max, l) => Math.max(max, l.order), 0);
-      const newOrder = layers.length > 0 ? maxOrder + 1 : 0;
-      const newLayerId = `${itemType}-layer-${newOrder}-${uuidv4().slice(0, 5)}`;
+
+      // --- 2. VISUAL / TEXT TRACK ALLOCATION (Strictly isolated from Audio tracks) ---
+      const visualLayers = layers
+        .filter((l) => l.type !== "audio")
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+      const visualItems = itemsSnapshot.filter((i) => !isAudioClipType(i.type));
+
+      const hasVisualOverlapOnLayer = (layerId: string | undefined, vOrder: number) =>
+        visualItems.some((item) => {
+          const onThisLayer =
+            layerId && item.layerId
+              ? item.layerId === layerId
+              : (item.layerIndex ?? 0) === vOrder;
+          if (!onThisLayer) return false;
+          const iStart = item.start ?? 0;
+          const iEnd = iStart + (item.duration || 0.1);
+          return clipStart < iEnd - EPSILON && clipEnd > iStart + EPSILON;
+        });
+
+      if (itemType === "text") {
+        const textLayers = visualLayers.filter((l) => l.type === "text" && !l.isLocked);
+        for (const tLayer of textLayers) {
+          const vIdx = visualLayers.findIndex((l) => l.id === tLayer.id);
+          const resolvedOrder = vIdx >= 0 ? vIdx : (tLayer.order ?? 0);
+          if (!hasVisualOverlapOnLayer(tLayer.id, resolvedOrder)) {
+            return { layerId: tLayer.id, layerIndex: resolvedOrder };
+          }
+        }
+      } else {
+        // itemType === "visual": check existing visual layers in order
+        if (visualLayers.length === 0) {
+          // Default V1 (order 0) may not be materialized in layersState yet
+          const v0Id = `visual-layer-0-${uuidv4().slice(0, 8)}`;
+          if (!hasVisualOverlapOnLayer(undefined, 0)) {
+            setLayersState((prev) => {
+              if (prev.some((l) => l.type !== "audio" && (l.order ?? 0) === 0)) {
+                return prev;
+              }
+              const next = [
+                ...prev,
+                {
+                  id: v0Id,
+                  name: "Video 1",
+                  order: 0,
+                  isVisible: true,
+                  isLocked: false,
+                  type: "visual" as const,
+                  clips: [],
+                },
+              ];
+              layersStateRef.current = next;
+              return next;
+            });
+            return { layerId: v0Id, layerIndex: 0 };
+          }
+        } else {
+          for (let vIdx = 0; vIdx < visualLayers.length; vIdx++) {
+            const candidate = visualLayers[vIdx];
+            if (candidate.isLocked) continue;
+            if (itemType === "visual" && candidate.type === "text") continue;
+            const resolvedOrder = typeof candidate.order === "number" ? candidate.order : vIdx;
+            if (!hasVisualOverlapOnLayer(candidate.id, resolvedOrder)) {
+              return { layerId: candidate.id, layerIndex: resolvedOrder };
+            }
+          }
+        }
+      }
+
+      // Create a new visual or text layer only when needed
+      const maxVisualOrder =
+        visualLayers.length > 0
+          ? Math.max(...visualLayers.map((l) => l.order ?? 0))
+          : visualItems.length > 0
+            ? Math.max(...visualItems.map((i) => i.layerIndex ?? 0))
+            : -1;
+      const newOrder = maxVisualOrder + 1;
+      const newLayerId = `${itemType}-layer-${newOrder}-${uuidv4().slice(0, 8)}`;
       const autoName =
-        itemType === "text"
-          ? "Subtitles"
-          : itemType === "audio"
-            ? `Audio ${newOrder + 1}`
-            : `Layer ${newOrder + 1}`;
-      setLayersState((prev) => [
-        ...prev,
-        {
+        itemType === "text" ? "Subtitles" : `Video ${newOrder + 1}`;
+
+      setLayersState((prev) => {
+        const next: TimelineLayer[] = [...prev];
+        // Materialize V1 (order 0) if we are creating order >= 1 and order 0 isn't in state yet
+        if (
+          newOrder >= 1 &&
+          !next.some((l) => l.type !== "audio" && (l.order ?? 0) === 0)
+        ) {
+          next.push({
+            id: `visual-layer-0-${uuidv4().slice(0, 8)}`,
+            name: "Video 1",
+            order: 0,
+            isVisible: true,
+            isLocked: false,
+            type: "visual",
+            clips: [],
+          });
+        }
+        next.push({
           id: newLayerId,
           name: autoName,
           order: newOrder,
@@ -55,12 +207,18 @@ export function useAddTimelineItems(
           isLocked: false,
           type: itemType,
           clips: [],
-        },
-      ]);
-      setManualLayerCount((prev) => Math.max(prev, newOrder + 1));
+        });
+        layersStateRef.current = next;
+        return next;
+      });
+      setManualLayerCount((prev) => {
+        const nextCount = Math.max(prev, newOrder + 1);
+        manualLayerCountRef.current = nextCount;
+        return nextCount;
+      });
       return { layerId: newLayerId, layerIndex: newOrder };
     },
-    [],
+    [currentTime, videoTrackItems, setLayersState, setManualLayerCount, layersStateRef, manualLayerCountRef],
   );
 
   const handleAddText = useCallback(
@@ -101,7 +259,13 @@ export function useAddTimelineItems(
         }
       }
 
-      const { layerId, layerIndex } = resolveTargetLayer("text", layersState);
+      const { layerId, layerIndex } = resolveTargetLayer(
+        "text",
+        layersState,
+        currentTime,
+        3,
+        videoTrackItems,
+      );
 
       const newItem: TimelineItem = {
         id: uuidv4(),
@@ -157,16 +321,25 @@ export function useAddTimelineItems(
         return;
       }
 
-      const { layerId, layerIndex } = resolveTargetLayer("audio", layersState);
+      const { layerId, layerIndex } = resolveTargetLayer(
+        "audio",
+        layersState,
+        currentTime,
+        assetData.duration,
+        videoTrackItems,
+      );
 
+      const newItemId = uuidv4();
       const newItem: TimelineItem = {
-        id: uuidv4(),
+        id: newItemId,
         type: "voice",
         start: currentTime,
         duration: assetData.duration,
         content: assetData.text || assetData.voiceName || "Voice",
         audioUrl: assetData.url,
+        url: assetData.url,
         generationId: assetData.generationId,
+        volume: 1,
         layerId,
         layerIndex,
         isDurationResolved: true,
@@ -178,9 +351,10 @@ export function useAddTimelineItems(
         recordHistory(undefined, next);
         return next;
       });
-      toast.success(`Voice added to timeline`);
+      setSelectedItemIds([newItemId]);
+      toast.success(`تمت إضافة الصوت إلى التايم لاين`);
     },
-    [currentTime, layersState, recordHistory, resolveTargetLayer],
+    [currentTime, layersState, recordHistory, resolveTargetLayer, setSelectedItemIds, setVideoTrackItems, videoTrackItems],
   );
 
   const handleAddAudio = useCallback(
@@ -205,37 +379,21 @@ export function useAddTimelineItems(
         assetData.name ||
         assetData.text ||
         assetData.voiceName ||
-        "Audio Effect";
+        "Audio Track";
+
+      const newItemId = uuidv4();
 
       setVideoTrackItems((prev) => {
-        // Find existing audio/music items
-        const musicItems = prev.filter(
-          (i) => i.type === "music" || i.type === "audio",
+        const { layerId, layerIndex } = resolveTargetLayer(
+          "audio",
+          layersState,
+          currentTime,
+          dur,
+          prev,
         );
 
-        // Smart non-collision track allocation:
-        // Find first available audio layerIndex (0, 1, 2...) where [currentTime, currentTime + dur] doesn't collide
-        let targetLayerIndex = 0;
-        while (true) {
-          const hasCollision = musicItems.some((item) => {
-            const itemLayer = item.layerIndex ?? 0;
-            if (itemLayer !== targetLayerIndex) return false;
-            const itemStart = item.start;
-            const itemEnd = item.start + (item.duration || 1);
-            const newStart = currentTime;
-            const newEnd = currentTime + dur;
-            // Check overlap
-            return newStart < itemEnd && newEnd > itemStart;
-          });
-
-          if (!hasCollision) {
-            break;
-          }
-          targetLayerIndex++;
-        }
-
         const newItem: TimelineItem = {
-          id: uuidv4(),
+          id: newItemId,
           type: "music",
           start: currentTime,
           duration: dur,
@@ -243,8 +401,9 @@ export function useAddTimelineItems(
           audioUrl: assetData.url,
           url: assetData.url,
           volume: 1,
-          layerIndex: targetLayerIndex,
-          isDurationResolved: true,
+          layerId,
+          layerIndex,
+          isDurationResolved: assetData.duration > 0,
           sourceDuration: dur,
         };
 
@@ -253,31 +412,136 @@ export function useAddTimelineItems(
         return next;
       });
 
-      toast.success(`تمت إضافة "${clipName}" إلى التيم لاين`);
+      setSelectedItemIds([newItemId]);
+      toast.success(`تمت إضافة "${clipName}" إلى التايم لاين`);
     },
-    [currentTime, recordHistory, setVideoTrackItems],
+    [currentTime, layersState, recordHistory, resolveTargetLayer, setSelectedItemIds, setVideoTrackItems],
   );
 
   const handleAddAsset = useCallback(
-    (file: { url: string; width?: number; height?: number; type: string }) => {
-      const ASSET_W = file.width || 1000;
-      const ASSET_H = file.height || 1000;
+    (file: {
+      url: string;
+      name?: string;
+      text?: string;
+      width?: number;
+      height?: number;
+      duration?: number;
+      type: string;
+      assetId?: string;
+      generationId?: string;
+    }) => {
+      const rawType = (file.type || "").toLowerCase();
+      const isAudio =
+        rawType === "audio" ||
+        rawType === "voice" ||
+        rawType === "music" ||
+        rawType.startsWith("audio/");
+      const isVideo =
+        !isAudio &&
+        (rawType === "video" ||
+          rawType.startsWith("video/") ||
+          /\.(mp4|webm|mov|mkv)(\?|$)/i.test(file.url));
 
-      const CANVAS_W =
-        ASPECT_RATIO_PRESETS.find((p) => p.id === activePresetId)?.width ||
-        1920;
-      const CANVAS_H =
-        ASPECT_RATIO_PRESETS.find((p) => p.id === activePresetId)?.height ||
-        1080;
+      // --- AUDIO / VOICE ASSET ROUTING ---
+      if (isAudio) {
+        const hasKnownDuration =
+          typeof file.duration === "number" &&
+          Number.isFinite(file.duration) &&
+          file.duration > 0;
+        const initialDur = hasKnownDuration ? file.duration! : 5;
 
-      const scaleX = (CANVAS_W * 0.8) / ASSET_W;
-      const scaleY = (CANVAS_H * 0.8) / ASSET_H;
-      let autoFitScale = Math.min(scaleX, scaleY);
-      if (autoFitScale > 1) autoFitScale = 1;
+        if (currentTime + initialDur > MAX_TIMELINE_DURATION) {
+          toast.error(
+            `Cannot add audio here. It would exceed ${MAX_TIMELINE_DURATION}s.`,
+          );
+          return;
+        }
 
-      const isVideo = file.type?.startsWith("video/");
+        const newItemId = uuidv4();
+        const clipLabel =
+          file.name ||
+          file.text ||
+          decodeURIComponent(file.url.split("/").pop()?.split("?")[0] || "Audio");
+        const clipType = rawType === "voice" ? "voice" : "audio";
+
+        setVideoTrackItems((prev) => {
+          const { layerId, layerIndex } = resolveTargetLayer(
+            "audio",
+            layersState,
+            currentTime,
+            initialDur,
+            prev,
+          );
+
+          const newItem: TimelineItem = {
+            id: newItemId,
+            type: clipType,
+            start: currentTime,
+            duration: initialDur,
+            content: clipLabel,
+            audioUrl: file.url,
+            url: file.url,
+            generationId: file.generationId,
+            volume: 1,
+            layerId,
+            layerIndex,
+            isDurationResolved: hasKnownDuration,
+            sourceDuration: initialDur,
+          };
+
+          const next = [...prev, newItem];
+          recordHistory(undefined, next);
+          return next;
+        });
+
+        setSelectedItemIds([newItemId]);
+        toast.success(`تمت إضافة "${clipLabel}" إلى مسار الصوت`);
+
+        // Resolve real audio duration asynchronously if not provided by caller
+        if (!hasKnownDuration && typeof window !== "undefined") {
+          const audioEl = new Audio();
+          audioEl.preload = "metadata";
+          audioEl.src = resolvePlayableMediaUrl(file.url) || file.url;
+          audioEl.onloadedmetadata = () => {
+            const realDur = audioEl.duration;
+            if (Number.isFinite(realDur) && realDur > 0) {
+              const clampedDur = Math.min(
+                realDur,
+                Math.max(0.5, MAX_TIMELINE_DURATION - currentTime),
+              );
+              handleVideoTrackUpdate(
+                (prev) =>
+                  prev.map((it) =>
+                    it.id === newItemId
+                      ? {
+                          ...it,
+                          duration: !it.isDurationResolved ? clampedDur : it.duration,
+                          sourceDuration: realDur,
+                          isDurationResolved: true,
+                        }
+                      : it,
+                  ),
+                { silent: true },
+              );
+            }
+          };
+        }
+        return;
+      }
+
+      // --- VISUAL (VIDEO / IMAGE) ASSET ROUTING ---
       const assetType = isVideo ? "video" : "image";
-      const defaultDur = isVideo ? 10 : 5;
+      const initialFit: "cover" | "contain" = isVideo ? "cover" : "contain";
+      const hasKnownVideoDuration =
+        isVideo &&
+        typeof file.duration === "number" &&
+        Number.isFinite(file.duration) &&
+        file.duration > 0;
+      const defaultDur = hasKnownVideoDuration
+        ? file.duration!
+        : isVideo
+          ? 10
+          : 5;
 
       // [LIMIT] Check against MAX_TIMELINE_DURATION
       if (currentTime + defaultDur > MAX_TIMELINE_DURATION) {
@@ -288,35 +552,39 @@ export function useAddTimelineItems(
       }
 
       const newItemId = uuidv4();
+      const clipLabel =
+        file.name ||
+        decodeURIComponent(file.url.split("/").pop()?.split("?")[0] || file.url);
 
       setVideoTrackItems((prev) => {
-        const itemType =
-          assetType === "video" || assetType === "image" ? "visual" : "audio";
         const { layerId, layerIndex } = resolveTargetLayer(
-          itemType,
+          "visual",
           layersState,
+          currentTime,
+          defaultDur,
+          prev,
         );
 
         const newItem: TimelineItem = {
           id: newItemId,
-          type: assetType, // Dynamic Type
+          type: assetType,
           start: currentTime,
-          duration: defaultDur, // Default video duration longer
-          content: file.url,
-          url: file.url, // Explicitly provide URL for PreviewPlayer
+          duration: defaultDur,
+          content: clipLabel,
+          url: file.url,
+          fit: initialFit,
           transform: {
             x: 50,
             y: 50,
-            scale: autoFitScale,
+            scale: 1,
             rotation: 0,
-            width: ASSET_W,
-            height: ASSET_H,
+            fit: initialFit,
           },
           opacity: 1,
           visible: true,
           layerId,
           layerIndex,
-          // Video specific props
+          isDurationResolved: isVideo ? hasKnownVideoDuration : true,
           sourceDuration: isVideo ? defaultDur : undefined,
           volume: isVideo ? 1 : undefined,
         };
@@ -325,18 +593,54 @@ export function useAddTimelineItems(
         recordHistory(undefined, next);
         return next;
       });
+
       setSelectedItemIds([newItemId]);
       toast.success(
-        isVideo ? "Video added to timeline" : "Image added to timeline",
+        isVideo
+          ? `تمت إضافة الفيديو "${clipLabel}" إلى التايم لاين`
+          : `تمت إضافة الصورة "${clipLabel}" إلى التايم لاين`,
       );
+
+      // Resolve video metadata asynchronously if duration was not pre-resolved
+      if (isVideo && !hasKnownVideoDuration && typeof window !== "undefined") {
+        const videoEl = document.createElement("video");
+        videoEl.preload = "metadata";
+        videoEl.src = resolvePlayableMediaUrl(file.url) || file.url;
+        videoEl.onloadedmetadata = () => {
+          const realDur = videoEl.duration;
+          if (Number.isFinite(realDur) && realDur > 0) {
+            const clampedDur = Math.min(
+              realDur,
+              Math.max(0.5, MAX_TIMELINE_DURATION - currentTime),
+            );
+            handleVideoTrackUpdate(
+              (prev) =>
+                prev.map((it) =>
+                  it.id === newItemId
+                    ? {
+                        ...it,
+                        duration: !it.isDurationResolved ? clampedDur : it.duration,
+                        sourceDuration: realDur,
+                        isDurationResolved: true,
+                      }
+                    : it,
+                ),
+              { silent: true },
+            );
+          }
+        };
+      }
     },
     [
+      activePresetId,
       currentTime,
       manualLayerCount,
       cards,
       recordHistory,
       layersState,
       resolveTargetLayer,
+      setSelectedItemIds,
+      setVideoTrackItems,
     ],
   );
 
@@ -362,12 +666,15 @@ export function useAddTimelineItems(
           return prev;
         }
 
+        const duration = file.duration || 10;
         const { layerId, layerIndex } = resolveTargetLayer(
           "visual",
           layersState,
+          currentTime,
+          duration,
+          prev,
         );
 
-        const duration = file.duration || 10;
         const videoStart = currentTime; // capture current position for subtitle sync
         transcriptVideoStartRef.current = videoStart;
 
@@ -436,33 +743,37 @@ export function useAddTimelineItems(
 
       setVideoTrackItems((prev) => {
         // Find existing subtitle text layer if one exists, otherwise place right above highest layer
-        const existingSubtitleItem = prev.find(item => 
+        const existingSubtitleItem = prev.find(item =>
           item.type === 'text' && (item.layerId?.includes('subtitle') || item.layerIndex === 1)
         );
-        
+
         let subtitleLayer: number;
         if (existingSubtitleItem && Number.isFinite(existingSubtitleItem.layerIndex)) {
           subtitleLayer = existingSubtitleItem.layerIndex!;
         } else {
-          const maxExistingLayer = prev.reduce((max, item) => {
-            const li = Number.isFinite(item.layerIndex) ? (item.layerIndex as number) : 0;
-            return Math.max(max, li);
-          }, 0);
-          subtitleLayer = maxExistingLayer > 0 ? maxExistingLayer + 1 : 1;
+          const maxExistingVisualLayer = prev
+            .filter((item) => !isAudioClipType(item.type))
+            .reduce((max, item) => {
+              const li = Number.isFinite(item.layerIndex) ? (item.layerIndex as number) : 0;
+              return Math.max(max, li);
+            }, 0);
+          subtitleLayer = maxExistingVisualLayer > 0 ? maxExistingVisualLayer + 1 : 1;
         }
 
         const subtitleLayerId = `subtitle-layer-${subtitleLayer}`;
 
         // Clean out any previous subtitle items from this layer so we replace with the fresh corrected text
-        const cleanedPrev = prev.filter(item => 
+        const cleanedPrev = prev.filter(item =>
           !(item.type === 'text' && (item.layerIndex === subtitleLayer || item.layerId === subtitleLayerId))
         );
 
         // Register the layer in layersState so the Timeline row always exists
         setLayersState((layers) => {
-          const alreadyExists = layers.some((l) => l.order === subtitleLayer);
+          const alreadyExists = layers.some(
+            (l) => l.type !== "audio" && l.order === subtitleLayer,
+          );
           if (alreadyExists) return layers;
-          return [
+          const nextLayers = [
             ...layers,
             {
               id: subtitleLayerId,
@@ -474,10 +785,16 @@ export function useAddTimelineItems(
               clips: [],
             },
           ];
+          layersStateRef.current = nextLayers;
+          return nextLayers;
         });
 
         // Bump manualLayerCount so the Timeline always renders this row
-        setManualLayerCount((prevCount) => Math.max(prevCount, subtitleLayer + 1));
+        setManualLayerCount((prevCount) => {
+          const nextCount = Math.max(prevCount, subtitleLayer + 1);
+          manualLayerCountRef.current = nextCount;
+          return nextCount;
+        });
 
         const subtitleItems: TimelineItem[] = subtitleChunks.map((seg) => ({
           id: uuidv4(),
@@ -568,7 +885,13 @@ export function useAddTimelineItems(
       // Handle Audio SFX insertion separately from Visual B-Roll
       if (clip.mediaType === "audio") {
         setVideoTrackItems((prev) => {
-          const { layerId, layerIndex } = resolveTargetLayer("audio", layersState);
+          const { layerId, layerIndex } = resolveTargetLayer(
+            "audio",
+            layersState,
+            start,
+            duration,
+            prev,
+          );
 
           const newItem: TimelineItem = {
             id: newItemId,
@@ -637,25 +960,40 @@ export function useAddTimelineItems(
           layerIndex = insertOrder;
 
           const shiftedIds = new Set(
-            layersState.filter((l) => l.order >= insertOrder).map((l) => l.id),
+            layersState
+              .filter((l) => l.type !== "audio" && l.order >= insertOrder)
+              .map((l) => l.id),
           );
-          setLayersState((prevLayers) => [
-            ...prevLayers.map((l) =>
-              l.order >= insertOrder ? { ...l, order: l.order + 1 } : l,
-            ),
-            {
-              id: layerId,
-              name: "AI B-Roll",
-              order: insertOrder,
-              isVisible: true,
-              isLocked: false,
-              type: "visual",
-              clips: [],
-            },
-          ]);
-          setManualLayerCount((c) => Math.max(c + 1, layersState.length + 1));
+          setLayersState((prevLayers) => {
+            const nextLayers: TimelineLayer[] = [
+              ...prevLayers.map((l) =>
+                l.type !== "audio" && l.order >= insertOrder
+                  ? { ...l, order: l.order + 1 }
+                  : l,
+              ),
+              {
+                id: layerId,
+                name: "AI B-Roll",
+                order: insertOrder,
+                isVisible: true,
+                isLocked: false,
+                type: "visual",
+                clips: [],
+              },
+            ];
+            layersStateRef.current = nextLayers;
+            return nextLayers;
+          });
+          const nextVisualCount =
+            layersState.filter((l) => l.type !== "audio").length + 1;
+          setManualLayerCount((c) => {
+            const nextCount = Math.max(c + 1, nextVisualCount);
+            manualLayerCountRef.current = nextCount;
+            return nextCount;
+          });
 
           baseItems = prev.map((i) => {
+            if (isAudioClipType(i.type)) return i;
             const shouldShift = i.layerId
               ? shiftedIds.has(i.layerId)
               : (i.layerIndex ?? 0) >= insertOrder;
@@ -717,9 +1055,15 @@ export function useAddTimelineItems(
   /** Inserts a generated Motion Graphics Scene into the visual track. */
   const handleAddMotionGraphicsScene = useCallback(
     (item: TimelineItem) => {
-      const { layerId, layerIndex } = resolveTargetLayer("visual", layersState);
       const start = currentTime || 0;
       const duration = item.duration || 5.0;
+      const { layerId, layerIndex } = resolveTargetLayer(
+        "visual",
+        layersState,
+        start,
+        duration,
+        videoTrackItems,
+      );
 
       const preparedItem: TimelineItem = {
         ...item,

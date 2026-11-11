@@ -70,7 +70,7 @@ export class TimelineNormalizer {
     // 2. Identify Lowest Visual Layer for Background Fill
     let minLayerIndex = Infinity;
     for (const item of visualItems) {
-      if (item.type === 'video' || item.type === 'scene' || item.type === 'image' || item.type === 'motionGraphics' || item.motionGraphics) {
+      if (item.type === 'video' || item.type === 'scene' || item.type === 'image' || (item.type as string) === 'motionGraphics' || Boolean(item.motionGraphics)) {
         const lIndex = item.layerIndex ?? 0;
         if (lIndex < minLayerIndex) minLayerIndex = lIndex;
       }
@@ -236,7 +236,7 @@ export class TimelineNormalizer {
 
     const startSec = Math.max(0, item.start || 0);
     const durSec = Math.max(0, item.duration || 5.0);
-    const trimSec = Math.max(0, item.mediaStartOffset || 0);
+    const trimSec = Math.max(0, item.mediaStartOffset ?? item.trimStart ?? 0);
 
     const startFrame = FrameTime.secondsToFrame(startSec, fps, FrameRoundingPolicy.ROUND_NEAREST);
     const durationFrames = FrameTime.secondsToFrame(durSec, fps, FrameRoundingPolicy.ROUND_NEAREST);
@@ -245,20 +245,38 @@ export class TimelineNormalizer {
 
     // Programmatic scenes (Motion Graphics / Remotion) represent the complete 1920x1080 canvas
     const isProgrammaticScene = Boolean(item.motionGraphics || (item as any).remotionScene);
-    const isExplicitlyForeground = itemAny.isBackground === false || itemAny.slotRole === 'logo' || itemAny.slotRole === 'product_image' || itemAny.slotRole === 'ui_screenshot';
-    const isBg = isProgrammaticScene || (!isExplicitlyForeground && (
-      !!itemAny.isBackground || (
-        (item.layerIndex ?? 0) === minLayerIndex && (type === 'video' || type === 'scene' || type === 'image')
-      )
-    ));
+    const hasExplicitOverlaySlot =
+      itemAny.slotRole === 'logo' ||
+      itemAny.slotRole === 'product_image' ||
+      itemAny.slotRole === 'ui_screenshot' ||
+      typeof (item.transform as any)?.baseWidthPercent === 'number' ||
+      typeof (item.transform as any)?.baseHeightPercent === 'number';
+
+    // All standard timeline visual media clips (video, scene, image) span the canonical composition
+    // frame at Scale = 100% unless explicitly configured as a bounded template overlay slot.
+    const isBg =
+      isProgrammaticScene ||
+      (!hasExplicitOverlaySlot &&
+        (type === 'video' || type === 'scene' || type === 'image' || !!itemAny.isBackground));
+
+    const defaultFit = type === 'image' ? 'contain' : 'cover';
+    const resolvedFit =
+      (item.transform as any)?.fit ??
+      itemAny.fit ??
+      (hasExplicitOverlaySlot ? 'contain' : defaultFit);
 
     const legacyTransform = {
       ...(item.transform || {}),
       width: (item.transform as any)?.width ?? itemAny.width,
       height: (item.transform as any)?.height ?? itemAny.height,
-      fit: (item.transform as any)?.fit ?? itemAny.fit,
+      fit: resolvedFit,
       anchorX: (item.transform as any)?.anchorX ?? itemAny.anchorX,
       anchorY: (item.transform as any)?.anchorY ?? itemAny.anchorY,
+      opacity:
+        item.adjustments?.opacity ??
+        item.opacity ??
+        item.textStyle?.opacity ??
+        (item.transform as any)?.opacity,
     };
 
     // Transform normalization: programmatic motion scenes always span the canonical composition canvas
@@ -282,7 +300,7 @@ export class TimelineNormalizer {
           compositionWidth,
           compositionHeight,
           isBg,
-          itemAny.fit || (isBg ? 'cover' : 'contain')
+          resolvedFit
         );
 
     // Media Source: Only treat content as URL if it has a valid media protocol or extension
@@ -319,6 +337,8 @@ export class TimelineNormalizer {
         fontSize: baseFontSize,
         fontWeight: style.fontWeight || 700,
         fontStyle: style.fontStyle === 'italic' ? 'italic' : 'normal',
+        textDecoration: style.textDecoration === 'underline' ? 'underline' : 'none',
+        textTransform: (style.textTransform as any) || 'none',
         color: style.color || '#FFFFFF',
         backgroundColor: style.backgroundColor,
         backgroundOpacity: style.backgroundOpacity,
@@ -448,7 +468,14 @@ export class TimelineNormalizer {
         brightness: item.adjustments.brightness,
         contrast: item.adjustments.contrast,
         saturation: item.adjustments.saturation,
+        blur: (item.adjustments as any).blur,
         opacity: item.adjustments.opacity,
+      } : undefined,
+      crop: item.crop ? {
+        x: Number(item.crop.x) || 0,
+        y: Number(item.crop.y) || 0,
+        width: item.crop.width !== undefined ? Number(item.crop.width) : 100,
+        height: item.crop.height !== undefined ? Number(item.crop.height) : 100,
       } : undefined,
       animation: item.animation ? {
         in: item.animation.in ? {
@@ -483,7 +510,7 @@ export class TimelineNormalizer {
 
     const startSec = Math.max(0, item.start || 0);
     const durSec = Math.max(0, item.duration || 5.0);
-    const trimSec = Math.max(0, item.mediaStartOffset || 0);
+    const trimSec = Math.max(0, item.mediaStartOffset ?? item.trimStart ?? 0);
 
     const startFrame = FrameTime.secondsToFrame(startSec, fps, FrameRoundingPolicy.ROUND_FLOOR);
     const durationFrames = FrameTime.secondsToFrame(durSec, fps, FrameRoundingPolicy.ROUND_NEAREST);

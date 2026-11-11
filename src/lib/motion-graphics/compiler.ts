@@ -1432,24 +1432,39 @@ ${js}
   };
 }
 
-function isLikelyMediaUrl(val: unknown): val is string {
-  if (typeof val !== 'string' || val.trim().length === 0) return false;
+function normalizeMotionMediaUrl(val: unknown): string | undefined {
+  if (typeof val !== 'string' || val.trim().length === 0) return undefined;
   const s = val.trim();
-  return (
-    s.startsWith('/') ||
-    s.startsWith('http://') ||
-    s.startsWith('https://') ||
-    s.startsWith('blob:') ||
-    s.startsWith('data:')
-  );
+  if (s.startsWith('blob:') || s.startsWith('data:') || s.startsWith('/api/')) {
+    return s;
+  }
+  if (s.startsWith('/') && !s.startsWith('//')) {
+    return s;
+  }
+  if (s.startsWith('http://') || s.startsWith('https://')) {
+    return `/api/asset-proxy?url=${encodeURIComponent(s)}`;
+  }
+  if (
+    s.startsWith('voicestudio/') ||
+    s.startsWith('studio-uploads/') ||
+    s.startsWith('uploads/') ||
+    s.startsWith('projects/') ||
+    /^[a-f0-9-]{36}(\.[a-zA-Z0-9]+)?$/i.test(s) ||
+    /\.(jpg|jpeg|png|webp|gif|mp4|webm|mov)(\?.*)?$/i.test(s)
+  ) {
+    const fullWasabi = `https://s3.eu-south-1.wasabisys.com/voicestudio/${s.replace(/^\/+/, '')}`;
+    return `/api/asset-proxy?url=${encodeURIComponent(fullWasabi)}`;
+  }
+  return undefined;
 }
 
 function resolveCanonicalMediaUrl(el: any): string | undefined {
   if (!el || typeof el !== 'object') return undefined;
   const candidates = [el.src, el.mediaUrl, el.url, el.content];
   for (const candidate of candidates) {
-    if (isLikelyMediaUrl(candidate)) {
-      return candidate.trim();
+    const normalized = normalizeMotionMediaUrl(candidate);
+    if (normalized) {
+      return normalized;
     }
   }
   return undefined;

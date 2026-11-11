@@ -6,6 +6,7 @@ import ExportModal from "./ExportModal";
 import { ThumbnailStudioModal } from "./thumbnail-studio/ThumbnailStudioModal";
 import SaveAsTemplateModal from "./templates/SaveAsTemplateModal";
 import AssetReplacementModal from "./templates/AssetReplacementModal";
+import AIGenerationCenterModal from "./ai-generation-center/AIGenerationCenterModal";
 import { StudioLayout } from "./studio-page/components/StudioLayout";
 import { StudioLoadingOverlay } from "./studio-page/components/StudioLoadingOverlay";
 import { useStudioController } from "./studio-page/hooks/useStudioController";
@@ -116,6 +117,12 @@ export default function StudioPageClient() {
           studio.handleAssetSlotsUpdate(newSlots);
         }}
       />
+      {studio.aiGenerationCenter && (
+        <AIGenerationCenterModal
+          controller={studio.aiGenerationCenter}
+          studio={studio}
+        />
+      )}
       {isCriticalLoading && (
         <StudioLoadingOverlay
           loadingProgress={loadingProgress}

@@ -1,7 +1,6 @@
 import type { StudioController } from "../hooks/useStudioController";
 import { LeftToolPanel } from "./LeftToolPanel";
 import { PreviewArea } from "./PreviewArea";
-import { StudioAssistantSidebar } from "./StudioAssistantSidebar";
 import { StudioNavSidebar } from "./StudioNavSidebar";
 import { StudioTopHeader } from "./StudioTopHeader";
 import { TimelineArea } from "./TimelineArea";
@@ -11,7 +10,7 @@ interface StudioLayoutProps {
 }
 
 /**
- * Page skeleton: nav rail | (header / (tool panel | (preview + assistant + timeline))).
+ * Page skeleton: nav rail | (header / (tool panel | (preview + timeline))).
  */
 export function StudioLayout({ studio }: StudioLayoutProps) {
   const { isResizing } = studio;
@@ -35,11 +34,8 @@ export function StudioLayout({ studio }: StudioLayoutProps) {
           <LeftToolPanel studio={studio} />
 
           {/* 2b-2. Right Area (Preview Top, Timeline Bottom) */}
-          <div className="flex flex-col flex-1 h-full min-w-[600px]">
+          <div className="flex flex-col flex-1 h-full min-w-[360px]">
             <PreviewArea studio={studio} />
-
-            {/* 3. Right Assistant Sidebar (Overlaying Preview Only) */}
-            <StudioAssistantSidebar studio={studio} />
 
             {/* Timeline Section - Attached to bottom of Right Area */}
             <TimelineArea studio={studio} />

@@ -7,6 +7,7 @@ import {
   buildCardsFromRecords,
   parseTimelineFromBlocksJson,
 } from "../utils/projectLoading";
+import { assetIntelligenceManager } from "@/lib/director/asset-intelligence-manager";
 import type { StudioState } from "./useStudioState";
 import type { EditorHistory } from "./useEditorHistory";
 
@@ -93,7 +94,7 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
 
         let loadedItems: any[] = [];
         let loadedLayers: TimelineLayer[] = [];
-        let layerCount = 2;
+        let layerCount = 1;
         let loadedScenes: any[] = [];
         let loadedAssetSlots: Record<string, any> = {};
         let loadedStyleTokens: any = undefined;
@@ -123,13 +124,27 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
           setStyleTokens(loadedStyleTokens);
           setAiMetadata(loadedAiMetadata);
           setSchemaRevision(loadedSchemaRevision);
+          assetIntelligenceManager.registerMetadataUpdater(projectId, setAiMetadata);
+          if (loadedAiMetadata) {
+            assetIntelligenceManager.hydrateFromProjectMetadata(projectId, loadedAiMetadata);
+          }
 
           if (lastSavedTimelineState) {
             lastSavedTimelineState.current = JSON.stringify({
               items: loadedItems,
+              layers: (loadedLayers || []).map((l) => ({
+                id: l.id,
+                name: l.name,
+                type: l.type,
+                order: l.order,
+                isLocked: l.isLocked,
+                isVisible: l.isVisible,
+                isMuted: l.isMuted,
+              })),
               scenes: loadedScenes,
               assetSlots: loadedAssetSlots,
               styleTokens: loadedStyleTokens,
+              aiMetadata: loadedAiMetadata,
             });
           }
         } else {
@@ -141,13 +156,16 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
           setStyleTokens(undefined);
           setAiMetadata(undefined);
           setSchemaRevision("2.0");
+          assetIntelligenceManager.registerMetadataUpdater(projectId, setAiMetadata);
 
           if (lastSavedTimelineState) {
             lastSavedTimelineState.current = JSON.stringify({
               items: [],
+              layers: [],
               scenes: [],
               assetSlots: {},
               styleTokens: undefined,
+              aiMetadata: undefined,
             });
           }
         }

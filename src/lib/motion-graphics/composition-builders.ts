@@ -35,14 +35,19 @@ export interface LayoutBuilderContext {
   screenshotUrl?: string;
   logoUrl?: string;
   brandName?: string;
+  isGhaymah?: boolean;
+  isMuejam?: boolean;
+  websiteUrl?: string;
+  ctaButtonText?: string;
   referenceStyleProfile?: ReferenceVideoStyleProfile;
   motionData?: any;
+  [key: string]: any;
 }
 
 export function hexToRgba(hex?: string, alpha: number = 1.0): string {
-  if (!hex || typeof hex !== 'string') return `rgba(0, 180, 216, ${alpha})`;
+  if (!hex || typeof hex !== 'string') return `rgba(2, 132, 199, ${alpha})`;
   const clean = hex.replace('#', '');
-  if (clean.length !== 6 && clean.length !== 3) return `rgba(0, 180, 216, ${alpha})`;
+  if (clean.length !== 6 && clean.length !== 3) return `rgba(2, 132, 199, ${alpha})`;
   const r = parseInt(clean.length === 3 ? clean[0] + clean[0] : clean.substring(0, 2), 16);
   const g = parseInt(clean.length === 3 ? clean[1] + clean[1] : clean.substring(2, 4), 16);
   const b = parseInt(clean.length === 3 ? clean[2] + clean[2] : clean.substring(4, 6), 16);
@@ -411,7 +416,10 @@ export class CompositionLayoutBuilders {
     const centerY = isPortrait ? 700 : 380;
     const parts = headline.split(/[:|•-]/);
     const topText = (parts[0] || headline).trim();
-    const bottomText = (parts[1] || subtitle || 'Muejam AI').trim();
+    const defaultBottom = ctx.brandName
+      ? (ctx.isArabic ? `${ctx.brandName}` : `${ctx.brandName} Cloud`)
+      : (ctx.isArabic ? 'تقنية سحابية متقدمة' : 'Advanced Platform');
+    const bottomText = (parts[1] || subtitle || defaultBottom).trim();
 
     elements.push(
       {
@@ -1177,7 +1185,7 @@ export class CompositionLayoutBuilders {
 
   /** Layout 14: Side-by-Side Symmetrical Comparison (Before vs. After / Problem vs. Solution) */
   private static buildSplitVerticalComparison(ctx: LayoutBuilderContext): void {
-    const { elements, headline, primaryColor, headlineTextColor, subHeadlineTextColor, isLight, isArabic } = ctx;
+    const { elements, headline, primaryColor, headlineTextColor, subHeadlineTextColor, isLight, isArabic, brandName } = ctx;
     const cardW = 820;
     const cardH = 760;
     const cardY = 240;
@@ -1245,7 +1253,9 @@ export class CompositionLayoutBuilders {
       {
         id: 'comp-tag-right',
         type: 'badge',
-        content: isArabic ? '⚡ معجم ستوديو بالذكاء الاصطناعي' : '⚡ MUEJAM STUDIO AUTOMATION',
+        content: isArabic
+          ? (brandName ? `⚡ أداء فائق مع ${brandName}` : '⚡ بنية تحتية متطورة')
+          : (brandName ? `⚡ HIGH PERFORMANCE WITH ${brandName.toUpperCase()}` : '⚡ HIGH PERFORMANCE CLOUD AUTOMATION'),
         x: 1040,
         y: cardY + 40,
         width: 480,
@@ -2369,11 +2379,18 @@ export class CompositionLayoutBuilders {
 
   /** Layout 32: Concluding Brand Outro with Glowing CTA Button */
   private static buildBrandOutroCta(ctx: LayoutBuilderContext): void {
-    const { elements, headline, subtitle, primaryColor, headlineTextColor, logoUrl, brandName, isPortrait, isArabic } = ctx;
+    const { elements, headline, subtitle, primaryColor, headlineTextColor, logoUrl, brandName, websiteUrl, ctaButtonText, isPortrait, isArabic } = ctx;
     const logoY = isPortrait ? 520 : 250;
     const headlineY = isPortrait ? 760 : 470;
     const ctaY = isPortrait ? 1040 : 660;
     const websiteY = isPortrait ? 1160 : 770;
+
+    const resolvedWebsite = websiteUrl || 'example.com';
+    const resolvedCta = ctaButtonText || (isArabic ? `🚀 ابدأ الآن مع ${brandName || 'العلامة التجارية'}` : `🚀 Get Started with ${brandName || 'Brand'}`);
+
+    const defaultHeadline = (headline && headline.length <= 50)
+      ? headline
+      : (isArabic ? (brandName ? `${brandName} — خيارك الأمثل للنمو والابتكار` : 'ابدأ مشروعك اليوم بكل سهولة') : `${brandName || 'Innovative Solutions'} — Scale with Confidence`);
 
     // Brand Logo
     if (logoUrl) {
@@ -2395,7 +2412,7 @@ export class CompositionLayoutBuilders {
     elements.push({
       id: 'outro-headline',
       type: 'text',
-      content: headline || (isArabic ? 'ابدأ صناعة فيديوهاتك بالذكاء الاصطناعي اليوم' : 'Start Creating Pro Videos with AI Today'),
+      content: headline || defaultHeadline,
       x: isPortrait ? 80 : 260,
       y: headlineY,
       width: isPortrait ? 920 : 1400,
@@ -2413,14 +2430,14 @@ export class CompositionLayoutBuilders {
       {
         id: 'outro-cta-button',
         type: 'card',
-        content: isArabic ? '🚀 جرّب معجم ستوديو مجاناً' : '🚀 Try Muejam Studio Free',
+        content: resolvedCta,
         x: isPortrait ? 260 : 710,
         y: ctaY,
         width: 500,
         height: 76,
         borderRadius: 38,
         backgroundColor: primaryColor,
-        textColor: '#000000',
+        textColor: '#FFFFFF',
         fontSize: 24,
         fontWeight: '800',
         textAlign: 'center',
@@ -2434,14 +2451,14 @@ export class CompositionLayoutBuilders {
       {
         id: 'outro-website-badge',
         type: 'text',
-        content: 'studio.muejam.com',
+        content: resolvedWebsite,
         x: isPortrait ? 260 : 710,
         y: websiteY,
         width: 500,
         height: 40,
         fontSize: 22,
         fontWeight: '700',
-        textColor: hexToRgba(primaryColor, 0.9),
+        textColor: hexToRgba(primaryColor, 0.95),
         letterSpacing: 2,
         textAlign: 'center',
         zIndex: 4,

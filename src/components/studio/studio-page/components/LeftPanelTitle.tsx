@@ -76,11 +76,6 @@ export function LeftPanelTitle({ studio }: LeftPanelTitleProps) {
           <Filter className="w-4 h-4" />
           <span>Filters</span>
         </>
-      ) : activeLeftTool === "ai_assistant" ? (
-        <>
-          <Sparkles className="w-4 h-4" />
-          <span>AI Assistant</span>
-        </>
       ) : activeLeftTool === "transcript" ? (
         <>
           <FileText className="w-4 h-4" />

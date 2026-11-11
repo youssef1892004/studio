@@ -1,24 +1,44 @@
 'use client';
 
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, Suspense } from 'react';
 import Link from 'next/link';
-import { CheckCircle, Loader, AlertTriangle } from 'lucide-react';
+import { useSearchParams } from 'next/navigation';
+import { CheckCircle, Loader, AlertTriangle, XCircle } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 
-type Status = 'processing' | 'completed' | 'failed';
+type Status = 'processing' | 'completed' | 'declined' | 'failed';
 
-export default function PaymentSuccessPage() {
+function PaymentSuccessContent() {
+    const searchParams = useSearchParams();
     const { refreshSubscription, subscription } = useAuth();
     const [status, setStatus] = useState<Status>('processing');
+    const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const attempts = useRef(0);
     const maxAttempts = 5;
 
-    // Effect to start and manage the polling interval
+    const isSuccessParam = searchParams.get('success');
+    const paymobMessage = searchParams.get('data.message') || searchParams.get('message');
+
+    // Check query params from payment provider first
     useEffect(() => {
+        if (isSuccessParam === 'false') {
+            setStatus('declined');
+            if (paymobMessage) {
+                setErrorMessage(paymobMessage === 'Invalid credentials.' 
+                    ? 'تعذر قبول البطاقة البنكية من قبل بوابة البنك (Invalid credentials). يرجى التأكد من تفعيل البطاقة أو تجربة الدفع بالمحفظة الإلكترونية.'
+                    : paymobMessage);
+            }
+        }
+    }, [isSuccessParam, paymobMessage]);
+
+    // Effect to start and manage the polling interval when not declined
+    useEffect(() => {
+        if (isSuccessParam === 'false') return;
+
         const interval = setInterval(() => {
             if (status === 'completed' || attempts.current >= maxAttempts) {
                 clearInterval(interval);
-                if (status !== 'completed') {
+                if (status !== 'completed' && status !== 'declined') {
                     setStatus('failed');
                 }
                 return;
@@ -31,15 +51,18 @@ export default function PaymentSuccessPage() {
         }, 2000); // Poll every 2 seconds
 
         return () => clearInterval(interval);
-    }, [refreshSubscription, status]);
+    }, [refreshSubscription, status, isSuccessParam]);
 
     // Effect to react to the subscription data changing
     useEffect(() => {
-        // If we get a valid and active subscription, the process is complete.
-        if (subscription && subscription.active) {
+        // If query explicitly failed, do not mark completed
+        if (isSuccessParam === 'false') return;
+
+        // If we get a valid and active subscription and payment was not failed
+        if (subscription && subscription.active && isSuccessParam !== 'false') {
             setStatus('completed');
         }
-    }, [subscription]);
+    }, [subscription, isSuccessParam]);
 
     const renderContent = () => {
         switch (status) {
@@ -62,6 +85,24 @@ export default function PaymentSuccessPage() {
                         </Link>
                     </>
                 );
+            case 'declined':
+                return (
+                    <>
+                        <XCircle className="w-16 h-16 text-red-500 mx-auto mb-4" />
+                        <h1 className="text-3xl font-bold text-gray-800 dark:text-white mb-2">فشلت عملية الدفع</h1>
+                        <p className="text-gray-600 dark:text-gray-300 mb-6 text-sm leading-relaxed">
+                            {errorMessage || 'تم رفض العملية من قبل بوابة الدفع. لم يتم خصم أي مبالغ.'}
+                        </p>
+                        <div className="flex flex-col gap-3">
+                            <Link href="/ar/pricing" className="px-6 py-3 bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 transition-colors">
+                                تجربة وسيلة دفع أخرى (المحفظة الإلكترونية)
+                            </Link>
+                            <Link href="/projects" className="px-6 py-2 text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400">
+                                العودة للمشاريع
+                            </Link>
+                        </div>
+                    </>
+                );
             case 'failed':
                 return (
                     <>
@@ -77,10 +118,23 @@ export default function PaymentSuccessPage() {
     };
 
     return (
+        <div className="bg-white dark:bg-gray-800 p-8 rounded-lg shadow-xl text-center max-w-md transition-all duration-300">
+            {renderContent()}
+        </div>
+    );
+}
+
+export default function PaymentSuccessPage() {
+    return (
         <div className="flex flex-col items-center justify-center min-h-screen bg-gray-50 dark:bg-gray-900">
-            <div className="bg-white dark:bg-gray-800 p-8 rounded-lg shadow-xl text-center max-w-md transition-all duration-300">
-                {renderContent()}
-            </div>
+            <Suspense fallback={
+                <div className="bg-white dark:bg-gray-800 p-8 rounded-lg shadow-xl text-center max-w-md">
+                    <Loader className="w-16 h-16 text-blue-500 mx-auto mb-4 animate-spin" />
+                    <h1 className="text-2xl font-bold text-gray-800 dark:text-white mb-2">جاري التحميل...</h1>
+                </div>
+            }>
+                <PaymentSuccessContent />
+            </Suspense>
         </div>
     );
 }

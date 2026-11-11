@@ -8,7 +8,6 @@ import {
   Wand2,
   Music,
   Mic,
-  Sparkles,
   Undo2,
   Redo2,
   LogOut,
@@ -39,7 +38,6 @@ const sidebarItems: SidebarItem[] = [
   { id: "voice", label: "Voice", icon: Mic },
   { id: "properties", label: "Properties", icon: SlidersHorizontal },
   { id: "filter", label: "Filter", icon: Filter },
-  { id: "ai_assistant", label: "AI Assistant", icon: Sparkles },
   { id: "audio", label: "Audio", icon: Music },
   { id: "transcript", label: "Transcript", icon: FileText },
   { id: "ai_audit", label: "AI Audit", icon: Stethoscope },
@@ -56,6 +54,7 @@ interface StudioSidebarProps {
   onExportVideo?: () => void;
   onBack?: () => void;
   onSave?: () => void;
+  hasActiveAiJob?: boolean;
 }
 
 const StudioSidebar: React.FC<StudioSidebarProps> = ({
@@ -68,6 +67,7 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
   onExportVideo,
   onBack,
   onSave,
+  hasActiveAiJob = false,
 }) => {
   return (
     <div className="w-[60px] h-screen bg-[#0A1C29] flex flex-col items-center py-3 gap-0.5 z-20 shadow-xl shrink-0 overflow-y-auto custom-scrollbar">
@@ -89,25 +89,32 @@ const StudioSidebar: React.FC<StudioSidebarProps> = ({
             onClick={() =>
               isUnderConstruction
                 ? toast("تم إيقاف هذه الميزة مؤقتاً للتطوير، قريباً!", {
-                    icon: "🚧",
-                  })
+                  icon: "🚧",
+                })
                 : onItemClick?.(item.id)
             }
             className={`
                             group w-[58px] h-[64px] rounded-xl flex flex-col items-center justify-center gap-1
                             transition-all duration-150 ease-out
-                            ${
-                              isActive
-                                ? "bg-[#1e2d42] text-white"
-                                : "text-[#6b7a8f] hover:text-[#a8b5c5] hover:bg-[#161f2c]"
-                            }
+                            ${isActive
+                ? "bg-[#1e2d42] text-white"
+                : "text-[#6b7a8f] hover:text-[#a8b5c5] hover:bg-[#161f2c]"
+              }
                         `}
             title={item.label}
           >
-            <Icon
-              className={`w-[22px] h-[22px] transition-all duration-150 ${isActive ? "text-white" : ""}`}
-              strokeWidth={isActive ? 2.2 : 1.8}
-            />
+            <div className="relative flex items-center justify-center">
+              <Icon
+                className={`w-[22px] h-[22px] transition-all duration-150 ${isActive ? "text-white" : ""}`}
+                strokeWidth={isActive ? 2.2 : 1.8}
+              />
+              {item.id === "ai_director" && hasActiveAiJob && (
+                <span className="absolute -top-1 -right-1 flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#00B4D8] opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-[#00B4D8]" />
+                </span>
+              )}
+            </div>
             <span
               className={`text-[10px] font-medium leading-tight text-center ${isActive ? "text-white" : "text-[#6b7a8f] group-hover:text-[#a8b5c5]"}`}
             >

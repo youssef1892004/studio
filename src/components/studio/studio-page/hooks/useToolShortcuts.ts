@@ -18,18 +18,27 @@ export function useToolShortcuts(
   const { setActiveTool } = state;
 
   useEffect(() => {
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      if (!target || !(target instanceof HTMLElement)) return false;
+      return (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        target.isContentEditable ||
+        Boolean(target.closest('[contenteditable="true"]'))
+      );
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      // 1. Undo / Redo Shortcuts (Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z)
+      if (isEditableTarget(e.target)) {
+        return; // Allow native field undo/typing inside text inputs
+      }
+
+      // 1. Authoritative Undo / Redo Shortcuts (Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z)
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const code = e.code;
         const key = e.key.toLowerCase();
-        if (key === "z" && !e.shiftKey) {
-          if (
-            e.target instanceof HTMLInputElement ||
-            e.target instanceof HTMLTextAreaElement ||
-            (e.target instanceof HTMLDivElement && e.target.isContentEditable)
-          ) {
-            return; // Allow native field undo inside text inputs
-          }
+        if ((code === "KeyZ" || key === "z") && !e.shiftKey) {
           e.preventDefault();
           if (history?.canUndo) {
             history.handleUndo();
@@ -37,33 +46,29 @@ export function useToolShortcuts(
           return;
         }
 
-        if ((key === "y" && !e.shiftKey) || (key === "z" && e.shiftKey)) {
-          if (
-            e.target instanceof HTMLInputElement ||
-            e.target instanceof HTMLTextAreaElement ||
-            (e.target instanceof HTMLDivElement && e.target.isContentEditable)
-          ) {
-            return;
-          }
+        if (
+          ((code === "KeyY" || key === "y") && !e.shiftKey) ||
+          ((code === "KeyZ" || key === "z") && e.shiftKey)
+        ) {
           e.preventDefault();
           if (history?.canRedo) {
             history.handleRedo();
           }
           return;
         }
-      }
-
-      // 2. Timeline Tool Shortcuts (ignore if user is typing in any input)
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        (e.target instanceof HTMLDivElement && e.target.isContentEditable)
-      ) {
         return;
       }
 
-      if (e.key.toLowerCase() === "v") setActiveTool("select");
-      if (e.key.toLowerCase() === "c") setActiveTool("razor");
+      // 2. Authoritative Timeline Tool Shortcuts (V = select, C = razor when no modifiers held)
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        if (e.code === "KeyV" || e.key.toLowerCase() === "v") {
+          e.preventDefault();
+          setActiveTool("select");
+        } else if (e.code === "KeyC" || e.key.toLowerCase() === "c") {
+          e.preventDefault();
+          setActiveTool("razor");
+        }
+      }
     };
 
     window.addEventListener("keydown", handleKeyDown);

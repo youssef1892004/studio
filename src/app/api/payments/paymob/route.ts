@@ -152,7 +152,8 @@ export async function POST(req: Request) {
         'starter': 'e1b2c3d4-5678-90ab-cdef-111111111111',
         'creator': 'd9a1565c-adce-4384-8122-bf0e2c7ad6be',
         'pro': 'a9b3ad82-7c63-4648-b8b1-2e19aa0a5140',
-        'business': '67a23eef-cd91-4f51-b35e-74d5232c81cc'
+        'business': '67a23eef-cd91-4f51-b35e-74d5232c81cc',
+        'test': 'e1b2c3d4-5678-90ab-cdef-111111111111'
       };
       return planUuidMap[id] || id;
     };

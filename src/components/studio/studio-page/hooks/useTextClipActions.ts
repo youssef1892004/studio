@@ -9,12 +9,23 @@ export function useTextClipActions(
   history?: { recordHistory: (cards?: any, video?: any) => void },
   persistence?: { saveTimeline: (itemsToSave: any[], opts?: { force?: boolean; keepalive?: boolean }) => Promise<void> },
 ) {
-  const { setVideoTrackItems, setSelectedItemIds, activeVideoId, projectId } = state;
+  const { setVideoTrackItems, setSelectedItemIds, selectedItemIds, activeVideoId, layersState, projectId } = state;
+
+  const isItemLayerLocked = useCallback(
+    (layerId?: string) => {
+      if (!layerId) return false;
+      const layer = layersState.find((l) => l.id === layerId);
+      return Boolean(layer?.isLocked);
+    },
+    [layersState],
+  );
 
   const handleTextUpdate = useCallback((id: string, newStyle: any) => {
     setVideoTrackItems((prev) => {
       const next = prev.map((item) =>
-        item.id === id ? { ...item, textStyle: newStyle } : item,
+        item.id === id && !isItemLayerLocked(item.layerId)
+          ? { ...item, textStyle: newStyle }
+          : item,
       );
       history?.recordHistory(undefined, next);
       persistence?.saveTimeline(next, { force: true }).catch((err) => {
@@ -23,26 +34,40 @@ export function useTextClipActions(
       return next;
     });
     setSelectedItemIds([id]);
-  }, [history, persistence, setSelectedItemIds, setVideoTrackItems]);
+  }, [history, isItemLayerLocked, persistence, setSelectedItemIds, setVideoTrackItems]);
 
   const handleUpdateText = useCallback(
-    (content: string, style: any) => {
-      if (!activeVideoId) return;
+    (content: string, style: any, isCommit: boolean = true) => {
+      const targetIds =
+        selectedItemIds && selectedItemIds.length > 1
+          ? new Set(selectedItemIds)
+          : activeVideoId
+            ? new Set([activeVideoId])
+            : null;
+      if (!targetIds || targetIds.size === 0) return;
 
       setVideoTrackItems((prev) => {
-        const next = prev.map((item) =>
-          item.id === activeVideoId && (item.type === "text" || item.type === "subtitle")
-            ? { ...item, content: content, textStyle: style }
-            : item,
-        );
-        history?.recordHistory(undefined, next);
-        persistence?.saveTimeline(next, { force: true }).catch((err) => {
-          console.error("[Persistence] Error auto-saving text update:", err);
+        const isMulti = targetIds.size > 1;
+        const next = prev.map((item) => {
+          if (!targetIds.has(item.id)) return item;
+          if (item.type !== "text" && item.type !== "subtitle") return item;
+          if (isItemLayerLocked(item.layerId)) return item;
+          return {
+            ...item,
+            content: isMulti && item.id !== activeVideoId ? item.content : content,
+            textStyle: { ...(item.textStyle || {}), ...style },
+          };
         });
+        if (isCommit) {
+          history?.recordHistory(undefined, next);
+          persistence?.saveTimeline(next, { force: true }).catch((err) => {
+            console.error("[Persistence] Error auto-saving text update:", err);
+          });
+        }
         return next;
       });
     },
-    [activeVideoId, history, persistence, setVideoTrackItems],
+    [activeVideoId, selectedItemIds, isItemLayerLocked, history, persistence, setVideoTrackItems],
   );
 
   const handleApplyStyleToAllText = useCallback(() => {
@@ -74,26 +99,34 @@ export function useTextClipActions(
   }, [activeVideoId, history, persistence, setVideoTrackItems]);
 
   const handleUpdateAnimation = useCallback(
-    (newAnimation: any) => {
-      if (!activeVideoId) return;
+    (newAnimation: any, isCommit: boolean = true) => {
+      const targetIds =
+        selectedItemIds && selectedItemIds.length > 1
+          ? new Set(selectedItemIds)
+          : activeVideoId
+            ? new Set([activeVideoId])
+            : null;
+      if (!targetIds || targetIds.size === 0) return;
+
       setVideoTrackItems((prev) => {
         const next = prev.map((item) => {
-          if (item.id === activeVideoId && (item.type === "text" || item.type === "subtitle")) {
-            return {
-              ...item,
-              animation: newAnimation,
-            };
-          }
-          return item;
+          if (!targetIds.has(item.id)) return item;
+          if (isItemLayerLocked(item.layerId)) return item;
+          return {
+            ...item,
+            animation: newAnimation,
+          };
         });
-        history?.recordHistory(undefined, next);
-        persistence?.saveTimeline(next, { force: true }).catch((err) => {
-          console.error("[Persistence] Error auto-saving animation update:", err);
-        });
+        if (isCommit) {
+          history?.recordHistory(undefined, next);
+          persistence?.saveTimeline(next, { force: true }).catch((err) => {
+            console.error("[Persistence] Error auto-saving animation update:", err);
+          });
+        }
         return next;
       });
     },
-    [activeVideoId, history, persistence, setVideoTrackItems],
+    [activeVideoId, selectedItemIds, isItemLayerLocked, history, persistence, setVideoTrackItems],
   );
 
   const handleApplyCaptionDesignPlan = useCallback(

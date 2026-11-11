@@ -1,4 +1,3 @@
-import { WorkflowState, WorkflowStatus } from './project-events';
 import { AIArtifact, CurrentSelections } from './ai-artifacts';
 
 /**
@@ -38,16 +37,6 @@ export function getArtifactIndex(project: any) {
   const index = { byId, latestByType, allByType };
   artifactIndexCache.set(cacheKey, index);
   return index;
-}
-
-export interface ProjectOperation {
-  id: string;
-  type: 'upload' | 'transcript' | 'audit' | 'rewrite' | 'voice' | 'timeline' | 'export';
-  label: string;
-  status: 'completed' | 'running' | 'waiting' | 'blocked' | 'failed';
-  startedAt?: string;
-  finishedAt?: string;
-  duration?: string;
 }
 
 // Types and Interfaces
@@ -200,27 +189,6 @@ export function resolveLatestAudit(project: any) {
 }
 
 /**
- * 2.5 ASSISTANT MESSAGES
- */
-export function resolveAssistantMessages(project: any) {
-  if (project?.blocks_json?.aiAssistantMessages && Array.isArray(project.blocks_json.aiAssistantMessages) && project.blocks_json.aiAssistantMessages.length > 0) {
-    return project.blocks_json.aiAssistantMessages;
-  }
-
-  if (typeof window !== 'undefined' && project?.id) {
-    try {
-      const stored = localStorage.getItem(`studo_assistant_msgs_${project.id}`);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch (e) {}
-  }
-
-  return null;
-}
-
-/**
  * 3. REWRITE
  */
 export function resolveApprovedRewrite(project: any) {
@@ -267,45 +235,6 @@ export function resolveWorkflow(project: any) {
 }
 
 /**
- * 6. ASSETS
- */
-export function resolveProjectAssets(project: any, videoTrackItems: any[] = []) {
-  const transcript = resolveTranscript(project, videoTrackItems);
-  const audit = resolveLatestAudit(project);
-  const rewrites = resolveAllRewrites(project);
-  
-  return {
-    hasTranscript: transcript.status === 'completed' && !!transcript.text,
-    hasAudit: !!audit,
-    rewriteCount: rewrites.length,
-    approvedRewrite: resolveApprovedRewrite(project),
-  };
-}
-
-/**
- * 7. PENDING TASKS
- */
-export function resolvePendingTasks(project: any, videoTrackItems: any[] = []) {
-  const assets = resolveProjectAssets(project, videoTrackItems);
-  const tasks = [];
-
-  if (!assets.hasTranscript) {
-    tasks.push({ id: 'transcript', priority: 'high', label: 'Generate Transcript' });
-  } else if (!assets.hasAudit) {
-    tasks.push({ id: 'audit', priority: 'high', label: 'Run AI Audit' });
-  } else if (assets.rewriteCount === 0) {
-    tasks.push({ id: 'rewrite', priority: 'medium', label: 'Create AI Rewrite' });
-  } else if (!assets.approvedRewrite) {
-    tasks.push({ id: 'approve_rewrite', priority: 'high', label: 'Review Rewrite Drafts' });
-  } else {
-    // If we have an approved rewrite, next is voice
-    tasks.push({ id: 'voice', priority: 'medium', label: 'Generate Voice' });
-  }
-
-  return tasks;
-}
-
-/**
  * AI OS Architecture v1.0 Resolvers
  */
 export function resolveCreativeBrief(project: any) {
@@ -348,40 +277,4 @@ export function resolveDirectorReview(project: any) {
   const selections: CurrentSelections = project?.blocks_json?.currentSelections || {};
   if (selections.directorReviewId) return index.byId.get(selections.directorReviewId)?.metadata;
   return index.latestByType.get('directorReview')?.metadata || null;
-}
-
-/**
- * 8. SCORE
- */
-export function resolveProjectScore(project: any) {
-  const audit = resolveLatestAudit(project);
-  return audit?.score || 0;
-}
-
-/**
- * 9. CURRENT OPERATION (AI Operation Engine queue)
- */
-export function resolveOperationQueue(project: any): ProjectOperation[] {
-  const workflow: WorkflowState = project?.blocks_json?.workflow;
-  if (!workflow) return [];
-
-  const mapStatus = (ws: WorkflowStatus): ProjectOperation['status'] => {
-    switch (ws) {
-      case WorkflowStatus.COMPLETED: return 'completed';
-      case WorkflowStatus.RUNNING: return 'running';
-      case WorkflowStatus.READY:
-      case WorkflowStatus.WAITING_USER: return 'waiting';
-      case WorkflowStatus.FAILED: return 'failed';
-      default: return 'blocked';
-    }
-  };
-
-  return [
-    { id: 'op-1', type: 'upload', label: 'Upload Video', status: 'completed' }, // Implicitly completed if in Studio
-    { id: 'op-2', type: 'transcript', label: 'Transcript', status: mapStatus(workflow.transcript.status) },
-    { id: 'op-3', type: 'audit', label: 'Audit', status: mapStatus(workflow.audit.status) },
-    { id: 'op-4', type: 'rewrite', label: 'Rewrite', status: mapStatus(workflow.rewrite.status) },
-    { id: 'op-5', type: 'voice', label: 'Voice', status: mapStatus(workflow.voice.status) },
-    { id: 'op-6', type: 'timeline', label: 'Timeline', status: mapStatus(workflow.timeline.status) }
-  ];
 }

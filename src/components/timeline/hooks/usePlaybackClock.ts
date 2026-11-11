@@ -26,10 +26,13 @@ export const usePlaybackClock = ({
     const setTime = useCallback((time: number) => {
         if (!Number.isFinite(time)) return;
         const clamped = Math.max(0, time);
-        if (Math.abs(currentTimeRef.current - clamped) < 0.001) return;
-        currentTimeRef.current = clamped;
-        setCurrentTime(clamped);
         lastRenderTimeRef.current = performance.now();
+        if (Math.abs(currentTimeRef.current - clamped) < 0.001) {
+            setCurrentTime(prev => (Math.abs(prev - clamped) < 0.001 ? prev : clamped));
+            return;
+        }
+        currentTimeRef.current = clamped;
+        setCurrentTime(prev => (Math.abs(prev - clamped) < 0.001 ? prev : clamped));
     }, []);
 
     useEffect(() => {

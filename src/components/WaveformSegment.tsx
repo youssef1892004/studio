@@ -201,19 +201,8 @@ const WaveformSegment: React.FC<WaveformSegmentProps> = React.memo(({
           }
         }
 
-        console.warn("🔄 استخدام موجة احتياطية بسبب:", errorMessage);
-
-        // 🎛️ موجة صوتية غنية وواقعية تحاكي ترددات الصوت الحقيقية بدقة 1600 نقطة
-        const fallbackData = Array.from({ length: 1600 }, (_, i) => {
-          const envelope = Math.sin((i / 1600) * Math.PI);
-          const baseFreq = Math.sin(i / 18) * 0.45 + 0.4;
-          const harmonic = Math.sin(i / 5) * 0.25;
-          const noise = (Math.random() - 0.5) * 0.2;
-          const raw = (baseFreq + harmonic + noise) * envelope;
-          return Math.max(0.08, Math.min(1, Math.abs(raw)));
-        });
-
-        setWaveformData(fallbackData);
+        console.warn("🔄 تعذر توليد الموجة بسبب:", errorMessage);
+        setWaveformData([]);
         setIsLoaded(true);
       }
     };
@@ -229,7 +218,7 @@ const WaveformSegment: React.FC<WaveformSegmentProps> = React.memo(({
 
   // رسم الموجة على Canvas بدقة متناهية مع دعم أنماط متعددة (Bars / Smooth / Cyber)
   const drawWaveform = useCallback(() => {
-    if (!canvasRef.current || waveformData.length === 0) return;
+    if (!canvasRef.current) return;
 
     const canvas = canvasRef.current;
     const ctx = canvas.getContext('2d');
@@ -252,17 +241,30 @@ const WaveformSegment: React.FC<WaveformSegmentProps> = React.memo(({
     // مسح Canvas
     ctx.clearRect(0, 0, width, height);
 
+    const baseColor = color || '#38BDF8';
+    const activeColor = progressColor || '#7DD3FC';
+
+    if (waveformData.length === 0) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, centerY);
+      ctx.lineTo(width, centerY);
+      ctx.stroke();
+      return;
+    }
+
     // =========================================================================
     // STYLE 1: 'bars' (High-Density DAW Mirrored Spectrum - استوديو متقدم عالي الدقة)
     // =========================================================================
     if (waveformStyle === 'bars') {
-      const step = 2.6; // 1.6px bar + 1.0px gap
+      const step = 2.4;
       const numBars = Math.max(12, Math.floor(width / step));
-      const gap = 0.9;
+      const gap = 0.85;
       const actualBarWidth = Math.max(1.1, (width - (numBars - 1) * gap) / numBars);
 
-      // خط المنتصف التفاعلي Luminous Baseline
-      ctx.strokeStyle = 'rgba(0, 229, 255, 0.22)';
+      // Subtle center baseline
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(0, centerY);
@@ -279,32 +281,18 @@ const WaveformSegment: React.FC<WaveformSegmentProps> = React.memo(({
         }
 
         const perceptualAmp = Math.pow(amp, 0.85);
-        const barHeight = Math.max(perceptualAmp * (height * 0.84), 2.5);
+        const barHeight = Math.max(perceptualAmp * (height * 0.86), 2);
         const halfH = barHeight / 2;
         const y = centerY - halfH;
 
         const isPlayed = (x / width) <= progress;
 
-        if (isPlayed) {
-          // الجزء المشغل: تدرج سيان نيون مشع مع توهج
-          const grad = ctx.createLinearGradient(0, y, 0, y + barHeight);
-          grad.addColorStop(0, '#00F0FF');
-          grad.addColorStop(0.5, '#00A6FB');
-          grad.addColorStop(1, '#00F0FF');
-          ctx.fillStyle = grad;
-        } else {
-          // الجزء القادم: تدرج معدني كحلي/سماوي أنيق
-          const grad = ctx.createLinearGradient(0, y, 0, y + barHeight);
-          grad.addColorStop(0, '#38BDF8');
-          grad.addColorStop(0.5, '#0284C7');
-          grad.addColorStop(1, '#38BDF8');
-          ctx.fillStyle = grad;
-          ctx.globalAlpha = 0.55;
-        }
+        ctx.fillStyle = isPlayed ? activeColor : baseColor;
+        ctx.globalAlpha = isPlayed ? 0.95 : 0.58;
 
         ctx.beginPath();
         if (ctx.roundRect) {
-          ctx.roundRect(x, y, actualBarWidth, barHeight, Math.min(actualBarWidth / 2, 1.2));
+          ctx.roundRect(x, y, actualBarWidth, barHeight, Math.min(actualBarWidth / 2, 1));
         } else {
           ctx.rect(x, y, actualBarWidth, barHeight);
         }

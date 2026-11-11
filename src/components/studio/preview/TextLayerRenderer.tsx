@@ -55,10 +55,38 @@ export const TextLayerRenderer: React.FC<TextLayerRendererProps> = ({
     ? `${textData.textStroke.width}px ${textData.textStroke.color}`
     : undefined;
 
-  const backgroundStyle = textData.backgroundColor
+  // Construct background color with alpha without setting CSS opacity on the text container
+  const resolvedBgColor = (() => {
+    const rawBg = textData.backgroundColor;
+    const bgAlpha =
+      textData.backgroundOpacity !== undefined
+        ? Math.max(0, Math.min(1, Number(textData.backgroundOpacity)))
+        : rawBg && rawBg !== 'transparent'
+          ? 1.0
+          : 0;
+    if (!rawBg || rawBg === 'transparent' || bgAlpha <= 0) {
+      return undefined;
+    }
+    const hexMatch = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(rawBg.trim());
+    if (hexMatch) {
+      const hex =
+        hexMatch[1].length === 3
+          ? hexMatch[1]
+              .split('')
+              .map((ch) => ch + ch)
+              .join('')
+          : hexMatch[1];
+      const r = parseInt(hex.slice(0, 2), 16);
+      const g = parseInt(hex.slice(2, 4), 16);
+      const b = parseInt(hex.slice(4, 6), 16);
+      return `rgba(${r}, ${g}, ${b}, ${bgAlpha})`;
+    }
+    return rawBg;
+  })();
+
+  const backgroundStyle = resolvedBgColor
     ? {
-        backgroundColor: textData.backgroundColor,
-        opacity: textData.backgroundOpacity ?? 1.0,
+        backgroundColor: resolvedBgColor,
       }
     : undefined;
 
@@ -301,6 +329,8 @@ export const TextLayerRenderer: React.FC<TextLayerRendererProps> = ({
           fontSize: `${textData.fontSize}px`,
           fontWeight: textData.fontWeight || 700,
           fontStyle: textData.fontStyle || 'normal',
+          textDecoration: textData.textDecoration || 'none',
+          textTransform: (textData.textTransform as any) || 'none',
           color: textData.color || '#FFFFFF',
           lineHeight: textData.lineHeight || 1.3,
           letterSpacing: `${textData.letterSpacing || 0}px`,

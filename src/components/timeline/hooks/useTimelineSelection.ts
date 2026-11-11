@@ -10,12 +10,16 @@ export interface SelectionBox {
 
 export interface TrackLayout {
     id: string;
+    layerId?: string;
     type: string;
     top: number;
     bottom: number;
     height: number;
     order?: number;
 }
+
+const isAudioClipType = (type?: string) =>
+    type === 'music' || type === 'voice' || type === 'audio' || type === 'sfx';
 
 export const useTimelineSelection = () => {
     const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null);
@@ -57,11 +61,15 @@ export const useTimelineSelection = () => {
             const timeIntersects = item.start < endTime && (item.start + (item.duration || 5)) > startTime;
             if (!timeIntersects) continue;
 
-            // Check Layer Intersection
+            // Check Layer Intersection (canonical layerId first, order fallback)
+            const itemIsAudio = isAudioClipType(item.type);
             const trackMatch = intersectingTracks.some(t => {
-                if (t.type === 'music' && item.type === 'music') return true;
-                if (t.type === 'video' && item.type !== 'music' && item.layerIndex === t.order) return true;
-                return false;
+                const trackIsAudio = t.type === 'music' || t.type === 'audio';
+                if (trackIsAudio !== itemIsAudio) return false;
+                if (t.layerId && item.layerId) {
+                    return item.layerId === t.layerId;
+                }
+                return (item.layerIndex ?? 0) === (t.order ?? 0);
             });
 
             if (trackMatch) {

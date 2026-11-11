@@ -1,8 +1,10 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { StudioBlock, TimelineItem } from "@/lib/types";
 import { structureTimelineData } from "@/lib/timeline-adapters";
 import toast from "react-hot-toast";
 import type { StudioState } from "./useStudioState";
+
+export type ProjectSaveStatus = "saved" | "saving" | "unsaved" | "error";
 
 export interface SaveTimelineOptions {
   force?: boolean;
@@ -21,6 +23,7 @@ export function usePersistence(state: StudioState) {
     videoTrackItems,
     activePresetId,
     manualLayerCount,
+    layersState,
     setLayersState,
     projectId,
     timelineLoaded,
@@ -34,9 +37,12 @@ export function usePersistence(state: StudioState) {
     assetSlotsRef,
     styleTokens,
     styleTokensRef,
+    aiMetadata,
     aiMetadataRef,
     schemaRevisionRef,
   } = state;
+
+  const [saveStatus, setSaveStatus] = useState<ProjectSaveStatus>("saved");
 
   const getAuthToken = useCallback(() => {
     return token || (typeof window !== "undefined" ? localStorage.getItem("token") : null);
@@ -44,8 +50,9 @@ export function usePersistence(state: StudioState) {
 
   // 1. Voice Blocks Persistence (cards -> blocks table)
   const saveVoiceBlocks = useCallback(
-    async (blocksToSave: StudioBlock[]) => {
+    async (blocksToSave: StudioBlock[], opts?: { throwOnError?: boolean }) => {
       try {
+        setSaveStatus("saving");
         const payload = JSON.stringify({
           projectId: projectId,
           blocksJson: blocksToSave,
@@ -62,14 +69,34 @@ export function usePersistence(state: StudioState) {
         });
 
         if (!res.ok) {
+          setSaveStatus("error");
           const errData = await res.json().catch(() => ({}));
           console.warn("[Persistence] Voice blocks save warning:", res.status, errData);
+          if (opts?.throwOnError) {
+            throw new Error(errData.error || `HTTP ${res.status}`);
+          }
+          return false;
         }
+
+        lastSavedCardsState.current = JSON.stringify(
+          blocksToSave.map((c) => ({
+            ...c,
+            isGenerating: false,
+            voiceSelected: c.voiceSelected,
+          })),
+        );
+        setSaveStatus("saved");
+        return true;
       } catch (err) {
+        setSaveStatus("error");
         console.warn("[Persistence] Voice blocks save transient error:", err);
+        if (opts?.throwOnError) {
+          throw err;
+        }
+        return false;
       }
     },
-    [projectId, getAuthToken],
+    [projectId, getAuthToken, lastSavedCardsState],
   );
 
   // 2. Timeline Persistence (videoTrackItems -> projects.blocks_json)
@@ -80,11 +107,15 @@ export function usePersistence(state: StudioState) {
     ) => {
       // [Safety Guard] Prevent Empty Saves (Wipe Protection) unless forced
       const force = !!opts?.force;
+      const hasAnalyzedAssets =
+        Boolean(aiMetadataRef.current?.assetAnalyses) &&
+        Object.keys(aiMetadataRef.current?.assetAnalyses || {}).length > 0;
       if (
         !force &&
         !itemsToSave.length &&
         layersStateRef.current.length === 0 &&
-        (!scenesRef.current || scenesRef.current.length === 0)
+        (!scenesRef.current || scenesRef.current.length === 0) &&
+        !hasAnalyzedAssets
       ) {
         console.warn(
           "[Timeline Save] Skipped empty timeline save (Safety Guard)",
@@ -113,6 +144,7 @@ export function usePersistence(state: StudioState) {
         structuredData.version !== 2 ||
         !Array.isArray(structuredData.layers)
       ) {
+        setSaveStatus("error");
         console.warn(
           "[Timeline Save] Invalid timeline schema generated. Save aborted.",
           structuredData,
@@ -161,9 +193,11 @@ export function usePersistence(state: StudioState) {
       }
 
       try {
+        setSaveStatus("saving");
         const res = await fetch(`/api/project/save-timeline`, fetchOptions);
 
         if (!res.ok) {
+          setSaveStatus("error");
           const errData = await res.json().catch(() => ({}));
           console.warn("[Persistence] Timeline save failed:", res.status, errData);
           if (opts?.silent) return;
@@ -171,13 +205,25 @@ export function usePersistence(state: StudioState) {
         } else {
           lastSavedTimelineState.current = JSON.stringify({
             items: itemsToSave,
+            layers: structuredData.layers.map((l) => ({
+              id: l.id,
+              name: l.name,
+              type: l.type,
+              order: l.order,
+              isLocked: l.isLocked,
+              isVisible: l.isVisible,
+              isMuted: l.isMuted,
+            })),
             scenes: scenesRef.current || [],
             assetSlots: assetSlotsRef.current || {},
             styleTokens: styleTokensRef.current,
+            aiMetadata: aiMetadataRef.current,
           });
+          setSaveStatus("saved");
           console.log("[Persistence] Timeline saved successfully!");
         }
       } catch (err: any) {
+        setSaveStatus("error");
         console.warn("[Persistence] Timeline save transient failure:", err?.message || err);
         if (opts?.silent) return;
         throw err;
@@ -203,19 +249,19 @@ export function usePersistence(state: StudioState) {
   useEffect(() => {
     if (!timelineLoaded) return;
 
-    const handler = setTimeout(() => {
-      const currentCardsString = JSON.stringify(
-        cards.map((c) => ({
-          ...c,
-          isGenerating: false,
-          voiceSelected: c.voiceSelected,
-        })),
-      );
+    const currentCardsString = JSON.stringify(
+      cards.map((c) => ({
+        ...c,
+        isGenerating: false,
+        voiceSelected: c.voiceSelected,
+      })),
+    );
 
-      if (currentCardsString !== lastSavedCardsState.current) {
-        saveVoiceBlocks(cards);
-        lastSavedCardsState.current = currentCardsString;
-      }
+    if (currentCardsString === lastSavedCardsState.current) return;
+
+    setSaveStatus("unsaved");
+    const handler = setTimeout(() => {
+      saveVoiceBlocks(cards);
     }, 1000);
     return () => clearTimeout(handler);
   }, [cards, saveVoiceBlocks, timelineLoaded, lastSavedCardsState]);
@@ -226,12 +272,23 @@ export function usePersistence(state: StudioState) {
 
     const currentTimelineSnapshot = JSON.stringify({
       items: videoTrackItems,
+      layers: (layersState || []).map((l) => ({
+        id: l.id,
+        name: l.name,
+        type: l.type,
+        order: l.order,
+        isLocked: l.isLocked,
+        isVisible: l.isVisible,
+        isMuted: l.isMuted,
+      })),
       scenes: scenes || [],
       assetSlots: assetSlots || {},
       styleTokens: styleTokens,
+      aiMetadata: aiMetadata,
     });
     if (currentTimelineSnapshot === lastSavedTimelineState.current) return;
 
+    setSaveStatus("unsaved");
     const handler = setTimeout(() => {
       saveTimeline(videoTrackItems, { silent: true }).catch((err) => {
         console.warn("[Autosave] Failed to autosave timeline:", err?.message || err);
@@ -241,9 +298,11 @@ export function usePersistence(state: StudioState) {
     return () => clearTimeout(handler);
   }, [
     videoTrackItems,
+    layersState,
     scenes,
     assetSlots,
     styleTokens,
+    aiMetadata,
     saveTimeline,
     timelineLoaded,
     lastSavedTimelineState,
@@ -256,9 +315,19 @@ export function usePersistence(state: StudioState) {
     const handleBeforeUnload = () => {
       const currentTimelineSnapshot = JSON.stringify({
         items: videoTrackItems,
+        layers: (layersState || []).map((l) => ({
+          id: l.id,
+          name: l.name,
+          type: l.type,
+          order: l.order,
+          isLocked: l.isLocked,
+          isVisible: l.isVisible,
+          isMuted: l.isMuted,
+        })),
         scenes: scenes || [],
         assetSlots: assetSlots || {},
         styleTokens: styleTokens,
+        aiMetadata: aiMetadata,
       });
       if (
         currentTimelineSnapshot !== lastSavedTimelineState.current &&
@@ -274,9 +343,11 @@ export function usePersistence(state: StudioState) {
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [
     videoTrackItems,
+    layersState,
     scenes,
     assetSlots,
     styleTokens,
+    aiMetadata,
     saveTimeline,
     timelineLoaded,
     lastSavedTimelineState,
@@ -284,19 +355,16 @@ export function usePersistence(state: StudioState) {
 
   const handleManualSave = useCallback(async () => {
     const toastId = toast.loading("جاري حفظ المشروع...");
+    setSaveStatus("saving");
     try {
       await Promise.all([
-        saveVoiceBlocks(cards),
+        saveVoiceBlocks(cards, { throwOnError: true }),
         saveTimeline(videoTrackItems, { force: true }),
       ]);
-      lastSavedTimelineState.current = JSON.stringify({
-        items: videoTrackItems,
-        scenes: scenesRef.current || [],
-        assetSlots: assetSlotsRef.current || {},
-        styleTokens: styleTokensRef.current,
-      });
+      setSaveStatus("saved");
       toast.success("تم حفظ المشروع والتايم لاين بنجاح! 🎉", { id: toastId });
     } catch (error: any) {
+      setSaveStatus("error");
       console.warn("[Persistence] Manual save error:", error);
       toast.error(error.message || "فشل حفظ المشروع", { id: toastId });
     }
@@ -305,16 +373,13 @@ export function usePersistence(state: StudioState) {
     videoTrackItems,
     saveVoiceBlocks,
     saveTimeline,
-    lastSavedTimelineState,
-    scenesRef,
-    assetSlotsRef,
-    styleTokensRef,
   ]);
 
   return {
     saveVoiceBlocks,
     saveTimeline,
     handleManualSave,
+    saveStatus,
   };
 }
 

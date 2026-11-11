@@ -42,6 +42,7 @@ export function StudioNavSidebar({ studio }: StudioNavSidebarProps) {
         onExportVideo={handleExportClick}
         onBack={() => router.push("/projects")}
         onSave={handleManualSave}
+        hasActiveAiJob={Boolean(studio.aiGenerationCenter?.activeJobCount && studio.aiGenerationCenter.activeJobCount > 0)}
       />
     </div>
   );

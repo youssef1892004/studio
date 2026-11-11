@@ -98,8 +98,6 @@ const nextConfig = {
   webpack: (config, { isServer }) => {
     // We only need ffmpeg for merging on the server
     if (isServer) {
-
-
       config.plugins.push(
         new CopyPlugin({
           patterns: [
@@ -110,6 +108,18 @@ const nextConfig = {
           ],
         })
       );
+    } else {
+      // Fix Case C: Webpack client builds attempting to open nonexistent 'node_modules/buffer/index.js'
+      // Point directly to Next.js's valid, existing, precompiled buffer module
+      config.resolve = config.resolve || {};
+      config.resolve.alias = {
+        ...config.resolve.alias,
+        buffer: path.resolve(__dirname, 'node_modules/next/dist/compiled/buffer'),
+      };
+      config.resolve.fallback = {
+        ...config.resolve.fallback,
+        buffer: path.resolve(__dirname, 'node_modules/next/dist/compiled/buffer'),
+      };
     }
     return config;
   },

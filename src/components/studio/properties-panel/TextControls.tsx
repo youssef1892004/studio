@@ -1,636 +1,1243 @@
+import React from 'react';
 import {
     Type,
-    Heading1,
+    Sparkles,
     AlignLeft,
     AlignCenter,
     AlignRight,
+    Move,
+    Clock,
+    Crosshair,
+    Bold,
     Italic,
     Underline,
-    Sparkles,
     Palette,
 } from 'lucide-react';
-import { TEXT_COLORS } from '@/lib/constants';
-import type { PropertiesPanelProps, SelectedItem } from './types';
+import { AVAILABLE_FONTS, TEXT_COLORS } from './constants';
 import { AccordionItem } from './AccordionItem';
 import { AITextAssistant } from './AITextAssistant';
+import { DEFAULT_TRANSFORM, type PropertiesPanelProps, type SelectedItem } from './types';
 
 interface TextControlsProps {
     selectedItem: SelectedItem;
-    onUpdateText: NonNullable<PropertiesPanelProps['onUpdateText']>;
-    onApplyStyleToAllText: PropertiesPanelProps['onApplyStyleToAllText'];
-    openSections: string[];
+    openSections: Record<string, boolean>;
     toggleSection: (section: string) => void;
+    onUpdateText: PropertiesPanelProps['onUpdateText'];
+    onUpdateTransform?: PropertiesPanelProps['onUpdateTransform'];
+    onUpdateTiming?: PropertiesPanelProps['onUpdateTiming'];
+    onApplyStyleToAllText?: PropertiesPanelProps['onApplyStyleToAllText'];
     projectId?: string;
     contextItems?: any[];
     onApplyCaptionDesignPlan?: (plan: any, selectedIds?: string[]) => void;
 }
 
-/** Content, typography and effects of a text clip. */
+/** Text & Subtitle Inspector: Content + AI Text Assistant, Typography, Effects, Position/Transform, and Timing. */
 export function TextControls({
     selectedItem,
-    onUpdateText,
-    onApplyStyleToAllText,
     openSections,
     toggleSection,
+    onUpdateText,
+    onUpdateTransform,
+    onUpdateTiming,
+    onApplyStyleToAllText,
     projectId,
     contextItems,
     onApplyCaptionDesignPlan,
 }: TextControlsProps) {
-    const ts = selectedItem.textStyle || {};
-    const upd = (patch: any) =>
-        onUpdateText(selectedItem.content!, { ...ts, ...patch });
+    const style = selectedItem.textStyle || {};
+    const transform = {
+        ...DEFAULT_TRANSFORM,
+        ...(selectedItem.transform || {}),
+    };
+    const isTransformModified =
+        Math.abs((transform.x ?? 50) - 50) > 0.1 ||
+        Math.abs((transform.y ?? 50) - 50) > 0.1 ||
+        Math.abs((transform.scale ?? 1) - 1) > 0.005 ||
+        (transform.rotation ?? 0) !== 0;
+
+    const currentAlign = style.textAlign || style.align || 'center';
+    const currentDirection = style.direction || 'rtl';
+
     return (
         <>
-            {/* CONTENT */}
+            {/* 1. TEXT CONTENT & AI CAPTION ASSISTANT */}
             <AccordionItem
-                title="Content"
-                isOpen={openSections.includes('content')}
-                onToggle={() => toggleSection('content')}
+                title="Text Content"
                 icon={Type}
+                isOpen={openSections.text}
+                onToggle={() => toggleSection('text')}
             >
-                <textarea
-                    id="properties-text-editor"
-                    value={selectedItem.content || ''}
-                    onChange={(e) => onUpdateText(e.target.value, ts)}
-                    className="w-full bg-[#1A1A1A] border border-white/10 rounded-lg p-3 text-sm text-gray-100 focus:outline-none focus:border-primary/50 resize-none placeholder-gray-600 transition-all"
-                    rows={3}
-                    placeholder="Edit text content..."
-                    dir={ts.direction || 'rtl'}
-                />
-
-                <AITextAssistant
-                    projectId={projectId}
-                    selectedItem={selectedItem}
-                    onUpdateText={onUpdateText}
-                    contextItems={contextItems}
-                    onApplyCaptionDesignPlan={onApplyCaptionDesignPlan}
-                />
-            </AccordionItem>
-
-            {/* TYPOGRAPHY */}
-            <AccordionItem
-                title="Typography"
-                isOpen={openSections.includes('typography')}
-                onToggle={() => toggleSection('typography')}
-                icon={Heading1}
-            >
-                <div className="space-y-4 pt-1">
-                    {/* Font Family */}
-                    <div className="space-y-1.5">
-                        <label className="text-[10px] uppercase text-gray-500 font-semibold tracking-wider">
-                            Font
-                        </label>
-                        <select
-                            value={ts.fontFamily || 'Cairo'}
-                            onChange={(e) =>
-                                upd({ fontFamily: e.target.value })
+                <div className="space-y-3">
+                    <textarea
+                        value={selectedItem.content || ''}
+                        onChange={(e) => {
+                            if (onUpdateText) {
+                                onUpdateText(e.target.value, style, true);
                             }
-                            className="w-full bg-[#1A1A1A] border border-white/5 focus:border-primary/50 text-sm text-gray-200 rounded-md p-2 outline-none transition-all cursor-pointer"
-                            style={{ fontFamily: ts.fontFamily || 'Cairo' }}
-                        >
-                            <optgroup label="── Arabic ──">
-                                {[
-                                    ['Cairo', 'Cairo'],
-                                    ['Tajawal', 'Tajawal'],
-                                    ['Amiri', 'Amiri'],
-                                    ['Noto Kufi Arabic', 'Noto Kufi Arabic'],
-                                    ['Reem Kufi', 'Reem Kufi'],
-                                ].map(([label, val]) => (
-                                    <option
-                                        key={val}
-                                        value={val}
-                                        style={{ fontFamily: val }}
-                                    >
-                                        {label}
-                                    </option>
-                                ))}
-                            </optgroup>
-                            <optgroup label="── English ──">
-                                {[
-                                    ['Inter', 'Inter'],
-                                    ['Poppins', 'Poppins'],
-                                    ['Roboto', 'Roboto'],
-                                    ['Oswald', 'Oswald'],
-                                    ['Bebas Neue', 'Bebas Neue'],
-                                ].map(([label, val]) => (
-                                    <option
-                                        key={val}
-                                        value={val}
-                                        style={{ fontFamily: val }}
-                                    >
-                                        {label}
-                                    </option>
-                                ))}
-                            </optgroup>
-                        </select>
-                    </div>
+                        }}
+                        dir={currentDirection}
+                        className="w-full h-24 bg-[#151b26] border border-[#252f42] rounded-lg p-2.5 text-xs text-slate-100 focus:border-blue-500 focus:outline-none resize-none leading-relaxed"
+                        placeholder="Enter text or subtitle content..."
+                    />
 
-                    {/* Font Size */}
-                    <div className="space-y-2">
-                        <div className="flex justify-between items-center text-xs">
-                            <span className="text-gray-400 font-medium">
-                                Size
-                            </span>
-                            <span className="text-gray-500 font-mono text-[10px] bg-white/5 px-1.5 py-0.5 rounded">
-                                {ts.fontSize || 24}px
-                            </span>
-                        </div>
-                        <input
-                            type="range"
-                            min="12"
-                            max="200"
-                            value={ts.fontSize || 24}
-                            onChange={(e) =>
-                                upd({ fontSize: parseInt(e.target.value) })
+                    {onUpdateText && (
+                        <AITextAssistant
+                            projectId={projectId}
+                            selectedItem={selectedItem}
+                            onUpdateText={(newContent, newStyle) =>
+                                onUpdateText(newContent, newStyle, true)
                             }
-                            className="w-full h-1.5 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-primary"
+                            contextItems={contextItems}
+                            onApplyCaptionDesignPlan={onApplyCaptionDesignPlan}
                         />
-                    </div>
-
-                    {/* Weight + Align */}
-                    <div className="grid grid-cols-2 gap-2">
-                        <div className="flex bg-[#1A1A1A] rounded-md p-1 border border-white/5">
-                            {['normal', 'bold'].map((w) => (
-                                <button
-                                    key={w}
-                                    onClick={() => upd({ fontWeight: w })}
-                                    className={`flex-1 py-1.5 text-[10px] uppercase rounded transition-all ${ts.fontWeight === w ? 'bg-primary text-white font-bold shadow-sm' : 'text-gray-500 hover:text-white'}`}
-                                >
-                                    {w === 'normal' ? 'Reg' : 'Bold'}
-                                </button>
-                            ))}
-                        </div>
-                        <div className="flex bg-[#1A1A1A] rounded-md p-1 border border-white/5">
-                            {[
-                                { val: 'left', icon: <AlignLeft size={14} /> },
-                                {
-                                    val: 'center',
-                                    icon: <AlignCenter size={14} />,
-                                },
-                                {
-                                    val: 'right',
-                                    icon: <AlignRight size={14} />,
-                                },
-                            ].map((opt) => (
-                                <button
-                                    key={opt.val}
-                                    onClick={() => upd({ textAlign: opt.val })}
-                                    className={`flex-1 flex justify-center items-center rounded transition-all ${ts.textAlign === opt.val ? 'bg-primary text-white shadow-sm' : 'text-gray-500 hover:text-white'}`}
-                                >
-                                    {opt.icon}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-
-                    {/* Italic + Underline */}
-                    <div className="flex gap-2">
-                        <button
-                            onClick={() =>
-                                upd({
-                                    fontStyle:
-                                        ts.fontStyle === 'italic'
-                                            ? 'normal'
-                                            : 'italic',
-                                })
-                            }
-                            className={`flex-1 py-1.5 rounded-md border text-xs transition-all flex justify-center items-center ${ts.fontStyle === 'italic' ? 'bg-primary/20 border-primary text-primary' : 'bg-[#1A1A1A] border-white/5 text-gray-500 hover:border-white/10'}`}
-                        >
-                            <Italic size={14} />
-                        </button>
-                        <button
-                            onClick={() =>
-                                upd({
-                                    textDecoration:
-                                        ts.textDecoration === 'underline'
-                                            ? 'none'
-                                            : 'underline',
-                                })
-                            }
-                            className={`flex-1 py-1.5 rounded-md border text-xs transition-all flex justify-center items-center ${ts.textDecoration === 'underline' ? 'bg-primary/20 border-primary text-primary' : 'bg-[#1A1A1A] border-white/5 text-gray-500 hover:border-white/10'}`}
-                        >
-                            <Underline size={14} />
-                        </button>
-                    </div>
-
-                    {/* Line Height + Letter Spacing */}
-                    <div className="space-y-3 pt-2 border-t border-white/5">
-                        <div className="space-y-2">
-                            <div className="flex justify-between items-center text-xs">
-                                <span className="text-gray-400 font-medium">
-                                    Line Height
-                                </span>
-                                <span className="text-gray-500 font-mono text-[10px] bg-white/5 px-1.5 py-0.5 rounded">
-                                    {(ts.lineHeight || 1.4).toFixed(1)}
-                                </span>
-                            </div>
-                            <input
-                                type="range"
-                                min="0.8"
-                                max="3"
-                                step="0.1"
-                                value={ts.lineHeight || 1.4}
-                                onChange={(e) =>
-                                    upd({
-                                        lineHeight: parseFloat(e.target.value),
-                                    })
-                                }
-                                className="w-full h-1.5 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-primary"
-                            />
-                        </div>
-                        <div className="space-y-2">
-                            <div className="flex justify-between items-center text-xs">
-                                <span className="text-gray-400 font-medium">
-                                    Letter Spacing
-                                </span>
-                                <span className="text-gray-500 font-mono text-[10px] bg-white/5 px-1.5 py-0.5 rounded">
-                                    {ts.letterSpacing || 0}px
-                                </span>
-                            </div>
-                            <input
-                                type="range"
-                                min="-5"
-                                max="20"
-                                step="0.5"
-                                value={ts.letterSpacing || 0}
-                                onChange={(e) =>
-                                    upd({
-                                        letterSpacing: parseFloat(
-                                            e.target.value,
-                                        ),
-                                    })
-                                }
-                                className="w-full h-1.5 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-primary"
-                            />
-                        </div>
-                    </div>
-
-                    {/* Text Transform + Direction */}
-                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/5">
-                        <div className="space-y-1.5">
-                            <label className="text-[10px] uppercase text-gray-500 font-semibold tracking-wider">
-                                Transform
-                            </label>
-                            <div className="flex bg-[#1A1A1A] rounded-md p-1 border border-white/5">
-                                {[
-                                    { val: 'none', label: '—' },
-                                    { val: 'uppercase', label: 'AA' },
-                                    { val: 'lowercase', label: 'aa' },
-                                    { val: 'capitalize', label: 'Aa' },
-                                ].map((opt) => (
-                                    <button
-                                        key={opt.val}
-                                        onClick={() =>
-                                            upd({ textTransform: opt.val })
-                                        }
-                                        className={`flex-1 text-[9px] py-1.5 rounded transition-all font-mono ${ts.textTransform === opt.val || (!ts.textTransform && opt.val === 'none') ? 'bg-primary text-white' : 'text-gray-500 hover:text-white'}`}
-                                    >
-                                        {opt.label}
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-                        <div className="space-y-1.5">
-                            <label className="text-[10px] uppercase text-gray-500 font-semibold tracking-wider">
-                                Direction
-                            </label>
-                            <div className="flex bg-[#1A1A1A] rounded-md p-1 border border-white/5">
-                                {[
-                                    { val: 'ltr', label: 'LTR' },
-                                    { val: 'rtl', label: 'RTL' },
-                                ].map((opt) => (
-                                    <button
-                                        key={opt.val}
-                                        onClick={() =>
-                                            upd({ direction: opt.val })
-                                        }
-                                        className={`flex-1 text-[10px] py-1.5 rounded transition-all font-medium ${ts.direction === opt.val || (!ts.direction && opt.val === 'rtl') ? 'bg-primary text-white' : 'text-gray-500 hover:text-white'}`}
-                                    >
-                                        {opt.label}
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Opacity */}
-                    <div className="space-y-2 pt-2 border-t border-white/5">
-                        <div className="flex justify-between items-center text-xs">
-                            <span className="text-gray-400 font-medium">
-                                Opacity
-                            </span>
-                            <span className="text-gray-500 font-mono text-[10px] bg-white/5 px-1.5 py-0.5 rounded">
-                                {Math.round((ts.opacity ?? 1) * 100)}%
-                            </span>
-                        </div>
-                        <input
-                            type="range"
-                            min="0"
-                            max="1"
-                            step="0.01"
-                            value={ts.opacity ?? 1}
-                            onChange={(e) =>
-                                upd({ opacity: parseFloat(e.target.value) })
-                            }
-                            className="w-full h-1.5 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-primary"
-                        />
-                    </div>
-
-                    {/* Color */}
-                    <div className="space-y-2 pt-2 border-t border-white/5">
-                        <span className="text-[10px] uppercase text-gray-500 font-semibold tracking-wider">
-                            Color
-                        </span>
-                        <div className="flex flex-wrap gap-2">
-                            {TEXT_COLORS.map((color) => (
-                                <button
-                                    key={color}
-                                    onClick={() => upd({ color })}
-                                    className={`w-6 h-6 rounded-md border border-white/10 transition-all ${ts.color === color ? 'ring-2 ring-primary ring-offset-2 ring-offset-[#121212] scale-110' : 'hover:scale-105'}`}
-                                    style={{ backgroundColor: color }}
-                                />
-                            ))}
-                            <div className="relative w-6 h-6 rounded-md overflow-hidden border border-white/10 cursor-pointer hover:scale-105 transition-all">
-                                <div className="absolute inset-0 bg-gradient-to-br from-red-500 to-blue-500 pointer-events-none" />
-                                <input
-                                    type="color"
-                                    value={ts.color || '#ffffff'}
-                                    onChange={(e) =>
-                                        upd({ color: e.target.value })
-                                    }
-                                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-                                />
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Apply to All Text */}
-                    {onApplyStyleToAllText && (
-                        <div className="pt-4 border-t border-white/5 mt-4">
-                            <button
-                                onClick={onApplyStyleToAllText}
-                                className="w-full py-2 bg-[#1A1A1A] hover:bg-[#222] border border-white/10 hover:border-primary/50 text-xs font-medium text-gray-300 hover:text-white rounded-lg transition-all flex items-center justify-center gap-2 group"
-                            >
-                                <Sparkles className="w-3.5 h-3.5 text-primary group-hover:scale-110 transition-transform" />
-                                Apply to All Text Tracks
-                            </button>
-                            <p className="text-[9px] text-gray-500 text-center mt-1.5">
-                                Copies current Typography & Effects to all text
-                                items on timeline
-                            </p>
-                        </div>
                     )}
                 </div>
             </AccordionItem>
 
-            {/* TEXT EFFECTS */}
+            {/* 2. TYPOGRAPHY SECTION */}
             <AccordionItem
-                title="Text Effects"
-                isOpen={openSections.includes('textfx')}
-                onToggle={() => toggleSection('textfx')}
-                icon={Palette}
+                title="Typography"
+                icon={Type}
+                isOpen={openSections.typography}
+                onToggle={() => toggleSection('typography')}
+                badge={`${style.fontSize || 48}px`}
             >
-                <div className="space-y-5 pt-1">
-                    {/* Background */}
-                    <div className="space-y-2">
-                        <span className="text-[10px] uppercase text-gray-500 font-semibold tracking-wider">
-                            Background
+                <div className="space-y-3.5">
+                    {/* Font Family */}
+                    <div className="space-y-1.5">
+                        <span className="text-[11px] text-slate-400">
+                            Font Family
                         </span>
-                        <div className="flex items-center gap-3">
-                            <div className="relative w-8 h-8 rounded-md overflow-hidden border border-white/10 cursor-pointer flex-shrink-0">
+                        <select
+                            value={style.fontFamily || 'Cairo, sans-serif'}
+                            onChange={(e) => {
+                                if (onUpdateText) {
+                                    onUpdateText(
+                                        selectedItem.content || '',
+                                        {
+                                            ...style,
+                                            fontFamily: e.target.value,
+                                        },
+                                        true
+                                    );
+                                }
+                            }}
+                            className="w-full bg-[#151b26] border border-[#252f42] rounded-md px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-blue-500"
+                        >
+                            {AVAILABLE_FONTS.map((font) => (
+                                <option
+                                    key={font.name}
+                                    value={font.value}
+                                    style={{ fontFamily: font.value }}
+                                >
+                                    {font.name}
+                                </option>
+                            ))}
+                        </select>
+                    </div>
+
+                    {/* Font Size & Weight */}
+                    <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                            <span className="text-[10px] text-slate-400">
+                                Size (px)
+                            </span>
+                            <div
+                                dir="ltr"
+                                className="bg-[#151b26] px-2.5 py-1.5 rounded border border-[#252f42] flex items-center justify-between"
+                            >
                                 <input
-                                    type="color"
-                                    value={ts.backgroundColor || '#000000'}
-                                    onChange={(e) =>
-                                        upd({ backgroundColor: e.target.value })
-                                    }
-                                    className="absolute inset-0 w-[150%] h-[150%] -top-1/4 -left-1/4 opacity-0 cursor-pointer"
-                                />
-                                <div
-                                    className="absolute inset-0 rounded"
-                                    style={{
-                                        backgroundColor:
-                                            ts.backgroundColor || '#000000',
+                                    type="number"
+                                    min="12"
+                                    max="240"
+                                    value={style.fontSize || 48}
+                                    onChange={(e) => {
+                                        const val = parseInt(
+                                            e.target.value,
+                                            10
+                                        );
+                                        if (onUpdateText && !Number.isNaN(val)) {
+                                            onUpdateText(
+                                                selectedItem.content || '',
+                                                {
+                                                    ...style,
+                                                    fontSize: Math.max(
+                                                        10,
+                                                        Math.min(300, val)
+                                                    ),
+                                                },
+                                                true
+                                            );
+                                        }
                                     }}
+                                    className="w-full bg-transparent text-xs text-slate-100 font-mono focus:outline-none"
                                 />
+                                <span className="text-[10px] text-slate-500 font-mono">
+                                    px
+                                </span>
+                            </div>
+                        </div>
+
+                        <div className="space-y-1">
+                            <span className="text-[10px] text-slate-400">
+                                Weight
+                            </span>
+                            <select
+                                value={style.fontWeight || 'bold'}
+                                onChange={(e) => {
+                                    if (onUpdateText) {
+                                        onUpdateText(
+                                            selectedItem.content || '',
+                                            {
+                                                ...style,
+                                                fontWeight: e.target.value,
+                                            },
+                                            true
+                                        );
+                                    }
+                                }}
+                                className="w-full bg-[#151b26] border border-[#252f42] rounded px-2 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-blue-500"
+                            >
+                                <option value="normal">Regular</option>
+                                <option value="300">Light</option>
+                                <option value="500">Medium</option>
+                                <option value="600">Semi Bold</option>
+                                <option value="bold">Bold</option>
+                                <option value="800">Extra Bold</option>
+                                <option value="900">Black</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    {/* Font Style (Bold / Italic / Underline) & Alignment & Direction */}
+                    <div className="grid grid-cols-3 gap-1.5">
+                        {/* Style toggles */}
+                        <div className="flex bg-[#151b26] p-1 rounded border border-[#252f42]">
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    onUpdateText?.(
+                                        selectedItem.content || '',
+                                        {
+                                            ...style,
+                                            fontWeight:
+                                                style.fontWeight === 'bold'
+                                                    ? 'normal'
+                                                    : 'bold',
+                                        },
+                                        true
+                                    )
+                                }
+                                className={`flex-1 py-1 rounded flex justify-center transition-colors ${
+                                    style.fontWeight === 'bold' ||
+                                    style.fontWeight === '800' ||
+                                    style.fontWeight === '900'
+                                        ? 'bg-blue-600 text-white'
+                                        : 'text-slate-400 hover:text-white'
+                                }`}
+                                title="Bold"
+                            >
+                                <Bold size={12} />
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    onUpdateText?.(
+                                        selectedItem.content || '',
+                                        {
+                                            ...style,
+                                            fontStyle:
+                                                style.fontStyle === 'italic'
+                                                    ? 'normal'
+                                                    : 'italic',
+                                        },
+                                        true
+                                    )
+                                }
+                                className={`flex-1 py-1 rounded flex justify-center transition-colors ${
+                                    style.fontStyle === 'italic'
+                                        ? 'bg-blue-600 text-white'
+                                        : 'text-slate-400 hover:text-white'
+                                }`}
+                                title="Italic"
+                            >
+                                <Italic size={12} />
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    onUpdateText?.(
+                                        selectedItem.content || '',
+                                        {
+                                            ...style,
+                                            textDecoration:
+                                                style.textDecoration ===
+                                                'underline'
+                                                    ? 'none'
+                                                    : 'underline',
+                                        },
+                                        true
+                                    )
+                                }
+                                className={`flex-1 py-1 rounded flex justify-center transition-colors ${
+                                    style.textDecoration === 'underline'
+                                        ? 'bg-blue-600 text-white'
+                                        : 'text-slate-400 hover:text-white'
+                                }`}
+                                title="Underline"
+                            >
+                                <Underline size={12} />
+                            </button>
+                        </div>
+
+                        {/* Alignment (`textAlign`) */}
+                        <div className="flex bg-[#151b26] p-1 rounded border border-[#252f42]">
+                            {(['left', 'center', 'right'] as const).map(
+                                (align) => (
+                                    <button
+                                        key={align}
+                                        type="button"
+                                        onClick={() => {
+                                            if (onUpdateText) {
+                                                onUpdateText(
+                                                    selectedItem.content || '',
+                                                    {
+                                                        ...style,
+                                                        textAlign: align,
+                                                    },
+                                                    true
+                                                );
+                                            }
+                                        }}
+                                        className={`flex-1 py-1 rounded flex justify-center transition-colors ${
+                                            currentAlign === align
+                                                ? 'bg-blue-600 text-white'
+                                                : 'text-slate-400 hover:text-white'
+                                        }`}
+                                        title={`Align ${align}`}
+                                    >
+                                        {align === 'left' && (
+                                            <AlignLeft size={12} />
+                                        )}
+                                        {align === 'center' && (
+                                            <AlignCenter size={12} />
+                                        )}
+                                        {align === 'right' && (
+                                            <AlignRight size={12} />
+                                        )}
+                                    </button>
+                                )
+                            )}
+                        </div>
+
+                        {/* Text Direction (`direction`) */}
+                        <div className="flex bg-[#151b26] p-1 rounded border border-[#252f42]">
+                            {(
+                                [
+                                    { id: 'ltr', label: 'LTR' },
+                                    { id: 'rtl', label: 'RTL' },
+                                ] as const
+                            ).map((dir) => (
+                                <button
+                                    key={dir.id}
+                                    type="button"
+                                    onClick={() => {
+                                        if (onUpdateText) {
+                                            onUpdateText(
+                                                selectedItem.content || '',
+                                                {
+                                                    ...style,
+                                                    direction: dir.id,
+                                                },
+                                                true
+                                            );
+                                        }
+                                    }}
+                                    className={`flex-1 py-1 rounded text-[10px] font-mono font-semibold flex justify-center transition-colors ${
+                                        currentDirection === dir.id
+                                            ? 'bg-blue-600 text-white'
+                                            : 'text-slate-400 hover:text-white'
+                                    }`}
+                                >
+                                    {dir.label}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* Text Case */}
+                    <div className="space-y-1">
+                        <span className="text-[10px] text-slate-400">
+                            Casing
+                        </span>
+                        <div className="flex bg-[#151b26] p-1 rounded border border-[#252f42]">
+                            {[
+                                { id: 'none', label: 'Normal' },
+                                { id: 'uppercase', label: 'AA' },
+                                { id: 'lowercase', label: 'aa' },
+                                { id: 'capitalize', label: 'Aa' },
+                            ].map((casing) => (
+                                <button
+                                    key={casing.id}
+                                    type="button"
+                                    onClick={() => {
+                                        if (onUpdateText) {
+                                            onUpdateText(
+                                                selectedItem.content || '',
+                                                {
+                                                    ...style,
+                                                    textTransform: casing.id,
+                                                },
+                                                true
+                                            );
+                                        }
+                                    }}
+                                    className={`flex-1 py-1 rounded text-[10px] font-medium flex justify-center transition-colors ${
+                                        (style.textTransform || 'none') ===
+                                        casing.id
+                                            ? 'bg-blue-600 text-white'
+                                            : 'text-slate-400 hover:text-white'
+                                    }`}
+                                >
+                                    {casing.label}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* Line Height, Letter Spacing & Text Opacity */}
+                    <div className="space-y-2.5 pt-2 border-t border-[#1e2636]">
+                        <div className="space-y-1">
+                            <div className="flex justify-between text-[11px]">
+                                <span className="text-slate-400">
+                                    Line Height
+                                </span>
+                                <span
+                                    dir="ltr"
+                                    className="text-slate-300 font-mono text-[10px]"
+                                >
+                                    {style.lineHeight ?? 1.2}
+                                </span>
                             </div>
                             <input
+                                dir="ltr"
+                                type="range"
+                                min="0.8"
+                                max="2.5"
+                                step="0.1"
+                                value={style.lineHeight ?? 1.2}
+                                onChange={(e) =>
+                                    onUpdateText?.(
+                                        selectedItem.content || '',
+                                        {
+                                            ...style,
+                                            lineHeight: parseFloat(
+                                                e.target.value
+                                            ),
+                                        },
+                                        false
+                                    )
+                                }
+                                onMouseUp={(e) =>
+                                    onUpdateText?.(
+                                        selectedItem.content || '',
+                                        {
+                                            ...style,
+                                            lineHeight: parseFloat(
+                                                (e.target as HTMLInputElement)
+                                                    .value
+                                            ),
+                                        },
+                                        true
+                                    )
+                                }
+                                onTouchEnd={(e) =>
+                                    onUpdateText?.(
+                                        selectedItem.content || '',
+                                        {
+                                            ...style,
+                                            lineHeight: parseFloat(
+                                                (e.target as HTMLInputElement)
+                                                    .value
+                                            ),
+                                        },
+                                        true
+                                    )
+                                }
+                                className="w-full h-1.5 bg-[#1e2636] rounded-lg appearance-none cursor-pointer accent-blue-500"
+                            />
+                        </div>
+
+                        <div className="space-y-1">
+                            <div className="flex justify-between text-[11px]">
+                                <span className="text-slate-400">
+                                    Letter Spacing
+                                </span>
+                                <span
+                                    dir="ltr"
+                                    className="text-slate-300 font-mono text-[10px]"
+                                >
+                                    {style.letterSpacing ?? 0}px
+                                </span>
+                            </div>
+                            <input
+                                dir="ltr"
+                                type="range"
+                                min="-5"
+                                max="20"
+                                step="0.5"
+                                value={style.letterSpacing ?? 0}
+                                onChange={(e) =>
+                                    onUpdateText?.(
+                                        selectedItem.content || '',
+                                        {
+                                            ...style,
+                                            letterSpacing: parseFloat(
+                                                e.target.value
+                                            ),
+                                        },
+                                        false
+                                    )
+                                }
+                                onMouseUp={(e) =>
+                                    onUpdateText?.(
+                                        selectedItem.content || '',
+                                        {
+                                            ...style,
+                                            letterSpacing: parseFloat(
+                                                (e.target as HTMLInputElement)
+                                                    .value
+                                            ),
+                                        },
+                                        true
+                                    )
+                                }
+                                onTouchEnd={(e) =>
+                                    onUpdateText?.(
+                                        selectedItem.content || '',
+                                        {
+                                            ...style,
+                                            letterSpacing: parseFloat(
+                                                (e.target as HTMLInputElement)
+                                                    .value
+                                            ),
+                                        },
+                                        true
+                                    )
+                                }
+                                className="w-full h-1.5 bg-[#1e2636] rounded-lg appearance-none cursor-pointer accent-blue-500"
+                            />
+                        </div>
+
+                        <div className="space-y-1">
+                            <div className="flex justify-between text-[11px]">
+                                <span className="text-slate-400">Opacity</span>
+                                <span
+                                    dir="ltr"
+                                    className="text-slate-300 font-mono text-[10px]"
+                                >
+                                    {Math.round((style.opacity ?? 1) * 100)}%
+                                </span>
+                            </div>
+                            <input
+                                dir="ltr"
                                 type="range"
                                 min="0"
                                 max="1"
-                                step="0.01"
-                                value={ts.backgroundOpacity ?? 0}
+                                step="0.05"
+                                value={style.opacity ?? 1}
                                 onChange={(e) =>
-                                    upd({
-                                        backgroundOpacity: parseFloat(
-                                            e.target.value,
-                                        ),
-                                    })
+                                    onUpdateText?.(
+                                        selectedItem.content || '',
+                                        {
+                                            ...style,
+                                            opacity: parseFloat(e.target.value),
+                                        },
+                                        false
+                                    )
                                 }
-                                className="flex-1 h-1.5 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-primary"
+                                onMouseUp={(e) =>
+                                    onUpdateText?.(
+                                        selectedItem.content || '',
+                                        {
+                                            ...style,
+                                            opacity: parseFloat(
+                                                (e.target as HTMLInputElement)
+                                                    .value
+                                            ),
+                                        },
+                                        true
+                                    )
+                                }
+                                onTouchEnd={(e) =>
+                                    onUpdateText?.(
+                                        selectedItem.content || '',
+                                        {
+                                            ...style,
+                                            opacity: parseFloat(
+                                                (e.target as HTMLInputElement)
+                                                    .value
+                                            ),
+                                        },
+                                        true
+                                    )
+                                }
+                                className="w-full h-1.5 bg-[#1e2636] rounded-lg appearance-none cursor-pointer accent-blue-500"
                             />
-                            <span className="text-[10px] text-gray-500 font-mono w-8 text-right">
-                                {Math.round((ts.backgroundOpacity ?? 0) * 100)}%
-                            </span>
+                        </div>
+                    </div>
+                </div>
+            </AccordionItem>
+
+            {/* 3. COLORS, BACKGROUND, SHADOW & STROKE */}
+            <AccordionItem
+                title="Colors, Background & Effects"
+                icon={Palette}
+                isOpen={openSections.effects}
+                onToggle={() => toggleSection('effects')}
+            >
+                <div className="space-y-4">
+                    {/* Text Color */}
+                    <div className="space-y-2">
+                        <span className="text-[11px] font-medium text-slate-300">
+                            Text Color
+                        </span>
+                        <div className="flex flex-wrap gap-1.5 items-center">
+                            {TEXT_COLORS.map((c) => (
+                                <button
+                                    key={c}
+                                    type="button"
+                                    onClick={() =>
+                                        onUpdateText?.(
+                                            selectedItem.content || '',
+                                            { ...style, color: c },
+                                            true
+                                        )
+                                    }
+                                    className={`w-6 h-6 rounded-full border transition-transform ${
+                                        (style.color || '#FFFFFF').toUpperCase() ===
+                                        c
+                                            ? 'border-white scale-110 ring-2 ring-blue-500/50'
+                                            : 'border-white/20 hover:scale-105'
+                                    }`}
+                                    style={{ backgroundColor: c }}
+                                />
+                            ))}
+                            <input
+                                type="color"
+                                value={style.color || '#ffffff'}
+                                onChange={(e) =>
+                                    onUpdateText?.(
+                                        selectedItem.content || '',
+                                        { ...style, color: e.target.value },
+                                        true
+                                    )
+                                }
+                                className="w-6 h-6 rounded cursor-pointer bg-transparent border-0 p-0"
+                            />
                         </div>
                     </div>
 
-                    {/* Shadow */}
-                    <div className="space-y-2 border-t border-white/5 pt-3">
+                    {/* Background Highlight (`backgroundColor` + `backgroundOpacity`) */}
+                    <div className="space-y-2.5 pt-3 border-t border-[#1e2636]">
                         <div className="flex items-center justify-between">
-                            <span className="text-[10px] uppercase text-gray-500 font-semibold tracking-wider">
-                                Shadow
+                            <span className="text-[11px] font-medium text-slate-300">
+                                Background Highlight
                             </span>
-                            <button
-                                onClick={() =>
-                                    upd({
-                                        textShadow: {
-                                            ...(ts.textShadow || {
-                                                color: '#000000',
-                                                blur: 4,
-                                                x: 2,
-                                                y: 2,
-                                            }),
-                                            enabled: !ts.textShadow?.enabled,
-                                        },
-                                    })
-                                }
-                                className={`h-5 w-9 rounded-full transition-colors relative ${ts.textShadow?.enabled ? 'bg-primary' : 'bg-[#333]'}`}
-                            >
-                                <div
-                                    className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform shadow-sm ${ts.textShadow?.enabled ? 'translate-x-4' : 'translate-x-0.5'}`}
+                            <div className="flex items-center gap-2">
+                                <input
+                                    type="color"
+                                    value={style.backgroundColor || '#000000'}
+                                    onChange={(e) =>
+                                        onUpdateText?.(
+                                            selectedItem.content || '',
+                                            {
+                                                ...style,
+                                                backgroundColor: e.target.value,
+                                                backgroundOpacity:
+                                                    style.backgroundOpacity ??
+                                                    0.6,
+                                            },
+                                            true
+                                        )
+                                    }
+                                    className="w-5 h-5 rounded cursor-pointer bg-transparent border-none p-0"
                                 />
-                            </button>
-                        </div>
-                        {ts.textShadow?.enabled && (
-                            <div className="space-y-3 pl-1 animate-in fade-in slide-in-from-top-1 duration-200">
-                                <div className="flex items-center gap-2">
-                                    <div className="relative w-7 h-7 rounded overflow-hidden border border-white/10 flex-shrink-0 cursor-pointer">
-                                        <input
-                                            type="color"
-                                            value={
-                                                ts.textShadow?.color ||
-                                                '#000000'
-                                            }
-                                            onChange={(e) =>
-                                                upd({
-                                                    textShadow: {
-                                                        ...ts.textShadow!,
-                                                        color: e.target.value,
-                                                    },
-                                                })
-                                            }
-                                            className="absolute inset-0 w-[150%] h-[150%] -top-1/4 -left-1/4 opacity-0 cursor-pointer"
-                                        />
-                                        <div
-                                            className="absolute inset-0"
-                                            style={{
-                                                backgroundColor:
-                                                    ts.textShadow?.color ||
-                                                    '#000000',
-                                            }}
-                                        />
-                                    </div>
-                                    <span className="text-[10px] text-gray-500">
-                                        Color
-                                    </span>
-                                </div>
-                                {[
-                                    {
-                                        key: 'blur',
-                                        label: 'Blur',
-                                        min: 0,
-                                        max: 20,
-                                    },
-                                    { key: 'x', label: 'X', min: -20, max: 20 },
-                                    { key: 'y', label: 'Y', min: -20, max: 20 },
-                                ].map(({ key, label, min, max }) => (
-                                    <div key={key} className="space-y-1">
-                                        <div className="flex justify-between text-[10px] text-gray-500">
-                                            <span>{label}</span>
-                                            <span>
-                                                {(ts.textShadow as any)?.[
-                                                    key
-                                                ] ?? 0}
-                                                px
-                                            </span>
-                                        </div>
-                                        <input
-                                            type="range"
-                                            min={min}
-                                            max={max}
-                                            step="0.5"
-                                            value={
-                                                (ts.textShadow as any)?.[key] ??
-                                                0
-                                            }
-                                            onChange={(e) =>
-                                                upd({
-                                                    textShadow: {
-                                                        ...ts.textShadow!,
-                                                        [key]: parseFloat(
-                                                            e.target.value,
-                                                        ),
-                                                    },
-                                                })
-                                            }
-                                            className="w-full h-1.5 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-primary"
-                                        />
-                                    </div>
-                                ))}
+                                <span
+                                    dir="ltr"
+                                    className="text-[10px] font-mono text-slate-400"
+                                >
+                                    {Math.round(
+                                        (style.backgroundOpacity ?? 0) * 100
+                                    )}
+                                    %
+                                </span>
                             </div>
-                        )}
+                        </div>
+
+                        <input
+                            dir="ltr"
+                            type="range"
+                            min="0"
+                            max="1"
+                            step="0.05"
+                            value={style.backgroundOpacity ?? 0}
+                            onChange={(e) =>
+                                onUpdateText?.(
+                                    selectedItem.content || '',
+                                    {
+                                        ...style,
+                                        backgroundColor:
+                                            style.backgroundColor || '#000000',
+                                        backgroundOpacity: parseFloat(
+                                            e.target.value
+                                        ),
+                                    },
+                                    false
+                                )
+                            }
+                            onMouseUp={(e) =>
+                                onUpdateText?.(
+                                    selectedItem.content || '',
+                                    {
+                                        ...style,
+                                        backgroundColor:
+                                            style.backgroundColor || '#000000',
+                                        backgroundOpacity: parseFloat(
+                                            (e.target as HTMLInputElement).value
+                                        ),
+                                    },
+                                    true
+                                )
+                            }
+                            onTouchEnd={(e) =>
+                                onUpdateText?.(
+                                    selectedItem.content || '',
+                                    {
+                                        ...style,
+                                        backgroundColor:
+                                            style.backgroundColor || '#000000',
+                                        backgroundOpacity: parseFloat(
+                                            (e.target as HTMLInputElement).value
+                                        ),
+                                    },
+                                    true
+                                )
+                            }
+                            className="w-full h-1.5 bg-[#1e2636] rounded-lg appearance-none cursor-pointer accent-blue-500"
+                        />
                     </div>
 
-                    {/* Stroke */}
-                    <div className="space-y-2 border-t border-white/5 pt-3">
+                    {/* Drop Shadow (`textShadow`: `{ enabled, color, blur, x, y }`) */}
+                    <div className="space-y-2.5 pt-3 border-t border-[#1e2636]">
                         <div className="flex items-center justify-between">
-                            <span className="text-[10px] uppercase text-gray-500 font-semibold tracking-wider">
-                                Stroke
+                            <span className="text-[11px] font-medium text-slate-300">
+                                Drop Shadow
                             </span>
-                            <button
-                                onClick={() =>
-                                    upd({
-                                        textStroke: {
-                                            ...(ts.textStroke || {
-                                                color: '#000000',
-                                                width: 1,
-                                            }),
-                                            enabled: !ts.textStroke?.enabled,
+                            <input
+                                type="checkbox"
+                                checked={style.textShadow?.enabled || false}
+                                onChange={(e) =>
+                                    onUpdateText?.(
+                                        selectedItem.content || '',
+                                        {
+                                            ...style,
+                                            textShadow: {
+                                                enabled: e.target.checked,
+                                                color:
+                                                    style.textShadow?.color ||
+                                                    '#000000',
+                                                blur:
+                                                    style.textShadow?.blur ?? 4,
+                                                x: style.textShadow?.x ?? 2,
+                                                y: style.textShadow?.y ?? 2,
+                                            },
                                         },
-                                    })
+                                        true
+                                    )
                                 }
-                                className={`h-5 w-9 rounded-full transition-colors relative ${ts.textStroke?.enabled ? 'bg-primary' : 'bg-[#333]'}`}
-                            >
-                                <div
-                                    className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-transform shadow-sm ${ts.textStroke?.enabled ? 'translate-x-4' : 'translate-x-0.5'}`}
-                                />
-                            </button>
+                                className="rounded bg-[#151b26] border-[#252f42] text-blue-600 focus:ring-0"
+                            />
                         </div>
-                        {ts.textStroke?.enabled && (
-                            <div className="space-y-3 pl-1 animate-in fade-in slide-in-from-top-1 duration-200">
+
+                        {style.textShadow?.enabled && (
+                            <div className="grid grid-cols-2 gap-2 pl-2 border-l border-[#252f42]">
                                 <div className="flex items-center gap-2">
-                                    <div className="relative w-7 h-7 rounded overflow-hidden border border-white/10 flex-shrink-0 cursor-pointer">
-                                        <input
-                                            type="color"
-                                            value={
-                                                ts.textStroke?.color ||
-                                                '#000000'
-                                            }
-                                            onChange={(e) =>
-                                                upd({
-                                                    textStroke: {
-                                                        ...ts.textStroke!,
+                                    <input
+                                        type="color"
+                                        value={
+                                            style.textShadow?.color || '#000000'
+                                        }
+                                        onChange={(e) =>
+                                            onUpdateText?.(
+                                                selectedItem.content || '',
+                                                {
+                                                    ...style,
+                                                    textShadow: {
+                                                        ...style.textShadow,
                                                         color: e.target.value,
                                                     },
-                                                })
-                                            }
-                                            className="absolute inset-0 w-[150%] h-[150%] -top-1/4 -left-1/4 opacity-0 cursor-pointer"
-                                        />
-                                        <div
-                                            className="absolute inset-0"
-                                            style={{
-                                                backgroundColor:
-                                                    ts.textStroke?.color ||
-                                                    '#000000',
-                                            }}
-                                        />
-                                    </div>
-                                    <span className="text-[10px] text-gray-500">
+                                                },
+                                                true
+                                            )
+                                        }
+                                        className="w-5 h-5 rounded cursor-pointer bg-transparent border-0 p-0"
+                                    />
+                                    <span className="text-[10px] text-slate-400">
                                         Color
                                     </span>
                                 </div>
                                 <div className="space-y-1">
-                                    <div className="flex justify-between text-[10px] text-gray-500">
-                                        <span>Width</span>
-                                        <span>
-                                            {ts.textStroke?.width ?? 1}px
+                                    <div className="flex justify-between text-[10px] text-slate-400">
+                                        <span>Blur</span>
+                                        <span dir="ltr" className="font-mono">
+                                            {style.textShadow?.blur ?? 4}px
                                         </span>
                                     </div>
                                     <input
+                                        dir="ltr"
                                         type="range"
-                                        min="0.5"
-                                        max="10"
-                                        step="0.5"
-                                        value={ts.textStroke?.width ?? 1}
+                                        min="0"
+                                        max="25"
+                                        value={style.textShadow?.blur ?? 4}
                                         onChange={(e) =>
-                                            upd({
-                                                textStroke: {
-                                                    ...ts.textStroke!,
-                                                    width: parseFloat(
-                                                        e.target.value,
-                                                    ),
+                                            onUpdateText?.(
+                                                selectedItem.content || '',
+                                                {
+                                                    ...style,
+                                                    textShadow: {
+                                                        ...style.textShadow,
+                                                        blur: parseInt(
+                                                            e.target.value,
+                                                            10
+                                                        ),
+                                                    },
                                                 },
-                                            })
+                                                false
+                                            )
                                         }
-                                        className="w-full h-1.5 bg-gray-800 rounded-lg appearance-none cursor-pointer accent-primary"
+                                        onMouseUp={(e) =>
+                                            onUpdateText?.(
+                                                selectedItem.content || '',
+                                                {
+                                                    ...style,
+                                                    textShadow: {
+                                                        ...style.textShadow,
+                                                        blur: parseInt(
+                                                            (
+                                                                e.target as HTMLInputElement
+                                                            ).value,
+                                                            10
+                                                        ),
+                                                    },
+                                                },
+                                                true
+                                            )
+                                        }
+                                        className="w-full h-1 bg-[#1e2636] rounded appearance-none accent-blue-500"
                                     />
                                 </div>
                             </div>
                         )}
                     </div>
+
+                    {/* Text Stroke (`textStroke`: `{ enabled, color, width }`) */}
+                    <div className="space-y-2.5 pt-3 border-t border-[#1e2636]">
+                        <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-medium text-slate-300">
+                                Text Outline (Stroke)
+                            </span>
+                            <input
+                                type="checkbox"
+                                checked={style.textStroke?.enabled || false}
+                                onChange={(e) =>
+                                    onUpdateText?.(
+                                        selectedItem.content || '',
+                                        {
+                                            ...style,
+                                            textStroke: {
+                                                enabled: e.target.checked,
+                                                color:
+                                                    style.textStroke?.color ||
+                                                    '#000000',
+                                                width:
+                                                    style.textStroke?.width ??
+                                                    2,
+                                            },
+                                        },
+                                        true
+                                    )
+                                }
+                                className="rounded bg-[#151b26] border-[#252f42] text-blue-600 focus:ring-0"
+                            />
+                        </div>
+
+                        {style.textStroke?.enabled && (
+                            <div className="grid grid-cols-2 gap-2 pl-2 border-l border-[#252f42]">
+                                <div className="flex items-center gap-2">
+                                    <input
+                                        type="color"
+                                        value={
+                                            style.textStroke?.color || '#000000'
+                                        }
+                                        onChange={(e) =>
+                                            onUpdateText?.(
+                                                selectedItem.content || '',
+                                                {
+                                                    ...style,
+                                                    textStroke: {
+                                                        ...style.textStroke,
+                                                        color: e.target.value,
+                                                    },
+                                                },
+                                                true
+                                            )
+                                        }
+                                        className="w-5 h-5 rounded cursor-pointer bg-transparent border-0 p-0"
+                                    />
+                                    <span className="text-[10px] text-slate-400">
+                                        Color
+                                    </span>
+                                </div>
+                                <div className="space-y-1">
+                                    <div className="flex justify-between text-[10px] text-slate-400">
+                                        <span>Width</span>
+                                        <span dir="ltr" className="font-mono">
+                                            {style.textStroke?.width ?? 2}px
+                                        </span>
+                                    </div>
+                                    <input
+                                        dir="ltr"
+                                        type="range"
+                                        min="1"
+                                        max="10"
+                                        value={style.textStroke?.width ?? 2}
+                                        onChange={(e) =>
+                                            onUpdateText?.(
+                                                selectedItem.content || '',
+                                                {
+                                                    ...style,
+                                                    textStroke: {
+                                                        ...style.textStroke,
+                                                        width: parseInt(
+                                                            e.target.value,
+                                                            10
+                                                        ),
+                                                    },
+                                                },
+                                                false
+                                            )
+                                        }
+                                        onMouseUp={(e) =>
+                                            onUpdateText?.(
+                                                selectedItem.content || '',
+                                                {
+                                                    ...style,
+                                                    textStroke: {
+                                                        ...style.textStroke,
+                                                        width: parseInt(
+                                                            (
+                                                                e.target as HTMLInputElement
+                                                            ).value,
+                                                            10
+                                                        ),
+                                                    },
+                                                },
+                                                true
+                                            )
+                                        }
+                                        className="w-full h-1 bg-[#1e2636] rounded appearance-none accent-blue-500"
+                                    />
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Apply Style to All Text Tracks */}
+                    {onApplyStyleToAllText && (
+                        <div className="pt-3 border-t border-[#1e2636]">
+                            <button
+                                type="button"
+                                onClick={onApplyStyleToAllText}
+                                className="w-full py-2 px-3 bg-blue-600/15 hover:bg-blue-600/25 text-blue-400 border border-blue-500/30 rounded-md text-xs font-medium transition-colors flex items-center justify-center gap-2"
+                                title="Apply current typography and effects to all text/subtitle clips"
+                            >
+                                <Sparkles size={13} />
+                                <span>Apply Style to All Text Clips</span>
+                            </button>
+                        </div>
+                    )}
                 </div>
             </AccordionItem>
+
+            {/* 4. POSITION & TRANSFORM SECTION (Canonical Center = 50%, 50%) */}
+            {onUpdateTransform && (
+                <AccordionItem
+                    title="Position & Transform"
+                    icon={Move}
+                    isOpen={Boolean(openSections.transform)}
+                    onToggle={() => toggleSection('transform')}
+                    badge={
+                        isTransformModified
+                            ? `${Math.round((transform.scale ?? 1) * 100)}%`
+                            : null
+                    }
+                    onReset={
+                        isTransformModified
+                            ? () => onUpdateTransform(DEFAULT_TRANSFORM, true)
+                            : undefined
+                    }
+                    resetTitle="Reset Text Position & Scale"
+                >
+                    <div className="space-y-3">
+                        <div className="grid grid-cols-2 gap-2">
+                            <div className="bg-[#151b26] p-2 rounded border border-[#252f42] flex items-center justify-between">
+                                <span className="text-[10px] text-slate-400 font-mono">
+                                    X (%)
+                                </span>
+                                <div
+                                    dir="ltr"
+                                    className="flex items-center gap-1"
+                                >
+                                    <input
+                                        type="number"
+                                        value={Math.round(transform.x ?? 50)}
+                                        onChange={(e) => {
+                                            const val = parseFloat(
+                                                e.target.value
+                                            );
+                                            onUpdateTransform(
+                                                {
+                                                    ...transform,
+                                                    x: Number.isNaN(val)
+                                                        ? 50
+                                                        : val,
+                                                },
+                                                true
+                                            );
+                                        }}
+                                        className="w-16 bg-transparent text-right text-xs font-mono text-slate-100 focus:outline-none"
+                                    />
+                                    <span className="text-[10px] text-slate-500 font-mono">
+                                        %
+                                    </span>
+                                </div>
+                            </div>
+
+                            <div className="bg-[#151b26] p-2 rounded border border-[#252f42] flex items-center justify-between">
+                                <span className="text-[10px] text-slate-400 font-mono">
+                                    Y (%)
+                                </span>
+                                <div
+                                    dir="ltr"
+                                    className="flex items-center gap-1"
+                                >
+                                    <input
+                                        type="number"
+                                        value={Math.round(transform.y ?? 50)}
+                                        onChange={(e) => {
+                                            const val = parseFloat(
+                                                e.target.value
+                                            );
+                                            onUpdateTransform(
+                                                {
+                                                    ...transform,
+                                                    y: Number.isNaN(val)
+                                                        ? 50
+                                                        : val,
+                                                },
+                                                true
+                                            );
+                                        }}
+                                        className="w-16 bg-transparent text-right text-xs font-mono text-slate-100 focus:outline-none"
+                                    />
+                                    <span className="text-[10px] text-slate-500 font-mono">
+                                        %
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                            <div className="bg-[#151b26] p-2 rounded border border-[#252f42] flex items-center justify-between">
+                                <span className="text-[10px] text-slate-400">
+                                    Scale
+                                </span>
+                                <div
+                                    dir="ltr"
+                                    className="flex items-center gap-0.5"
+                                >
+                                    <input
+                                        type="number"
+                                        min="10"
+                                        max="300"
+                                        value={Math.round(
+                                            (transform.scale ?? 1) * 100
+                                        )}
+                                        onChange={(e) => {
+                                            const pct = parseFloat(
+                                                e.target.value
+                                            );
+                                            if (!Number.isNaN(pct)) {
+                                                onUpdateTransform(
+                                                    {
+                                                        ...transform,
+                                                        scale: Math.max(
+                                                            0.1,
+                                                            Math.min(
+                                                                3,
+                                                                pct / 100
+                                                            )
+                                                        ),
+                                                    },
+                                                    true
+                                                );
+                                            }
+                                        }}
+                                        className="w-12 bg-transparent text-right text-xs font-mono text-slate-100 focus:outline-none"
+                                    />
+                                    <span className="text-[10px] text-slate-500 font-mono">
+                                        %
+                                    </span>
+                                </div>
+                            </div>
+
+                            <div className="bg-[#151b26] p-2 rounded border border-[#252f42] flex items-center justify-between">
+                                <span className="text-[10px] text-slate-400">
+                                    Rotation
+                                </span>
+                                <div
+                                    dir="ltr"
+                                    className="flex items-center gap-0.5"
+                                >
+                                    <input
+                                        type="number"
+                                        min="-180"
+                                        max="180"
+                                        value={Math.round(
+                                            transform.rotation ?? 0
+                                        )}
+                                        onChange={(e) => {
+                                            const deg = parseFloat(
+                                                e.target.value
+                                            );
+                                            if (!Number.isNaN(deg)) {
+                                                onUpdateTransform(
+                                                    {
+                                                        ...transform,
+                                                        rotation: Math.max(
+                                                            -180,
+                                                            Math.min(180, deg)
+                                                        ),
+                                                    },
+                                                    true
+                                                );
+                                            }
+                                        }}
+                                        className="w-12 bg-transparent text-right text-xs font-mono text-slate-100 focus:outline-none"
+                                    />
+                                    <span className="text-[10px] text-slate-500 font-mono">
+                                        °
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={() =>
+                                onUpdateTransform(
+                                    {
+                                        ...transform,
+                                        x: 50,
+                                        y: 50,
+                                    },
+                                    true
+                                )
+                            }
+                            className="w-full py-1.5 px-2.5 bg-[#151b26] hover:bg-[#1c2433] border border-[#252f42] rounded text-[11px] font-medium text-slate-300 flex items-center justify-center gap-1.5 transition-colors"
+                        >
+                            <Crosshair size={12} className="text-blue-400" />
+                            <span>Center on Canvas (50%, 50%)</span>
+                        </button>
+                    </div>
+                </AccordionItem>
+            )}
+
+            {/* 5. TIMING SECTION */}
+            {onUpdateTiming && (
+                <AccordionItem
+                    title="Timing"
+                    icon={Clock}
+                    isOpen={Boolean(openSections.timing)}
+                    onToggle={() => toggleSection('timing')}
+                    badge={`${Number(selectedItem.duration ?? 5).toFixed(1)}s`}
+                >
+                    <div className="grid grid-cols-2 gap-2">
+                        <div className="bg-[#151b26] p-2 rounded border border-[#252f42] flex flex-col gap-1">
+                            <span className="text-[10px] text-slate-400">
+                                Start Time
+                            </span>
+                            <div
+                                dir="ltr"
+                                className="flex items-center justify-between"
+                            >
+                                <input
+                                    type="number"
+                                    min="0"
+                                    step="0.1"
+                                    value={Number(
+                                        (selectedItem.start ?? 0).toFixed(2)
+                                    )}
+                                    onChange={(e) => {
+                                        const val = parseFloat(e.target.value);
+                                        if (!Number.isNaN(val)) {
+                                            onUpdateTiming({
+                                                start: Math.max(0, val),
+                                            });
+                                        }
+                                    }}
+                                    className="w-16 bg-transparent text-xs font-mono text-slate-100 focus:outline-none"
+                                />
+                                <span className="text-[10px] text-slate-500 font-mono">
+                                    sec
+                                </span>
+                            </div>
+                        </div>
+
+                        <div className="bg-[#151b26] p-2 rounded border border-[#252f42] flex flex-col gap-1">
+                            <span className="text-[10px] text-slate-400">
+                                Duration
+                            </span>
+                            <div
+                                dir="ltr"
+                                className="flex items-center justify-between"
+                            >
+                                <input
+                                    type="number"
+                                    min="0.1"
+                                    step="0.1"
+                                    value={Number(
+                                        (selectedItem.duration ?? 5).toFixed(2)
+                                    )}
+                                    onChange={(e) => {
+                                        const val = parseFloat(e.target.value);
+                                        if (!Number.isNaN(val)) {
+                                            onUpdateTiming({
+                                                duration: Math.max(0.1, val),
+                                            });
+                                        }
+                                    }}
+                                    className="w-16 bg-transparent text-xs font-mono text-slate-100 focus:outline-none"
+                                />
+                                <span className="text-[10px] text-slate-500 font-mono">
+                                    sec
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+                </AccordionItem>
+            )}
         </>
     );
 }

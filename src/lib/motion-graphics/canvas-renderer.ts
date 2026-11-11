@@ -480,16 +480,34 @@ export class DeterministicMotionGraphicsCanvasRenderer {
   private static resolvedDataUrlCache: Map<string, string> = new Map();
   private static failedMediaUrls: Set<string> = new Set();
 
-  public static isValidMediaUrl(url: unknown): url is string {
-    if (typeof url !== 'string' || url.trim().length === 0) return false;
+  public static normalizePlayableUrl(url: unknown): string | undefined {
+    if (typeof url !== 'string' || url.trim().length === 0) return undefined;
     const u = url.trim();
-    return (
-      u.startsWith('/') ||
-      u.startsWith('http://') ||
-      u.startsWith('https://') ||
-      u.startsWith('blob:') ||
-      u.startsWith('data:')
-    );
+    if (u.startsWith('blob:') || u.startsWith('data:') || u.startsWith('/api/')) {
+      return u;
+    }
+    if (u.startsWith('/') && !u.startsWith('//')) {
+      return u;
+    }
+    if (u.startsWith('http://') || u.startsWith('https://')) {
+      return `/api/asset-proxy?url=${encodeURIComponent(u)}`;
+    }
+    if (
+      u.startsWith('voicestudio/') ||
+      u.startsWith('studio-uploads/') ||
+      u.startsWith('uploads/') ||
+      u.startsWith('projects/') ||
+      /^[a-f0-9-]{36}(\.[a-zA-Z0-9]+)?$/i.test(u) ||
+      /\.(jpg|jpeg|png|webp|gif|mp4|webm|mov)(\?.*)?$/i.test(u)
+    ) {
+      const fullWasabi = `https://s3.eu-south-1.wasabisys.com/voicestudio/${u.replace(/^\/+/, '')}`;
+      return `/api/asset-proxy?url=${encodeURIComponent(fullWasabi)}`;
+    }
+    return undefined;
+  }
+
+  public static isValidMediaUrl(url: unknown): url is string {
+    return Boolean(this.normalizePlayableUrl(url));
   }
 
   /**
@@ -501,8 +519,9 @@ export class DeterministicMotionGraphicsCanvasRenderer {
     if (!element || typeof element !== 'object') return undefined;
     const candidates = [element.src, element.mediaUrl, element.url, element.content];
     for (const candidate of candidates) {
-      if (this.isValidMediaUrl(candidate)) {
-        return candidate.trim();
+      const normalized = this.normalizePlayableUrl(candidate);
+      if (normalized) {
+        return normalized;
       }
     }
     return undefined;
@@ -581,6 +600,12 @@ export class DeterministicMotionGraphicsCanvasRenderer {
       if (dataUrl) {
         result[rawUrl] = dataUrl;
         result[el.id] = dataUrl;
+        if (typeof (el as any).src === 'string' && (el as any).src.trim()) {
+          result[(el as any).src.trim()] = dataUrl;
+        }
+        if (typeof (el as any).url === 'string' && (el as any).url.trim()) {
+          result[(el as any).url.trim()] = dataUrl;
+        }
       }
     }
 

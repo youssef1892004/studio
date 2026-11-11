@@ -34,6 +34,10 @@ import { GeneratedDirectorPlan, GeneratedDirectorScene } from '@/server/ai/direc
 import { validateScenesAndSlots } from '../asset-slots';
 import { resolvePresetStyles, CAPTION_PRESET_CONFIGS } from '@/server/ai/editing/captions/CaptionDesignPresets';
 import { CaptionDesignPreset, SemanticCaptionRole } from '@/server/ai/editing/captions/caption-design.types';
+import { compileMotionGraphicsDocument } from '@/lib/motion-graphics/compiler';
+import { BrandIdentityResolver } from './brand-identity-resolver';
+import { BrandConsistencyGuard } from './brand-consistency-guard';
+import { AudioContinuityValidator } from '@/server/ai/director/AudioContinuityValidator';
 
 export interface BuiltDirectorProjectResult {
   readonly timelineItems: TimelineItem[];
@@ -97,7 +101,7 @@ export class DirectorProjectBuilder {
       : `visual-layer-1-${uuidv4().slice(0, 6)}`;
 
     const logoLayerId = isAppend && options.existingLayers?.find(l => l.type !== 'audio' && (l.order === 2 || l.name?.includes('Logo') || l.name?.includes('شعار')))
-      ? options.existingLayers.find(l => l.type !== 'audio' && (l.order === 2 || l.name?.includes('Logo') || l.name?.includes('شعار')))! .id
+      ? options.existingLayers.find(l => l.type !== 'audio' && (l.order === 2 || l.name?.includes('Logo') || l.name?.includes('شعار')))!.id
       : `visual-layer-logo-${uuidv4().slice(0, 6)}`;
 
     // Check if background music is configured/provided
@@ -108,15 +112,15 @@ export class DirectorProjectBuilder {
 
     // Audio layers (0: Voiceover, 1: Music, 2: SFX)
     const voiceLayerId = isAppend && options.existingLayers?.find(l => l.type === 'audio' && (l.order === 0 || l.name?.includes('Voice') || l.name?.includes('تعليق')))
-      ? options.existingLayers.find(l => l.type === 'audio' && (l.order === 0 || l.name?.includes('Voice') || l.name?.includes('تعليق')))! .id
+      ? options.existingLayers.find(l => l.type === 'audio' && (l.order === 0 || l.name?.includes('Voice') || l.name?.includes('تعليق')))!.id
       : `audio-layer-voice-${uuidv4().slice(0, 6)}`;
 
     const musicLayerId = isAppend && options.existingLayers?.find(l => l.type === 'audio' && (l.order === 1 || l.name?.includes('Music') || l.name?.includes('موسيقى')))
-      ? options.existingLayers.find(l => l.type === 'audio' && (l.order === 1 || l.name?.includes('Music') || l.name?.includes('موسيقى')))! .id
+      ? options.existingLayers.find(l => l.type === 'audio' && (l.order === 1 || l.name?.includes('Music') || l.name?.includes('موسيقى')))!.id
       : `audio-layer-music-${uuidv4().slice(0, 6)}`;
 
     const sfxLayerId = isAppend && options.existingLayers?.find(l => l.type === 'audio' && (l.name?.includes('SFX') || l.name?.includes('مؤثرات') || (hasMusic ? l.order === 2 : l.order === 1)))
-      ? options.existingLayers.find(l => l.type === 'audio' && (l.name?.includes('SFX') || l.name?.includes('مؤثرات') || (hasMusic ? l.order === 2 : l.order === 1)))! .id
+      ? options.existingLayers.find(l => l.type === 'audio' && (l.name?.includes('SFX') || l.name?.includes('مؤثرات') || (hasMusic ? l.order === 2 : l.order === 1)))!.id
       : `audio-layer-sfx-${uuidv4().slice(0, 6)}`;
 
     const sfxLayerIndex = hasMusic ? 2 : 1;
@@ -126,6 +130,12 @@ export class DirectorProjectBuilder {
     const newSlots: Record<string, AssetSlot> = {};
     const newCards: StudioBlock[] = [];
 
+    // Resolve authoritative project brand identity (Brand-Aware Isolation)
+    const resolvedBrand = (plan as any).resolvedBrandIdentity || BrandIdentityResolver.resolve({
+      creativeBrief: plan.aiMetadata?.generationPrompt,
+      brandAssets: plan.brandAssets,
+    });
+
     let currentTime = baseTime;
     const initialOrder = isAppend && options.existingScenes ? options.existingScenes.length : 0;
 
@@ -133,7 +143,36 @@ export class DirectorProjectBuilder {
     plan.scenes.forEach((scene: GeneratedDirectorScene, idx: number) => {
       const sceneOrder = initialOrder + idx;
       const sceneStart = currentTime;
-      const sceneDuration = Math.max(1.5, Number(scene.duration) || 5.0);
+      const rawSceneDuration = Math.max(1.5, Number(scene.duration) || 5.0);
+      const narrationDur =
+        scene.audioIntent?.narration?.audioUrl &&
+          typeof scene.audioIntent?.narration?.targetDuration === 'number' &&
+          scene.audioIntent.narration.targetDuration > 0
+          ? scene.audioIntent.narration.targetDuration
+          : 0;
+      // Keep visual scene duration independent from narration duration where possible.
+      // Preserves user's requested target duration (e.g. 30s or 60s) without visual collapse.
+      // If narration duration exceeds the planned scene duration, expand to prevent speech cutoff.
+      const sceneDuration =
+        narrationDur > 0
+          ? Math.max(rawSceneDuration, Number((0.10 + narrationDur + 0.20).toFixed(2)))
+          : rawSceneDuration;
+
+      if ((scene as any).motionGraphics && Math.abs(((scene as any).motionGraphics.duration || 0) - sceneDuration) > 0.05) {
+        try {
+          const updatedDoc = {
+            ...(scene as any).motionGraphics,
+            duration: sceneDuration,
+          };
+          const compiled = compileMotionGraphicsDocument(updatedDoc);
+          updatedDoc.compiledHtml = compiled.fullHtml;
+          updatedDoc.compiledCss = compiled.css;
+          updatedDoc.compiledJs = compiled.js;
+          (scene as any).motionGraphics = updatedDoc;
+        } catch {
+          (scene as any).motionGraphics.duration = sceneDuration;
+        }
+      }
 
       const sceneId = scene.sceneId || `scene_${sceneOrder + 1}_${uuidv4().slice(0, 6)}`;
       const slotId = scene.assetSlot?.slotId || `slot_${sceneId}_media`;
@@ -306,14 +345,13 @@ export class DirectorProjectBuilder {
           captionContent = scene.scriptSegment || scene.captionText || scene.headlineText || '';
         }
 
-        // Outro CTA branding overrides
-        if (isOutroScene && (!captionContent || !isMotionScene)) {
-          const isArabicPlan = plan.language === 'ar' || /[\u0600-\u06FF]/.test(plan.aiMetadata.generationPrompt || '') || /[\u0600-\u06FF]/.test(captionContent || scene.headlineText || '');
-          if (isArabicPlan) {
-            captionContent = 'جرّب معجم ستوديو مجاناً | studio.muejam.com';
-          } else if (!captionContent.includes('muejam.com')) {
-            captionContent = `${captionContent || scene.headlineText} | studio.muejam.com`;
-          }
+        // Outro CTA branding overrides (Brand-Aware Isolation)
+        if (isOutroScene && isMotionScene) {
+          // Dedicated motion outro card already renders all brand elements (logo, headline, CTA button, URL).
+          // Suppress redundant Layer 1 subtitle to guarantee zero double branding or text collision!
+          captionContent = '';
+        } else if (isOutroScene && (!captionContent || !isMotionScene)) {
+          captionContent = `${resolvedBrand.ctaHeadlineAr} | ${resolvedBrand.websiteUrl}`;
         }
 
         if (captionContent) {
@@ -323,17 +361,17 @@ export class DirectorProjectBuilder {
 
           const preset: CaptionDesignPreset = captionSpec?.preset || (
             isOutroScene ? 'clean_professional' :
-            isFirstScene ? 'dynamic_creator' :
-            (scene.narrativeStage === 'proof' || (scene.headlineText || '').includes('%')) ? 'educational' :
-            plan.stylePreset === 'cinematic' ? 'cinematic' :
-            'clean_professional'
+              isFirstScene ? 'dynamic_creator' :
+                (scene.narrativeStage === 'proof' || (scene.headlineText || '').includes('%')) ? 'educational' :
+                  plan.stylePreset === 'cinematic' ? 'cinematic' :
+                    'clean_professional'
           );
 
           const semanticRole: SemanticCaptionRole = captionSpec?.semanticRole || (
             isOutroScene ? 'call_to_action' :
-            isFirstScene ? 'hook' :
-            (scene.narrativeStage === 'proof' || (scene.headlineText || '').includes('%')) ? 'statistic' :
-            'normal'
+              isFirstScene ? 'hook' :
+                (scene.narrativeStage === 'proof' || (scene.headlineText || '').includes('%')) ? 'statistic' :
+                  'normal'
           );
 
           const resolvedStyles = resolvePresetStyles(preset, semanticRole, isFirstScene);
@@ -426,13 +464,12 @@ export class DirectorProjectBuilder {
 
       if (narrationIntent?.audioUrl) {
         const voiceClipId = `clip_${sceneId}_voice_${uuidv4().slice(0, 6)}`;
-        // Natural 150ms breathing offset after scene entrance cut
-        const voiceStart = sceneStart + 0.15;
+        // Natural 100ms breathing offset after scene entrance cut; never clamp below full spoken duration
+        const voiceStart = sceneStart + 0.10;
         const actualSpeechDuration = narrationIntent.targetDuration && narrationIntent.targetDuration > 0
-          ? narrationIntent.targetDuration
-          : Math.max(1.5, sceneDuration * 0.8);
-        const maxDurationInScene = Math.max(1.0, sceneDuration - 0.25);
-        const voiceDuration = Math.min(maxDurationInScene, actualSpeechDuration);
+          ? Number(narrationIntent.targetDuration.toFixed(2))
+          : Math.max(1.5, Number((sceneDuration - 0.55).toFixed(2)));
+        const voiceDuration = actualSpeechDuration;
 
         const voiceItem: TimelineItem = {
           id: voiceClipId,
@@ -451,8 +488,8 @@ export class DirectorProjectBuilder {
           audioUrl: narrationIntent.audioUrl,
           content: scene.scriptSegment,
           volume: 0.85,
-          fadeIn: 0.05,
-          fadeOut: 0.1,
+          fadeIn: 0.03,
+          fadeOut: 0.04,
           isMuted: false,
           sourceType: 'ai_voice',
           provider: 'elevenlabs',
@@ -502,6 +539,29 @@ export class DirectorProjectBuilder {
         });
       }
 
+      // Validate that any userAssetId or assetManifest entry references an existing project brandAsset
+      const validProjectAssetMap = new Map(
+        (plan.brandAssets || []).filter((a) => a && a.id && a.url).map((a) => [a.id, a])
+      );
+      const verifiedUserAsset =
+        scene.assetSlot?.userAssetId && validProjectAssetMap.has(scene.assetSlot.userAssetId)
+          ? validProjectAssetMap.get(scene.assetSlot.userAssetId)
+          : undefined;
+      const verifiedAssetUrl = verifiedUserAsset
+        ? verifiedUserAsset.url
+        : scene.assetSlot?.sourceType === 'user_provided' && scene.assetSlot?.userAssetId
+          ? undefined
+          : scene.assetSlot?.defaultAssetUrl;
+
+      const verifiedManifest = scene.assetManifest
+        ? {
+          ...scene.assetManifest,
+          selectedAssets: (scene.assetManifest.selectedAssets || []).filter((item) =>
+            validProjectAssetMap.has(item.assetId)
+          ),
+        }
+        : undefined;
+
       // 4e. AssetSlot Definition (for replaceable visual media)
       newSlots[slotId] = {
         slotId,
@@ -509,20 +569,25 @@ export class DirectorProjectBuilder {
         label: scene.assetSlot?.label || `${scene.name} (مرئي)`,
         description: scene.assetSlot?.description || scene.visualPrompt,
         allowedTypes: ['video', 'image'],
-        defaultAssetUrl: scene.assetSlot?.defaultAssetUrl,
-        defaultContent: scene.assetSlot?.defaultAssetUrl,
-        currentAssetUrl: scene.assetSlot?.defaultAssetUrl,
-        assignedContent: scene.assetSlot?.defaultAssetUrl,
+        defaultAssetUrl: verifiedAssetUrl,
+        defaultContent: verifiedAssetUrl,
+        currentAssetUrl: verifiedAssetUrl,
+        assignedContent: verifiedAssetUrl,
         targetClipId: visualClipId,
         timelineItemId: visualClipId,
         fit: isFitContain ? 'contain' : 'cover',
         aspectRatioPreference: plan.aspectRatio === '9:16' ? 0.5625 : (plan.aspectRatio === '1:1' ? 1.0 : 1.777),
         requiredDuration: sceneDuration,
-        isReplaced: Boolean(scene.assetSlot?.defaultAssetUrl),
+        isReplaced: Boolean(verifiedAssetUrl),
         metadata: {
           sceneId,
           visualPrompt: scene.visualPrompt,
           searchKeywords: scene.searchKeywords,
+          userAssetId: verifiedUserAsset?.id,
+          userAssetName: verifiedUserAsset?.name,
+          selectionReason: scene.assetSlot?.selectionReason,
+          selectionConfidence: scene.assetSlot?.selectionConfidence,
+          assetManifest: verifiedManifest,
         },
       };
 
@@ -550,6 +615,7 @@ export class DirectorProjectBuilder {
           visualPrompt: scene.visualPrompt,
           blockId: cardId,
           audioIntent: scene.audioIntent,
+          assetManifest: verifiedManifest,
         },
       });
 
@@ -587,22 +653,34 @@ export class DirectorProjectBuilder {
     });
 
     // 4h. Persistent Brand Logo Overlay Item (Visual Layer 2)
-    // Runs persistently across initial scenes, ending cleanly before the dedicated closing brand card
-    const logoAsset = plan.brandAssets?.find(a => a.role === 'logo');
+    // Uses the disambiguated selectedBrandLogoId when multiple logos exist in the project
+    const logoCandidates = (plan.brandAssets || []).filter(
+      (a) =>
+        a.mediaType === 'image' &&
+        (a.role === 'logo' ||
+          a.visionAnalysis?.canonicalRole === 'logo' ||
+          a.visionAnalysis?.categories?.includes('company_logo'))
+    );
+    const logoAsset = plan.selectedBrandLogoId
+      ? logoCandidates.find((a) => a.id === plan.selectedBrandLogoId)
+      : logoCandidates.length === 1
+        ? logoCandidates[0]
+        : logoCandidates.find((a) => {
+          const brief = (plan.aiMetadata?.generationPrompt || '').toLowerCase();
+          const brand = (a.visionAnalysis?.brandName || a.name || '').toLowerCase();
+          return brand.length >= 2 && brief.includes(brand);
+        });
 
+    // 4h. Brand Logo Placement (Intentional & Unobtrusive)
+    // Per acceptance criteria: Show brand logo intentionally during brand introduction (Scene 1)
+    // and in the final brand outro card, NOT as a giant static overlay blocking every scene.
     if (logoAsset && logoAsset.url) {
-      const targetDuration = plan.targetDuration || 30;
-      const lastScene = plan.scenes[plan.scenes.length - 1];
-      const hasOutroCard = lastScene && (lastScene.narrativeStage === 'cta' || lastScene.assetSlot?.userAssetRole === 'logo');
-      const outroDuration = hasOutroCard ? Number(lastScene.duration) || 4.0 : 0;
-      // End the corner logo at the exact moment the outro scene starts so it yields cleanly to the centered outro card
-      const totalLogoDuration = hasOutroCard
-        ? Math.max(1.5, (currentTime - baseTime) - outroDuration)
-        : Math.min(targetDuration, Math.max(1.5, currentTime - baseTime));
+      const firstScene = newScenes[0];
+      const introLogoDuration = firstScene ? Number(firstScene.duration) || 5.0 : 5.0;
 
-      const placement = logoAsset.logoPlacement || { position: 'top-right', sizePercent: 14, marginPercent: 4 };
+      const placement = logoAsset.logoPlacement || { position: 'top-right', sizePercent: 8, marginPercent: 4 };
       const margin = placement.marginPercent ?? 4;
-      const size = placement.sizePercent ?? 14;
+      const size = Math.min(10, placement.sizePercent ?? 8); // Keep small and unobtrusive
       let logoX = 100 - margin;
       let logoY = margin;
       let logoAnchorX = 1.0;
@@ -623,28 +701,24 @@ export class DirectorProjectBuilder {
         logoY = 100 - margin;
         logoAnchorX = 0.0;
         logoAnchorY = 1.0;
-      } else if (placement.position === 'custom') {
-        logoX = placement.customX ?? 50;
-        logoY = placement.customY ?? 50;
-        logoAnchorX = 0.5;
-        logoAnchorY = 0.5;
       }
 
-      const logoClipId = `clip_logo_${uuidv4().slice(0, 6)}`;
+      const logoClipId = `clip_logo_intro_${uuidv4().slice(0, 6)}`;
       const logoItem: TimelineItem = {
         id: logoClipId,
         type: 'image',
         start: baseTime,
-        duration: totalLogoDuration,
-        sourceDuration: totalLogoDuration,
+        duration: introLogoDuration,
+        sourceDuration: introLogoDuration,
         isDurationResolved: true,
-        layerIndex: 2, // Visual Layer 2: Brand Logo
+        layerIndex: 2, // Visual Layer 2: Brand Logo (Intro only)
         layerId: logoLayerId,
+        name: `${logoAsset.name || 'شعار العلامة التجارية'} (مقدمة)`,
         url: logoAsset.url,
         content: logoAsset.url,
         visible: true,
         isBackground: false,
-        opacity: placement.opacity ?? 1.0,
+        opacity: Math.min(0.85, placement.opacity ?? 0.85),
         transform: {
           x: logoX,
           y: logoY,
@@ -652,6 +726,7 @@ export class DirectorProjectBuilder {
           baseHeightPercent: size,
           scale: 1,
           rotation: 0,
+          fit: 'contain',
         },
       };
       newItems.push(logoItem);
@@ -660,7 +735,7 @@ export class DirectorProjectBuilder {
     // 4i. Background Music Bed Timeline Item (Audio Track 1)
     // Continuous soundtrack spanning the complete project duration
     if (musicSource && musicSource.url) {
-      const musicDuration = Math.min(plan.targetDuration || 30, Math.max(5.0, currentTime - baseTime));
+      const musicDuration = Math.max(5.0, currentTime - baseTime);
       const musicClipId = `clip_music_bed_${uuidv4().slice(0, 6)}`;
       const musicItem: TimelineItem = {
         id: musicClipId,
@@ -676,14 +751,18 @@ export class DirectorProjectBuilder {
         url: musicSource.url,
         audioUrl: musicSource.url,
         content: musicSource.url,
-        volume: 0.15, // Ducked clearly under voiceover (0.85)
-        fadeIn: 0.8, // Smooth 0.8s entrance fade
+        volume: 0.14, // Ducked clearly under voiceover (0.85)
+        fadeIn: 0.6, // Smooth 0.6s entrance fade
         fadeOut: 1.2, // Smooth 1.2s exit fade
         isMuted: false,
         visible: true,
       };
       newItems.push(musicItem);
     }
+
+    // 4j. Audio Continuity Tightening & Safeguards
+    // Guarantees contiguous audio flow with natural 250ms breathing room and exact targetDuration alignment (e.g. 30.0s)
+    AudioContinuityValidator.tightenVoiceoverPacing(newItems, newScenes, 0.25, plan.targetDuration || 30);
 
     // 5. Construct layers (Contiguous order with zero empty tracks)
     let finalLayers: TimelineLayer[] = [];
@@ -817,15 +896,22 @@ export class DirectorProjectBuilder {
       });
     }
 
-    // 5b. Strict Target Duration Clamping Guard
-    // Prevents accidental duration inflation across all layers and items
+    // 5b. Authoritative Timeline End Guard
+    // Respects actual accumulated scene durations (including voiceover-driven scene expansion)
+    // and never truncates spoken voice clips.
     const targetDurationBudget = Math.max(10, Number(plan.targetDuration) || 30);
-    const maxAllowedTimelineEnd = isAppend ? (baseTime + targetDurationBudget) : targetDurationBudget;
+    const maxAllowedTimelineEnd = Math.max(
+      isAppend ? (baseTime + targetDurationBudget) : targetDurationBudget,
+      Number(currentTime.toFixed(2))
+    );
 
     newItems.forEach((item) => {
       item.isDurationResolved = true;
       if (!Number.isFinite(item.sourceDuration) || (item.sourceDuration ?? 0) <= 0) {
         item.sourceDuration = item.duration;
+      }
+      if (item.type === 'voice') {
+        return;
       }
       const itemStart = Number(item.start) || 0;
       if (itemStart + item.duration > maxAllowedTimelineEnd + 0.05) {
@@ -837,13 +923,17 @@ export class DirectorProjectBuilder {
     });
 
     // 6. Merge with existing collections if appending
-    const finalItems = isAppend && options.existingItems
+    const mergedItems = isAppend && options.existingItems
       ? [...options.existingItems, ...newItems]
       : newItems;
 
-    const finalScenes = isAppend && options.existingScenes
+    const mergedScenes = isAppend && options.existingScenes
       ? [...options.existingScenes, ...newScenes]
       : newScenes;
+
+    // Apply Brand Consistency Guard across all generated timeline items and scenes
+    const finalItems = BrandConsistencyGuard.sanitizeTimelineItems(mergedItems, resolvedBrand);
+    const finalScenes = BrandConsistencyGuard.sanitizeScenes(mergedScenes, resolvedBrand);
 
     const finalSlots = isAppend && options.existingSlots
       ? { ...options.existingSlots, ...newSlots }

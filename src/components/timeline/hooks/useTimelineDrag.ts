@@ -32,7 +32,42 @@ export const useTimelineDrag = ({
     const [draggingItemId, setDraggingItemId] = useState<string | null>(null);
     const [dragOffsetTime, setDragOffsetTime] = useState<number>(0);
     const [snapLineTime, setSnapLineTime] = useState<number | null>(null);
+    const [dragOverTrackId, setDragOverTrackId] = useState<string | null>(null);
+    const [draggedMediaKind, setDraggedMediaKind] = useState<'visual' | 'audio' | 'unknown' | null>(null);
     const lastDragComputedDropRef = useRef<{ time: number; snapped: boolean; trackType?: TrackType } | null>(null);
+
+    const detectDraggedMediaKind = useCallback(
+        (e: React.DragEvent): 'visual' | 'audio' | 'unknown' | null => {
+            const types = Array.from(e.dataTransfer?.types || []);
+            if (types.includes('application/x-muejam-media-audio')) return 'audio';
+            if (
+                types.includes('application/x-muejam-media-video') ||
+                types.includes('application/x-muejam-media-image')
+            ) {
+                return 'visual';
+            }
+            if (draggingItemId) {
+                const dragged = videoTrackItems.find((i) => i.id === draggingItemId);
+                if (dragged) {
+                    const isAud =
+                        dragged.type === 'audio' ||
+                        dragged.type === 'voice' ||
+                        dragged.type === 'music' ||
+                        dragged.type === 'sfx';
+                    return isAud ? 'audio' : 'visual';
+                }
+            }
+            if (
+                types.includes('application/json') ||
+                types.includes('Files') ||
+                types.includes('text/plain')
+            ) {
+                return 'unknown';
+            }
+            return null;
+        },
+        [draggingItemId, videoTrackItems]
+    );
 
     const handleDragStart = useCallback((e: React.DragEvent, id: string, type: TrackType, itemStart?: number) => {
         setDraggingItemId(id);
@@ -40,7 +75,7 @@ export const useTimelineDrag = ({
         const actionType = 'move-video';
         const isSelected = selectedItemIds.includes(id);
         const idsToMove = isSelected ? selectedItemIds : [id];
-        
+
         let dragOffset = 0;
         if (itemStart !== undefined && timelineScrollRef.current) {
             const rect = timelineScrollRef.current.getBoundingClientRect();
@@ -50,10 +85,23 @@ export const useTimelineDrag = ({
         }
         setDragOffsetTime(dragOffset);
 
+        const dragged = videoTrackItems.find((i) => i.id === id);
+        const isAud =
+            type === 'music' ||
+            dragged?.type === 'audio' ||
+            dragged?.type === 'voice' ||
+            dragged?.type === 'music' ||
+            dragged?.type === 'sfx';
+        setDraggedMediaKind(isAud ? 'audio' : 'visual');
+
         e.dataTransfer.setData('application/json', JSON.stringify({ type: actionType, id, ids: idsToMove, trackType: type, dragOffset }));
         e.dataTransfer.setData('application/x-studo-internal-move', 'true');
+        e.dataTransfer.setData(
+            isAud ? 'application/x-muejam-media-audio' : 'application/x-muejam-media-video',
+            'true'
+        );
         onDragStart?.();
-    }, [selectedItemIds, onDragStart, timelineScrollRef, scrollLeftRef, zoomLevel]);
+    }, [selectedItemIds, videoTrackItems, onDragStart, timelineScrollRef, scrollLeftRef, zoomLevel]);
 
     const handleDragOverGlobal = useCallback((e: React.DragEvent) => {
         // [DEBUG]
@@ -70,12 +118,7 @@ export const useTimelineDrag = ({
         setSnapLineTime(null);
     }, []);
 
-    const handleDragOver = useCallback((e: React.DragEvent, trackType?: TrackType) => {
-        // [DEBUG]
-        if (Math.random() < 0.05) {
-            console.log('[DRAGOVER BEFORE PREVENT]', e.defaultPrevented);
-        }
-
+    const handleDragOver = useCallback((e: React.DragEvent, trackType?: TrackType, trackId?: string) => {
         if (e.dataTransfer.types.includes('application/layer-index')) {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'move';
@@ -86,10 +129,6 @@ export const useTimelineDrag = ({
         e.preventDefault();
         // [CRITICAL FIX] Prevent event from bubbling to parent container which overrides dropEffect to 'copy'
         e.stopPropagation();
-        
-        if (Math.random() < 0.05) {
-            console.log('[DRAGOVER AFTER PREVENT]', e.defaultPrevented);
-        }
 
         e.dataTransfer.dropEffect = draggingItemId ? 'move' : 'copy';
 
@@ -98,13 +137,22 @@ export const useTimelineDrag = ({
         const isExternalAdd = !isInternalMove && (
             e.dataTransfer.types.includes('application/json') ||
             e.dataTransfer.types.includes('Files') ||
-            e.dataTransfer.types.includes('text/plain')
+            e.dataTransfer.types.includes('text/plain') ||
+            e.dataTransfer.types.includes('application/x-muejam-media-video') ||
+            e.dataTransfer.types.includes('application/x-muejam-media-image') ||
+            e.dataTransfer.types.includes('application/x-muejam-media-audio')
         );
 
         if (!isInternalMove && !isExternalAdd) {
             setSnapLineTime(null);
+            setDragOverTrackId(null);
+            setDraggedMediaKind(null);
             return;
         }
+
+        const kind = detectDraggedMediaKind(e);
+        setDraggedMediaKind(kind);
+        setDragOverTrackId(trackId || null);
 
         e.dataTransfer.dropEffect = isInternalMove ? 'move' : 'copy';
         if (!timelineScrollRef.current) return;
@@ -127,17 +175,17 @@ export const useTimelineDrag = ({
 
         lastDragComputedDropRef.current = { ...result, trackType };
         setSnapLineTime(result.snapped ? result.time : null);
-    }, [draggingItemId, zoomLevel, timelineScrollRef, scrollLeftRef, currentTimeRef, videoTrackItems]);
+    }, [draggingItemId, zoomLevel, timelineScrollRef, scrollLeftRef, currentTimeRef, videoTrackItems, detectDraggedMediaKind, dragOffsetTime]);
 
     const handleDrop = useCallback((e: React.DragEvent, trackType?: TrackType, trackId?: string) => {
-        console.log('[useTimelineDrag] handleDrop TRIGGERED', { trackType, trackId });
         try {
             e.preventDefault();
             e.stopPropagation();
             setSnapLineTime(null);
+            setDragOverTrackId(null);
+            setDraggedMediaKind(null);
 
             if (!timelineScrollRef.current) {
-                console.warn('[useTimelineDrag] handleDrop ABORTED: timelineScrollRef.current is null');
                 return;
             }
 
@@ -146,7 +194,7 @@ export const useTimelineDrag = ({
             const canUseCached = cached && cached.trackType === trackType;
 
             const draggedItem = videoTrackItems.find(i => i.id === draggingItemId);
-            
+
             const computed = canUseCached
                 ? { time: cached.time, snapped: cached.snapped }
                 : calculateDropTime(e, {
@@ -167,24 +215,28 @@ export const useTimelineDrag = ({
             let dataStr = e.dataTransfer.getData('application/json');
             if (!dataStr) dataStr = e.dataTransfer.getData('text/plain');
 
-            console.log('[useTimelineDrag] handleDrop calling onValidDrop', { dataStr, files: e.dataTransfer.files?.length, dropTime });
-
-            setDraggingItemId(null);
-
             onValidDrop(dataStr, e.dataTransfer.files, dropTime, trackType, trackId);
+            setDraggingItemId(null);
         } catch (err) {
+            setDraggingItemId(null);
             console.error('[useTimelineDrag] handleDrop THREW ERROR:', err);
         }
     }, [draggingItemId, zoomLevel, timelineScrollRef, scrollLeftRef, currentTimeRef, videoTrackItems, onValidDrop, dragOffsetTime]);
 
-    const resetDragState = useCallback(() => {
+    const resetDragState = useCallback((preserveActiveDrag = false) => {
         setSnapLineTime(null);
-        setDraggingItemId(null);
+        setDragOverTrackId(null);
+        if (!preserveActiveDrag) {
+            setDraggingItemId(null);
+            setDraggedMediaKind(null);
+        }
     }, []);
 
     return {
         draggingItemId,
         snapLineTime,
+        dragOverTrackId,
+        draggedMediaKind,
         handleDragStart,
         handleDragOverGlobal,
         handleDragOver,

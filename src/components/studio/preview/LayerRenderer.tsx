@@ -655,6 +655,20 @@ export const LayerRenderer: React.FC<LayerRendererProps> = ({
   const anchorYPercent = tf.anchorY * 100;
   const transformString = `translate(-${anchorXPercent}%, -${anchorYPercent}%) translate(${animTranslateX}px, ${animTranslateY}px) scale(${tf.scaleX * animScale}, ${tf.scaleY * animScale}) rotate(${tf.rotation}deg)${animSkewX ? ` skewX(${animSkewX.toFixed(1)}deg)` : ''}`;
 
+  // Apply crop rectangle (if no transition clipPath is active)
+  let effectiveClipPath = clipPath;
+  if (!effectiveClipPath && layer.crop) {
+    const cropLeft = Math.max(0, Math.min(90, layer.crop.x || 0));
+    const cropTop = Math.max(0, Math.min(90, layer.crop.y || 0));
+    const cropWidth = Math.max(5, Math.min(100, layer.crop.width ?? 100));
+    const cropHeight = Math.max(5, Math.min(100, layer.crop.height ?? 100));
+    const cropRight = Math.max(0, 100 - cropLeft - cropWidth);
+    const cropBottom = Math.max(0, 100 - cropTop - cropHeight);
+    if (cropLeft > 0 || cropTop > 0 || cropRight > 0 || cropBottom > 0) {
+      effectiveClipPath = `inset(${cropTop}% ${cropRight}% ${cropBottom}% ${cropLeft}%)`;
+    }
+  }
+
   // Programmatic Motion Graphics / Remotion scenes span canonical composition (1920x1080) at (0, 0)
   const containerStyle: React.CSSProperties = isMotionScene ? {
     position: 'absolute',
@@ -675,8 +689,8 @@ export const LayerRenderer: React.FC<LayerRendererProps> = ({
     transformOrigin: 'center center',
     opacity: animatedOpacity,
     zIndex: effectiveZIndex,
-    WebkitClipPath: clipPath,
-    clipPath,
+    WebkitClipPath: effectiveClipPath,
+    clipPath: effectiveClipPath,
     WebkitMaskImage: maskImage,
     maskImage,
     WebkitMaskSize: maskImage ? '100% 100%' : undefined,

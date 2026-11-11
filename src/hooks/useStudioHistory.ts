@@ -98,9 +98,22 @@ export function useStudioHistory<T>(initialPresent: T) {
         });
     }, []);
 
+    /**
+     * Silently patches existing history snapshots (past, present, future) in place
+     * without creating a new undo step. Used for background metadata resolution and
+     * upgrading temporary blob: URLs to permanent storage URLs after upload.
+     */
+    const patchHistory = useCallback((patcher: (state: T) => T) => {
+        setHistory(currentState => ({
+            past: currentState.past.map(patcher),
+            present: patcher(currentState.present),
+            future: currentState.future.map(patcher),
+        }));
+    }, []);
+
     return {
-        // historyState: history.present, // usage pattern might differ
         pushState,
+        patchHistory,
         undo,
         redo,
         canUndo,

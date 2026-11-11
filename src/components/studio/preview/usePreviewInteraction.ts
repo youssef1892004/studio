@@ -88,6 +88,7 @@ export function usePreviewInteraction({
           y: deltaResult.legacyPercentY,
           scale: startTransform.scaleX,
           rotation: startTransform.rotation,
+          fit: startTransform.fit,
         };
 
         currentTransformRef.current = updatedLegacy;
@@ -114,6 +115,7 @@ export function usePreviewInteraction({
           y: legacyY,
           scale: startTransform.scaleX,
           rotation: newRot,
+          fit: startTransform.fit,
         };
 
         currentTransformRef.current = updatedLegacy;
@@ -142,6 +144,7 @@ export function usePreviewInteraction({
           y: legacyY,
           scale: newScale,
           rotation: startTransform.rotation,
+          fit: startTransform.fit,
         };
 
         currentTransformRef.current = updatedLegacy;

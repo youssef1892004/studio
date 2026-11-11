@@ -9,6 +9,8 @@ import {
   resolveExportDimensions,
 } from "../utils/exportPlan";
 import { downloadBlob } from "../utils/downloadBlob";
+import { BrandIdentityResolver } from "@/lib/director/brand-identity-resolver";
+import { BrandConsistencyGuard } from "@/lib/director/brand-consistency-guard";
 import type { StudioState } from "./useStudioState";
 
 export type ExportModalStage = 'config' | 'exporting' | 'completed' | 'failed';
@@ -131,9 +133,17 @@ export function useExportActions(state: StudioState) {
     }, 1000);
 
     try {
-      // Resolve Settings & Aspect Ratio Preset
+      // Resolve Settings & Aspect Ratio Preset (Guarantees 9:16 export is never silently overridden to 16:9)
+      const detectedRatio = (state as any).aiMetadata?.aspectRatio || (project as any)?.aspectRatio;
+      let effectivePresetId = activePresetId;
+      if (detectedRatio === '9:16' && effectivePresetId === 'youtube') {
+        effectivePresetId = 'tiktok';
+      } else if (detectedRatio === '1:1' && effectivePresetId === 'youtube') {
+        effectivePresetId = 'square';
+      }
+
       const currentPreset =
-        ASPECT_RATIO_PRESETS.find((p) => p.id === activePresetId) ||
+        ASPECT_RATIO_PRESETS.find((p) => p.id === effectivePresetId) ||
         ASPECT_RATIO_PRESETS[0];
       const ratio = currentPreset.ratio;
       const editorW = currentPreset.width;
@@ -173,9 +183,17 @@ export function useExportActions(state: StudioState) {
         return (parentLayer as any).isMuted === true;
       };
 
+      // Resolve brand identity and enforce strict brand consistency guard before export
+      const detectedBrief = (state as any).aiMetadata?.generationPrompt || projectTitle || (project as any)?.name || '';
+      const resolvedBrand = BrandIdentityResolver.resolve({
+        creativeBrief: detectedBrief,
+        brandAssets: (project as any)?.brandAssets,
+      });
+      const sanitizedExportItems = BrandConsistencyGuard.sanitizeTimelineItems(videoTrackItems, resolvedBrand);
+
       // Prepare Visual Items for Export (Scale + Layer Order + Visibility + Parent Track Mute)
       const visualItemsForExport = buildVisualItemsForExport(
-        videoTrackItems,
+        sanitizedExportItems,
         activeLayers,
       )
         .filter((i) => (i as any).hidden !== true && isParentTrackVisible(i, false))
@@ -186,7 +204,7 @@ export function useExportActions(state: StudioState) {
         );
 
       // Prepare Placed & Enabled Audio Items for Export (Identical for WebCodecs and FFmpeg; excludes unplaced state.cards)
-      const enabledAudioItemsForExport = videoTrackItems.filter((i) => {
+      const enabledAudioItemsForExport = sanitizedExportItems.filter((i) => {
         const isAudioType =
           i.type === "music" ||
           i.type === "audio" ||

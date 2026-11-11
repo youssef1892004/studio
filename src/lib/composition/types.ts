@@ -70,6 +70,8 @@ export interface CanonicalTextData {
   readonly fontSize: number; // Base font size in composition pixels
   readonly fontWeight: number | string;
   readonly fontStyle: 'normal' | 'italic';
+  readonly textDecoration?: 'none' | 'underline';
+  readonly textTransform?: 'none' | 'uppercase' | 'lowercase' | 'capitalize';
   readonly color: string;
   readonly backgroundColor?: string;
   readonly backgroundOpacity?: number;
@@ -167,8 +169,15 @@ export interface CanonicalLayer {
   readonly textData?: CanonicalTextData;
   /** Audio properties if layer contains audio */
   readonly audioData?: CanonicalAudioData;
-  /** Visual adjustments (brightness, contrast, saturation) */
+  /** Visual adjustments (brightness, contrast, saturation, blur, opacity) */
   readonly adjustments?: CanonicalAdjustments;
+  /** Crop rectangle in percentages (x, y, width, height in 0..100) */
+  readonly crop?: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
   /** Entrance and exit animations */
   readonly animation?: {
     readonly in?: {
@@ -213,6 +222,7 @@ export interface CanonicalAdjustments {
   readonly brightness?: number;
   readonly contrast?: number;
   readonly saturation?: number;
+  readonly blur?: number;
   readonly opacity?: number;
 }
 

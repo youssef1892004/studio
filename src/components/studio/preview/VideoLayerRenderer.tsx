@@ -106,7 +106,55 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
 
   const isMuted = layer.audioData?.isMuted ?? false;
   const baseVolume = isMuted ? 0 : (layer.audioData?.volume ?? 1.0);
-  const volume = Math.max(0, Math.min(1, baseVolume));
+
+  // Apply Fade In / Fade Out envelope to video clip audio
+  const fadeMultiplier = useMemo(() => {
+    const fadeInFrames = layer.audioData?.fadeInFrames ?? 0;
+    const fadeOutFrames = layer.audioData?.fadeOutFrames ?? 0;
+    const localFrame = evaluated.localFrame ?? 0;
+    const durationFrames = layer.durationFrames ?? 0;
+    let mult = 1.0;
+    if (fadeInFrames > 0 && localFrame < fadeInFrames) {
+      mult *= Math.max(0, localFrame / fadeInFrames);
+    }
+    const remainingFrames = durationFrames - localFrame;
+    if (fadeOutFrames > 0 && remainingFrames < fadeOutFrames) {
+      mult *= Math.max(0, remainingFrames / fadeOutFrames);
+    }
+    return mult;
+  }, [
+    layer.audioData?.fadeInFrames,
+    layer.audioData?.fadeOutFrames,
+    evaluated.localFrame,
+    layer.durationFrames,
+  ]);
+
+  const volume = Math.max(0, Math.min(1, baseVolume * fadeMultiplier));
+
+  const filterStyle = useMemo(() => {
+    const parts: string[] = [];
+    if (layer.adjustments) {
+      if (typeof layer.adjustments.brightness === 'number' && layer.adjustments.brightness !== 1) {
+        parts.push(`brightness(${layer.adjustments.brightness})`);
+      }
+      if (typeof layer.adjustments.contrast === 'number' && layer.adjustments.contrast !== 1) {
+        parts.push(`contrast(${layer.adjustments.contrast})`);
+      }
+      if (typeof layer.adjustments.saturation === 'number' && layer.adjustments.saturation !== 1) {
+        parts.push(`saturate(${layer.adjustments.saturation})`);
+      }
+      if (typeof layer.adjustments.blur === 'number' && layer.adjustments.blur > 0) {
+        parts.push(`blur(${layer.adjustments.blur}px)`);
+      }
+    }
+    return parts.length ? parts.join(' ') : 'none';
+  }, [layer.adjustments]);
+
+  const clipPlaybackRate = layer.audioData?.playbackRate ?? 1.0;
+  const effectivePlaybackRate = Math.max(
+    0.25,
+    Math.min(4.0, (Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1.0) * clipPlaybackRate)
+  );
 
   const fitMode = layer.transform.fit || 'contain';
   const objectFitValue = fitMode === 'native' ? 'none' : fitMode;
@@ -165,6 +213,7 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
     }
 
     video.style.objectFit = objectFitValue as string;
+    video.style.filter = filterStyle;
     video.style.display = 'block';
     video.style.width = '100%';
     video.style.height = '100%';
@@ -203,6 +252,14 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
     const syncOpts = DEFAULT_PLAYBACK_SYNC_OPTIONS;
     const currentGen = ++seekGenRef.current;
 
+    // Sync Visual Filter & Fit Mode
+    if (video.style.filter !== filterStyle) {
+      video.style.filter = filterStyle;
+    }
+    if (video.style.objectFit !== objectFitValue) {
+      video.style.objectFit = objectFitValue as string;
+    }
+
     // Sync Audio Volume & Mute State
     if (video.muted !== isMuted) {
       video.muted = isMuted;
@@ -233,22 +290,22 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
           } else {
             pendingSeekTimeRef.current = safeTargetTime;
           }
-          if (video.playbackRate !== playbackRate) {
-            video.playbackRate = playbackRate;
+          if (video.playbackRate !== effectivePlaybackRate) {
+            video.playbackRate = effectivePlaybackRate;
           }
         }
         // 2. Moderate drift (0.15s - 0.8s): gentle rate adjustment with hysteresis to prevent audio flutter/clicking
         else if (drift > 0.15) {
           const driftSign = video.currentTime < safeTargetTime ? 1 : -1;
-          const targetRate = playbackRate * (1 + driftSign * 0.03);
+          const targetRate = effectivePlaybackRate * (1 + driftSign * 0.03);
           if (Math.abs(video.playbackRate - targetRate) > 0.01) {
             video.playbackRate = targetRate;
           }
         }
         // 3. In sync or within deadband (< 0.08s): maintain nominal playback rate smoothly
         else if (drift < 0.08) {
-          if (video.playbackRate !== playbackRate) {
-            video.playbackRate = playbackRate;
+          if (video.playbackRate !== effectivePlaybackRate) {
+            video.playbackRate = effectivePlaybackRate;
           }
         }
 

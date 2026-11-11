@@ -80,9 +80,15 @@ export interface DesignMotionDocumentParams {
   primaryColor?: string;
   logoUrl?: string;
   screenshotUrl?: string;
+  websiteUrl?: string;
+  ctaButtonText?: string;
   referenceStyleProfile?: ReferenceVideoStyleProfile;
   referenceStyleStrength?: ReferenceStyleStrength;
   visualDesignSpec?: SceneVisualDesignSpec;
+  previousLayout?: CompositionLayoutId;
+  isGhaymah?: boolean;
+  isMuejam?: boolean;
+  [key: string]: any;
 }
 
 function isColorLight(hex?: string): boolean {
@@ -131,16 +137,21 @@ export class SceneMotionDesigner {
     const isPortrait = aspectRatio === '9:16';
     const isSquare = aspectRatio === '1:1';
 
-    // 1. Resolve Color Palette & Light/Dark Mode
-    const refPalette = referenceStyleProfile?.visualStyle?.palette;
-    const primaryColor = visualDesignSpec?.primaryColor || refPalette?.primary || params.primaryColor || '#00B4D8';
-    const secondaryColor = visualDesignSpec?.secondaryColor || refPalette?.secondary || '#07152D';
-    const accentColor = visualDesignSpec?.accentColor || refPalette?.accent || '#38BDF8';
-    const rawBg = visualDesignSpec?.backgroundColor || refPalette?.background || '#070D18';
-    const isLight = visualDesignSpec?.isLightMode ?? isColorLight(rawBg);
-    const bgColor = isLight ? rawBg : (refPalette ? rawBg : '#070D18');
+    // 1. Resolve Color Palette & Light/Dark Mode (Generic, Brand-Driven)
+    const defaultPrimary = params.primaryColor || '#2563EB';
+    const defaultSecondary = '#0F172A';
+    const defaultAccent = '#38BDF8';
+    const defaultBg = '#0B0F19';
 
-    const headlineTextColor = isLight ? (refPalette?.secondary || '#07152D') : '#FFFFFF';
+    const refPalette = referenceStyleProfile?.visualStyle?.palette;
+    const primaryColor = visualDesignSpec?.primaryColor || refPalette?.primary || defaultPrimary;
+    const secondaryColor = visualDesignSpec?.secondaryColor || refPalette?.secondary || defaultSecondary;
+    const accentColor = visualDesignSpec?.accentColor || refPalette?.accent || defaultAccent;
+    const rawBg = visualDesignSpec?.backgroundColor || refPalette?.background || defaultBg;
+    const isLight = visualDesignSpec?.isLightMode ?? isColorLight(rawBg);
+    const bgColor = isLight ? rawBg : (refPalette ? rawBg : defaultBg);
+
+    const headlineTextColor = isLight ? (refPalette?.secondary || defaultSecondary) : '#FFFFFF';
     const subHeadlineTextColor = isLight ? '#1E293B' : '#E2E8F0';
     const badgeBg = isLight ? hexToRgba(primaryColor, 0.08) : hexToRgba(primaryColor, 0.12);
     const badgeBorder = isLight ? hexToRgba(primaryColor, 0.25) : hexToRgba(primaryColor, 0.4);
@@ -149,15 +160,21 @@ export class SceneMotionDesigner {
     const layout = this.resolveCompositionLayout({
       scene,
       visualDesignSpec,
-      hasScreenshot: Boolean(screenshotUrl || scene.assetSlot?.userAssetRole === 'ui_screenshot'),
+      hasScreenshot: Boolean(screenshotUrl || scene.assetSlot?.userAssetRole === 'ui_screenshot' || scene.assetSlot?.userAssetRole === 'product_image'),
       hasLogo: Boolean(logoUrl),
+      previousLayout: params.previousLayout,
     });
 
     const docId = `mg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-    const headline = scene.headlineText || (isArabic ? 'معجم ستوديو: إبداع بلا حدود' : 'Muejam Studio');
-    const subtitle = scene.captionText || scene.scriptSegment || (isArabic ? 'المنصة الذكية المتكاملة لصناعة الفيديو' : 'Next-Gen AI Video Creation');
+    const defaultTitle = brandName
+      ? (isArabic ? `${brandName}` : `${brandName} — Next-Gen Innovation`)
+      : (isArabic ? 'حلول رقمية متقدمة' : 'Next-Gen Digital Solutions');
+    const defaultSubtitle = isArabic ? 'سرعة وموثوقية في الأداء والنتائج' : 'Speed, Reliability and Modern Performance';
+
+    const headline = scene.headlineText || defaultTitle;
+    const subtitle = scene.captionText || scene.scriptSegment || defaultSubtitle;
     const badge = scene.motionData?.badgeText || (
-      isArabic ? '⚡ محرك الموشن الذكي' : '🚀 NEXT-GEN AI ENGINE'
+      brandName ? (isArabic ? `⚡ ${brandName}` : `🚀 ${brandName}`) : (isArabic ? '⚡ ابتكار رقمي' : '🚀 NEXT-GEN')
     );
 
     const elements: MotionElement[] = [];
@@ -202,6 +219,8 @@ export class SceneMotionDesigner {
       screenshotUrl: screenshotUrl || scene.assetSlot?.defaultAssetUrl,
       logoUrl,
       brandName,
+      websiteUrl: params.websiteUrl || 'example.com',
+      ctaButtonText: params.ctaButtonText || (isArabic ? 'ابدأ الآن' : 'Get Started'),
       referenceStyleProfile,
       motionData: scene.motionData,
     };
@@ -259,26 +278,52 @@ export class SceneMotionDesigner {
     hasLogo: boolean;
     previousLayout?: CompositionLayoutId;
   }): CompositionLayoutId {
-    const requested = params.visualDesignSpec?.compositionLayout || params.scene.visualDesign?.compositionLayout;
-    if (requested && requested !== 'custom') {
-      return requested as CompositionLayoutId;
-    }
-
     const { scene, hasScreenshot, hasLogo, previousLayout } = params;
     const stage = scene.narrativeStage || '';
     const headline = scene.headlineText || '';
 
-    // 1. CTA / Outro
-    if (stage === 'cta' || scene.order === 5 || headline.includes('studio.muejam.com') || headline.includes('مجاناً')) {
+    // 1. CTA / Outro always takes priority for closing scene
+    if (stage === 'cta' || stage === 'outro') {
       return 'brand_outro_cta';
     }
 
-    // 2. Product Demonstration: if screenshot available use browser frame / callout
-    // If NO screenshot available: auto-route to software_workflow_pipeline or product_side_diagram (NO diagnostic errors)
-    if (stage === 'core_explanation' || stage === 'solution') {
-      if (hasScreenshot) {
-        return previousLayout === 'product_browser_frame' ? 'product_callout_annotations' : 'product_browser_frame';
+    const SCREENSHOT_COMPATIBLE_LAYOUTS: CompositionLayoutId[] = [
+      'product_browser_frame',
+      'product_walkthrough',
+      'product_callout_annotations',
+      'product_feature_zoom',
+      'product_layered_depth',
+      'product_side_diagram',
+      'product_expanding_card',
+      'split_vertical_left_panel',
+      'split_vertical_right_panel',
+      'split_full_to_bottom_two_thirds',
+      'split_full_to_top_two_thirds',
+      'pip_corner_callout',
+      'pip_relocating_badge',
+      'three_panel_editorial',
+      'four_panel_grid',
+    ];
+
+    const requested = (params.visualDesignSpec?.compositionLayout || params.scene.visualDesign?.compositionLayout) as CompositionLayoutId | 'custom' | undefined;
+
+    // 2. When a scene has a matched screenshot/asset, honor AI's requested layout if compatible and non-consecutive
+    if (hasScreenshot) {
+      if (requested && requested !== 'custom' && SCREENSHOT_COMPATIBLE_LAYOUTS.includes(requested) && requested !== previousLayout) {
+        return requested;
       }
+      const orderIdx = typeof scene.order === 'number' ? scene.order : 0;
+      const rotationPool = SCREENSHOT_COMPATIBLE_LAYOUTS.filter((l) => l !== previousLayout);
+      return rotationPool[orderIdx % rotationPool.length] || 'product_browser_frame';
+    }
+
+    // 3. Honor AI's requested layout for non-screenshot scenes if non-consecutive
+    if (requested && requested !== 'custom' && requested !== previousLayout) {
+      return requested as CompositionLayoutId;
+    }
+
+    // 3. Product Demonstration without screenshot: auto-route to software_workflow_pipeline
+    if (stage === 'core_explanation' || stage === 'solution') {
       return 'software_workflow_pipeline';
     }
 
@@ -335,52 +380,7 @@ export class SceneMotionDesigner {
   }): void {
     const { elements, width, height, isPortrait, isLight, primaryColor, accentColor } = ctx;
 
-    // 1. Soft glowing background orbs (gentle float/pulse)
-    const orb1Size = isPortrait ? 500 : 640;
-    const orb1X = isPortrait ? (width - orb1Size) / 2 : width * 0.65;
-    const orb1Y = isPortrait ? height * 0.15 : height * 0.1;
-
-    elements.push({
-      id: 'bg-ambient-orb-1',
-      type: 'shape',
-      shapeType: 'ellipse',
-      shapeKind: 'circle',
-      x: orb1X,
-      y: orb1Y,
-      width: orb1Size,
-      height: orb1Size,
-      borderRadius: orb1Size / 2,
-      backgroundColor: isLight ? hexToRgba(primaryColor, 0.05) : hexToRgba(primaryColor, 0.08),
-      boxShadow: isLight ? `0 0 100px ${hexToRgba(primaryColor, 0.15)}` : `0 0 120px ${hexToRgba(primaryColor, 0.25)}`,
-      zIndex: 0,
-      animation: {
-        entrance: { type: 'fade', startTime: 0.0, duration: 1.0, easing: 'easeOutQuad' },
-        continuous: { type: 'pulse', duration: 4.5, intensity: 1.08 },
-      },
-    });
-
-    const orb2Size = isPortrait ? 400 : 500;
-    const orb2X = isPortrait ? -50 : -80;
-    const orb2Y = isPortrait ? height * 0.55 : height * 0.45;
-
-    elements.push({
-      id: 'bg-ambient-orb-2',
-      type: 'shape',
-      shapeType: 'ellipse',
-      shapeKind: 'circle',
-      x: orb2X,
-      y: orb2Y,
-      width: orb2Size,
-      height: orb2Size,
-      borderRadius: orb2Size / 2,
-      backgroundColor: isLight ? hexToRgba(accentColor, 0.04) : hexToRgba(accentColor, 0.15),
-      boxShadow: isLight ? `0 0 80px ${hexToRgba(accentColor, 0.1)}` : `0 0 100px ${hexToRgba(accentColor, 0.3)}`,
-      zIndex: 0,
-      animation: {
-        entrance: { type: 'fade', startTime: 0.2, duration: 1.2, easing: 'easeOutQuad' },
-        continuous: { type: 'float', duration: 6.0, intensity: 6 },
-      },
-    });
+    // Clean architectural framing: decorative circular orbs removed to prevent repetitive circle templates
 
     // 2. Corner Framing Brackets / Tech Accents
     const bracketSize = isPortrait ? 36 : 48;
@@ -518,7 +518,7 @@ export class SceneMotionDesigner {
    * Layout 2: Split Comparison (Problem vs Solution)
    */
   private static buildSplitComparison(ctx: any): void {
-    const { elements, width, isPortrait, isLight, headline, primaryColor, headlineTextColor, subHeadlineTextColor, isArabic } = ctx;
+    const { elements, width, isPortrait, isLight, headline, primaryColor, headlineTextColor, subHeadlineTextColor, isArabic, brandName } = ctx;
 
     const headerY = isPortrait ? 300 : 150;
     elements.push({
@@ -651,7 +651,9 @@ export class SceneMotionDesigner {
         {
           id: 'badge-solution',
           type: 'text',
-          content: isArabic ? '✨ الحل الذكي مع معجم ستوديو' : '✨ The Muejam Studio Way',
+          content: isArabic
+            ? (brandName ? `✨ الحل الذكي مع ${brandName}` : '✨ الحل الذكي المبتكر')
+            : (brandName ? `✨ The ${brandName} Way` : '✨ The Smart Solution'),
           fontSize: 28,
           fontWeight: '800',
           textColor: primaryColor,
@@ -800,7 +802,9 @@ export class SceneMotionDesigner {
         {
           id: 'badge-solution',
           type: 'text',
-          content: isArabic ? '✨ معجم ستوديو' : '✨ Muejam Studio',
+          content: isArabic
+            ? (brandName ? `✨ ${brandName}` : '✨ منصة رقمية متطورة')
+            : (brandName ? `✨ ${brandName}` : '✨ Modern Platform'),
           fontSize: 32,
           fontWeight: '800',
           textColor: primaryColor,
@@ -834,7 +838,7 @@ export class SceneMotionDesigner {
    * Layout 3: Product Walkthrough (Framed App / Browser Container with User Screenshot)
    */
   private static buildProductWalkthrough(ctx: any): void {
-    const { elements, width, isPortrait, isLight, headline, primaryColor, headlineTextColor, isArabic, screenshotUrl } = ctx;
+    const { elements, width, isPortrait, isLight, headline, primaryColor, headlineTextColor, isArabic, screenshotUrl, websiteUrl } = ctx;
 
     const headerY = isPortrait ? 220 : 100;
     elements.push({
@@ -949,7 +953,7 @@ export class SceneMotionDesigner {
       {
         id: 'window-title',
         type: 'text',
-        content: '🔒 studio.muejam.com',
+        content: `🔒 ${websiteUrl || 'example.com'}`,
         fontFamily: 'Inter',
         fontSize: 12,
         fontWeight: '600',
@@ -1729,143 +1733,158 @@ export class SceneMotionDesigner {
 
   /**
    * Layout 8: Dedicated Brand Outro Card
+   * Implements strict visual hierarchy:
+   * 1. Official Logo (centered, crisp)
+   * 2. Main title (e.g. "GHAYMAH CLOUD" in bold geometric English)
+   * 3. Tagline (e.g. "Build. Deploy. Scale.")
+   * 4. One single Arabic CTA button (e.g. "ابدأ مشروعك مع غيمة") - zero duplicate headlines
+   * 5. High-contrast official URL badge (e.g. "ghaymah.systems")
    */
   private static buildBrandOutro(ctx: any): void {
-    const { elements, isPortrait, isSquare, isLight, headline, subtitle, primaryColor, headlineTextColor, subHeadlineTextColor, isArabic, logoUrl } = ctx;
+    const { elements, isPortrait, isSquare, isLight, headline, subtitle, primaryColor, headlineTextColor, subHeadlineTextColor, isArabic, logoUrl, websiteUrl, brandName, ctaButtonText } = ctx;
 
-    const hasLogo = Boolean(logoUrl);
-    const headlineY = isPortrait ? (hasLogo ? 710 : 650) : (isSquare ? (hasLogo ? 400 : 350) : (hasLogo ? 360 : 320));
-    const btnY = isPortrait ? 950 : (isSquare ? 580 : 530);
-    const webY = isPortrait ? 1070 : (isSquare ? 700 : 640);
-    const noteY = isPortrait ? 1160 : (isSquare ? 780 : 710);
+    const resolvedLogoUrl = logoUrl;
+    const hasLogo = Boolean(resolvedLogoUrl);
 
-    // Staged Step 1 (0.0s): Ambient brand focal halo
-    elements.push({
-      id: 'cta-ambient-halo',
-      type: 'shape',
-      shapeType: 'ellipse',
-      shapeKind: 'circle',
-      x: isPortrait ? 340 : (isSquare ? 340 : 760),
-      y: isPortrait ? 480 : (isSquare ? 280 : 230),
-      width: 400,
-      height: 400,
-      borderRadius: 200,
-      backgroundColor: isLight ? hexToRgba(primaryColor, 0.05) : hexToRgba(primaryColor, 0.08),
-      zIndex: 1,
-      animation: { entrance: { type: 'scaleX', startTime: 0.0, duration: 0.8, easing: 'easeOutQuad' } },
-    });
+    // Exact content resolution - 100% dynamic & AI-driven
+    const mainTitleText = (headline && !headline.includes('http') && headline.length <= 40)
+      ? headline
+      : (brandName ? brandName.toUpperCase() : (isArabic ? 'العلامة التجارية' : 'BRAND IDENTITY'));
+    const taglineText = subtitle || (isArabic ? 'حلول مبتكرة لتنمية أعمالك' : 'Innovative Solutions for Modern Growth');
+    const ctaButtonLabel = ctaButtonText || (isArabic ? `ابدأ الآن مع ${brandName || ''}`.trim() : `Get Started with ${brandName || ''}`.trim());
+    const displayUrl = websiteUrl || 'example.com';
 
-    // Staged Step 2 (0.25s): Brand Logo reveal
+    // Responsive Coordinates (Centered, Premium, High Legibility)
+    const logoX = isPortrait ? 420 : (isSquare ? 440 : 860);
+    const logoY = isPortrait ? 480 : (isSquare ? 180 : 160);
+    const logoW = isPortrait ? 240 : 200;
+    const logoH = isPortrait ? 130 : 110;
+
+    const titleY = isPortrait ? 640 : (isSquare ? 310 : 290);
+    const titleSize = isPortrait ? 56 : (isSquare ? 48 : 52);
+
+    const taglineY = isPortrait ? 730 : (isSquare ? 385 : 365);
+    const tagSize = isPortrait ? 26 : (isSquare ? 22 : 24);
+
+    const btnX = isPortrait ? 290 : (isSquare ? 300 : 720);
+    const btnY = isPortrait ? 840 : (isSquare ? 480 : 450);
+    const btnW = isPortrait ? 500 : 480;
+    const btnH = isPortrait ? 80 : 74;
+
+    const webY = isPortrait ? 970 : (isSquare ? 590 : 560);
+    const webSize = isPortrait ? 28 : (isSquare ? 24 : 26);
+
+    // Staged Step 1 (0.2s): Official Brand Logo reveal (Centered, no corner duplicates)
     if (hasLogo) {
       elements.push({
         id: 'cta-logo',
         type: 'image',
-        src: logoUrl!,
-        mediaUrl: logoUrl!,
-        content: logoUrl!,
-        url: logoUrl!,
+        src: resolvedLogoUrl!,
+        mediaUrl: resolvedLogoUrl!,
+        content: resolvedLogoUrl!,
+        url: resolvedLogoUrl!,
         mediaFit: 'contain',
         objectFit: 'contain',
-        x: isPortrait ? 440 : (isSquare ? 440 : 860),
-        y: isPortrait ? 470 : (isSquare ? 210 : 170),
-        width: 200,
-        height: 110,
+        x: logoX,
+        y: logoY,
+        width: logoW,
+        height: logoH,
         zIndex: 4,
         animation: {
-          entrance: { type: 'pop', startTime: 0.25, duration: 0.55, easing: 'easeOutBack' },
-          continuous: { type: 'float', duration: 4.0, intensity: 3 },
+          entrance: { type: 'pop', startTime: 0.2, duration: 0.55, easing: 'easeOutBack' },
         },
       });
     }
 
     elements.push(
-      // Staged Step 3 (0.8s): Closing headline
+      // Staged Step 2 (0.6s): Main Title (e.g. "GHAYMAH CLOUD")
       {
-        id: 'cta-headline',
+        id: 'cta-main-title',
         type: 'text',
-        content: headline,
+        content: mainTitleText,
         fontFamily: 'Cairo',
-        fontSize: isPortrait ? 52 : (isSquare ? 48 : 60),
-        fontWeight: '800',
-        textColor: headlineTextColor,
+        fontSize: titleSize,
+        fontWeight: '900',
+        textColor: '#FFFFFF',
+        letterSpacing: 1.5,
         textAlign: 'center',
-        lineHeight: 1.25,
-        x: isPortrait ? 60 : (isSquare ? 80 : 260),
-        y: headlineY,
-        width: isPortrait ? 960 : (isSquare ? 920 : 1400),
-        height: 130,
-        zIndex: 3,
-        animation: { entrance: { type: 'slideDown', startTime: 0.8, duration: 0.6, easing: 'easeOutQuad' } },
+        x: isPortrait ? 90 : (isSquare ? 80 : 360),
+        y: titleY,
+        width: isPortrait ? 900 : (isSquare ? 920 : 1200),
+        height: 75,
+        zIndex: 4,
+        animation: { entrance: { type: 'fade', startTime: 0.6, duration: 0.5, easing: 'easeOutQuad' } },
       },
-      // Staged Step 4 (1.6s): Glowing CTA button
+      // Staged Step 3 (0.9s): Tagline ("Build. Deploy. Scale.")
+      {
+        id: 'cta-tagline',
+        type: 'text',
+        content: taglineText,
+        fontFamily: 'Inter',
+        fontSize: tagSize,
+        fontWeight: '600',
+        textColor: '#94A3B8',
+        letterSpacing: 2.5,
+        textAlign: 'center',
+        x: isPortrait ? 90 : (isSquare ? 80 : 360),
+        y: taglineY,
+        width: isPortrait ? 900 : (isSquare ? 920 : 1200),
+        height: 45,
+        zIndex: 4,
+        animation: { entrance: { type: 'fade', startTime: 0.9, duration: 0.5, easing: 'easeOutQuad' } },
+      },
+      // Staged Step 4 (1.4s): Glowing Single Arabic CTA Button
       {
         id: 'cta-button',
         type: 'card',
-        x: isPortrait ? 300 : (isSquare ? 320 : 720),
+        x: btnX,
         y: btnY,
-        width: 480,
-        height: 76,
-        borderRadius: 38,
+        width: btnW,
+        height: btnH,
+        borderRadius: Math.round(btnH / 2),
         backgroundColor: primaryColor,
-        borderColor: isLight ? 'rgba(255, 255, 255, 0.9)' : 'rgba(255, 255, 255, 0.4)',
+        borderColor: isLight ? 'rgba(255, 255, 255, 0.95)' : 'rgba(255, 255, 255, 0.5)',
         borderWidth: 2,
-        boxShadow: `0 20px 45px ${hexToRgba(primaryColor, 0.4)}`,
+        boxShadow: `0 20px 45px ${hexToRgba(primaryColor, 0.45)}`,
         zIndex: 4,
         animation: {
-          entrance: { type: 'pop', startTime: 1.6, duration: 0.55, easing: 'easeOutBack' },
+          entrance: { type: 'pop', startTime: 1.4, duration: 0.55, easing: 'easeOutBack' },
           continuous: { type: 'pulse', duration: 2.2, intensity: 1.05 },
         },
       },
       {
         id: 'cta-button-text',
         type: 'text',
-        content: isArabic ? 'ابدأ تجربتك المجانية الآن' : 'Start Creating Free',
+        content: ctaButtonLabel,
         fontFamily: 'Cairo',
-        fontSize: 24,
+        fontSize: isPortrait ? 28 : 25,
         fontWeight: '800',
         textColor: '#FFFFFF',
         textAlign: 'center',
-        x: isPortrait ? 300 : (isSquare ? 320 : 720),
-        y: btnY + 22,
-        width: 480,
+        x: btnX,
+        y: btnY + (isPortrait ? 22 : 18),
+        width: btnW,
         height: 40,
         zIndex: 5,
-        animation: { entrance: { type: 'fade', startTime: 1.8, duration: 0.3, easing: 'easeOutQuad' } },
+        animation: { entrance: { type: 'fade', startTime: 1.6, duration: 0.3, easing: 'easeOutQuad' } },
       },
-      // Staged Step 5 (2.4s): Website URL badge
+      // Staged Step 5 (2.0s): High-Contrast Official URL Badge
       {
         id: 'website-badge',
         type: 'text',
-        content: '🌐 studio.muejam.com',
+        content: displayUrl,
         fontFamily: 'Inter',
-        fontSize: 26,
+        fontSize: webSize,
         fontWeight: '700',
-        textColor: primaryColor,
+        textColor: '#38BDF8', // Radiant cyan highlight for maximum readability on obsidian background
         letterSpacing: 1.5,
         textAlign: 'center',
-        x: isPortrait ? 240 : (isSquare ? 240 : 660),
+        x: isPortrait ? 140 : (isSquare ? 140 : 460),
         y: webY,
-        width: 600,
-        height: 40,
+        width: isPortrait ? 800 : (isSquare ? 800 : 1000),
+        height: 45,
         zIndex: 4,
-        animation: { entrance: { type: 'slideUp', startTime: 2.4, duration: 0.5, easing: 'easeOutQuad' } },
-      },
-      // Staged Step 6 (3.0s): Tagline note
-      {
-        id: 'cta-sub-tagline',
-        type: 'text',
-        content: subtitle || (isArabic ? 'نظام تشغيل الفيديو الإبداعي المتكامل بالذكاء الاصطناعي' : 'The AI-Powered Creative Video Operating System'),
-        fontFamily: 'Cairo',
-        fontSize: 22,
-        fontWeight: '500',
-        textColor: subHeadlineTextColor,
-        textAlign: 'center',
-        x: isPortrait ? 80 : (isSquare ? 100 : 360),
-        y: noteY,
-        width: isPortrait ? 920 : (isSquare ? 880 : 1200),
-        height: 50,
-        zIndex: 3,
-        animation: { entrance: { type: 'fade', startTime: 3.0, duration: 0.6, easing: 'easeOutQuad' } },
+        animation: { entrance: { type: 'slideUp', startTime: 2.0, duration: 0.5, easing: 'easeOutQuad' } },
       }
     );
   }

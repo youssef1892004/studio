@@ -1,21 +1,47 @@
 import { useCallback, useMemo } from "react";
 import toast from "react-hot-toast";
-import { StudioBlock, TimelineItem } from "@/lib/types";
+import { StudioBlock, TimelineItem, TimelineLayer } from "@/lib/types";
 import { TimelineSplitEngine } from "@/lib/timeline/split-engine";
 import type { StudioState } from "./useStudioState";
 import type { EditorHistory } from "./useEditorHistory";
 
+const isAudioItemType = (type?: string) =>
+  type === "music" || type === "voice" || type === "audio" || type === "sfx";
+
+function isTimelineItemLocked(
+  item: TimelineItem,
+  layers: TimelineLayer[],
+): boolean {
+  if (!layers || layers.length === 0) return false;
+  if (item.layerId) {
+    const byId = layers.find((l) => l.id === item.layerId);
+    if (byId) return Boolean(byId.isLocked);
+  }
+  const itemIsAudio = isAudioItemType(item.type);
+  const familyLayers = layers
+    .filter((l) => (itemIsAudio ? l.type === "audio" : l.type !== "audio"))
+    .slice()
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const idx = item.layerIndex ?? 0;
+  const fallbackLayer =
+    familyLayers.find((l) => l.order === idx) || familyLayers[idx];
+  return Boolean(fallbackLayer?.isLocked);
+}
+
 /**
  * Authoritative clip and voice-block splitting hook for Muejam Studio.
  * Uses the canonical TimelineSplitEngine with frame quantization, continuity invariants,
- * and ref-safe undo/redo history recording.
+ * locked-track protection, and ref-safe atomic undo/redo history recording.
  */
 export function useClipSplitting(state: StudioState, history: EditorHistory) {
   const {
     setCards,
     cardsRef,
     videoRef,
+    videoTrackItems,
     setVideoTrackItems,
+    layersState,
+    layersStateRef,
     currentTime,
     selectedItemIds,
     setSelectedItemIds,
@@ -54,7 +80,6 @@ export function useClipSplitting(state: StudioState, history: EditorHistory) {
           newCards.splice(cardIndex, 1, res.left, res.right);
           newCards.forEach((c, i) => (c.block_index = i.toString()));
 
-          // Ref-safe history recording: pass undefined for items so recordHistory reads videoRef.current
           recordHistory(newCards, undefined);
           setActiveCardId(res.right.id);
 
@@ -62,55 +87,79 @@ export function useClipSplitting(state: StudioState, history: EditorHistory) {
           return newCards;
         });
       } else {
-        setVideoTrackItems((prevItems) => {
-          const itemIndex = prevItems.findIndex((item) => item.id === itemId);
-          if (itemIndex === -1) return prevItems;
+        const currentLayers =
+          layersStateRef.current.length > 0 ? layersStateRef.current : layersState;
+        const currentItems =
+          videoRef.current.length > 0 ? videoRef.current : videoTrackItems;
+        const targetItem = currentItems.find((item) => item.id === itemId);
+        if (!targetItem) return;
 
-          const itemToSplit = prevItems[itemIndex];
-          const res = TimelineSplitEngine.splitTimelineItem(itemToSplit, splitTime, { fps: 30 });
+        if (isTimelineItemLocked(targetItem, currentLayers)) {
+          toast.error("لا يمكن تقسيم عنصر في مسار مقفل (Track is locked)");
+          return;
+        }
 
-          if (!res.success || !res.left || !res.right) {
-            toast.error(res.message || "Split point invalid.");
-            return prevItems;
-          }
+        const res = TimelineSplitEngine.splitTimelineItem(targetItem, splitTime, { fps: 30 });
+        if (!res.success || !res.left || !res.right) {
+          toast.error(res.message || "Split point invalid.");
+          return;
+        }
 
-          const newItems = [...prevItems];
-          newItems.splice(itemIndex, 1, res.left, res.right);
+        const newItems = [...currentItems];
+        const itemIndex = newItems.findIndex((item) => item.id === itemId);
+        if (itemIndex === -1) return;
+        newItems.splice(itemIndex, 1, res.left, res.right);
 
-          // Ref-safe history recording: pass undefined for cards so recordHistory reads cardsRef.current
-          recordHistory(undefined, newItems);
+        videoRef.current = newItems;
+        setVideoTrackItems(newItems);
+        recordHistory(undefined, newItems);
 
-          // Select the newly created right-hand clip for immediate visual feedback and continuity
-          const rightId = res.right.id;
-          setTimeout(() => setSelectedItemIds([rightId]), 0);
+        const rightId = res.right.id;
+        setTimeout(() => setSelectedItemIds([rightId]), 0);
 
-          const typeName =
-            itemToSplit.type === "video"
-              ? "Video"
-              : itemToSplit.type === "audio" || itemToSplit.type === "music"
+        const typeName =
+          targetItem.type === "video"
+            ? "Video"
+            : isAudioItemType(targetItem.type)
               ? "Audio"
               : "Clip";
 
-          setTimeout(() => toast.success(`${typeName} split successfully at ${res.splitTime?.toFixed(2)}s`), 0);
-          return newItems;
-        });
+        setTimeout(() => toast.success(`${typeName} split successfully at ${res.splitTime?.toFixed(2)}s`), 0);
       }
     },
-    [recordHistory, setActiveCardId, setSelectedItemIds, setCards, setVideoTrackItems],
+    [
+      recordHistory,
+      setActiveCardId,
+      setSelectedItemIds,
+      setCards,
+      setVideoTrackItems,
+      videoRef,
+      videoTrackItems,
+      layersState,
+      layersStateRef,
+    ],
   );
 
   /**
-   * Evaluates whether there is any valid clip under the playhead that can be split.
+   * Evaluates whether there is any valid unlocked clip under the playhead that can be split.
    */
   const canSplitAtPlayhead = useMemo(() => {
     const time = currentTime;
-    const items = videoRef.current.length > 0 ? videoRef.current : [];
+    const items = videoRef.current.length > 0 ? videoRef.current : videoTrackItems;
     const cards = cardsRef.current.length > 0 ? cardsRef.current : [];
+    const currentLayers =
+      layersStateRef.current.length > 0 ? layersStateRef.current : layersState;
 
     // Check selected items first
     if (selectedItemIds.length > 0) {
-      const selected = items.filter((i) => selectedItemIds.includes(i.id));
-      const hasValid = selected.some((i) => time > i.start + 0.1 && time < i.start + i.duration - 0.1);
+      const selected = items.filter(
+        (i) =>
+          selectedItemIds.includes(i.id) &&
+          !isTimelineItemLocked(i, currentLayers),
+      );
+      const hasValid = selected.some(
+        (i) => time > i.start + 0.1 && time < i.start + i.duration - 0.1,
+      );
       if (hasValid) return true;
     }
 
@@ -127,9 +176,12 @@ export function useClipSplitting(state: StudioState, history: EditorHistory) {
       }
     }
 
-    // Check any item under playhead
+    // Check any unlocked item under playhead
     const hasAnyVideoItem = items.some(
-      (i) => time > i.start + 0.1 && time < i.start + i.duration - 0.1
+      (i) =>
+        !isTimelineItemLocked(i, currentLayers) &&
+        time > i.start + 0.1 &&
+        time < i.start + i.duration - 0.1,
     );
     if (hasAnyVideoItem) return true;
 
@@ -142,16 +194,29 @@ export function useClipSplitting(state: StudioState, history: EditorHistory) {
     }
 
     return false;
-  }, [currentTime, selectedItemIds, activeCardId, videoRef, cardsRef]);
+  }, [
+    currentTime,
+    selectedItemIds,
+    activeCardId,
+    videoRef,
+    videoTrackItems,
+    cardsRef,
+    layersState,
+    layersStateRef,
+  ]);
 
   /**
    * Canonical split action invoked by button, shortcut (S), context menu, and timelineRef.
+   * Performs atomic batch splitting when multiple selected clips span the playhead.
    */
   const handleSplitAtPlayhead = useCallback(
     (targetId?: string) => {
       const time = currentTime;
-      const currentItems = videoRef.current;
+      const currentItems =
+        videoRef.current.length > 0 ? videoRef.current : videoTrackItems;
       const currentCards = cardsRef.current;
+      const currentLayers =
+        layersStateRef.current.length > 0 ? layersStateRef.current : layersState;
 
       // 1. Explicit target ID provided
       if (targetId) {
@@ -167,15 +232,57 @@ export function useClipSplitting(state: StudioState, history: EditorHistory) {
         }
       }
 
-      // 2. Check if any selected items enclose playhead
+      // 2. Check if any selected items enclose playhead (atomic batch split)
       if (selectedItemIds.length > 0) {
         const enclosingSelected = currentItems.filter(
-          (i) => selectedItemIds.includes(i.id) && time >= i.start && time <= i.start + i.duration
+          (i) =>
+            selectedItemIds.includes(i.id) &&
+            time >= i.start &&
+            time <= i.start + i.duration,
         );
         if (enclosingSelected.length > 0) {
-          enclosingSelected.forEach((item) => {
-            handleSplit(item.id, time, item.type);
-          });
+          const unlockedTargets = enclosingSelected.filter(
+            (i) => !isTimelineItemLocked(i, currentLayers),
+          );
+          if (unlockedTargets.length === 0) {
+            toast.error("لا يمكن تقسيم عنصر في مسار مقفل (Track is locked)");
+            return;
+          }
+
+          if (unlockedTargets.length === 1) {
+            handleSplit(unlockedTargets[0].id, time, unlockedTargets[0].type);
+            return;
+          }
+
+          const targetIdSet = new Set(unlockedTargets.map((i) => i.id));
+          const nextItems: TimelineItem[] = [];
+          const newRightIds: string[] = [];
+          let splitCount = 0;
+
+          for (const item of currentItems) {
+            if (!targetIdSet.has(item.id)) {
+              nextItems.push(item);
+              continue;
+            }
+            const res = TimelineSplitEngine.splitTimelineItem(item, time, { fps: 30 });
+            if (res.success && res.left && res.right) {
+              nextItems.push(res.left, res.right);
+              newRightIds.push(res.right.id);
+              splitCount++;
+            } else {
+              nextItems.push(item);
+            }
+          }
+
+          if (splitCount > 0) {
+            videoRef.current = nextItems;
+            setVideoTrackItems(nextItems);
+            recordHistory(undefined, nextItems);
+            setTimeout(() => setSelectedItemIds(newRightIds), 0);
+            setTimeout(() => toast.success(`تم تقسيم ${splitCount} عنصر بنجاح`), 0);
+          } else {
+            toast.error("Split point is too close to the clip boundary");
+          }
           return;
         }
       }
@@ -203,14 +310,22 @@ export function useClipSplitting(state: StudioState, history: EditorHistory) {
         }
       }
 
-      // 5. Auto-detect top-most item under playhead
+      // 5. Auto-detect top-most unlocked item under playhead
       const candidates = currentItems.filter(
-        (i) => time >= i.start && time <= i.start + i.duration
+        (i) => time >= i.start && time <= i.start + i.duration,
       );
 
       if (candidates.length > 0) {
-        // Sort by visual priority (top layer has highest layerIndex)
-        const topItem = candidates.sort((a, b) => (b.layerIndex || 0) - (a.layerIndex || 0))[0];
+        const unlockedCandidates = candidates.filter(
+          (i) => !isTimelineItemLocked(i, currentLayers),
+        );
+        if (unlockedCandidates.length === 0) {
+          toast.error("لا يمكن تقسيم عنصر في مسار مقفل (Track is locked)");
+          return;
+        }
+        const topItem = unlockedCandidates.sort(
+          (a, b) => (b.layerIndex || 0) - (a.layerIndex || 0),
+        )[0];
         handleSplit(topItem.id, time, topItem.type);
         return;
       }
@@ -229,7 +344,21 @@ export function useClipSplitting(state: StudioState, history: EditorHistory) {
 
       toast.error("Playhead is outside any clip.");
     },
-    [currentTime, selectedItemIds, activeCardId, activeVideoId, handleSplit, videoRef, cardsRef],
+    [
+      currentTime,
+      selectedItemIds,
+      activeCardId,
+      activeVideoId,
+      handleSplit,
+      videoRef,
+      videoTrackItems,
+      cardsRef,
+      layersState,
+      layersStateRef,
+      recordHistory,
+      setSelectedItemIds,
+      setVideoTrackItems,
+    ],
   );
 
   const handleAutoRemoveSilence = useCallback(() => {

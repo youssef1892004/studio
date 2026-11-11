@@ -1,13 +1,27 @@
 export interface PropertiesPanelProps {
     selectedItem: {
         id: string;
-        type: 'video' | 'voice' | 'image' | 'text' | 'subtitle' | 'scene' | 'music';
+        type: 'video' | 'voice' | 'image' | 'text' | 'subtitle' | 'scene' | 'music' | 'audio' | 'sfx' | 'effect';
         volume?: number;
         playbackRate?: number;
         name?: string;
         content?: string;
+        url?: string;
+        audioUrl?: string;
+        layerId?: string;
+        start?: number;
+        duration?: number;
+        sourceDuration?: number;
         textStyle?: any;
-        transform?: { scale: number; x: number; y: number; rotation: number };
+        transform?: {
+            scale: number;
+            x: number;
+            y: number;
+            rotation: number;
+            fit?: 'cover' | 'contain' | 'fill' | 'native';
+            baseWidthPercent?: number;
+            baseHeightPercent?: number;
+        };
         opacity?: number;
         visible?: boolean;
         animation?: {
@@ -32,45 +46,62 @@ export interface PropertiesPanelProps {
         fadeOut?: number;
         trimStart?: number;
         mediaStartOffset?: number;
-        duration?: number;
+        transcript?: any;
+        stumbleAnalysis?: any[];
+        aiAnalysis?: {
+            feedback?: string;
+            stumblesToCut?: { start: number; end: number; reason?: string; text: string }[];
+        };
         motionGraphics?: import('@/lib/motion-graphics/types').MotionGraphicsDocument;
     } | null;
+    selectedItems?: SelectedItem[];
+    isTrackLocked?: boolean;
+    lockedLayerName?: string;
     currentGlobalSpeed: number;
     onUpdateMotionGraphics?: (doc: any, isCommit?: boolean) => void;
-    onUpdateVolume: (val: number) => void;
-    onUpdateSpeed: (val: number) => void;
+    onUpdateVolume: (val: number, isCommit?: boolean) => void;
+    onUpdateSpeed: (val: number, isCommit?: boolean) => void;
     onDelete: (id?: string) => void;
-    onUpdateText?: (content: string, style: any) => void;
-    onUpdateTransform?: (transform: {
-        scale: number;
-        x: number;
-        y: number;
-        rotation: number;
-    }) => void;
+    onUpdateText?: (content: string, style: any, isCommit?: boolean) => void;
+    onUpdateTransform?: (
+        transform: {
+            scale: number;
+            x: number;
+            y: number;
+            rotation: number;
+            fit?: 'cover' | 'contain' | 'fill' | 'native';
+            baseWidthPercent?: number;
+            baseHeightPercent?: number;
+        },
+        isCommit?: boolean
+    ) => void;
     onUpdateVisibility?: (visible: boolean) => void;
-    onUpdateAnimation?: (animationArg: { in?: any; out?: any }) => void;
+    onUpdateAnimation?: (animationArg: { in?: any; out?: any }, isCommit?: boolean) => void;
     onUpdateAdjustments?: (adjustments: {
         brightness?: number;
         contrast?: number;
         saturation?: number;
         blur?: number;
         opacity?: number;
-    }) => void;
+    }, isCommit?: boolean) => void;
     onUpdateCrop?: (crop: {
         x: number;
         y: number;
         width: number;
         height: number;
-    }) => void;
+    }, isCommit?: boolean) => void;
+    onUpdateTiming?: (patch: { start?: number; duration?: number }, isCommit?: boolean) => void;
+    onReplaceMedia?: (url: string, name?: string) => void;
     onUpdateMute?: (muted: boolean) => void;
-    onUpdateFade?: (fadeIn: number, fadeOut: number) => void;
-    onUpdateTrimStart?: (trimStart: number) => void;
+    onUpdateFade?: (fadeIn: number, fadeOut: number, isCommit?: boolean) => void;
+    onUpdateTrimStart?: (trimStart: number, isCommit?: boolean) => void;
     onApplyStyleToAllText?: () => void;
     onAnalyzeVideo?: () => void;
     onApplyAutoCut?: () => void;
     onDetachAudio?: () => void;
     onSplitAtPlayhead?: () => void;
     onAutoRemoveSilence?: () => void;
+    onClearSelection?: () => void;
     canvasSettings?: {
         bgColor: string;
         blur: boolean;
@@ -95,3 +126,11 @@ export interface PropertiesPanelProps {
 }
 
 export type SelectedItem = NonNullable<PropertiesPanelProps['selectedItem']>;
+
+export const DEFAULT_TRANSFORM = {
+    x: 50,
+    y: 50,
+    scale: 1,
+    rotation: 0,
+};
+

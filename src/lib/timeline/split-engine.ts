@@ -155,7 +155,12 @@ export class TimelineSplitEngine {
       start: quantizedSplitTime,
       duration: rightDuration,
       mediaStartOffset:
-        item.type === 'video' || item.type === 'scene' || item.type === 'audio' || item.type === 'voice' || item.type === 'music'
+        item.type === 'video' ||
+        item.type === 'scene' ||
+        item.type === 'audio' ||
+        item.type === 'voice' ||
+        item.type === 'music' ||
+        item.type === 'sfx'
           ? newRightOffset
           : undefined,
       layerId: item.layerId,

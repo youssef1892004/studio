@@ -107,7 +107,10 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
           layerIndex: layer.layerIndex ?? index,
           mediaStartOffset: layer.mediaStartOffset ?? 0,
           volume: layer.volume ?? 1.0,
-          transform: layer.id === activeId && activeTransform ? activeTransform : layer.transform,
+          transform:
+            layer.id === activeId && activeTransform
+              ? { ...(layer.transform || {}), ...activeTransform }
+              : layer.transform,
           textStyle: layer.textStyle || (layer as any).style,
           animation: layer.animation,
           visible: layer.visible ?? true,
