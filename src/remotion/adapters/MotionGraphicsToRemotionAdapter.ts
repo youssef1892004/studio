@@ -123,7 +123,7 @@ export class MotionGraphicsToRemotionAdapter {
       });
     }
 
-    const background = doc.background || '#0B0F19';
+    const background = (doc as any).background || doc.backgroundColor || doc.backgroundGradient || '#0B0F19';
 
     const props: RemotionMotionGraphicsProps = {
       document: doc,

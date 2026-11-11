@@ -14,7 +14,7 @@ export type MotionGraphicsRemotionCompositionProps = RemotionMotionGraphicsProps
 
 export const MotionGraphicsRemotionComposition: React.FC<MotionGraphicsRemotionCompositionProps> = (rawProps) => {
   // Support both direct inputProps={remotionProps} and nested inputProps={{ props: remotionProps }}
-  const effectiveProps: RemotionMotionGraphicsProps = rawProps.props || rawProps;
+  const effectiveProps: RemotionMotionGraphicsProps = (rawProps as any)?.props || rawProps;
 
   // Use official Remotion current frame hook
   let frame = 0;

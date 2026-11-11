@@ -11,6 +11,7 @@
 import React, { useState } from 'react';
 import { createArabicExplainer10sScene } from '@/lib/motion-graphics/code-authored/sample-scenes/arabic-explainer-10s';
 import { RemotionPlayerBridge } from '@/remotion/components/RemotionPlayerBridge';
+import { RemotionWebExportCard } from '@/remotion/components/RemotionWebExportCard';
 import { PlayCircle, ShieldCheck, Cpu, Code2, RefreshCw } from 'lucide-react';
 
 export default function RemotionPocPage() {
@@ -99,6 +100,9 @@ export default function RemotionPocPage() {
         <div className="flex flex-col gap-4" dir="ltr">
           <RemotionPlayerBridge document={sample.nativeDocument} autoPlay={false} />
         </div>
+
+        {/* Browser-Side In-Memory Export Card (@remotion/web-renderer) */}
+        <RemotionWebExportCard document={sample.nativeDocument} />
 
         {/* Architecture Diagnostics */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">

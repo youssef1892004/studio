@@ -125,16 +125,16 @@ export class BrandConsistencyGuard {
     if (brand.brandKey === 'muejam') return items;
 
     return items.map((item) => {
-      const updated: any = { ...item };
+      const updated: Record<string, any> = { ...item };
 
       // Text / Subtitle items
-      if (updated.content && typeof updated.content === 'string') {
+      if (typeof updated.content === 'string') {
         updated.content = this.sanitizeText(updated.content, brand);
       }
-      if (updated.text && typeof updated.text === 'string') {
+      if (typeof updated.text === 'string') {
         updated.text = this.sanitizeText(updated.text, brand);
       }
-      if (updated.name && typeof updated.name === 'string') {
+      if (typeof updated.name === 'string') {
         updated.name = this.sanitizeText(updated.name, brand);
       }
 
@@ -162,11 +162,11 @@ export class BrandConsistencyGuard {
     if (brand.brandKey === 'muejam') return scenes;
 
     return scenes.map((scene) => {
-      const updated: any = { ...scene };
-      if (updated.name) updated.name = this.sanitizeText(updated.name, brand);
-      if (updated.description) updated.description = this.sanitizeText(updated.description, brand);
-      if (updated.headlineText) updated.headlineText = this.sanitizeText(updated.headlineText, brand);
-      if (updated.scriptSegment) updated.scriptSegment = this.sanitizeText(updated.scriptSegment, brand);
+      const updated: Record<string, any> = { ...scene };
+      if (typeof updated.name === 'string') updated.name = this.sanitizeText(updated.name, brand);
+      if (typeof updated.description === 'string') updated.description = this.sanitizeText(updated.description, brand);
+      if (typeof updated.headlineText === 'string') updated.headlineText = this.sanitizeText(updated.headlineText, brand);
+      if (typeof updated.scriptSegment === 'string') updated.scriptSegment = this.sanitizeText(updated.scriptSegment, brand);
       return updated as VideoSceneDefinition;
     });
   }

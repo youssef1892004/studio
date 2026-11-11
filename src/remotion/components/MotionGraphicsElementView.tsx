@@ -46,30 +46,41 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
     const from = tfAnim.from;
     const to = tfAnim.to;
 
-    if (currentFrame <= tfStartFrame) {
-      currentX = from.x;
-      currentY = from.y;
-      currentWidth = from.width;
-      currentHeight = from.height;
-      if (from.borderRadius !== undefined) currentBorderRadius = from.borderRadius;
-    } else if (currentFrame >= tfEndFrame) {
-      currentX = to.x;
-      currentY = to.y;
-      currentWidth = to.width;
-      currentHeight = to.height;
-      if (to.borderRadius !== undefined) currentBorderRadius = to.borderRadius;
-    } else {
-      const p = interpolate(currentFrame, [tfStartFrame, tfEndFrame], [0, 1], {
-        extrapolateLeft: 'clamp',
-        extrapolateRight: 'clamp',
-      });
-      currentX = from.x + p * (to.x - from.x);
-      currentY = from.y + p * (to.y - from.y);
-      currentWidth = from.width + p * (to.width - from.width);
-      currentHeight = from.height + p * (to.height - from.height);
-      const fromR = from.borderRadius !== undefined ? from.borderRadius : 0;
-      const toR = to.borderRadius !== undefined ? to.borderRadius : 0;
-      currentBorderRadius = fromR + p * (toR - fromR);
+    if (from && to) {
+      const fromX = from.x ?? currentX;
+      const fromY = from.y ?? currentY;
+      const fromW = from.width ?? currentWidth;
+      const fromH = from.height ?? currentHeight;
+      const toX = to.x ?? currentX;
+      const toY = to.y ?? currentY;
+      const toW = to.width ?? currentWidth;
+      const toH = to.height ?? currentHeight;
+
+      if (currentFrame <= tfStartFrame) {
+        currentX = fromX;
+        currentY = fromY;
+        currentWidth = fromW;
+        currentHeight = fromH;
+        if (from.borderRadius !== undefined) currentBorderRadius = from.borderRadius;
+      } else if (currentFrame >= tfEndFrame) {
+        currentX = toX;
+        currentY = toY;
+        currentWidth = toW;
+        currentHeight = toH;
+        if (to.borderRadius !== undefined) currentBorderRadius = to.borderRadius;
+      } else {
+        const p = interpolate(currentFrame, [tfStartFrame, tfEndFrame], [0, 1], {
+          extrapolateLeft: 'clamp',
+          extrapolateRight: 'clamp',
+        });
+        currentX = fromX + p * (toX - fromX);
+        currentY = fromY + p * (toY - fromY);
+        currentWidth = fromW + p * (toW - fromW);
+        currentHeight = fromH + p * (toH - fromH);
+        const fromR = from.borderRadius !== undefined ? from.borderRadius : 0;
+        const toR = to.borderRadius !== undefined ? to.borderRadius : 0;
+        currentBorderRadius = fromR + p * (toR - fromR);
+      }
     }
   }
 

@@ -215,23 +215,24 @@ export class BrandIdentityResolver {
       ? 'High-Performance Cloud Infrastructure'
       : (isMuejam ? 'AI-Powered Pro Video Studio' : `Innovative Solutions for Growth with ${resolvedBrandNameEn}`);
 
-    const finalBrandName = resolvedBrandName || 'العلامة التجارية';
-    const finalBrandNameEn = resolvedBrandNameEn || finalBrandName || 'Brand';
+    const finalBrandName: string = resolvedBrandName || 'العلامة التجارية';
+    const finalBrandNameEn: string = resolvedBrandNameEn || finalBrandName || 'Brand';
+    const finalWebsiteUrl: string = resolvedWebsite || 'example.com';
 
     return {
       brandKey,
       brandName: finalBrandName,
       brandNameEn: finalBrandNameEn,
-      websiteUrl: resolvedWebsite || 'example.com',
+      websiteUrl: finalWebsiteUrl,
       ctaHeadlineAr,
       ctaHeadlineEn,
       ctaTaglineAr,
       ctaTaglineEn,
-      ctaButtonText,
+      ctaButtonText: ctaButtonText || undefined,
       palette: {
-        primary: primaryColor,
-        secondary: secondaryColor,
-        accent: accentColor,
+        primary: primaryColor || '#2563EB',
+        secondary: secondaryColor || '#0F172A',
+        accent: accentColor || '#38BDF8',
         background: '#0B0F19',
         cardBg: '#131B2E',
         textPrimary: '#FFFFFF',
@@ -239,9 +240,9 @@ export class BrandIdentityResolver {
         isVerifiedPalette: colorSource !== 'preset_fallback',
         colorSource,
       },
-      isCloudInfrastructure: isCloud,
+      isCloudInfrastructure: Boolean(isCloud),
       industryCategory,
-      logoUrl,
+      logoUrl: logoUrl || undefined,
       typography: {
         headlineFont: 'Cairo',
         bodyFont: 'Almarai',

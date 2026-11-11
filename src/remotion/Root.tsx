@@ -14,7 +14,7 @@ export interface RemotionRootProps {
 
 export const RemotionRoot: React.FC<RemotionRootProps> = ({ props }) => {
   return (
-    <MotionGraphicsRemotionComposition props={props} />
+    <MotionGraphicsRemotionComposition {...props} />
   );
 };
 

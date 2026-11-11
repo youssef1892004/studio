@@ -34,6 +34,7 @@
     "@ffmpeg/util": "^0.12.1",
     "@huggingface/transformers": "^4.2.0",
     "@remotion/player": "4.0.542",
+    "@remotion/web-renderer": "4.0.542",
     "@types/bcryptjs": "^2.4.6",
     "@types/fluent-ffmpeg": "^2.1.27",
     "@types/lodash.debounce": "^4.0.9",
