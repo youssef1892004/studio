@@ -24,6 +24,7 @@ export interface RemotionVisualItem {
   };
   readonly src?: string;
   readonly startFromFrame?: number; // Video trimming offset in frames
+  readonly startFromSec?: number; // Video trimming offset in seconds for @remotion/media trimBefore
   readonly playbackRate?: number;
   readonly textContent?: string;
   readonly textStyle?: {
@@ -56,6 +57,7 @@ export interface RemotionAudioItem {
   readonly startFrame: number;
   readonly durationInFrames: number;
   readonly startFromFrame: number; // Audio trimming offset in frames
+  readonly startFromSec?: number; // Audio trimming offset in seconds for @remotion/media trimBefore
   readonly baseVolume: number; // 0..1
   readonly fadeInFrames: number;
   readonly fadeOutFrames: number;
@@ -73,4 +75,6 @@ export interface RemotionProjectCompositionProps extends Record<string, unknown>
   readonly background: string;
   readonly visualItems: RemotionVisualItem[];
   readonly audioItems: RemotionAudioItem[];
+  readonly audioDuckingEnabled?: boolean;
 }
+

@@ -67,6 +67,11 @@ export class BrowserRenderService {
   public static async checkBrowserCapabilities(params?: {
     width?: number;
     height?: number;
+    container?: 'mp4' | 'webm' | 'mkv';
+    videoCodec?: any;
+    audioCodec?: any;
+    scale?: number;
+    muted?: boolean;
   }): Promise<{
     canRender: boolean;
     issues: Array<{ message: string; severity: string }>;
@@ -88,9 +93,11 @@ export class BrowserRenderService {
       const res = await canRenderMediaOnWeb({
         width: params?.width || 1920,
         height: params?.height || 1080,
-        container: 'mp4',
-        videoCodec: 'h264',
-        audioCodec: 'aac',
+        container: (params?.container as any) || 'mp4',
+        videoCodec: (params?.videoCodec as any) || 'h264',
+        audioCodec: (params?.audioCodec as any) || 'aac',
+        scale: params?.scale,
+        muted: params?.muted,
       });
 
       return {
@@ -260,3 +267,4 @@ export class BrowserRenderService {
     }
   }
 }
+

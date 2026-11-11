@@ -33,6 +33,7 @@
     "@ffmpeg/ffmpeg": "0.12.10",
     "@ffmpeg/util": "^0.12.1",
     "@huggingface/transformers": "^4.2.0",
+    "@remotion/media": "4.0.542",
     "@remotion/player": "4.0.542",
     "@remotion/web-renderer": "4.0.542",
     "@types/bcryptjs": "^2.4.6",

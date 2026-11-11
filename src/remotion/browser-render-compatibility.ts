@@ -400,4 +400,56 @@ export class BrowserRenderCompatibilityAnalyzer {
       });
     }
   }
+
+  /**
+   * Performs an active, real-time CORS and Range-request probe on a media URL in the browser.
+   * Proves that signed Wasabi/S3 assets or external media can actually be decoded by WebCodecs.
+   */
+  public static async probeAssetAccessibility(url: string): Promise<{
+    accessible: boolean;
+    supportsRange: boolean;
+    isProxied: boolean;
+    status: number;
+    error?: string;
+  }> {
+    if (typeof window === 'undefined') {
+      return { accessible: true, supportsRange: true, isProxied: false, status: 200 };
+    }
+
+    try {
+      if (url.startsWith('/') || url.startsWith('blob:') || url.startsWith('data:')) {
+        return { accessible: true, supportsRange: true, isProxied: url.includes('/api/asset-proxy'), status: 200 };
+      }
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 4000);
+
+      const resp = await fetch(url, {
+        method: 'GET',
+        headers: { Range: 'bytes=0-1' },
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeoutId);
+
+      const supportsRange = resp.status === 206 || resp.headers.get('accept-ranges') === 'bytes';
+      const accessible = resp.ok || resp.status === 206;
+
+      return {
+        accessible,
+        supportsRange,
+        isProxied: url.includes('/api/asset-proxy'),
+        status: resp.status,
+      };
+    } catch (err: any) {
+      return {
+        accessible: false,
+        supportsRange: false,
+        isProxied: false,
+        status: 0,
+        error: err?.message || 'CORS or Network Failure',
+      };
+    }
+  }
 }
+

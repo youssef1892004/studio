@@ -4,22 +4,23 @@
  * Full project-level Remotion Composition component used by both
  * @remotion/player and @remotion/web-renderer.
  *
- * Renders:
- * - Visual sequences (<Video>, <Img>, styled text overlays, MotionGraphicsDocuments)
- * - Audio sequences (<Audio> with volume curves, ElevenLabs voiceover, background music, SFX)
+ * Official Remotion Media Guidance Compliance:
+ * - Uses `<Video>` and `<Audio>` from `@remotion/media` for WebCodecs-level hardware decoding
+ * - Uses `<Img>` from `remotion`
+ * - Guarantees zero fallback to unsupported HTML5 media tags in Web Renderer
+ * - Frame-accurate audio mapping with dynamic Auto-Ducking for Background Music during Voiceover
  * - Strict LTR stage canvas coordinate isolation with RTL text typography support
  */
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   AbsoluteFill,
   Sequence,
-  Video,
-  Audio,
   Img,
   useCurrentFrame,
   interpolate,
 } from 'remotion';
+import { Video, Audio } from '@remotion/media';
 import {
   RemotionProjectCompositionProps,
   RemotionVisualItem,
@@ -28,17 +29,26 @@ import {
 import { MotionGraphicsRemotionComposition } from './MotionGraphicsRemotionComposition';
 import { MotionGraphicsToRemotionAdapter } from '../adapters/MotionGraphicsToRemotionAdapter';
 
+interface VoiceInterval {
+  startFrame: number;
+  endFrame: number;
+}
+
 /**
- * Individual Audio Sequence Component with automated volume curve (Fades & Ducking)
+ * Individual Audio Sequence Component with automated volume curve (Fades & Dynamic Auto-Ducking)
  */
-const RemotionAudioSequenceItem: React.FC<{ item: RemotionAudioItem }> = ({ item }) => {
+const RemotionAudioSequenceItem: React.FC<{
+  item: RemotionAudioItem;
+  voiceIntervals?: VoiceInterval[];
+  fps: number;
+}> = ({ item, voiceIntervals = [], fps }) => {
   const frame = useCurrentFrame();
 
   if (item.isMuted) return null;
 
   let effectiveVolume = item.baseVolume;
 
-  // Apply Fade In
+  // 1. Apply Fade In
   if (item.fadeInFrames > 0 && frame < item.fadeInFrames) {
     effectiveVolume = interpolate(frame, [0, item.fadeInFrames], [0, item.baseVolume], {
       extrapolateLeft: 'clamp',
@@ -46,17 +56,52 @@ const RemotionAudioSequenceItem: React.FC<{ item: RemotionAudioItem }> = ({ item
     });
   }
 
-  // Apply Fade Out
+  // 2. Apply Fade Out
   if (item.fadeOutFrames > 0 && frame > item.durationInFrames - item.fadeOutFrames) {
     effectiveVolume = interpolate(
       frame,
       [item.durationInFrames - item.fadeOutFrames, item.durationInFrames],
-      [item.baseVolume, 0],
+      [effectiveVolume, 0],
       {
         extrapolateLeft: 'clamp',
         extrapolateRight: 'clamp',
       }
     );
+  }
+
+  // 3. Dynamic Auto-Ducking for Background Music during Voiceover
+  if (item.type === 'music' && voiceIntervals.length > 0) {
+    const globalFrame = item.startFrame + frame;
+    const rampFrames = Math.max(1, Math.round(0.3 * fps)); // 300ms smooth transition ramp
+    let duckFactor = 1.0;
+
+    for (const v of voiceIntervals) {
+      if (globalFrame >= v.startFrame && globalFrame <= v.endFrame) {
+        // Deep inside voiceover: duck to 25% volume
+        duckFactor = 0.25;
+        break;
+      } else if (globalFrame >= v.startFrame - rampFrames && globalFrame < v.startFrame) {
+        // Ramping down into speech
+        const factor = interpolate(
+          globalFrame,
+          [v.startFrame - rampFrames, v.startFrame],
+          [1.0, 0.25],
+          { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }
+        );
+        duckFactor = Math.min(duckFactor, factor);
+      } else if (globalFrame > v.endFrame && globalFrame <= v.endFrame + rampFrames) {
+        // Ramping back up after speech
+        const factor = interpolate(
+          globalFrame,
+          [v.endFrame, v.endFrame + rampFrames],
+          [0.25, 1.0],
+          { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }
+        );
+        duckFactor = Math.min(duckFactor, factor);
+      }
+    }
+
+    effectiveVolume *= duckFactor;
   }
 
   return (
@@ -67,9 +112,10 @@ const RemotionAudioSequenceItem: React.FC<{ item: RemotionAudioItem }> = ({ item
     >
       <Audio
         src={item.src}
-        startFrom={item.startFromFrame || 0}
+        trimBefore={item.startFromSec || 0}
         playbackRate={item.playbackRate || 1.0}
         volume={effectiveVolume}
+        disallowFallbackToHtml5Audio
       />
     </Sequence>
   );
@@ -116,13 +162,14 @@ const RemotionVisualSequenceItem: React.FC<{ item: RemotionVisualItem }> = ({ it
         {item.type === 'video' && item.src && (
           <Video
             src={item.src}
-            startFrom={item.startFromFrame || 0}
+            trimBefore={item.startFromSec || 0}
             playbackRate={item.playbackRate || 1.0}
             style={{
               maxWidth: '100vw',
               maxHeight: '100vh',
-              objectFit: transform.fit === 'cover' ? 'cover' : 'contain',
+              objectFit: (transform.fit === 'cover' ? 'cover' : 'contain') as any,
             }}
+            disallowFallbackToOffthreadVideo
           />
         )}
 
@@ -179,10 +226,23 @@ export const MuejamRemotionComposition: React.FC<RemotionProjectCompositionProps
   const {
     width = 1920,
     height = 1080,
+    fps = 30,
     background = '#070D18',
     visualItems = [],
     audioItems = [],
+    audioDuckingEnabled = true,
   } = effectiveProps;
+
+  // Extract all voice intervals for dynamic Auto Ducking
+  const voiceIntervals: VoiceInterval[] = useMemo(() => {
+    if (!audioDuckingEnabled) return [];
+    return audioItems
+      .filter((a) => (a.type === 'voice' || a.type === 'audio') && !a.isMuted)
+      .map((a) => ({
+        startFrame: a.startFrame,
+        endFrame: a.startFrame + a.durationInFrames,
+      }));
+  }, [audioItems, audioDuckingEnabled]);
 
   return (
     <AbsoluteFill
@@ -202,9 +262,14 @@ export const MuejamRemotionComposition: React.FC<RemotionProjectCompositionProps
         <RemotionVisualSequenceItem key={visualItem.id} item={visualItem} />
       ))}
 
-      {/* 2. Audio Tracks (Voiceover, Music, SFX, Video Soundtracks) */}
+      {/* 2. Audio Tracks (Voiceover, Music, SFX, Video Soundtracks) with Auto-Ducking */}
       {audioItems.map((audioItem) => (
-        <RemotionAudioSequenceItem key={audioItem.id} item={audioItem} />
+        <RemotionAudioSequenceItem
+          key={audioItem.id}
+          item={audioItem}
+          voiceIntervals={voiceIntervals}
+          fps={fps}
+        />
       ))}
     </AbsoluteFill>
   );

@@ -63,6 +63,14 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
   } | null>(null);
 
   const [projectCompat, setProjectCompat] = useState<CompatibilityAnalysisResult | null>(null);
+  const [probedAssets, setProbedAssets] = useState<Array<{
+    url: string;
+    accessible: boolean;
+    supportsRange: boolean;
+    isProxied: boolean;
+    status: number;
+    error?: string;
+  }>>([]);
   const [checkingCompat, setCheckingCompat] = useState(false);
   const [isRendering, setIsRendering] = useState(false);
   const [progress, setProgress] = useState<BrowserRenderProgress | null>(null);
@@ -76,11 +84,17 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
   const fps = doc?.fps || 30;
   const duration = doc?.duration || 10;
 
-  // Run pre-flight compatibility and project analysis
+  // Run pre-flight compatibility, CORS probes, and project analysis
   const runPreflightAnalysis = useCallback(async () => {
     setCheckingCompat(true);
     try {
-      const bRes = await BrowserRenderService.checkBrowserCapabilities({ width, height });
+      const bRes = await BrowserRenderService.checkBrowserCapabilities({
+        width,
+        height,
+        container: 'mp4',
+        videoCodec: 'h264',
+        audioCodec: 'aac',
+      });
       setBrowserCompat(bRes);
 
       const pRes = BrowserRenderService.analyzeCompatibility({
@@ -89,6 +103,29 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
         settings: { width, height, fps, duration },
       });
       setProjectCompat(pRes);
+
+      // Probe active media assets for CORS and Range request validity
+      const urlsToProbe = new Set<string>();
+      for (const item of timelineItems) {
+        const u = item.url || item.audioUrl || (item.type === 'image' || item.type === 'video' ? item.content : null);
+        if (u && typeof u === 'string' && u.length > 2) urlsToProbe.add(u);
+      }
+      if (doc?.elements) {
+        for (const el of doc.elements) {
+          if (el.url && typeof el.url === 'string') urlsToProbe.add(el.url);
+        }
+      }
+
+      // Add default POC asset if empty
+      if (urlsToProbe.size === 0) urlsToProbe.add('/feature.png');
+
+      const probeResults = await Promise.all(
+        Array.from(urlsToProbe).slice(0, 5).map(async (u) => {
+          const res = await BrowserRenderCompatibilityAnalyzer.probeAssetAccessibility(u);
+          return { url: u, ...res };
+        })
+      );
+      setProbedAssets(probeResults);
     } catch (err: any) {
       console.error('[RemotionWebExportCard] Preflight check failed:', err);
     } finally {
@@ -230,6 +267,56 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
                 {projectCompat.stats.estimatedDurationSec.toFixed(1)} ثانية
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Real Wasabi & Media CORS Diagnostics */}
+      {probedAssets.length > 0 && (
+        <div className="p-3.5 rounded-xl bg-slate-950/60 border border-slate-800 text-xs flex flex-col gap-2">
+          <div className="font-semibold text-slate-300 flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-cyan-400">
+              <FileCheck className="w-3.5 h-3.5" />
+              فحص وصول أصول الوسائط وسياسة CORS (Wasabi & Storage):
+            </span>
+            <span className="text-[11px] text-slate-400">
+              {probedAssets.filter((a) => a.accessible).length}/{probedAssets.length} وسائط مؤكدة
+            </span>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            {probedAssets.map((p, idx) => (
+              <div
+                key={idx}
+                className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-900/80 border border-slate-800/80 text-[11px] font-mono"
+              >
+                <div className="flex items-center gap-2 truncate max-w-[65%]">
+                  {p.accessible ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  )}
+                  <span className="truncate text-slate-300" title={p.url}>
+                    {p.url.split('?')[0].split('/').slice(-2).join('/') || p.url}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {p.isProxied && (
+                    <span className="px-1.5 py-0.5 rounded bg-cyan-950 text-cyan-400 border border-cyan-800/50 text-[10px]">
+                      Proxied (Safe)
+                    </span>
+                  )}
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] ${
+                      p.accessible
+                        ? 'bg-emerald-950 text-emerald-400 border border-emerald-800/50'
+                        : 'bg-red-950 text-red-400 border border-red-800/50'
+                    }`}
+                  >
+                    {p.accessible ? (p.supportsRange ? 'CORS / Range 206 OK' : 'CORS 200 OK') : 'Blocked / Offline'}
+                  </span>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}

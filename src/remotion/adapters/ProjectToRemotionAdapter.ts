@@ -37,6 +37,29 @@ export interface ProjectAdaptParams {
 
 export class ProjectToRemotionAdapter {
   /**
+   * Normalizes media URLs for browser WebCodecs rendering:
+   * - Relative assets (e.g. /feature.png, /logos/...) stay as-is.
+   * - Already proxied URLs (/api/asset-proxy?...) stay as-is.
+   * - Direct S3/Wasabi or external URLs are routed through /api/asset-proxy
+   *   to guarantee valid CORS headers, Range request streaming, and zero credential leakage.
+   */
+  public static resolveBrowserAccessibleUrl(rawUrl: string): string {
+    if (!rawUrl || typeof rawUrl !== 'string') return '';
+    const trimmed = rawUrl.trim();
+    if (trimmed.startsWith('/') || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
+      return trimmed;
+    }
+    if (trimmed.includes('/api/asset-proxy')) {
+      return trimmed;
+    }
+    // Route remote S3 / Wasabi / external URLs through the secure asset-proxy
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return `/api/asset-proxy?url=${encodeURIComponent(trimmed)}`;
+    }
+    return trimmed;
+  }
+
+  /**
    * Adapts the complete project state deterministically into Remotion project props
    */
   public static adapt(params: ProjectAdaptParams): RemotionProjectCompositionProps {
@@ -86,7 +109,8 @@ export class ProjectToRemotionAdapter {
 
       // --- VISUAL TRACKS ---
       if (isVisualMedia) {
-        const sourceUrl = item.url || item.content || '';
+        const rawSource = item.url || item.content || '';
+        const sourceUrl = this.resolveBrowserAccessibleUrl(rawSource);
         const fitVal: 'cover' | 'contain' | 'fill' | 'native' =
           item.fit || (item.transform?.fit as any) || (layerIdx === 0 ? 'cover' : 'contain');
 
@@ -107,6 +131,7 @@ export class ProjectToRemotionAdapter {
           },
           src: sourceUrl,
           startFromFrame,
+          startFromSec: mediaOffsetSec,
           playbackRate: item.playbackRate ?? 1.0,
         });
 
@@ -119,6 +144,7 @@ export class ProjectToRemotionAdapter {
             startFrame,
             durationInFrames,
             startFromFrame,
+            startFromSec: mediaOffsetSec,
             baseVolume: item.volume !== undefined ? item.volume : 1.0,
             fadeInFrames: Math.round((item.fadeIn || 0) * fps),
             fadeOutFrames: Math.round((item.fadeOut || 0) * fps),
@@ -175,7 +201,8 @@ export class ProjectToRemotionAdapter {
 
       // --- AUDIO TRACKS ---
       if (isAudioMedia) {
-        const audioSrc = item.audioUrl || item.url || item.content || '';
+        const rawAudioSrc = item.audioUrl || item.url || item.content || '';
+        const audioSrc = this.resolveBrowserAccessibleUrl(rawAudioSrc);
         if (audioSrc) {
           const audioType: 'voice' | 'music' | 'sfx' | 'audio' =
             item.type === 'voice' || item.sourceType === 'ai_voice'
@@ -193,6 +220,7 @@ export class ProjectToRemotionAdapter {
             startFrame,
             durationInFrames,
             startFromFrame,
+            startFromSec: mediaOffsetSec,
             baseVolume: item.volume !== undefined ? item.volume : 1.0,
             fadeInFrames: Math.round((item.fadeIn || 0) * fps),
             fadeOutFrames: Math.round((item.fadeOut || 0) * fps),
@@ -258,6 +286,8 @@ export class ProjectToRemotionAdapter {
       background,
       visualItems,
       audioItems,
+      audioDuckingEnabled: true,
     };
   }
 }
+
