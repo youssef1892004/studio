@@ -282,7 +282,7 @@ export class BrowserRenderCompatibilityAnalyzer {
 
     for (const el of doc.elements) {
       // Check for backdrop-filter
-      if (el.style && (el.style as any).backdropFilter) {
+      if ((el as any).style && (el as any).style.backdropFilter) {
         issues.push({
           id: `unsupported-backdrop-filter-${el.id}`,
           category: 'css',

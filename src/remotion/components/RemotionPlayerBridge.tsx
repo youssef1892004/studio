@@ -57,6 +57,13 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
     const player = playerRef.current;
     if (!player) return;
 
+    // Send initial frame notification if not yet notified
+    const initialFrame = player.getCurrentFrame();
+    if (lastNotifiedFrameRef.current === -1) {
+      lastNotifiedFrameRef.current = initialFrame;
+      onFrameUpdateRef.current?.(initialFrame, initialFrame / fps);
+    }
+
     const onFrame = () => {
       const frame = player.getCurrentFrame();
 
@@ -83,6 +90,19 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
       player.removeEventListener('pause', onPause);
     };
   }, [fps]);
+
+  // Clamp currentFrame if composition durationInFrames shortens
+  useEffect(() => {
+    if (currentFrame >= durationInFrames && durationInFrames > 0) {
+      const clamped = Math.max(0, durationInFrames - 1);
+      playerRef.current?.seekTo(clamped);
+      setCurrentFrame(clamped);
+      if (lastNotifiedFrameRef.current !== clamped) {
+        lastNotifiedFrameRef.current = clamped;
+        onFrameUpdateRef.current?.(clamped, clamped / fps);
+      }
+    }
+  }, [durationInFrames, fps, currentFrame]);
 
   const handleTogglePlay = useCallback(() => {
     const player = playerRef.current;
@@ -156,9 +176,9 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
         dir="ltr"
         style={{ direction: 'ltr' }}
       >
-        <Player
+        <Player<any, MotionGraphicsRemotionCompositionProps>
           ref={playerRef}
-          component={MotionGraphicsRemotionComposition as React.ComponentType<any>}
+          component={MotionGraphicsRemotionComposition}
           inputProps={remotionProps}
           durationInFrames={durationInFrames}
           compositionWidth={width}

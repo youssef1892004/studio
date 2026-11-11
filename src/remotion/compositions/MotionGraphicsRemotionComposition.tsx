@@ -10,7 +10,9 @@ import { useCurrentFrame, AbsoluteFill } from 'remotion';
 import { RemotionMotionGraphicsProps } from '../types';
 import { MotionGraphicsElementView } from '../components/MotionGraphicsElementView';
 
-export type MotionGraphicsRemotionCompositionProps = RemotionMotionGraphicsProps;
+export type MotionGraphicsRemotionCompositionProps = RemotionMotionGraphicsProps & {
+  props?: RemotionMotionGraphicsProps;
+};
 
 export const MotionGraphicsRemotionComposition: React.FC<MotionGraphicsRemotionCompositionProps> = (rawProps) => {
   // Support both direct inputProps={remotionProps} and nested inputProps={{ props: remotionProps }}

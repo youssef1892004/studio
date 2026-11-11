@@ -81,6 +81,7 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
   const [progress, setProgress] = useState<BrowserRenderProgress | null>(null);
   const [exportResult, setExportResult] = useState<BrowserRenderResult | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
+  const [preflightError, setPreflightError] = useState<string | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const runningPreflightFingerprintRef = useRef<string | null>(null);
@@ -92,17 +93,37 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
   const fps = doc?.fps || 30;
   const duration = doc?.duration || 10;
 
-  // Compute a stable, deterministic fingerprint of the project inputs
+  // Cleanup active export on component unmount to prevent background resource leaks
+  useEffect(() => {
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+    };
+  }, []);
+
+  // Compute a comprehensive, deterministic fingerprint of the project inputs
   const preflightFingerprint = useMemo(() => {
     const docId = doc?.id || 'no-doc';
+    const bgMedia = doc?.backgroundMediaUrl || '';
+    const bgColor = doc?.backgroundColor || '';
     const elementsSummary = (doc?.elements || [])
-      .map((el) => `${el.id}:${el.type}:${el.url || ''}`)
+      .map((el) => {
+        const elUrl = el.url || (el as any).mediaUrl || (el as any).src || (el.type === 'image' || el.type === 'video' ? el.content : '') || '';
+        const elText = el.type === 'text' ? (el.content || '') : '';
+        const elBf = (el as any).style?.backdropFilter ? 'bf' : '';
+        return `${el.id}:${el.type}:${elUrl}:${elText}:${elBf}`;
+      })
       .join(';');
     const itemsSummary = (timelineItems || [])
-      .map((it) => `${it.id}:${it.type}:${it.start}:${it.duration}:${it.url || it.audioUrl || ''}:${it.volume ?? 1}:${it.isMuted ? 1 : 0}`)
+      .map((it) => {
+        const itUrl = it.url || it.audioUrl || (it.type === 'image' || it.type === 'video' || it.type === 'audio' || it.type === 'voice' || it.type === 'music' || it.type === 'sfx' ? it.content : '') || '';
+        const itText = it.type === 'text' || it.type === 'subtitle' ? (it.content || '') : '';
+        return `${it.id}:${it.type}:${it.start}:${it.duration}:${itUrl}:${itText}:${it.volume ?? 1}:${it.isMuted ? 1 : 0}`;
+      })
       .join(';');
-    return `${docId}|${width}x${height}@${fps}|${duration}|d[${elementsSummary}]|t[${itemsSummary}]`;
-  }, [doc?.id, doc?.elements, timelineItems, width, height, fps, duration]);
+    return `${docId}|${bgMedia}|${bgColor}|${width}x${height}@${fps}|${duration}|d[${elementsSummary}]|t[${itemsSummary}]`;
+  }, [doc?.id, doc?.backgroundMediaUrl, doc?.backgroundColor, doc?.elements, timelineItems, width, height, fps, duration]);
 
   // Execute pre-flight compatibility and CORS probes idempotently
   useEffect(() => {
@@ -125,6 +146,7 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
 
     let isMounted = true;
     setCheckingCompat(true);
+    setPreflightError(null);
 
     async function executePreflight() {
       try {
@@ -149,12 +171,16 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
         // Probe active media assets for CORS and Range request validity
         const urlsToProbe = new Set<string>();
         for (const item of timelineItems) {
-          const u = item.url || item.audioUrl || (item.type === 'image' || item.type === 'video' ? item.content : null);
+          const u = item.url || item.audioUrl || (item.type === 'image' || item.type === 'video' || item.type === 'audio' || item.type === 'voice' || item.type === 'music' || item.type === 'sfx' ? item.content : null);
           if (u && typeof u === 'string' && u.length > 2) urlsToProbe.add(u);
+        }
+        if (doc?.backgroundMediaUrl) {
+          urlsToProbe.add(doc.backgroundMediaUrl);
         }
         if (doc?.elements) {
           for (const el of doc.elements) {
-            if (el.url && typeof el.url === 'string') urlsToProbe.add(el.url);
+            const u = el.url || (el as any).mediaUrl || (el as any).src || (el.type === 'image' || el.type === 'video' ? el.content : null);
+            if (u && typeof u === 'string' && u.length > 2) urlsToProbe.add(u);
           }
         }
         if (urlsToProbe.size === 0) urlsToProbe.add('/feature.png');
@@ -175,6 +201,7 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
       } catch (err: any) {
         if (!abortController.signal.aborted && isMounted) {
           console.error('[RemotionWebExportCard] Preflight check failed:', err);
+          setPreflightError(err?.message || 'فشل فحص التوافق المسبق');
         }
       } finally {
         if (!abortController.signal.aborted && isMounted) {
@@ -455,10 +482,10 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
       )}
 
       {/* Errors */}
-      {renderError && (
+      {(renderError || preflightError) && (
         <div className="p-4 rounded-xl bg-red-950/50 border border-red-800/60 text-red-300 text-xs flex items-center gap-2">
           <XCircle className="w-4 h-4 text-red-400 shrink-0" />
-          <span>{renderError}</span>
+          <span>{renderError || preflightError}</span>
         </div>
       )}
 
