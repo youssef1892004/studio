@@ -102,37 +102,37 @@ export default function RemotionPocPage() {
         </div>
 
         {/* Browser-Side In-Memory Export Card (@remotion/web-renderer) */}
-        <RemotionWebExportCard document={sample.nativeDocument} />
+        <RemotionWebExportCard document={sample.nativeDocument} title="arabic-explainer-10s" />
 
         {/* Architecture Diagnostics */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           <div className="p-5 rounded-2xl bg-slate-900/40 border border-slate-800/80 flex flex-col gap-2">
             <div className="flex items-center gap-2 text-cyan-400 font-semibold text-sm">
               <Code2 className="w-4 h-4" />
-              <span>مسار البيانات (Data Flow)</span>
+              <span>مسار رندرة المتصفح (Client-Side Pipeline)</span>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Native Timeline ← MotionGraphicsDocument ← MotionGraphicsToRemotionAdapter ← Remotion Composition ← Frame Clock
+              Native Timeline ← MotionGraphicsDocument ← ProjectToRemotionAdapter ← MuejamRemotionComposition ← renderMediaOnWeb() ← WebCodecs MP4
             </p>
           </div>
 
           <div className="p-5 rounded-2xl bg-slate-900/40 border border-slate-800/80 flex flex-col gap-2">
             <div className="flex items-center gap-2 text-emerald-400 font-semibold text-sm">
               <ShieldCheck className="w-4 h-4" />
-              <span>استقلالية النظام (Zero Regressions)</span>
+              <span>حماية التايملاين الأصلي (Zero Regressions)</span>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
-              التايملاين الأصلي، الـ Export الحقيقي، ونظام الذكاء الاصطناعي ومكتبة الصوت تعمل بنسبة 100% كما هي دون أي مساس.
+              التايملاين الأصلي، الـ Export الحقيقي عبر FFmpeg، ونظام الذكاء الاصطناعي ومكتبة الصوت تعمل بنسبة 100% كما هي دون أي مساس.
             </p>
           </div>
 
           <div className="p-5 rounded-2xl bg-slate-900/40 border border-slate-800/80 flex flex-col gap-2">
             <div className="flex items-center gap-2 text-purple-400 font-semibold text-sm">
               <Cpu className="w-4 h-4" />
-              <span>جاهزية الرندرة المحلية (Local Export)</span>
+              <span>فاحص التوافق المسبق (Compatibility Preflight)</span>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
-              مهيأ للربط المباشر مع <span className="font-mono text-slate-300">@remotion/renderer</span> لإنتاج ملفات MP4 محلية بدقة 4K.
+              فحص شامل لتوافق WebCodecs وH.264 وAAC، مع تحليل قيود CSS Canvas لضمان عدم تصدير أي فيديو ناقص أو تالف بصمت.
             </p>
           </div>
         </div>
