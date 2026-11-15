@@ -19,9 +19,15 @@ const MAX_VIDEO_SIZE = 250 * 1024 * 1024;   // 250 MB
 
 export async function POST(req: Request) {
     try {
-        const userId = await getUserId(req);
+        let userId = await getUserId(req);
         if (!userId) {
-            return NextResponse.json({ error: "Unauthorized: Authentication required to upload files" }, { status: 401 });
+            // In local development mode, allow guest/dev uploads so developers testing
+            // the studio locally are not blocked when unauthenticated.
+            if (process.env.NODE_ENV === 'development') {
+                userId = 'dev-user';
+            } else {
+                return NextResponse.json({ error: "Unauthorized: Authentication required to upload files" }, { status: 401 });
+            }
         }
 
         const formData = await req.formData();
@@ -58,7 +64,11 @@ export async function POST(req: Request) {
         if (projectId && projectId !== 'global_effects') {
             const ownership = await verifyProjectOwnership(req, projectId);
             if (!ownership.authorized) {
-                return NextResponse.json({ error: ownership.error }, { status: ownership.status });
+                if (process.env.NODE_ENV === 'development') {
+                    console.warn(`[Upload API] Bypassing project ownership check for ${projectId} in development mode.`);
+                } else {
+                    return NextResponse.json({ error: ownership.error }, { status: ownership.status });
+                }
             }
         }
 

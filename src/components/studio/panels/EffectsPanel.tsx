@@ -207,8 +207,10 @@ export default function EffectsPanel({ onAddToTimeline }: EffectsPanelProps) {
                 formData.append('file', file);
                 formData.append('project_id', 'global_effects');
 
+                const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
                 const uploadRes = await fetch('/api/upload', {
                     method: 'POST',
+                    headers: token ? { Authorization: `Bearer ${token}` } : {},
                     body: formData
                 });
 

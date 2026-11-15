@@ -65,8 +65,10 @@ export function useQuickUpload(state: StudioState, addItems: AddTimelineItems) {
           if (state.projectId) {
             uploadFormData.append("project_id", state.projectId);
           }
+          const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
           const uploadRes = await fetch("/api/upload", {
             method: "POST",
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
             body: uploadFormData,
           });
           if (uploadRes.ok) {

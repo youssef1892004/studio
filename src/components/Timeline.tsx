@@ -1573,8 +1573,10 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 formData.append('project_id', projectId);
 
                 try {
+                    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
                     const res = await fetch('/api/upload', {
                         method: 'POST',
+                        headers: token ? { Authorization: `Bearer ${token}` } : {},
                         body: formData
                     });
                     if (res.ok) {

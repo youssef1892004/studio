@@ -636,8 +636,12 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
         formData.append("file", file);
         formData.append("project_id", project?.id || "temp");
 
+        const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
         const xhr = new XMLHttpRequest();
         xhr.open("POST", "/api/upload");
+        if (token) {
+          xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+        }
 
         xhr.upload.onprogress = (e) => {
           if (e.lengthComputable) {
