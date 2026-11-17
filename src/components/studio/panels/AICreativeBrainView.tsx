@@ -1,0 +1,739 @@
+'use client';
+
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  Brain,
+  Sparkles,
+  Film,
+  Camera,
+  Palette,
+  Layers,
+  Music,
+  Mic,
+  Volume2,
+  Download,
+  Save,
+  ChevronDown,
+  ChevronUp,
+  AlertCircle,
+  Loader2,
+  CheckCircle2,
+  ArrowRightLeft,
+  Cpu,
+  LayoutGrid,
+} from 'lucide-react';
+import toast from 'react-hot-toast';
+import type { StudioController } from '../studio-page/hooks/useStudioController';
+import {
+  CreativeAspectRatio,
+  CreativeAvailableAssetInput,
+  CreativeBriefInput,
+  CreativeLanguage,
+  CreativeProductionPlan,
+  CreativeScenePlan,
+} from '@/lib/creative-brain/types';
+import {
+  serializeCreativeProductionPlan,
+  validateCreativeProductionPlan,
+} from '@/lib/creative-brain/validator';
+import { buildSceneCompilerContract, extractAssetRequirements } from '@/lib/creative-brain/handoff';
+
+export interface AICreativeBrainViewProps {
+  studio: StudioController;
+  uiLang: 'ar' | 'en';
+  sharedBrief: string;
+  onBriefChange: (next: string) => void;
+  sharedDuration: number;
+  onDurationChange: (next: number) => void;
+  sharedAspectRatio: CreativeAspectRatio;
+  onAspectRatioChange: (next: CreativeAspectRatio) => void;
+  sharedLogoUrl?: string;
+  availableAssets: CreativeAvailableAssetInput[];
+  onReturnToDirector: () => void;
+}
+
+const VIDEO_PURPOSES = [
+  { id: 'product_launch', labelAr: 'إطلاق منتج / ميزة', labelEn: 'Product / Feature Launch' },
+  { id: 'brand_story', labelAr: 'قصة علامة تجارية', labelEn: 'Brand Storytelling' },
+  { id: 'educational_explainer', labelAr: 'شرح تعليمي عميق', labelEn: 'Educational Explainer' },
+  { id: 'social_hook_ad', labelAr: 'إعلان سوشيال سريع', labelEn: 'High-Retention Social Ad' },
+  { id: 'documentary_mini', labelAr: 'محتوى وثائقي قصير', labelEn: 'Mini Documentary' },
+  { id: 'manifesto', labelAr: 'بيان بصري / رؤية', labelEn: 'Visual Manifesto' },
+];
+
+const PLATFORMS = [
+  { id: 'youtube', label: 'YouTube' },
+  { id: 'instagram_reels', label: 'Instagram Reels' },
+  { id: 'tiktok', label: 'TikTok' },
+  { id: 'linkedin', label: 'LinkedIn' },
+  { id: 'web_hero', label: 'Web Hero / Landing' },
+];
+
+export function AICreativeBrainView({
+  studio,
+  uiLang,
+  sharedBrief,
+  onBriefChange,
+  sharedDuration,
+  onDurationChange,
+  sharedAspectRatio,
+  onAspectRatioChange,
+  sharedLogoUrl,
+  availableAssets,
+  onReturnToDirector,
+}: AICreativeBrainViewProps) {
+  const isAr = uiLang === 'ar';
+  const t = useCallback((ar: string, en: string) => (uiLang === 'ar' ? ar : en), [uiLang]);
+
+  const [targetAudience, setTargetAudience] = useState('');
+  const [videoPurpose, setVideoPurpose] = useState('product_launch');
+  const [platform, setPlatform] = useState('youtube');
+  const [languageMode, setLanguageMode] = useState<CreativeLanguage>('auto');
+
+  const [brandName, setBrandName] = useState('');
+  const [toneOfVoice, setToneOfVoice] = useState('');
+  const [primaryColor, setPrimaryColor] = useState('');
+  const [accentColor, setAccentColor] = useState('');
+
+  const [aestheticDirection, setAestheticDirection] = useState('');
+  const [pacingPreference, setPacingPreference] = useState<
+    'auto' | 'contemplative' | 'balanced' | 'energetic' | 'rapid'
+  >('auto');
+  const [colorMood, setColorMood] = useState('');
+
+  const [showAdvancedBrief, setShowAdvancedBrief] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [plan, setPlan] = useState<CreativeProductionPlan | null>(
+    () => studio.aiMetadata?.creativeProductionPlan || null
+  );
+  const [expandedSceneId, setExpandedSceneId] = useState<string | null>(null);
+
+  // Sync saved project plan if project loads asynchronously
+  useEffect(() => {
+    const saved = studio.aiMetadata?.creativeProductionPlan;
+    if (saved && (!plan || plan.planId !== saved.planId)) {
+      setPlan(saved);
+      if (saved.scenes?.[0]?.sceneId) {
+        setExpandedSceneId(saved.scenes[0].sceneId);
+      }
+    }
+  }, [studio.aiMetadata?.creativeProductionPlan, plan]);
+
+  const persistPlanToProject = useCallback(
+    (nextPlan: CreativeProductionPlan, showToast = false) => {
+      if (!studio.setAiMetadata) return;
+      const existingHistory = studio.aiMetadata?.creativePlanHistory || [];
+      const historyEntry = {
+        planId: nextPlan.planId,
+        title: nextPlan.title,
+        createdAt: nextPlan.createdAt,
+        sceneCount: nextPlan.scenes.length,
+        schemaVersion: nextPlan.schemaVersion,
+      };
+      const filtered = existingHistory.filter((item) => item.planId !== nextPlan.planId);
+
+      studio.setAiMetadata({
+        ...(studio.aiMetadata || {}),
+        generationPrompt: sharedBrief.trim(),
+        creativeDirection: nextPlan.creativeDirection.overallCreativeConcept,
+        generatedAt: nextPlan.createdAt,
+        creativeProductionPlan: nextPlan,
+        creativePlanHistory: [historyEntry, ...filtered].slice(0, 10),
+      });
+
+      if (showToast) {
+        toast.success(
+          t('تم حفظ خطة الإنتاج الإبداعية داخل المشروع', 'CreativeProductionPlan saved to project metadata'),
+          { icon: '💾' }
+        );
+      }
+    },
+    [studio, sharedBrief, t]
+  );
+
+  const handleGenerateCreativePlan = async () => {
+    const trimmedBrief = sharedBrief.trim();
+    if (trimmedBrief.length < 5) {
+      setErrorMsg(t('يرجى إدخال وصف أو فكرة واضحة للفيديو (5 أحرف على الأقل)', 'Please enter a video brief (at least 5 characters)'));
+      return;
+    }
+
+    setIsGenerating(true);
+    setErrorMsg(null);
+
+    try {
+      const payload: CreativeBriefInput = {
+        brief: trimmedBrief,
+        targetAudience:
+          targetAudience.trim() ||
+          t('الجمهور المستهدف المستنتج من الفكرة', 'Target audience implied by brief'),
+        videoPurpose,
+        language: languageMode,
+        durationSec: sharedDuration,
+        platform,
+        aspectRatio: sharedAspectRatio,
+        brandIdentity: {
+          brandName: brandName.trim() || undefined,
+          toneOfVoice: toneOfVoice.trim() || undefined,
+          primaryColor: primaryColor.trim() || undefined,
+          accentColor: accentColor.trim() || undefined,
+          logoUrl: sharedLogoUrl || undefined,
+        },
+        visualPreferences: {
+          aestheticDirection: aestheticDirection.trim() || undefined,
+          pacingPreference,
+          colorMood: colorMood.trim() || undefined,
+        },
+        availableAssets: availableAssets.length > 0 ? availableAssets : undefined,
+        projectId: studio.projectId || undefined,
+      };
+
+      const res = await fetch('/api/ai/creative-brain/plan', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(studio.token ? { Authorization: `Bearer ${studio.token}` } : {}),
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.plan) {
+        throw new Error(
+          data.error || t('فشل العقل الإبداعي في توليد الخطة', 'AI Creative Brain failed to generate plan')
+        );
+      }
+
+      const generated: CreativeProductionPlan = data.plan;
+      const clientValidation = validateCreativeProductionPlan(generated);
+      if (!clientValidation.valid) {
+        throw new Error(
+          `Schema validation failed: ${clientValidation.errors.map((e) => e.message).join('; ')}`
+        );
+      }
+
+      setPlan(generated);
+      setExpandedSceneId(generated.scenes[0]?.sceneId || null);
+      persistPlanToProject(generated, false);
+
+      toast.success(
+        t(
+          `تم توليد خطة إبداعية أصيلة (${generated.scenes.length} مشاهد عبر ${generated.modelAttribution.model})`,
+          `Generated original CreativeProductionPlan (${generated.scenes.length} scenes via ${generated.modelAttribution.model})`
+        ),
+        { icon: '🧠' }
+      );
+    } catch (err: any) {
+      console.error('[AICreativeBrainView] Error:', err);
+      setErrorMsg(err?.message || t('حدث خطأ أثناء الاتصال بنموذج الذكاء الاصطناعي', 'Error calling AI model'));
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleExportJson = () => {
+    if (!plan) return;
+    const json = serializeCreativeProductionPlan(plan);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${plan.planId}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const downstreamAssetsCount = plan ? extractAssetRequirements(plan).length : 0;
+  const compilerPreview = plan ? buildSceneCompilerContract(plan) : null;
+
+  return (
+    <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar">
+      {/* Architecture Context Banner */}
+      <div className="p-3 rounded-2xl bg-gradient-to-br from-violet-500/15 via-[#111B2B] to-[#00B4D8]/10 border border-violet-400/30 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Brain className="w-4 h-4 text-violet-300 shrink-0" />
+            <span className="text-xs font-bold text-white truncate">
+              {t('العقل الإبداعي الذكي — Phase 1', 'AI Creative Brain — Phase 1 Architecture')}
+            </span>
+          </div>
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-violet-500/20 text-violet-200 border border-violet-400/30 shrink-0">
+            v1.0.0 • Real LLM
+          </span>
+        </div>
+        <p className="text-[11px] text-gray-300 leading-relaxed">
+          {t(
+            'يصمّم المخرج الإبداعي رؤية بصرية وقصصية أصلية من فكرتك دون التقيد بقوالب ثابتة، مع تخطيط التكوين والكاميرا والصوت والانتقالات.',
+            'Reasons directly from your creative brief as a film & motion director—devising original compositions, camera language, pacing, and audio sync without fixed layout templates.'
+          )}
+        </p>
+        {availableAssets.length > 0 && (
+          <div className="flex items-center justify-between text-[10px] text-cyan-300 pt-1 border-t border-white/10">
+            <span>
+              ✓ {t(`منقول من المشروع: ${availableAssets.length} أصل وسائط`, `Inherited context: ${availableAssets.length} project asset(s)`)}
+            </span>
+            <button
+              type="button"
+              onClick={onReturnToDirector}
+              className="text-gray-300 hover:text-white underline"
+            >
+              {t('العودة لإدارة الأصول', 'Manage Assets')}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Creative Brief Input Form (Bidirectionally Linked to Shared Context) */}
+      <div className="p-3.5 rounded-2xl bg-[#111B2B]/90 border border-white/10 space-y-3">
+        <div className="space-y-1">
+          <label className="text-xs font-bold text-white flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-violet-300" />
+            {t('الفكرة أو الموجز الإبداعي (Creative Brief)', 'Creative Video Brief')}
+          </label>
+          <textarea
+            value={sharedBrief}
+            onChange={(e) => onBriefChange(e.target.value)}
+            rows={4}
+            placeholder={t(
+              'صف المشروع، المنتج، الرسالة الجوهرية، أو الشعور المطلوب...',
+              'Describe your concept, product essence, audience emotion, or key message...'
+            )}
+            className="w-full rounded-xl bg-[#090F18] border border-white/10 focus:border-violet-400 p-2.5 text-xs text-white placeholder-gray-500 resize-none outline-none"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="space-y-1">
+            <label className="text-[11px] font-semibold text-gray-300 block">
+              {t('الجمهور المستهدف', 'Target Audience')}
+            </label>
+            <input
+              type="text"
+              value={targetAudience}
+              onChange={(e) => setTargetAudience(e.target.value)}
+              placeholder={t('مثال: مؤسسو الشركات الناشئة، الأمهات...', 'e.g. Founders, Gen-Z creators, enterprise CTOs...')}
+              className="w-full rounded-lg bg-[#090F18] border border-white/10 px-2.5 py-1.5 text-xs text-white outline-none focus:border-violet-400"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[11px] font-semibold text-gray-300 block">
+              {t('الهدف من الفيديو', 'Video Purpose')}
+            </label>
+            <select
+              value={videoPurpose}
+              onChange={(e) => setVideoPurpose(e.target.value)}
+              className="w-full rounded-lg bg-[#090F18] border border-white/10 px-2.5 py-1.5 text-xs text-white outline-none focus:border-violet-400"
+            >
+              {VIDEO_PURPOSES.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {isAr ? p.labelAr : p.labelEn}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          <div className="space-y-1">
+            <label className="text-[10px] text-gray-400 block">{t('المنصة', 'Platform')}</label>
+            <select
+              value={platform}
+              onChange={(e) => setPlatform(e.target.value)}
+              className="w-full rounded-lg bg-[#090F18] border border-white/10 px-2 py-1.5 text-[11px] text-white outline-none"
+            >
+              {PLATFORMS.map((pl) => (
+                <option key={pl.id} value={pl.id}>
+                  {pl.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10px] text-gray-400 block">{t('الأبعاد', 'Ratio')}</label>
+            <select
+              value={sharedAspectRatio}
+              onChange={(e) => onAspectRatioChange(e.target.value as CreativeAspectRatio)}
+              className="w-full rounded-lg bg-[#090F18] border border-white/10 px-2 py-1.5 text-[11px] text-white outline-none"
+            >
+              <option value="16:9">16:9</option>
+              <option value="9:16">9:16</option>
+              <option value="1:1">1:1</option>
+              <option value="4:5">4:5</option>
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10px] text-gray-400 block">{t('المدة (ث)', 'Duration')}</label>
+            <select
+              value={sharedDuration}
+              onChange={(e) => onDurationChange(Number(e.target.value))}
+              className="w-full rounded-lg bg-[#090F18] border border-white/10 px-2 py-1.5 text-[11px] text-white outline-none"
+            >
+              {[15, 25, 30, 45, 60, 90].map((d) => (
+                <option key={d} value={d}>
+                  {d}s
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Collapsible Brand Identity & Visual Preferences */}
+        <div className="rounded-xl border border-white/10 bg-[#0A111C] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowAdvancedBrief((v) => !v)}
+            className="w-full px-3 py-2 flex items-center justify-between text-[11px] font-semibold text-gray-300 hover:text-white"
+          >
+            <span>{t('هوية العلامة وتفضيلات الرؤية الإخراجية', 'Brand Identity & Visual Preferences')}</span>
+            {showAdvancedBrief ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+
+          {showAdvancedBrief && (
+            <div className="p-3 pt-1 border-t border-white/10 space-y-2.5 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={brandName}
+                  onChange={(e) => setBrandName(e.target.value)}
+                  placeholder={t('اسم العلامة التجارية', 'Brand Name')}
+                  className="rounded-lg bg-[#090F18] border border-white/10 px-2.5 py-1.5 text-[11px] text-white outline-none"
+                />
+                <input
+                  type="text"
+                  value={toneOfVoice}
+                  onChange={(e) => setToneOfVoice(e.target.value)}
+                  placeholder={t('نبرة الخطاب (جريئة، هادئة...)', 'Tone of Voice (bold, serene...)')}
+                  className="rounded-lg bg-[#090F18] border border-white/10 px-2.5 py-1.5 text-[11px] text-white outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={primaryColor}
+                  onChange={(e) => setPrimaryColor(e.target.value)}
+                  placeholder={t('اللون الأساسي (#Hex اختياري)', 'Primary Color (#Hex optional)')}
+                  className="rounded-lg bg-[#090F18] border border-white/10 px-2.5 py-1.5 text-[11px] text-white outline-none font-mono"
+                />
+                <input
+                  type="text"
+                  value={accentColor}
+                  onChange={(e) => setAccentColor(e.target.value)}
+                  placeholder={t('لون التمييز (#Hex اختياري)', 'Accent Color (#Hex optional)')}
+                  className="rounded-lg bg-[#090F18] border border-white/10 px-2.5 py-1.5 text-[11px] text-white outline-none font-mono"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={languageMode}
+                  onChange={(e) => setLanguageMode(e.target.value as CreativeLanguage)}
+                  className="rounded-lg bg-[#090F18] border border-white/10 px-2.5 py-1.5 text-[11px] text-white outline-none"
+                >
+                  <option value="auto">{t('اللغة تلقائياً', 'Language: Auto')}</option>
+                  <option value="ar">{t('العربية (RTL)', 'Arabic (RTL)')}</option>
+                  <option value="en">{t('الإنجليزية (LTR)', 'English (LTR)')}</option>
+                  <option value="bilingual">{t('ثنائي اللغة', 'Bilingual')}</option>
+                </select>
+                <select
+                  value={pacingPreference}
+                  onChange={(e) => setPacingPreference(e.target.value as any)}
+                  className="rounded-lg bg-[#090F18] border border-white/10 px-2.5 py-1.5 text-[11px] text-white outline-none"
+                >
+                  <option value="auto">{t('إيقاع المونتاج: تلقائي', 'Pacing: AI Decides')}</option>
+                  <option value="contemplative">{t('هادئ / تأملي', 'Contemplative')}</option>
+                  <option value="balanced">{t('متوازن', 'Balanced')}</option>
+                  <option value="energetic">{t('حيوي / متصاعد', 'Energetic')}</option>
+                  <option value="rapid">{t('سريع / خاطف', 'Rapid Cuts')}</option>
+                </select>
+              </div>
+
+              <input
+                type="text"
+                value={aestheticDirection}
+                onChange={(e) => setAestheticDirection(e.target.value)}
+                placeholder={t('تفضيل جمالي (مثال: تحريري بأسلوب المجلات، سايبربانك، دافئ عضوي...)', 'Aesthetic Direction (e.g. Swiss editorial, tactile ceramic minimalism...)')}
+                className="w-full rounded-lg bg-[#090F18] border border-white/10 px-2.5 py-1.5 text-[11px] text-white outline-none"
+              />
+              <input
+                type="text"
+                value={colorMood}
+                onChange={(e) => setColorMood(e.target.value)}
+                placeholder={t('مزاج الألوان (مثال: تباين سينمائي ليلي، ألوان دافئة نهارية)', 'Color Mood (optional)')}
+                className="w-full rounded-lg bg-[#090F18] border border-white/10 px-2.5 py-1.5 text-[11px] text-white outline-none"
+              />
+            </div>
+          )}
+        </div>
+
+        {errorMsg && (
+          <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 flex items-start gap-2 text-red-200 text-[11px]">
+            <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        <button
+          type="button"
+          disabled={isGenerating || sharedBrief.trim().length < 5}
+          onClick={handleGenerateCreativePlan}
+          className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-violet-500 to-cyan-500 hover:from-violet-400 hover:to-cyan-400 disabled:opacity-50 text-slate-950 font-extrabold text-xs shadow-lg shadow-violet-500/20 flex items-center justify-center gap-2 transition-all cursor-pointer"
+        >
+          {isGenerating ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>{t('العقل الإبداعي يفكر ويصمم الخطة...', 'AI Creative Brain reasoning & composing plan...')}</span>
+            </>
+          ) : (
+            <>
+              <Brain className="w-4 h-4" />
+              <span>{t('توليد خطة الإنتاج الإبداعية (Real AI)', 'Generate CreativeProductionPlan (Real AI)')}</span>
+            </>
+          )}
+        </button>
+      </div>
+
+      {/* Rendered CreativeProductionPlan Output */}
+      {plan && (
+        <div className="space-y-3">
+          {/* Header & Actions */}
+          <div className="p-3.5 rounded-2xl bg-[#0D1626] border border-violet-400/30 space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-[10px] text-emerald-300 font-semibold">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Schema v{plan.schemaVersion} Validated</span>
+                  <span>•</span>
+                  <Cpu className="w-3 h-3 text-violet-300" />
+                  <span className="font-mono">{plan.modelAttribution.model}</span>
+                </div>
+                <h4 className="text-sm font-bold text-white mt-1">{plan.title}</h4>
+                <p className="text-[11px] text-gray-300 mt-0.5 leading-relaxed">{plan.logline}</p>
+              </div>
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-violet-500/20 text-violet-200 border border-violet-400/30 shrink-0">
+                {plan.scenes.length} {t('مشاهد', 'scenes')} • {plan.totalDurationSec}s
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5 text-[10px] text-gray-300">
+              <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10">
+                {plan.resolution.width}x{plan.resolution.height} ({plan.aspectRatio})
+              </span>
+              <span className="px-2 py-0.5 rounded bg-white/5 border border-white/10 font-mono">
+                {plan.modelAttribution.latencyMs}ms • {plan.modelAttribution.totalTokens || 0} tokens
+              </span>
+              <span className="px-2 py-0.5 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-200">
+                {downstreamAssetsCount} {t('أصل مطلوب لـ Asset Intelligence', 'asset reqs queued')}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => persistPlanToProject(plan, true)}
+                className="flex-1 py-1.5 px-2.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-200 text-[11px] font-semibold flex items-center justify-center gap-1.5"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{t('حفظ بالمشروع', 'Save to Project')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportJson}
+                className="py-1.5 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 text-[11px] font-semibold flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>JSON</span>
+              </button>
+              <button
+                type="button"
+                onClick={onReturnToDirector}
+                className="py-1.5 px-2.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 text-[11px] font-semibold flex items-center gap-1.5"
+              >
+                <ArrowRightLeft className="w-3.5 h-3.5" />
+                <span>{t('المخرج الكلاسيكي', 'Classic')}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* A. Creative Direction */}
+          <div className="p-3.5 rounded-2xl bg-[#111B2B]/90 border border-white/10 space-y-2.5 text-xs">
+            <div className="flex items-center gap-1.5 font-bold text-violet-300">
+              <Palette className="w-4 h-4" />
+              <span>{t('أ. الرؤية والتوجيه الإبداعي (Creative Direction)', 'A. Creative Direction')}</span>
+            </div>
+            <p className="text-[11px] text-white leading-relaxed">
+              <strong className="text-cyan-300">{t('المفهوم العام:', 'Concept:')}</strong>{' '}
+              {plan.creativeDirection.overallCreativeConcept}
+            </p>
+            <p className="text-[11px] text-gray-300 leading-relaxed">
+              <strong className="text-gray-200">{t('التوجه الفني:', 'Artistic Direction:')}</strong>{' '}
+              {plan.creativeDirection.artisticDirection}
+            </p>
+            <p className="text-[11px] text-gray-300 leading-relaxed">
+              <strong className="text-gray-200">{t('اللغة السينمائية:', 'Cinematic Language:')}</strong>{' '}
+              {plan.creativeDirection.cinematicLanguage}
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              {Object.entries(plan.creativeDirection.colorStrategy.palette).map(([k, hex]) => (
+                <div
+                  key={k}
+                  className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/30 border border-white/10 text-[10px]"
+                >
+                  <span className="w-2.5 h-2.5 rounded-full border border-white/20" style={{ backgroundColor: hex }} />
+                  <span className="text-gray-300">{k}</span>
+                </div>
+              ))}
+            </div>
+            <p className="text-[10px] text-gray-400">
+              <strong className="text-gray-300">{t('إيقاع المونتاج:', 'Editing Rhythm:')}</strong>{' '}
+              {plan.creativeDirection.editingRhythm.pacingProfile} (~
+              {plan.creativeDirection.editingRhythm.averageCutCadenceSec}s cadence) —{' '}
+              {plan.creativeDirection.editingRhythm.rhythmNotes}
+            </p>
+          </div>
+
+          {/* B. Storyboard Architecture */}
+          <div className="p-3.5 rounded-2xl bg-[#111B2B]/90 border border-white/10 space-y-2 text-xs">
+            <div className="flex items-center justify-between font-bold text-cyan-300">
+              <span className="flex items-center gap-1.5">
+                <Film className="w-4 h-4" />
+                <span>{t('ب. هيكلة الستوري بورد (Storyboard)', 'B. Storyboard Architecture')}</span>
+              </span>
+              <span className="text-[10px] font-mono text-gray-300">
+                {plan.storyboard.sceneCount} scenes
+              </span>
+            </div>
+            <p className="text-[11px] text-gray-200">
+              <strong>{t('القوس السردي:', 'Narrative Arc:')}</strong> {plan.storyboard.narrativeArc}
+            </p>
+            <p className="text-[11px] text-gray-400 leading-relaxed">
+              {plan.storyboard.sceneCountRationale}
+            </p>
+          </div>
+
+          {/* C. Scene-by-Scene Original Design */}
+          <div className="space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-white px-1">
+              <LayoutGrid className="w-4 h-4 text-cyan-400" />
+              <span>{t('ج. التصميم الإبداعي لكل مشهد', 'C. Scene-by-Scene Original Design')}</span>
+            </div>
+            {plan.scenes.map((scene: CreativeScenePlan) => {
+              const isOpen = expandedSceneId === scene.sceneId;
+              return (
+                <div
+                  key={scene.sceneId}
+                  className="rounded-xl bg-[#0D1624] border border-white/10 overflow-hidden"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setExpandedSceneId(isOpen ? null : scene.sceneId)}
+                    className="w-full p-3 flex items-center justify-between gap-2 text-start hover:bg-white/[0.02]"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-[10px] text-cyan-300 font-mono">
+                        <span>#{scene.sceneNumber}</span>
+                        <span>•</span>
+                        <span>{scene.startTimeSec}s → {scene.endTimeSec}s ({scene.durationSec}s)</span>
+                        <span>•</span>
+                        <span className="text-violet-300 truncate">{scene.narrativeRole}</span>
+                      </div>
+                      <div className="text-xs font-bold text-white truncate mt-0.5">{scene.title}</div>
+                    </div>
+                    {isOpen ? <ChevronUp className="w-4 h-4 text-gray-400 shrink-0" /> : <ChevronDown className="w-4 h-4 text-gray-400 shrink-0" />}
+                  </button>
+
+                  {isOpen && (
+                    <div className="p-3 pt-0 border-t border-white/10 space-y-2.5 text-[11px] text-gray-300">
+                      <p className="pt-2">
+                        <strong className="text-white">{t('الهدف:', 'Objective:')}</strong> {scene.objective}
+                      </p>
+                      <p>
+                        <strong className="text-white">{t('الفكرة البصرية:', 'Visual Concept:')}</strong> {scene.visualConcept}
+                      </p>
+                      <div className="p-2 rounded-lg bg-black/25 border border-white/5 space-y-1">
+                        <div className="text-[10px] font-bold text-cyan-300">
+                          {t('التكوين الفراغي (Spatial Composition):', 'Composition & Spatial Zones:')}
+                        </div>
+                        <p>{scene.layoutDecisions.compositionApproach}</p>
+                        <p className="text-[10px] text-gray-400">
+                          {t('نقطة التركيز:', 'Focal Point:')} {scene.layoutDecisions.focalPoint} •{' '}
+                          {scene.layoutDecisions.spatialZones.length} spatial zone(s)
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="p-2 rounded-lg bg-black/25 border border-white/5 space-y-1">
+                          <div className="flex items-center gap-1 text-[10px] font-bold text-amber-300">
+                            <Camera className="w-3 h-3" />
+                            <span>{t('حركة الكاميرا:', 'Camera:')} {scene.cameraMovement.movementType}</span>
+                          </div>
+                          <p className="text-[10px] text-gray-400">
+                            {scene.cameraMovement.framing} — {scene.cameraMovement.motionPathDescription}
+                          </p>
+                        </div>
+                        <div className="p-2 rounded-lg bg-black/25 border border-white/5 space-y-1">
+                          <div className="flex items-center gap-1 text-[10px] font-bold text-emerald-300">
+                            <Layers className="w-3 h-3" />
+                            <span>{t('الطبقات والعمق:', 'Depth:')} {scene.layeringAndDepth.layers.length} layers</span>
+                          </div>
+                          <p className="text-[10px] text-gray-400">{scene.layeringAndDepth.depthStrategy}</p>
+                        </div>
+                      </div>
+                      {scene.textAndTypography.headline?.text && (
+                        <p>
+                          <strong className="text-white">{t('النص والعنوان:', 'On-Screen Headline:')}</strong>{' '}
+                          {scene.textAndTypography.headline.text}{' '}
+                          <span className="text-gray-400">({scene.textAndTypography.headline.visualTreatment})</span>
+                        </p>
+                      )}
+                      {scene.audioInstructions.narration.hasVoiceover && (
+                        <p className="text-emerald-200">
+                          <Mic className="w-3 h-3 inline me-1" />
+                          <strong>{t('التعليق الصوتي:', 'Narration:')}</strong>{' '}
+                          {scene.audioInstructions.narration.spokenScript}
+                        </p>
+                      )}
+                      <p className="text-[10px] text-gray-400 italic">
+                        <strong className="not-italic text-violet-300">{t('التعليل الإبداعي:', 'Rationale:')}</strong>{' '}
+                        {scene.creativeRationale}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* D. Audio Direction & Compiler Readiness */}
+          <div className="p-3.5 rounded-2xl bg-[#111B2B]/90 border border-white/10 space-y-2 text-[11px] text-gray-300">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-300">
+              <Music className="w-4 h-4" />
+              <span>{t('د. التوجيه الصوتي والموسيقي (Audio Direction)', 'D. Audio & Music Direction')}</span>
+            </div>
+            <p>{plan.audioDirection.overallAudioPhilosophy}</p>
+            <p>
+              <strong className="text-white">{t('الموسيقى:', 'Music:')}</strong>{' '}
+              {plan.audioDirection.musicDirection.genreAndStyle} ({plan.audioDirection.musicDirection.tempoBpmRange})
+            </p>
+            <p>
+              <Volume2 className="w-3.5 h-3.5 inline me-1 text-cyan-300" />
+              <strong className="text-white">{t('المؤثرات والتزامن:', 'Sound Design:')}</strong>{' '}
+              {plan.audioDirection.soundDesignDirection.sonicSignature}
+            </p>
+            {compilerPreview && (
+              <div className="pt-2 border-t border-white/10 text-[10px] text-cyan-300 flex items-center justify-between">
+                <span>Scene Compiler Mode: {compilerPreview.sceneSpecs.length} freeform specs ready</span>
+                <span>Native Timeline Untouched ✓</span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default AICreativeBrainView;

@@ -1,0 +1,563 @@
+/**
+ * Muejam Studio — AI Creative Brain Orchestration Service (Phase 1)
+ *
+ * Executes a cohesive two-stage real-AI directorial pipeline via LLMProviderFactory (DeepSeek):
+ *   Stage 1 (Macro Direction): Devises creativeDirection, dynamic scene count & storyboard beats,
+ *                              and global audioDirection (~1.5k–2.5k tokens).
+ *   Stage 2 (Scene Design):    Fleshes out batches of <= 3 scenes at a time into bespoke
+ *                              CreativeScenePlan contracts without token-ceiling truncation.
+ *
+ * Guarantees:
+ * - Zero fake/mock/template fallback substitutions (fails loudly with CreativeBrainError).
+ * - Strict schema validation with targeted AI self-repair retries.
+ * - Continuous monotonic scene timing continuity.
+ * - Authentic token & latency attribution across stages.
+ */
+
+import crypto from 'crypto';
+import {
+  CREATIVE_PRODUCTION_PLAN_SCHEMA_VERSION,
+  CreativeBriefInput,
+  CreativePlanValidationError,
+  CreativePlanValidationResult,
+  CreativeProductionPlan,
+  CreativeScenePlan,
+} from '@/lib/creative-brain/types';
+import { validateCreativeProductionPlan } from '@/lib/creative-brain/validator';
+import { extractAssetRequirements } from '@/lib/creative-brain/handoff';
+import { LLMProviderFactory } from '@/server/providers/llm/LLMProviderFactory';
+import { ILLMProvider, LLMCompletionResult, LLMMessage } from '@/server/providers/llm/ILLMProvider';
+import {
+  CreativeBrainPromptBuilder,
+  Stage1MacroOutput,
+  Stage1SceneBeatSeed,
+  resolveCanvasGeometry,
+  resolveLanguageAndDirection,
+} from './CreativeBrainPromptBuilder';
+
+export type CreativeBrainErrorCode =
+  | 'INVALID_INPUT'
+  | 'PROVIDER_NOT_CONFIGURED'
+  | 'LLM_REQUEST_FAILED'
+  | 'SCHEMA_VALIDATION_FAILED';
+
+export class CreativeBrainError extends Error {
+  public readonly code: CreativeBrainErrorCode;
+  public readonly details?: unknown;
+
+  constructor(code: CreativeBrainErrorCode, message: string, details?: unknown) {
+    super(message);
+    this.name = 'CreativeBrainError';
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export interface GenerateProductionPlanResult {
+  plan: CreativeProductionPlan;
+  validation: CreativePlanValidationResult;
+  attempts: number;
+}
+
+const SCENE_BATCH_SIZE = 2;
+
+function stripJsonMarkdownFences(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('```')) {
+    return trimmed
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/, '')
+      .trim();
+  }
+  return trimmed;
+}
+
+/**
+ * Strips trailing commas before `}` or `]` outside JSON string literals.
+ */
+function stripTrailingCommasOutsideStrings(input: string): string {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (inString) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ',') {
+      let j = i + 1;
+      while (j < input.length && /\s/.test(input[j])) j++;
+      if (j < input.length && (input[j] === '}' || input[j] === ']')) {
+        continue; // Drop trailing comma
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function extractBalancedJson(jsonSlice: string, finishReason?: string | null): string | null {
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < jsonSlice.length; i++) {
+    const ch = jsonSlice[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      stack.push('}');
+    } else if (ch === '[') {
+      stack.push(']');
+    } else if (ch === '}' || ch === ']') {
+      if (stack.length > 0 && stack[stack.length - 1] === ch) {
+        stack.pop();
+        if (stack.length === 0) {
+          // Exact end of the first complete top-level JSON object (ignores stray trailing braces/text)
+          return jsonSlice.slice(0, i + 1);
+        }
+      } else {
+        return null;
+      }
+    }
+  }
+
+  if (finishReason !== 'length' && !inString && stack.length > 0 && stack.length <= 3) {
+    return jsonSlice + stack.reverse().join('');
+  }
+  return null;
+}
+
+function parseJsonSafely(raw: string, finishReason?: string | null): unknown {
+  const cleaned = stripJsonMarkdownFences(raw);
+  try {
+    return JSON.parse(cleaned);
+  } catch (initialErr) {
+    const firstBrace = cleaned.indexOf('{');
+    if (firstBrace >= 0) {
+      const noCommas = stripTrailingCommasOutsideStrings(cleaned.slice(firstBrace));
+      try {
+        return JSON.parse(noCommas);
+      } catch {
+        const balanced = extractBalancedJson(noCommas, finishReason);
+        if (balanced) {
+          return JSON.parse(balanced);
+        }
+      }
+    }
+    throw initialErr instanceof Error
+      ? initialErr
+      : new Error('Response does not contain a valid JSON object.');
+  }
+}
+
+function validateStage1Macro(raw: any): CreativePlanValidationError[] {
+  const errors: CreativePlanValidationError[] = [];
+  if (!raw || typeof raw !== 'object') {
+    return [{ path: 'macro', message: 'Macro blueprint must be a JSON object.' }];
+  }
+  if (!raw.title || typeof raw.title !== 'string') {
+    errors.push({ path: 'title', message: 'title is required.' });
+  }
+  if (!raw.logline || typeof raw.logline !== 'string') {
+    errors.push({ path: 'logline', message: 'logline is required.' });
+  }
+  if (!raw.creativeDirection || typeof raw.creativeDirection !== 'object') {
+    errors.push({ path: 'creativeDirection', message: 'creativeDirection object is required.' });
+  } else {
+    for (const k of [
+      'artisticDirection',
+      'visualStorytellingApproach',
+      'cinematicLanguage',
+      'overallCreativeConcept',
+      'creativeThesisRationale',
+    ]) {
+      if (!raw.creativeDirection[k]) {
+        errors.push({ path: `creativeDirection.${k}`, message: `${k} is required.` });
+      }
+    }
+    if (!raw.creativeDirection.colorStrategy?.palette) {
+      errors.push({ path: 'creativeDirection.colorStrategy.palette', message: 'palette is required.' });
+    }
+    if (!raw.creativeDirection.editingRhythm?.pacingProfile) {
+      errors.push({ path: 'creativeDirection.editingRhythm.pacingProfile', message: 'pacingProfile is required.' });
+    }
+  }
+  if (!raw.storyboard || typeof raw.storyboard !== 'object' || !raw.storyboard.narrativeArc) {
+    errors.push({ path: 'storyboard', message: 'storyboard with narrativeArc and sceneCountRationale is required.' });
+  }
+  if (!Array.isArray(raw.sceneBeatSeeds) || raw.sceneBeatSeeds.length === 0) {
+    errors.push({ path: 'sceneBeatSeeds', message: 'sceneBeatSeeds must contain >= 1 scene beat.' });
+  }
+  if (!raw.audioDirection || typeof raw.audioDirection !== 'object') {
+    errors.push({ path: 'audioDirection', message: 'audioDirection object is required.' });
+  } else if (!raw.audioDirection.overallAudioPhilosophy || !raw.audioDirection.musicDirection?.genreAndStyle) {
+    errors.push({ path: 'audioDirection', message: 'audioDirection missing overallAudioPhilosophy or musicDirection.' });
+  }
+  return errors;
+}
+
+interface UsageAccumulator {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  latencyMs: number;
+  attempts: number;
+  provider: string;
+  model: string;
+}
+
+async function invokeValidatedJsonStep<T>(params: {
+  provider: ILLMProvider;
+  baseMessages: LLMMessage[];
+  maxAttempts: number;
+  temperature: number;
+  timeoutMs: number;
+  acc: UsageAccumulator;
+  validateFn: (parsed: any) => CreativePlanValidationError[];
+  stepLabel: string;
+}): Promise<T> {
+  const { provider, baseMessages, maxAttempts, temperature, timeoutMs, acc, validateFn, stepLabel } = params;
+  let currentMessages = baseMessages;
+  let lastErrors: CreativePlanValidationError[] = [];
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    acc.attempts++;
+    let llmResult: LLMCompletionResult;
+    try {
+      if (provider.generateCompletionWithUsage) {
+        llmResult = await provider.generateCompletionWithUsage(currentMessages, true, {
+          temperature: attempt === 1 ? temperature : 0.35,
+          maxTokens: 8192,
+          timeoutMs,
+          deferJsonValidation: true,
+        });
+      } else {
+        const startedAt = Date.now();
+        const content = await provider.generateCompletion(currentMessages, true, {
+          temperature: attempt === 1 ? temperature : 0.35,
+          maxTokens: 8192,
+          timeoutMs,
+          deferJsonValidation: true,
+        });
+        llmResult = { content, latencyMs: Date.now() - startedAt };
+      }
+    } catch (err: any) {
+      lastErrors = [{ path: stepLabel, message: err?.message || String(err) }];
+      if (attempt === maxAttempts) {
+        throw new CreativeBrainError(
+          'LLM_REQUEST_FAILED',
+          `[${stepLabel}] LLM call failed after ${attempt} attempt(s): ${lastErrors[0].message}`,
+          lastErrors
+        );
+      }
+      continue;
+    }
+
+    acc.promptTokens += llmResult.usage?.prompt_tokens || 0;
+    acc.completionTokens += llmResult.usage?.completion_tokens || 0;
+    acc.totalTokens += llmResult.usage?.total_tokens || 0;
+    acc.latencyMs += llmResult.latencyMs || 0;
+    if (llmResult.model) acc.model = llmResult.model;
+    if (llmResult.provider) acc.provider = llmResult.provider;
+
+    let parsed: any;
+    try {
+      parsed = parseJsonSafely(llmResult.content, llmResult.finishReason);
+    } catch (parseErr: any) {
+      lastErrors = [{ path: `${stepLabel}.json`, message: parseErr?.message || 'Malformed JSON output' }];
+      if (attempt < maxAttempts) {
+        currentMessages = CreativeBrainPromptBuilder.buildRepairMessages(
+          baseMessages,
+          llmResult.content,
+          lastErrors
+        );
+        continue;
+      }
+      throw new CreativeBrainError(
+        'SCHEMA_VALIDATION_FAILED',
+        `[${stepLabel}] Output was not valid JSON after ${attempt} attempt(s): ${lastErrors[0].message}`,
+        lastErrors
+      );
+    }
+
+    const errors = validateFn(parsed);
+    if (errors.length === 0) {
+      return parsed as T;
+    }
+
+    lastErrors = errors;
+    if (attempt < maxAttempts) {
+      currentMessages = CreativeBrainPromptBuilder.buildRepairMessages(
+        baseMessages,
+        llmResult.content,
+        errors
+      );
+      continue;
+    }
+
+    throw new CreativeBrainError(
+      'SCHEMA_VALIDATION_FAILED',
+      `[${stepLabel}] Failed schema validation after ${attempt} attempt(s): ${errors
+        .map((e) => `${e.path}: ${e.message}`)
+        .join('; ')}`,
+      errors
+    );
+  }
+
+  throw new CreativeBrainError('SCHEMA_VALIDATION_FAILED', `[${stepLabel}] Exhausted retries.`, lastErrors);
+}
+
+export class CreativeBrainService {
+  /**
+   * Generates a complete, schema-validated CreativeProductionPlan using the configured real LLM.
+   */
+  public static async generateProductionPlan(
+    rawInput: CreativeBriefInput,
+    options?: {
+      maxAttempts?: number;
+      temperature?: number;
+      timeoutMs?: number;
+    }
+  ): Promise<GenerateProductionPlanResult> {
+    const brief = (rawInput.brief || '').trim();
+    if (!brief || brief.length < 5) {
+      throw new CreativeBrainError(
+        'INVALID_INPUT',
+        'A descriptive video brief (at least 5 characters) is required.'
+      );
+    }
+
+    const apiKey = process.env.DEEPSEEK_API_KEY || '';
+    if (!apiKey || apiKey === 'dummy' || !apiKey.startsWith('sk-')) {
+      throw new CreativeBrainError(
+        'PROVIDER_NOT_CONFIGURED',
+        'DEEPSEEK_API_KEY is missing or invalid in server configuration. Real AI model inference is required.'
+      );
+    }
+
+    const input: CreativeBriefInput = {
+      ...rawInput,
+      brief,
+      targetAudience: (rawInput.targetAudience || '').trim() || 'General target audience implied by brief',
+      videoPurpose: (rawInput.videoPurpose || '').trim() || 'Strategic storytelling & audience engagement',
+      durationSec: Math.max(5, Math.min(300, Number(rawInput.durationSec) || 30)),
+      platform: (rawInput.platform || '').trim() || 'youtube',
+      aspectRatio: rawInput.aspectRatio || '16:9',
+      language: rawInput.language || 'auto',
+    };
+
+    const provider = LLMProviderFactory.getProvider();
+    const maxAttempts = Math.max(1, Math.min(3, options?.maxAttempts ?? 3));
+    const temperature = typeof options?.temperature === 'number' ? options.temperature : 0.65;
+    const timeoutMs = typeof options?.timeoutMs === 'number' ? options.timeoutMs : 95000;
+
+    const acc: UsageAccumulator = {
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      latencyMs: 0,
+      attempts: 0,
+      provider: 'deepseek',
+      model: process.env.DEEPSEEK_MODEL || 'deepseek-chat',
+    };
+
+    // Stage 1: Macro Creative Direction + Dynamic Storyboard Beats + Global Audio Direction
+    const macroMessages = CreativeBrainPromptBuilder.buildMacroPlanningMessages(input);
+    const macro = await invokeValidatedJsonStep<Stage1MacroOutput>({
+      provider,
+      baseMessages: macroMessages,
+      maxAttempts,
+      temperature,
+      timeoutMs,
+      acc,
+      validateFn: validateStage1Macro,
+      stepLabel: 'Stage1_MacroDirection',
+    });
+
+    // Compute exact continuous timing windows from AI's chosen beat durations
+    let timeCursor = 0;
+    const timedBeats: Array<Stage1SceneBeatSeed & { startTimeSec: number; endTimeSec: number }> =
+      macro.sceneBeatSeeds.map((beat, idx) => {
+        const dur =
+          typeof beat?.durationSec === 'number' && Number.isFinite(beat.durationSec) && beat.durationSec > 0
+            ? Math.round(beat.durationSec * 100) / 100
+            : 4.0;
+        const startTimeSec = Math.round(timeCursor * 100) / 100;
+        const endTimeSec = Math.round((timeCursor + dur) * 100) / 100;
+        timeCursor = endTimeSec;
+        return {
+          ...beat,
+          sceneNumber: idx + 1,
+          durationSec: dur,
+          startTimeSec,
+          endTimeSec,
+        };
+      });
+
+    // Stage 2: Expand beats in safe <= 3-scene batches so token ceilings are never hit
+    const expandedScenes: CreativeScenePlan[] = [];
+    for (let i = 0; i < timedBeats.length; i += SCENE_BATCH_SIZE) {
+      const batch = timedBeats.slice(i, i + SCENE_BATCH_SIZE);
+      const batchMessages = CreativeBrainPromptBuilder.buildSceneBatchMessages({
+        input,
+        macro,
+        beatBatch: batch,
+      });
+
+      const batchOut = await invokeValidatedJsonStep<{ scenes: CreativeScenePlan[] }>({
+        provider,
+        baseMessages: batchMessages,
+        maxAttempts,
+        temperature: Math.min(0.65, temperature),
+        timeoutMs,
+        acc,
+        stepLabel: `Stage2_Scenes_${i + 1}_to_${i + batch.length}`,
+        validateFn: (parsed) => {
+          if (!parsed || !Array.isArray(parsed.scenes) || parsed.scenes.length !== batch.length) {
+            return [
+              {
+                path: 'scenes',
+                message: `Expected scenes array of exact length ${batch.length}, got ${Array.isArray(parsed?.scenes) ? parsed.scenes.length : 0}.`,
+              },
+            ];
+          }
+          const errs: CreativePlanValidationError[] = [];
+          parsed.scenes.forEach((sc: any, idx: number) => {
+            if (!sc?.visualConcept) errs.push({ path: `scenes[${idx}].visualConcept`, message: 'visualConcept missing' });
+            if (!sc?.layoutDecisions?.compositionApproach)
+              errs.push({ path: `scenes[${idx}].layoutDecisions.compositionApproach`, message: 'compositionApproach missing' });
+            if (!Array.isArray(sc?.layoutDecisions?.spatialZones) || sc.layoutDecisions.spatialZones.length === 0)
+              errs.push({ path: `scenes[${idx}].layoutDecisions.spatialZones`, message: 'spatialZones required' });
+            if (!Array.isArray(sc?.requiredAssets) || sc.requiredAssets.length === 0)
+              errs.push({ path: `scenes[${idx}].requiredAssets`, message: 'requiredAssets required' });
+            if (!Array.isArray(sc?.layeringAndDepth?.layers) || sc.layeringAndDepth.layers.length === 0)
+              errs.push({ path: `scenes[${idx}].layeringAndDepth.layers`, message: 'layers required' });
+            if (!sc?.cameraMovement?.movementType || !sc?.cameraMovement?.motionPathDescription)
+              errs.push({ path: `scenes[${idx}].cameraMovement`, message: 'cameraMovement incomplete' });
+            if (!sc?.textAndTypography?.typographyDirection?.fontPairingMood)
+              errs.push({ path: `scenes[${idx}].textAndTypography`, message: 'typographyDirection missing' });
+            if (!Array.isArray(sc?.animationInstructions?.timingBeats) || sc.animationInstructions.timingBeats.length === 0)
+              errs.push({ path: `scenes[${idx}].animationInstructions.timingBeats`, message: 'timingBeats required' });
+            if (!sc?.transitionToNext?.type || !sc?.transitionToNext?.motivatedBy)
+              errs.push({ path: `scenes[${idx}].transitionToNext`, message: 'transitionToNext incomplete' });
+            if (!sc?.audioInstructions?.narration || !sc?.audioInstructions?.musicCue || !Array.isArray(sc?.audioInstructions?.soundEffects))
+              errs.push({ path: `scenes[${idx}].audioInstructions`, message: 'audioInstructions incomplete' });
+            if (!sc?.creativeRationale)
+              errs.push({ path: `scenes[${idx}].creativeRationale`, message: 'creativeRationale required' });
+          });
+          return errs;
+        },
+      });
+
+      batchOut.scenes.forEach((sc, bIdx) => {
+        const refBeat = batch[bIdx];
+        expandedScenes.push({
+          ...sc,
+          sceneId: sc.sceneId?.trim() || `scene_${String(refBeat.sceneNumber).padStart(2, '0')}`,
+          sceneNumber: refBeat.sceneNumber,
+          durationSec: refBeat.durationSec,
+          startTimeSec: refBeat.startTimeSec,
+          endTimeSec: refBeat.endTimeSec,
+        });
+      });
+    }
+
+    const { language, textDirection } = resolveLanguageAndDirection(input.brief, input.language);
+    const resolution = resolveCanvasGeometry(input.aspectRatio);
+    const planId = `cp_v1_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+    const totalDurationSec = Math.round(timeCursor * 100) / 100;
+
+    const finalPlan: CreativeProductionPlan = {
+      schemaVersion: CREATIVE_PRODUCTION_PLAN_SCHEMA_VERSION,
+      planId,
+      createdAt: new Date().toISOString(),
+      title: macro.title.trim(),
+      logline: macro.logline.trim(),
+      briefSummary: (macro.briefSummary || input.brief).trim(),
+      language:
+        macro.language === 'ar' || macro.language === 'en' || macro.language === 'bilingual'
+          ? macro.language
+          : language,
+      textDirection:
+        macro.textDirection === 'rtl' || macro.textDirection === 'ltr'
+          ? macro.textDirection
+          : textDirection,
+      platform: (macro.platform || input.platform).trim(),
+      aspectRatio: input.aspectRatio,
+      resolution,
+      totalDurationSec,
+      modelAttribution: {
+        provider: acc.provider,
+        model: acc.model,
+        promptTokens: acc.promptTokens || undefined,
+        completionTokens: acc.completionTokens || undefined,
+        totalTokens: acc.totalTokens || undefined,
+        latencyMs: acc.latencyMs,
+        attempts: acc.attempts,
+      },
+      creativeDirection: macro.creativeDirection,
+      storyboard: {
+        ...macro.storyboard,
+        sceneCount: expandedScenes.length,
+      },
+      scenes: expandedScenes,
+      audioDirection: macro.audioDirection,
+      downstreamIntegrationPath: {
+        assetRequirementsCount: 0,
+        recommendedSceneCompilerMode: 'freeform_ai_scene_compiler',
+        timelineLayerMapping: {
+          visualTrack: 'Layer 0 — Visual Background & Hero Footage/Stills',
+          graphicsAndTypographyTrack: 'Layer 1 — Freeform Motion Graphics & Spatial Typography',
+          voiceoverTrack: 'Layer 2 — Voiceover Narration Track',
+          musicBedTrack: 'Layer 3 — Dynamic Music Score with Sidechain Ducking',
+          sfxTrack: 'Layer 4 — Sonic Transitions & Punctuation SFX',
+        },
+        notes:
+          'Phase 1 CreativeProductionPlan generated via two-stage AI orchestration (Macro Direction + Batched Scene Design) and ready for downstream Asset Intelligence & Scene Compiler integration.',
+      },
+    };
+
+    finalPlan.downstreamIntegrationPath.assetRequirementsCount =
+      extractAssetRequirements(finalPlan).length;
+
+    const validation = validateCreativeProductionPlan(finalPlan);
+    if (!validation.valid) {
+      throw new CreativeBrainError(
+        'SCHEMA_VALIDATION_FAILED',
+        `Assembled CreativeProductionPlan failed final validation: ` +
+          validation.errors.map((e) => `${e.path}: ${e.message}`).join('; '),
+        validation.errors
+      );
+    }
+
+    return {
+      plan: finalPlan,
+      validation,
+      attempts: acc.attempts,
+    };
+  }
+}

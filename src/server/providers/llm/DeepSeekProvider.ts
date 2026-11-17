@@ -1,5 +1,5 @@
 import OpenAI from 'openai';
-import { ILLMProvider, LLMMessage, LLMCompletionResult } from './ILLMProvider';
+import { ILLMProvider, LLMMessage, LLMCompletionResult, LLMCompletionOptions } from './ILLMProvider';
 
 export class DeepSeekProvider implements ILLMProvider {
   private openai: OpenAI;
@@ -7,39 +7,63 @@ export class DeepSeekProvider implements ILLMProvider {
 
   constructor() {
     const rawKey = process.env.DEEPSEEK_API_KEY || '';
-    
+
     this.openai = new OpenAI({
       apiKey: rawKey,
       baseURL: "https://api.deepseek.com/v1", // Official OpenAI-compatible DeepSeek endpoint
-      timeout: 25000, // 25s safety timeout to prevent hanging requests
+      timeout: 25000, // Default 25s safety timeout for standard routes (overridable via options.timeoutMs)
       maxRetries: 0,
     });
     const configuredModel = process.env.DEEPSEEK_MODEL || 'deepseek-chat';
     this.model = configuredModel === 'deepseek-v4-pro' ? 'deepseek-chat' : configuredModel;
   }
 
-  async generateCompletionWithUsage(messages: LLMMessage[], jsonMode: boolean = false): Promise<LLMCompletionResult> {
+  public getConfiguredModel(): string {
+    return this.model;
+  }
+
+  async generateCompletionWithUsage(
+    messages: LLMMessage[],
+    jsonMode: boolean = false,
+    options?: LLMCompletionOptions
+  ): Promise<LLMCompletionResult> {
     const rawKey = this.openai.apiKey || '';
     if (!rawKey || !rawKey.startsWith('sk-') || rawKey === 'dummy') {
       throw new Error('DEEPSEEK_API_KEY not configured or invalid.');
     }
 
+    const activeModel = options?.model || this.model;
+    const temperature = typeof options?.temperature === 'number' ? options.temperature : 0.3;
+
     const attemptCompletion = async (): Promise<LLMCompletionResult> => {
-      const response = await this.openai.chat.completions.create({
-        model: this.model,
-        messages: messages.map(m => ({
-          role: m.role,
-          content: m.content
-        })),
-        response_format: jsonMode ? { type: "json_object" } : undefined,
-        temperature: 0.3,
-      });
+      const startedAt = Date.now();
+      const response = await this.openai.chat.completions.create(
+        {
+          model: activeModel,
+          messages: messages.map((m) => ({
+            role: m.role,
+            content: m.content,
+          })),
+          response_format: jsonMode ? { type: "json_object" } : undefined,
+          temperature,
+          ...(typeof options?.maxTokens === 'number' ? { max_tokens: options.maxTokens } : {}),
+        },
+        options?.timeoutMs ? { timeout: options.timeoutMs } : undefined
+      );
 
       return {
         content: response.choices[0]?.message?.content || '',
         usage: response.usage,
+        model: response.model || activeModel,
+        provider: 'deepseek',
+        latencyMs: Date.now() - startedAt,
+        finishReason: response.choices[0]?.finish_reason || null,
       };
     };
+
+    if (options?.deferJsonValidation) {
+      return await attemptCompletion();
+    }
 
     try {
       const result = await attemptCompletion();
@@ -50,7 +74,7 @@ export class DeepSeekProvider implements ILLMProvider {
     } catch (error) {
       console.error("[DeepSeekProvider] First attempt failed:", error);
       console.log("[DeepSeekProvider] Retrying once...");
-      
+
       try {
         const result = await attemptCompletion();
         if (jsonMode) {
@@ -59,22 +83,27 @@ export class DeepSeekProvider implements ILLMProvider {
         return result;
       } catch (retryError) {
         console.error("[DeepSeekProvider] Retry failed:", retryError);
-        throw new Error("Failed to generate valid LLM completion after retry.");
+        const detail = retryError instanceof Error ? retryError.message : String(retryError);
+        throw new Error(`Failed to generate valid LLM completion after retry: ${detail}`);
       }
     }
   }
 
-  async generateCompletion(messages: LLMMessage[], jsonMode: boolean = false): Promise<string> {
-    const result = await this.generateCompletionWithUsage(messages, jsonMode);
+  async generateCompletion(
+    messages: LLMMessage[],
+    jsonMode: boolean = false,
+    options?: LLMCompletionOptions
+  ): Promise<string> {
+    const result = await this.generateCompletionWithUsage(messages, jsonMode, options);
     return result.content;
   }
 
   async generateStream(messages: LLMMessage[]): Promise<AsyncIterable<any>> {
     const stream = await this.openai.chat.completions.create({
       model: this.model,
-      messages: messages.map(m => ({
+      messages: messages.map((m) => ({
         role: m.role,
-        content: m.content
+        content: m.content,
       })),
       temperature: 0.3,
       stream: true,

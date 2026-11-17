@@ -1,4 +1,5 @@
 import { OutputData } from "@editorjs/editorjs";
+import type { CreativeProductionPlan } from "./creative-brain/types";
 
 export interface Voice {
   name: string;
@@ -539,6 +540,14 @@ export interface ProjectAIMetadata {
   generatedAt?: string;
   assetAnalyses?: Record<string, AssetVisionAnalysis>;
   excludedAssetIds?: string[];
+  creativeProductionPlan?: CreativeProductionPlan;
+  creativePlanHistory?: Array<{
+    planId: string;
+    title: string;
+    createdAt: string;
+    sceneCount: number;
+    schemaVersion: string;
+  }>;
 }
 
 export interface ProjectDataV2 {

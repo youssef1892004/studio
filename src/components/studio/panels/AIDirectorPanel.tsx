@@ -38,8 +38,11 @@ import {
   ShieldCheck,
   Check,
   X,
+  Brain,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { AICreativeBrainView } from './AICreativeBrainView';
+import type { CreativeAvailableAssetInput } from '@/lib/creative-brain/types';
 import type { StudioController } from '../studio-page/hooks/useStudioController';
 import { ASPECT_RATIO_PRESETS, AssetVisionAnalysis } from '@/lib/types';
 import {
@@ -141,6 +144,9 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
   const [uiLang, setUiLang] = useState<'ar' | 'en'>('ar');
   const isAr = uiLang === 'ar';
   const t = useCallback((ar: string, en: string) => (uiLang === 'ar' ? ar : en), [uiLang]);
+
+  // Workspace Mode: Classic 3-stage AI Director vs Phase 1 AI Creative Brain
+  const [workspaceMode, setWorkspaceMode] = useState<'director' | 'creative_brain'>('director');
 
   // 3-Stage Simplified Workflow: 'brief' (Stage 1) | 'assets' (Stage 2) | 'review' (Stage 3)
   const [stage, setStage] = useState<'brief' | 'assets' | 'review'>('brief');
@@ -1839,7 +1845,37 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
           </div>
         )}
 
+        {/* Workspace Mode Switcher: Classic AI Director vs AI Creative Brain */}
+        <div className="grid grid-cols-2 gap-1.5 bg-[#070C14] p-1 rounded-xl border border-white/10">
+          <button
+            type="button"
+            onClick={() => setWorkspaceMode('director')}
+            className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-all flex items-center justify-center gap-1.5 ${
+              workspaceMode === 'director'
+                ? 'bg-[#00B4D8]/20 text-[#90E0EF] border border-[#00B4D8]/40'
+                : 'text-gray-400 hover:text-white border border-transparent'
+            }`}
+          >
+            <Wand2 className="w-3.5 h-3.5" />
+            <span className="truncate">{t('المخرج الذكي (سريع)', 'Classic AI Director')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setWorkspaceMode('creative_brain')}
+            className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-all flex items-center justify-center gap-1.5 ${
+              workspaceMode === 'creative_brain'
+                ? 'bg-violet-500/20 text-violet-200 border border-violet-400/40'
+                : 'text-gray-400 hover:text-white border border-transparent'
+            }`}
+          >
+            <Brain className="w-3.5 h-3.5" />
+            <span className="truncate">{t('العقل الإبداعي (AI Brain)', 'AI Creative Brain')}</span>
+          </button>
+        </div>
+
         {/* Simplified 3-Stage Navigation Pill Bar */}
+        {workspaceMode === 'director' && (
         <div className="grid grid-cols-3 gap-1.5 bg-[#070C14] p-1 rounded-xl border border-white/[0.06]">
           <button
             type="button"
@@ -1892,10 +1928,11 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
             <span className="truncate">{t('المراجعة والإنشاء', 'Review & Create')}</span>
           </button>
         </div>
+        )}
       </div>
 
       {/* 8-Step Production Progress Overlay Modal when Generating */}
-      {isGenerating && (
+      {workspaceMode === 'director' && isGenerating && (
         <div className="p-4 bg-[#0B1524] border-b border-[#00B4D8]/30 space-y-3 shrink-0 animate-fadeIn">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -1938,6 +1975,45 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
       )}
 
       {/* Main Scrollable Body */}
+      {workspaceMode === 'creative_brain' ? (
+        <AICreativeBrainView
+          studio={studio}
+          uiLang={uiLang}
+          sharedBrief={prompt}
+          onBriefChange={setPrompt}
+          sharedDuration={duration}
+          onDurationChange={setDuration}
+          sharedAspectRatio={aspectRatio}
+          onAspectRatioChange={(nextAr) => {
+            if (nextAr === '16:9' || nextAr === '9:16' || nextAr === '1:1') {
+              setAspectRatio(nextAr);
+            }
+          }}
+          sharedLogoUrl={logoUrl}
+          availableAssets={[
+            ...unifiedProjectImageAssets
+              .filter((a) => !a.isExcluded)
+              .map<CreativeAvailableAssetInput>((a) => ({
+                id: a.assetId,
+                name: a.name,
+                mediaType: 'image',
+                role: a.analysis?.detectedRole || a.analysis?.legacyRole,
+                description: a.analysis?.description,
+                url: a.url,
+              })),
+            ...brandAssets
+              .filter((b) => b.mediaType !== 'image' && !excludedSet.has(b.id))
+              .map<CreativeAvailableAssetInput>((b) => ({
+                id: b.id,
+                name: b.name,
+                mediaType: b.mediaType,
+                role: b.role,
+                url: b.url,
+              })),
+          ]}
+          onReturnToDirector={() => setWorkspaceMode('director')}
+        />
+      ) : (
       <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar">
         {/* ============================================================
             STAGE 1: DESCRIBE YOUR VIDEO (فكرة الفيديو)
@@ -3061,6 +3137,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }
