@@ -55,6 +55,8 @@ export class DeepSeekProvider implements ILLMProvider {
         content: response.choices[0]?.message?.content || '',
         usage: response.usage,
         model: response.model || activeModel,
+        requestedModel: activeModel,
+        returnedModel: response.model || undefined,
         provider: 'deepseek',
         latencyMs: Date.now() - startedAt,
         finishReason: response.choices[0]?.finish_reason || null,

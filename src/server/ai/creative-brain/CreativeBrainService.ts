@@ -38,8 +38,16 @@ import {
 export type CreativeBrainErrorCode =
   | 'INVALID_INPUT'
   | 'PROVIDER_NOT_CONFIGURED'
+  | 'MODEL_MISMATCH'
   | 'LLM_REQUEST_FAILED'
   | 'SCHEMA_VALIDATION_FAILED';
+
+export const CREATIVE_BRAIN_TARGET_MODEL = 'deepseek-v4-pro';
+
+export function resolveCreativeBrainModel(): string {
+  const override = (process.env.CREATIVE_BRAIN_MODEL || '').trim();
+  return override || CREATIVE_BRAIN_TARGET_MODEL;
+}
 
 export class CreativeBrainError extends Error {
   public readonly code: CreativeBrainErrorCode;
@@ -223,15 +231,18 @@ function validateStage1Macro(raw: any): CreativePlanValidationError[] {
 interface UsageAccumulator {
   promptTokens: number;
   completionTokens: number;
+  reasoningTokens: number;
   totalTokens: number;
   latencyMs: number;
   attempts: number;
   provider: string;
-  model: string;
+  requestedModel: string;
+  returnedModel: string;
 }
 
 async function invokeValidatedJsonStep<T>(params: {
   provider: ILLMProvider;
+  requestedModel: string;
   baseMessages: LLMMessage[];
   maxAttempts: number;
   temperature: number;
@@ -240,7 +251,7 @@ async function invokeValidatedJsonStep<T>(params: {
   validateFn: (parsed: any) => CreativePlanValidationError[];
   stepLabel: string;
 }): Promise<T> {
-  const { provider, baseMessages, maxAttempts, temperature, timeoutMs, acc, validateFn, stepLabel } = params;
+  const { provider, requestedModel, baseMessages, maxAttempts, temperature, timeoutMs, acc, validateFn, stepLabel } = params;
   let currentMessages = baseMessages;
   let lastErrors: CreativePlanValidationError[] = [];
 
@@ -250,16 +261,18 @@ async function invokeValidatedJsonStep<T>(params: {
     try {
       if (provider.generateCompletionWithUsage) {
         llmResult = await provider.generateCompletionWithUsage(currentMessages, true, {
+          model: requestedModel,
           temperature: attempt === 1 ? temperature : 0.35,
-          maxTokens: 8192,
+          maxTokens: 16384,
           timeoutMs,
           deferJsonValidation: true,
         });
       } else {
         const startedAt = Date.now();
         const content = await provider.generateCompletion(currentMessages, true, {
+          model: requestedModel,
           temperature: attempt === 1 ? temperature : 0.35,
-          maxTokens: 8192,
+          maxTokens: 16384,
           timeoutMs,
           deferJsonValidation: true,
         });
@@ -277,11 +290,32 @@ async function invokeValidatedJsonStep<T>(params: {
       continue;
     }
 
+    const returnedModel = (llmResult.returnedModel ?? llmResult.model ?? '').trim();
+    const stepReasoningTokens =
+      Number(llmResult.usage?.completion_tokens_details?.reasoning_tokens) || 0;
+
+    console.log(
+      `[CreativeBrainService] [${stepLabel}] attempt=${attempt} requested_model=${requestedModel} returned_model=${returnedModel || '(missing)'} totalTokens=${llmResult.usage?.total_tokens ?? 0} reasoningTokens=${stepReasoningTokens} latencyMs=${llmResult.latencyMs ?? 0}`
+    );
+
+    if (!returnedModel || returnedModel !== requestedModel) {
+      throw new CreativeBrainError(
+        'MODEL_MISMATCH',
+        `Model mismatch in ${stepLabel}: requested_model="${requestedModel}" but API returned_model="${returnedModel || '(missing)'}".`,
+        {
+          step: stepLabel,
+          requested_model: requestedModel,
+          returned_model: returnedModel || null,
+        }
+      );
+    }
+
     acc.promptTokens += llmResult.usage?.prompt_tokens || 0;
     acc.completionTokens += llmResult.usage?.completion_tokens || 0;
+    acc.reasoningTokens += stepReasoningTokens;
     acc.totalTokens += llmResult.usage?.total_tokens || 0;
     acc.latencyMs += llmResult.latencyMs || 0;
-    if (llmResult.model) acc.model = llmResult.model;
+    acc.returnedModel = returnedModel;
     if (llmResult.provider) acc.provider = llmResult.provider;
 
     let parsed: any;
@@ -341,6 +375,8 @@ export class CreativeBrainService {
       maxAttempts?: number;
       temperature?: number;
       timeoutMs?: number;
+      requestedModel?: string;
+      provider?: ILLMProvider;
     }
   ): Promise<GenerateProductionPlanResult> {
     const brief = (rawInput.brief || '').trim();
@@ -352,7 +388,7 @@ export class CreativeBrainService {
     }
 
     const apiKey = process.env.DEEPSEEK_API_KEY || '';
-    if (!apiKey || apiKey === 'dummy' || !apiKey.startsWith('sk-')) {
+    if (!options?.provider && (!apiKey || apiKey === 'dummy' || !apiKey.startsWith('sk-'))) {
       throw new CreativeBrainError(
         'PROVIDER_NOT_CONFIGURED',
         'DEEPSEEK_API_KEY is missing or invalid in server configuration. Real AI model inference is required.'
@@ -370,25 +406,29 @@ export class CreativeBrainService {
       language: rawInput.language || 'auto',
     };
 
-    const provider = LLMProviderFactory.getProvider();
+    const provider = options?.provider || LLMProviderFactory.getProvider();
+    const requestedModel = (options?.requestedModel || resolveCreativeBrainModel()).trim();
     const maxAttempts = Math.max(1, Math.min(3, options?.maxAttempts ?? 3));
     const temperature = typeof options?.temperature === 'number' ? options.temperature : 0.65;
-    const timeoutMs = typeof options?.timeoutMs === 'number' ? options.timeoutMs : 95000;
+    const timeoutMs = typeof options?.timeoutMs === 'number' ? options.timeoutMs : 180000;
 
     const acc: UsageAccumulator = {
       promptTokens: 0,
       completionTokens: 0,
+      reasoningTokens: 0,
       totalTokens: 0,
       latencyMs: 0,
       attempts: 0,
       provider: 'deepseek',
-      model: process.env.DEEPSEEK_MODEL || 'deepseek-chat',
+      requestedModel,
+      returnedModel: '',
     };
 
     // Stage 1: Macro Creative Direction + Dynamic Storyboard Beats + Global Audio Direction
     const macroMessages = CreativeBrainPromptBuilder.buildMacroPlanningMessages(input);
     const macro = await invokeValidatedJsonStep<Stage1MacroOutput>({
       provider,
+      requestedModel,
       baseMessages: macroMessages,
       maxAttempts,
       temperature,
@@ -430,6 +470,7 @@ export class CreativeBrainService {
 
       const batchOut = await invokeValidatedJsonStep<{ scenes: CreativeScenePlan[] }>({
         provider,
+        requestedModel,
         baseMessages: batchMessages,
         maxAttempts,
         temperature: Math.min(0.65, temperature),
@@ -512,9 +553,12 @@ export class CreativeBrainService {
       totalDurationSec,
       modelAttribution: {
         provider: acc.provider,
-        model: acc.model,
+        model: acc.returnedModel,
+        requestedModel: acc.requestedModel,
+        returnedModel: acc.returnedModel,
         promptTokens: acc.promptTokens || undefined,
         completionTokens: acc.completionTokens || undefined,
+        reasoningTokens: acc.reasoningTokens || undefined,
         totalTokens: acc.totalTokens || undefined,
         latencyMs: acc.latencyMs,
         attempts: acc.attempts,

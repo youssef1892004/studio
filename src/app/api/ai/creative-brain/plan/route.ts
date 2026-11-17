@@ -78,9 +78,11 @@ export async function POST(req: NextRequest) {
           ? 400
           : error.code === 'PROVIDER_NOT_CONFIGURED'
             ? 503
-            : error.code === 'SCHEMA_VALIDATION_FAILED'
-              ? 422
-              : 500;
+            : error.code === 'MODEL_MISMATCH'
+              ? 502
+              : error.code === 'SCHEMA_VALIDATION_FAILED'
+                ? 422
+                : 500;
       return NextResponse.json(
         {
           success: false,

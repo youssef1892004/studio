@@ -129,6 +129,9 @@ export function summarizeCreativePlanMetrics(plan: CreativeProductionPlan) {
     totalRequiredAssets,
     voiceoverScenes: voiceoverLines,
     modelUsed: plan.modelAttribution.model,
+    requestedModel: plan.modelAttribution.requestedModel || plan.modelAttribution.model,
+    returnedModel: plan.modelAttribution.returnedModel || plan.modelAttribution.model,
+    reasoningTokens: plan.modelAttribution.reasoningTokens || 0,
     providerUsed: plan.modelAttribution.provider,
   };
 }

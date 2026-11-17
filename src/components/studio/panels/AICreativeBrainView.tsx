@@ -259,7 +259,7 @@ export function AICreativeBrainView({
             </span>
           </div>
           <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-violet-500/20 text-violet-200 border border-violet-400/30 shrink-0">
-            v1.0.0 • Real LLM
+            v1.0.0 • deepseek-v4-pro
           </span>
         </div>
         <p className="text-[11px] text-gray-300 leading-relaxed">
@@ -509,7 +509,9 @@ export function AICreativeBrainView({
                   <span>Schema v{plan.schemaVersion} Validated</span>
                   <span>•</span>
                   <Cpu className="w-3 h-3 text-violet-300" />
-                  <span className="font-mono">{plan.modelAttribution.model}</span>
+                  <span className="font-mono">
+                    {plan.modelAttribution.returnedModel || plan.modelAttribution.model}
+                  </span>
                 </div>
                 <h4 className="text-sm font-bold text-white mt-1">{plan.title}</h4>
                 <p className="text-[11px] text-gray-300 mt-0.5 leading-relaxed">{plan.logline}</p>

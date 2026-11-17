@@ -313,6 +313,18 @@ export function validateCreativeProductionPlan(
     }
   }
 
+  if (
+    plan.modelAttribution?.requestedModel &&
+    plan.modelAttribution?.returnedModel &&
+    plan.modelAttribution.requestedModel !== plan.modelAttribution.returnedModel
+  ) {
+    pushError(
+      errors,
+      'modelAttribution.returnedModel',
+      `Model mismatch: requested "${plan.modelAttribution.requestedModel}" but API returned "${plan.modelAttribution.returnedModel}".`
+    );
+  }
+
   // JSON serializability check
   try {
     const serialized = JSON.stringify(plan);

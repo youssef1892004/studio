@@ -15,6 +15,8 @@ export interface LLMCompletionResult {
   content: string;
   usage?: any;
   model?: string;
+  requestedModel?: string;
+  returnedModel?: string;
   provider?: string;
   latencyMs?: number;
   finishReason?: string | null;

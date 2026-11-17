@@ -333,8 +333,11 @@ export interface GlobalAudioDirection {
 export interface ModelAttributionMeta {
   provider: string;
   model: string;
+  requestedModel?: string;
+  returnedModel?: string;
   promptTokens?: number;
   completionTokens?: number;
+  reasoningTokens?: number;
   totalTokens?: number;
   latencyMs: number;
   attempts: number;
