@@ -25,6 +25,8 @@ import {
 } from '@/lib/creative-brain/types';
 import { validateCreativeProductionPlan } from '@/lib/creative-brain/validator';
 import { extractAssetRequirements } from '@/lib/creative-brain/handoff';
+import { SceneCompiler } from '@/lib/creative-brain/compiler/SceneCompiler';
+import type { CompileSceneOptions, CompiledCreativeProject } from '@/lib/creative-brain/compiler/types';
 import { LLMProviderFactory } from '@/server/providers/llm/LLMProviderFactory';
 import { ILLMProvider, LLMCompletionResult, LLMMessage } from '@/server/providers/llm/ILLMProvider';
 import {
@@ -44,9 +46,19 @@ export type CreativeBrainErrorCode =
 
 export const CREATIVE_BRAIN_TARGET_MODEL = 'deepseek-v4-pro';
 
+/**
+ * Phase 2 Unconditional Model Policy:
+ * DeepSeek V4 Pro is enforced for ALL users (no Flash or tier-based downgrade).
+ * Unrelated services keep their own independent DEEPSEEK_MODEL configuration.
+ */
 export function resolveCreativeBrainModel(): string {
   const override = (process.env.CREATIVE_BRAIN_MODEL || '').trim();
-  return override || CREATIVE_BRAIN_TARGET_MODEL;
+  if (override && override !== CREATIVE_BRAIN_TARGET_MODEL) {
+    throw new Error(
+      `CREATIVE_BRAIN_MODEL override "${override}" violates mandatory policy (${CREATIVE_BRAIN_TARGET_MODEL}).`
+    );
+  }
+  return CREATIVE_BRAIN_TARGET_MODEL;
 }
 
 export class CreativeBrainError extends Error {
@@ -602,6 +614,58 @@ export class CreativeBrainService {
       plan: finalPlan,
       validation,
       attempts: acc.attempts,
+    };
+  }
+
+  /**
+   * Compiles an existing validated CreativeProductionPlan into editable Remotion-ready
+   * MotionGraphicsDocuments without performing additional LLM calls.
+   */
+  static compileProductionPlan(
+    plan: CreativeProductionPlan,
+    options?: CompileSceneOptions
+  ): CompiledCreativeProject {
+    return SceneCompiler.compileProductionPlan(plan, options);
+  }
+
+  /**
+   * End-to-end orchestration: runs DeepSeek V4 Pro Creative Brain planning and compiles
+   * the resulting plan directly into Remotion-ready editable scene documents.
+   */
+  static async generateAndCompileProductionPlan(
+    input: CreativeBriefInput,
+    compileOptions?: CompileSceneOptions
+  ): Promise<{
+    plan: CreativeProductionPlan;
+    compiledProject: CompiledCreativeProject;
+    validation: CreativePlanValidationResult;
+    attempts: number;
+  }> {
+    const generated = await CreativeBrainService.generateProductionPlan(input);
+    const resolvedAssetsMap = { ...(compileOptions?.resolvedAssets || {}) };
+    if (Array.isArray(input.availableAssets)) {
+      for (const asset of input.availableAssets) {
+        if (asset.url && !resolvedAssetsMap[asset.id]) {
+          resolvedAssetsMap[asset.id] = {
+            assetId: asset.id,
+            url: asset.url,
+            mediaType: asset.mediaType,
+            name: asset.name,
+          };
+        }
+      }
+    }
+
+    const compiledProject = SceneCompiler.compileProductionPlan(generated.plan, {
+      ...compileOptions,
+      resolvedAssets: resolvedAssetsMap,
+    });
+
+    return {
+      plan: generated.plan,
+      compiledProject,
+      validation: generated.validation,
+      attempts: generated.attempts,
     };
   }
 }

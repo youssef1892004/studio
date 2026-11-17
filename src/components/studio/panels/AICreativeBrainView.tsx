@@ -21,6 +21,11 @@ import {
   ArrowRightLeft,
   Cpu,
   LayoutGrid,
+  Play,
+  Sliders,
+  RotateCcw,
+  FileUp,
+  Image as ImageIcon,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import type { StudioController } from '../studio-page/hooks/useStudioController';
@@ -37,6 +42,14 @@ import {
   validateCreativeProductionPlan,
 } from '@/lib/creative-brain/validator';
 import { buildSceneCompilerContract, extractAssetRequirements } from '@/lib/creative-brain/handoff';
+import { SceneCompiler } from '@/lib/creative-brain/compiler/SceneCompiler';
+import type {
+  CompiledCreativeProject,
+  ResolvedExternalAsset,
+} from '@/lib/creative-brain/compiler/types';
+import type { MotionElement, MotionGraphicsDocument } from '@/lib/motion-graphics/types';
+import { RemotionPlayerBridge } from '@/remotion/components/RemotionPlayerBridge';
+import { RemotionWebExportCard } from '@/remotion/components/RemotionWebExportCard';
 
 export interface AICreativeBrainViewProps {
   studio: StudioController;
@@ -107,9 +120,45 @@ export function AICreativeBrainView({
   const [plan, setPlan] = useState<CreativeProductionPlan | null>(
     () => studio.aiMetadata?.creativeProductionPlan || null
   );
+  const [compiledProject, setCompiledProject] = useState<CompiledCreativeProject | null>(
+    () => studio.aiMetadata?.compiledCreativeProject || null
+  );
+  const [activeTargetKey, setActiveTargetKey] = useState<'master' | string>('master');
+  const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
+  const [editRevision, setEditRevision] = useState(0);
+  const [isCompiling, setIsCompiling] = useState(false);
+  const [customAssetUrls, setCustomAssetUrls] = useState<Record<string, string>>({});
   const [expandedSceneId, setExpandedSceneId] = useState<string | null>(null);
 
-  // Sync saved project plan if project loads asynchronously
+  const buildResolvedAssetsMap = useCallback(
+    (overrides: Record<string, string> = customAssetUrls): Record<string, ResolvedExternalAsset> => {
+      const map: Record<string, ResolvedExternalAsset> = {};
+      for (const a of availableAssets) {
+        if (a.url) {
+          map[a.id] = {
+            assetId: a.id,
+            url: a.url,
+            mediaType: a.mediaType,
+            name: a.name,
+          };
+        }
+      }
+      for (const [key, url] of Object.entries(overrides)) {
+        const trimmed = (url || '').trim();
+        if (trimmed) {
+          map[key] = {
+            assetRequirementId: key,
+            url: trimmed,
+            mediaType: 'image',
+          };
+        }
+      }
+      return map;
+    },
+    [availableAssets, customAssetUrls]
+  );
+
+  // Sync saved project plan & auto-compile if missing compiled docs
   useEffect(() => {
     const saved = studio.aiMetadata?.creativeProductionPlan;
     if (saved && (!plan || plan.planId !== saved.planId)) {
@@ -117,11 +166,31 @@ export function AICreativeBrainView({
       if (saved.scenes?.[0]?.sceneId) {
         setExpandedSceneId(saved.scenes[0].sceneId);
       }
+      const savedCompiled = studio.aiMetadata?.compiledCreativeProject;
+      if (savedCompiled && savedCompiled.sourcePlanId === saved.planId) {
+        setCompiledProject(savedCompiled);
+      } else {
+        setCompiledProject(
+          SceneCompiler.compileProductionPlan(saved, {
+            resolvedAssets: buildResolvedAssetsMap(),
+          })
+        );
+      }
+    } else if (plan && (!compiledProject || compiledProject.sourcePlanId !== plan.planId)) {
+      setCompiledProject(
+        SceneCompiler.compileProductionPlan(plan, {
+          resolvedAssets: buildResolvedAssetsMap(),
+        })
+      );
     }
-  }, [studio.aiMetadata?.creativeProductionPlan, plan]);
+  }, [studio.aiMetadata?.creativeProductionPlan, studio.aiMetadata?.compiledCreativeProject, plan, compiledProject, buildResolvedAssetsMap]);
 
   const persistPlanToProject = useCallback(
-    (nextPlan: CreativeProductionPlan, showToast = false) => {
+    (
+      nextPlan: CreativeProductionPlan,
+      nextCompiled: CompiledCreativeProject | null = compiledProject,
+      showToast = false
+    ) => {
       if (!studio.setAiMetadata) return;
       const existingHistory = studio.aiMetadata?.creativePlanHistory || [];
       const historyEntry = {
@@ -139,17 +208,37 @@ export function AICreativeBrainView({
         creativeDirection: nextPlan.creativeDirection.overallCreativeConcept,
         generatedAt: nextPlan.createdAt,
         creativeProductionPlan: nextPlan,
+        compiledCreativeProject: nextCompiled || undefined,
         creativePlanHistory: [historyEntry, ...filtered].slice(0, 10),
       });
 
       if (showToast) {
         toast.success(
-          t('تم حفظ خطة الإنتاج الإبداعية داخل المشروع', 'CreativeProductionPlan saved to project metadata'),
+          t('تم حفظ خطة الإنتاج والمشاهد المترجمة داخل المشروع', 'CreativeProductionPlan & compiled scenes saved to project'),
           { icon: '💾' }
         );
       }
     },
-    [studio, sharedBrief, t]
+    [studio, sharedBrief, compiledProject, t]
+  );
+
+  const runCompilePlan = useCallback(
+    (targetPlan: CreativeProductionPlan, overrides?: Record<string, string>) => {
+      setIsCompiling(true);
+      try {
+        const nextCompiled = SceneCompiler.compileProductionPlan(targetPlan, {
+          resolvedAssets: buildResolvedAssetsMap(overrides),
+        });
+        setCompiledProject(nextCompiled);
+        setSelectedElementId(null);
+        setEditRevision((r) => r + 1);
+        persistPlanToProject(targetPlan, nextCompiled, false);
+        return nextCompiled;
+      } finally {
+        setIsCompiling(false);
+      }
+    },
+    [buildResolvedAssetsMap, persistPlanToProject]
   );
 
   const handleGenerateCreativePlan = async () => {
@@ -215,12 +304,19 @@ export function AICreativeBrainView({
 
       setPlan(generated);
       setExpandedSceneId(generated.scenes[0]?.sceneId || null);
-      persistPlanToProject(generated, false);
+      const compiled = SceneCompiler.compileProductionPlan(generated, {
+        resolvedAssets: buildResolvedAssetsMap(),
+      });
+      setCompiledProject(compiled);
+      setActiveTargetKey('master');
+      setSelectedElementId(null);
+      setEditRevision((r) => r + 1);
+      persistPlanToProject(generated, compiled, false);
 
       toast.success(
         t(
-          `تم توليد خطة إبداعية أصيلة (${generated.scenes.length} مشاهد عبر ${generated.modelAttribution.model})`,
-          `Generated original CreativeProductionPlan (${generated.scenes.length} scenes via ${generated.modelAttribution.model})`
+          `تم توليد وترجمة ${compiled.scenes.length} مشاهد عبر ${generated.modelAttribution.model}`,
+          `Generated & compiled ${compiled.scenes.length} editable scenes via ${generated.modelAttribution.model}`
         ),
         { icon: '🧠' }
       );
@@ -230,6 +326,76 @@ export function AICreativeBrainView({
     } finally {
       setIsGenerating(false);
     }
+  };
+
+  const handleImportPlanJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as CreativeProductionPlan;
+      const v = validateCreativeProductionPlan(parsed);
+      if (!v.valid) {
+        throw new Error(v.errors.map((err) => err.message).join('; '));
+      }
+      setPlan(parsed);
+      setExpandedSceneId(parsed.scenes[0]?.sceneId || null);
+      setActiveTargetKey('master');
+      runCompilePlan(parsed);
+      toast.success(
+        t(`تم تحميل وترجمة الخطة (${parsed.scenes.length} مشاهد)`, `Loaded & compiled ${parsed.scenes.length} scenes from JSON`)
+      );
+    } catch (err: any) {
+      toast.error(err?.message || t('ملف JSON غير صالح لخطة الإنتاج', 'Invalid CreativeProductionPlan JSON file'));
+    }
+  };
+
+  const activeDocument: MotionGraphicsDocument | null = compiledProject
+    ? activeTargetKey === 'master'
+      ? compiledProject.masterDocument
+      : compiledProject.scenes.find((s) => s.sceneId === activeTargetKey)?.document ||
+        compiledProject.masterDocument
+    : null;
+
+  const updateActiveDocument = (updater: (doc: MotionGraphicsDocument) => MotionGraphicsDocument) => {
+    if (!compiledProject || !plan) return;
+    let nextCompiled: CompiledCreativeProject;
+    if (activeTargetKey === 'master') {
+      nextCompiled = {
+        ...compiledProject,
+        masterDocument: updater(compiledProject.masterDocument),
+      };
+    } else {
+      nextCompiled = {
+        ...compiledProject,
+        scenes: compiledProject.scenes.map((sc) =>
+          sc.sceneId === activeTargetKey ? { ...sc, document: updater(sc.document) } : sc
+        ),
+      };
+    }
+    setCompiledProject(nextCompiled);
+    setEditRevision((r) => r + 1);
+    persistPlanToProject(plan, nextCompiled, false);
+  };
+
+  const updateActiveElement = (elementId: string, patch: Partial<MotionElement>) => {
+    updateActiveDocument((doc) => ({
+      ...doc,
+      elements: doc.elements.map((el) => (el.id === elementId ? { ...el, ...patch } : el)),
+    }));
+  };
+
+  const handleResetActiveToBaseline = () => {
+    if (!activeDocument?.baseline?.elements) return;
+    updateActiveDocument((doc) => ({
+      ...doc,
+      backgroundColor: doc.baseline?.backgroundColor || doc.backgroundColor,
+      backgroundGradient: doc.baseline?.backgroundGradient || doc.backgroundGradient,
+      elements: structuredClone(doc.baseline!.elements),
+    }));
+    setSelectedElementId(null);
+    toast.success(t('تمت استعادة المشهد إلى التصميم الأصلي للذكاء الاصطناعي', 'Scene reset to AI baseline'));
   };
 
   const handleExportJson = () => {
@@ -533,14 +699,23 @@ export function AICreativeBrainView({
               </span>
             </div>
 
-            <div className="flex items-center gap-2 pt-1">
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
               <button
                 type="button"
-                onClick={() => persistPlanToProject(plan, true)}
+                onClick={() => plan && persistPlanToProject(plan, compiledProject, true)}
                 className="flex-1 py-1.5 px-2.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-200 text-[11px] font-semibold flex items-center justify-center gap-1.5"
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>{t('حفظ بالمشروع', 'Save to Project')}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isCompiling}
+                onClick={() => plan && runCompilePlan(plan)}
+                className="py-1.5 px-2.5 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 border border-violet-500/40 text-violet-100 text-[11px] font-semibold flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{t('إعادة الترجمة', 'Recompile')}</span>
               </button>
               <button
                 type="button"
@@ -550,6 +725,16 @@ export function AICreativeBrainView({
                 <Download className="w-3.5 h-3.5" />
                 <span>JSON</span>
               </button>
+              <label className="py-1.5 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer">
+                <FileUp className="w-3.5 h-3.5" />
+                <span>{t('استيراد', 'Import')}</span>
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleImportPlanJson}
+                  className="hidden"
+                />
+              </label>
               <button
                 type="button"
                 onClick={onReturnToDirector}
@@ -732,6 +917,271 @@ export function AICreativeBrainView({
               </div>
             )}
           </div>
+
+          {/* E. Phase 2 Compiled Production Stage: Remotion Preview + Editable Inspector + WebCodecs MP4 Export */}
+          {compiledProject && activeDocument && (
+            <div className="p-3.5 rounded-2xl bg-[#0D1524] border border-cyan-500/30 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-200">
+                  <Play className="w-4 h-4 text-cyan-400" />
+                  <span>
+                    {t(
+                      'هـ. المعاينة الفورية والتصدير الاحترافي (AI Scene Compiler)',
+                      'E. Compiled Remotion Stage & MP4 Export'
+                    )}
+                  </span>
+                </div>
+                <span className="text-[10px] font-mono text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-2 py-0.5 rounded-full">
+                  {activeDocument.width}x{activeDocument.height} • {activeDocument.duration}s •{' '}
+                  {activeDocument.elements.length} layers
+                </span>
+              </div>
+
+              {/* Scene Target Selector: Full Master Timeline vs Individual Editable Scenes */}
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTargetKey('master');
+                    setSelectedElementId(null);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all ${
+                    activeTargetKey === 'master'
+                      ? 'bg-cyan-500 text-slate-950 border-cyan-400'
+                      : 'bg-white/5 text-gray-300 border-white/10 hover:bg-white/10'
+                  }`}
+                >
+                  {t(`الفيلم الكامل (${compiledProject.totalDurationSec}ث)`, `Master Stitch (${compiledProject.totalDurationSec}s)`)}
+                </button>
+                {compiledProject.scenes.map((sc) => (
+                  <button
+                    key={sc.sceneId}
+                    type="button"
+                    onClick={() => {
+                      setActiveTargetKey(sc.sceneId);
+                      setSelectedElementId(null);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all ${
+                      activeTargetKey === sc.sceneId
+                        ? 'bg-violet-500 text-white border-violet-400'
+                        : 'bg-white/5 text-gray-300 border-white/10 hover:bg-white/10'
+                    }`}
+                  >
+                    #{sc.sceneNumber} ({sc.durationSec}s)
+                  </button>
+                ))}
+              </div>
+
+              {/* Single-Source-of-Truth Remotion Player */}
+              <RemotionPlayerBridge
+                key={`preview_${activeDocument.id}_${editRevision}`}
+                document={activeDocument}
+                showCustomControls
+              />
+
+              {/* Element Layer Editor (Full Editability + AI Baseline Reset) */}
+              <div className="p-3 rounded-xl bg-black/30 border border-white/10 space-y-2.5 text-[11px]">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-violet-200 flex items-center gap-1.5">
+                    <Sliders className="w-3.5 h-3.5" />
+                    <span>{t('محرر العناصر والطبقات المترجمة', 'Compiled Layer Inspector')}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleResetActiveToBaseline}
+                    className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] text-gray-300 flex items-center gap-1"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>{t('استعادة الأصل', 'Reset to AI Baseline')}</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-1">
+                  {activeDocument.elements
+                    .filter((el) => el.zIndex !== 0)
+                    .map((el) => (
+                      <button
+                        key={el.id}
+                        type="button"
+                        onClick={() =>
+                          setSelectedElementId(selectedElementId === el.id ? null : el.id)
+                        }
+                        className={`px-2 py-0.5 rounded text-[10px] font-mono border ${
+                          selectedElementId === el.id
+                            ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200'
+                            : 'bg-white/5 border-white/10 text-gray-300 hover:bg-white/10'
+                        }`}
+                      >
+                        [{el.type}] {el.name || el.id}
+                      </button>
+                    ))}
+                </div>
+
+                {selectedElementId && (() => {
+                  const sel = activeDocument.elements.find((e) => e.id === selectedElementId);
+                  if (!sel) return null;
+                  return (
+                    <div className="pt-2 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {(sel.type === 'text' || sel.type === 'badge' || sel.type === 'card') && (
+                        <div className="sm:col-span-2">
+                          <label className="text-[10px] text-gray-400 block mb-1">
+                            {t('النص', 'Text Content')}
+                          </label>
+                          <input
+                            type="text"
+                            value={sel.text ?? sel.content ?? ''}
+                            onChange={(e) =>
+                              updateActiveElement(sel.id, {
+                                text: e.target.value,
+                                content: e.target.value,
+                              })
+                            }
+                            className="w-full rounded bg-[#080E18] border border-white/15 px-2 py-1 text-xs text-white outline-none focus:border-cyan-400"
+                          />
+                        </div>
+                      )}
+                      <div>
+                        <label className="text-[10px] text-gray-400 block">X (px)</label>
+                        <input
+                          type="number"
+                          value={Math.round(sel.x)}
+                          onChange={(e) => updateActiveElement(sel.id, { x: Number(e.target.value) || 0 })}
+                          className="w-full rounded bg-[#080E18] border border-white/15 px-2 py-1 text-xs text-white font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-gray-400 block">Y (px)</label>
+                        <input
+                          type="number"
+                          value={Math.round(sel.y)}
+                          onChange={(e) => updateActiveElement(sel.id, { y: Number(e.target.value) || 0 })}
+                          className="w-full rounded bg-[#080E18] border border-white/15 px-2 py-1 text-xs text-white font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-gray-400 block">
+                          {t('حجم الخط / الشفافية', 'Font Size (px)')}
+                        </label>
+                        <input
+                          type="number"
+                          value={Math.round(sel.fontSize || 24)}
+                          onChange={(e) =>
+                            updateActiveElement(sel.id, { fontSize: Math.max(10, Number(e.target.value) || 24) })
+                          }
+                          className="w-full rounded bg-[#080E18] border border-white/15 px-2 py-1 text-xs text-white font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-gray-400 block">
+                          {t('اللون', 'Color')}
+                        </label>
+                        <input
+                          type="text"
+                          value={sel.color || sel.fillColor || sel.backgroundColor || '#F8FAFC'}
+                          onChange={(e) =>
+                            updateActiveElement(sel.id, {
+                              color: e.target.value,
+                              textColor: e.target.value,
+                              fillColor: e.target.value,
+                            })
+                          }
+                          className="w-full rounded bg-[#080E18] border border-white/15 px-2 py-1 text-xs text-white font-mono"
+                        />
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* Asset Intelligence Bindings & Live Asset Substitution */}
+              <div className="p-3 rounded-xl bg-black/25 border border-white/10 space-y-2 text-[11px]">
+                <div className="flex items-center justify-between font-bold text-amber-200">
+                  <span className="flex items-center gap-1.5">
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    <span>
+                      {t('ربط ذكاء الأصول البصرية', 'Asset Intelligence Resolution')} (
+                      {compiledProject.assetQueue.length} items)
+                    </span>
+                  </span>
+                </div>
+                <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                  {compiledProject.scenes.flatMap((s) => s.assetBindings).slice(0, 8).map((b) => (
+                    <div
+                      key={`${b.sceneId}_${b.assetRequirementId}`}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 p-1.5 rounded bg-white/[0.03] border border-white/5 text-[10px]"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-mono text-cyan-300">[{b.sceneId}]</span>{' '}
+                        <span className="text-gray-200">{b.description}</span>
+                        <span className="ms-1.5 text-emerald-300 font-mono">
+                          ({b.resolutionMode})
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        value={customAssetUrls[b.assetRequirementId] || ''}
+                        onChange={(e) =>
+                          setCustomAssetUrls((prev) => ({
+                            ...prev,
+                            [b.assetRequirementId]: e.target.value,
+                          }))
+                        }
+                        onBlur={() => plan && runCompilePlan(plan)}
+                        placeholder={b.matchedUserAssetId ? `Replace ${b.matchedUserAssetId} URL...` : 'Attach asset URL...'}
+                        className="w-full sm:w-44 rounded bg-[#080E18] border border-white/15 px-1.5 py-0.5 text-[10px] text-white font-mono"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Synchronized Audio Timeline Manifest */}
+              <div className="p-3 rounded-xl bg-black/25 border border-white/10 space-y-1.5 text-[10px]">
+                <div className="font-bold text-emerald-300 flex items-center gap-1.5 text-[11px]">
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span>{t('مزامنة الصوت والمؤثرات', 'Synchronized Audio Cue Timeline')}</span>
+                </div>
+                <div className="space-y-1 max-h-32 overflow-y-auto">
+                  {compiledProject.audioTimelineManifest.sceneAudioSpecs.map((au) => (
+                    <div key={au.sceneId} className="text-gray-300 font-mono">
+                      <span className="text-cyan-300">
+                        S{au.sceneNumber} [{au.startTimeSec}s-{au.endTimeSec}s]:
+                      </span>{' '}
+                      <span>
+                        VO={au.narration.hasVoiceover ? `"${au.narration.spokenScript.slice(0, 60)}..."` : 'none'}
+                      </span>{' '}
+                      <span className="text-amber-300">
+                        • SFX={au.soundEffects.length} • MusicLvl={au.musicCue.energyLevel}/10
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Same Document Passed Directly to Real Remotion Browser MP4 Exporter */}
+              <RemotionWebExportCard
+                key={`export_${activeDocument.id}_${editRevision}`}
+                document={activeDocument}
+                title={activeDocument.name}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Allow importing a previously saved CreativeProductionPlan JSON even before running V4 Pro */}
+      {!plan && (
+        <div className="flex justify-end">
+          <label className="py-1.5 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer">
+            <FileUp className="w-3.5 h-3.5" />
+            <span>{t('استيراد خطة V4 Pro جاهزة (JSON)', 'Import Saved Creative Plan JSON')}</span>
+            <input
+              type="file"
+              accept=".json,application/json"
+              onChange={handleImportPlanJson}
+              className="hidden"
+            />
+          </label>
         </div>
       )}
     </div>
