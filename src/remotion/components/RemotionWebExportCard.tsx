@@ -16,6 +16,7 @@
  */
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import toast from 'react-hot-toast';
 import { MotionGraphicsDocument } from '../../lib/motion-graphics/types';
 import { TimelineItem } from '../../lib/types';
 import {
@@ -224,13 +225,37 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
 
   // Handle export start
   const handleStartExport = async () => {
+    // 1. Prevent duplicate invocations
+    if (isRendering) return;
+
+    if (!canRender) {
+      toast.error('لا يمكن التصدير في المتصفح لوجود عناصر غير متوافقة.');
+      return;
+    }
+
+    if (checkingCompat) {
+      toast('جاري استكمال فحص التوافق...', { icon: '⏳' });
+      return;
+    }
+
+    // 2. Set immediate loading feedback before async tasks start
     setIsRendering(true);
     setRenderError(null);
     setExportResult(null);
-    setProgress(null);
+    setProgress({
+      phase: 'preparing',
+      renderedFrames: 0,
+      encodedFrames: 0,
+      totalFrames: Math.round((duration || 10) * (fps || 30)),
+      progress: 0,
+      percent: 0,
+      renderEstimatedTime: 0,
+    });
 
     const abortController = new AbortController();
     abortControllerRef.current = abortController;
+
+    console.log('[RemotionExport] Starting client-side export...');
 
     try {
       const res = await BrowserRenderService.renderProjectToMp4({
@@ -243,12 +268,29 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
           setProgress(p);
         },
       });
+
+      console.log('[RemotionExport] Render succeeded, size:', res.fileSizeBytes, 'bytes');
       setExportResult(res);
+
+      // 3. Automatically trigger MP4 download
+      const safeFilename = `${(title || 'muejam-render').replace(/[^a-zA-Z0-9_\u0600-\u06FF-]/g, '_')}.mp4`;
+      try {
+        BrowserRenderService.triggerDownload(res.blob, safeFilename);
+        toast.success('تم تصدير الفيديو بنجاح! بدأ التحميل تلقائياً.');
+      } catch (dlErr) {
+        console.error('[RemotionExport] Automatic download trigger failed:', dlErr);
+        toast.success('تم تصدير الفيديو بنجاح! اضغط على زر التحميل لحفظ الملف.');
+      }
     } catch (err: any) {
+      console.error('[RemotionExport] Export encountered error:', err);
       if (abortController.signal.aborted) {
-        setRenderError('تم إلغاء عملية الرندرة بناءً على طلبك.');
+        const cancelMsg = 'تم إلغاء عملية الرندرة بناءً على طلبك.';
+        setRenderError(cancelMsg);
+        toast(cancelMsg, { icon: 'ℹ️' });
       } else {
-        setRenderError(err?.message || 'فشلت عملية الرندرة داخل المتصفح.');
+        const errorMsg = err?.message || 'فشلت عملية الرندرة داخل المتصفح.';
+        setRenderError(errorMsg);
+        toast.error(`فشل التصدير: ${errorMsg}`);
       }
     } finally {
       setIsRendering(false);
@@ -446,12 +488,21 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
       )}
 
       {/* Active Rendering Progress */}
-      {isRendering && progress && (
+      {isRendering && (
         <div className="p-5 rounded-xl bg-slate-950 border border-cyan-900/50 flex flex-col gap-3">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-cyan-300 flex items-center gap-2">
               <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
-              المرحلة: {progress.phase === 'rendering' ? 'جاري رسم وتشفير الإطارات' : 'جاري إنهاء وتجميع ملف MP4...'}
+              <span>
+                المرحلة:{' '}
+                {!progress || progress.phase === 'preparing'
+                  ? 'جاري تجهيز المشروع والمحرك...'
+                  : progress.phase === 'checking_compat'
+                  ? 'فحص توافق الوسائط والمؤثرات...'
+                  : progress.phase === 'rendering'
+                  ? 'جاري رسم وتشفير الإطارات'
+                  : 'جاري إنهاء وتجميع ملف MP4...'}
+              </span>
             </span>
             <span className="font-mono text-cyan-400 font-bold text-sm">{percent}%</span>
           </div>
@@ -460,15 +511,15 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
           <div className="w-full h-3 bg-slate-800 rounded-full overflow-hidden">
             <div
               className="h-full bg-gradient-to-r from-cyan-500 to-blue-600 transition-all duration-200 rounded-full"
-              style={{ width: `${percent}%` }}
+              style={{ width: `${Math.max(percent, !progress || progress.phase === 'preparing' ? 5 : 0)}%` }}
             />
           </div>
 
           <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono">
             <span>
-              الإطارات المشفرة: {progress.encodedFrames} / {progress.totalFrames}
+              الإطارات المشفرة: {progress?.encodedFrames ?? 0} / {progress?.totalFrames ?? Math.round((duration || 10) * (fps || 30))}
             </span>
-            {progress.renderEstimatedTime > 0 && (
+            {progress && progress.renderEstimatedTime > 0 && (
               <span>الوقت المتبقي التقريبي: {Math.round(progress.renderEstimatedTime)} ثانية</span>
             )}
           </div>
@@ -520,25 +571,56 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
 
         <div className="flex items-center gap-3">
           {isRendering ? (
-            <button
-              onClick={handleCancel}
-              className="px-4 py-2 bg-red-950 hover:bg-red-900 text-red-200 border border-red-800/50 rounded-xl text-xs font-semibold transition-colors flex items-center gap-2"
-            >
-              <XCircle className="w-4 h-4 text-red-400" />
-              إلغاء التصدير
-            </button>
+            <>
+              <button
+                type="button"
+                disabled
+                className="px-6 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 bg-slate-800 text-slate-300 border border-slate-700 cursor-wait shadow-lg"
+              >
+                <Loader2 className="w-4 h-4 animate-spin text-cyan-400 shrink-0" />
+                <span>
+                  {!progress || progress.phase === 'preparing' || progress.phase === 'checking_compat'
+                    ? 'جاري تجهيز التصدير...'
+                    : progress.phase === 'rendering'
+                    ? `جاري رندرة وتشفير الإطارات (${percent}%)`
+                    : progress.phase === 'finalizing'
+                    ? 'جاري إنهاء وتجميع ملف MP4...'
+                    : 'جاري التصدير...'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCancel}
+                className="px-4 py-2.5 bg-red-950/80 hover:bg-red-900 text-red-200 border border-red-800/50 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer shadow-md"
+              >
+                <XCircle className="w-4 h-4 text-red-400 shrink-0" />
+                <span>إلغاء التصدير</span>
+              </button>
+            </>
           ) : (
             <button
+              type="button"
               onClick={handleStartExport}
               disabled={!canRender || checkingCompat}
               className={`px-6 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shadow-lg ${
-                canRender
-                  ? 'bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white shadow-cyan-950/50 cursor-pointer'
+                checkingCompat
+                  ? 'bg-slate-800 text-slate-400 cursor-wait border border-slate-700'
+                  : canRender
+                  ? 'bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white shadow-cyan-950/50 cursor-pointer active:scale-95'
                   : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
               }`}
             >
-              <Play className="w-4 h-4 fill-current" />
-              تصدير MP4 في المتصفح (Render with Remotion)
+              {checkingCompat ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin text-cyan-400 shrink-0" />
+                  <span>جاري فحص التوافق...</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-4 h-4 fill-current shrink-0" />
+                  <span>تصدير MP4 في المتصفح (Render with Remotion)</span>
+                </>
+              )}
             </button>
           )}
         </div>
