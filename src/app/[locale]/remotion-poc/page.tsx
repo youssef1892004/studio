@@ -9,26 +9,67 @@
  */
 
 import React, { useState } from 'react';
+import toast from 'react-hot-toast';
 import { createArabicExplainer10sScene } from '@/lib/motion-graphics/code-authored/sample-scenes/arabic-explainer-10s';
 import { RemotionPlayerBridge } from '@/remotion/components/RemotionPlayerBridge';
 import { RemotionWebExportCard } from '@/remotion/components/RemotionWebExportCard';
-import { PlayCircle, ShieldCheck, Cpu, Code2, RefreshCw } from 'lucide-react';
+import { PlayCircle, ShieldCheck, Cpu, Code2, RefreshCw, Loader2 } from 'lucide-react';
 
 export default function RemotionPocPage() {
+  // Input form draft values
   const [headline, setHeadline] = useState('تحكّم برمجي كامل في كل حركة وإطار');
   const [primaryColor, setPrimaryColor] = useState('#0062A8');
   const [accentColor, setAccentColor] = useState('#0084D6');
-  const [sceneKey, setSceneKey] = useState(0);
 
-  // Generate canonical document deterministically
-  const sample = React.useMemo(() => {
-    return createArabicExplainer10sScene({
+  // Loading feedback & committed scene state
+  const [isRegenerating, setIsRegenerating] = useState(false);
+  const [sceneContract, setSceneContract] = useState(() =>
+    createArabicExplainer10sScene({
+      sceneId: `code_scene_ar_10s_init`,
+      headline: 'تحكّم برمجي كامل في كل حركة وإطار',
+      primaryColor: '#0062A8',
+      accentColor: '#0084D6',
+      duration: 10.0,
+    })
+  );
+  const [generationId, setGenerationId] = useState('init');
+
+  // Real scene regeneration handler
+  const handleRegenerateScene = async () => {
+    if (isRegenerating) return;
+
+    setIsRegenerating(true);
+    console.log('[RemotionPOC] Regenerating scene with:', {
       headline,
       primaryColor,
       accentColor,
-      duration: 10.0,
     });
-  }, [headline, primaryColor, accentColor, sceneKey]);
+
+    try {
+      // Yield briefly so React renders the disabled loading button immediately
+      await new Promise((resolve) => setTimeout(resolve, 60));
+
+      const newSceneId = `code_scene_ar_10s_${Date.now()}`;
+      const newScene = createArabicExplainer10sScene({
+        sceneId: newSceneId,
+        headline: headline.trim() || 'تحكّم برمجي كامل في كل حركة وإطار',
+        primaryColor,
+        accentColor,
+        duration: 10.0,
+      });
+
+      // Immutable state update: pass new document to Remotion preview and reset to frame 0
+      setSceneContract(newScene);
+      setGenerationId(newSceneId);
+
+      toast.success('تمت إعادة توليد المشهد وتحديث المعاينة بنجاح!');
+    } catch (err: any) {
+      console.error('[RemotionPOC] Scene regeneration failed:', err);
+      toast.error(`فشل توليد المشهد: ${err?.message || 'حدث خطأ غير متوقع'}`);
+    } finally {
+      setIsRegenerating(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-[#070D18] text-white p-6 md:p-10 font-sans" dir="rtl">
@@ -67,8 +108,10 @@ export default function RemotionPocPage() {
             <input
               type="text"
               value={headline}
+              disabled={isRegenerating}
               onChange={(e) => setHeadline(e.target.value)}
-              className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-white outline-none focus:border-cyan-500"
+              placeholder="اكتب عنوان المشهد هنا..."
+              className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-white outline-none focus:border-cyan-500 transition-colors"
             />
           </div>
 
@@ -78,6 +121,7 @@ export default function RemotionPocPage() {
               <input
                 type="color"
                 value={primaryColor}
+                disabled={isRegenerating}
                 onChange={(e) => setPrimaryColor(e.target.value)}
                 className="w-9 h-9 rounded cursor-pointer bg-transparent border-0"
               />
@@ -87,22 +131,45 @@ export default function RemotionPocPage() {
 
           <div className="flex items-end">
             <button
-              onClick={() => setSceneKey((k) => k + 1)}
-              className="w-full py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg transition-colors flex items-center justify-center gap-1.5 font-medium"
+              type="button"
+              onClick={handleRegenerateScene}
+              disabled={isRegenerating}
+              className={`w-full py-2.5 rounded-lg transition-all flex items-center justify-center gap-2 font-medium text-xs shadow-md ${
+                isRegenerating
+                  ? 'bg-slate-800 text-slate-400 cursor-wait border border-slate-700'
+                  : 'bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white cursor-pointer active:scale-95 shadow-cyan-950/40'
+              }`}
             >
-              <RefreshCw className="w-4 h-4" />
-              إعادة توليد المشهد
+              {isRegenerating ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin text-cyan-400 shrink-0" />
+                  <span>جاري إعادة توليد المشهد...</span>
+                </>
+              ) : (
+                <>
+                  <RefreshCw className="w-4 h-4 shrink-0" />
+                  <span>إعادة توليد المشهد</span>
+                </>
+              )}
             </button>
           </div>
         </div>
 
-        {/* Remotion Player Container (Forced LTR viewport boundary) */}
+        {/* Remotion Player Container (Forced LTR viewport boundary, keyed by generationId to reset frame to 0) */}
         <div className="flex flex-col gap-4" dir="ltr">
-          <RemotionPlayerBridge document={sample.nativeDocument} autoPlay={false} />
+          <RemotionPlayerBridge
+            key={generationId}
+            document={sceneContract.nativeDocument}
+            autoPlay={false}
+          />
         </div>
 
         {/* Browser-Side In-Memory Export Card (@remotion/web-renderer) */}
-        <RemotionWebExportCard document={sample.nativeDocument} title="arabic-explainer-10s" />
+        <RemotionWebExportCard
+          key={generationId}
+          document={sceneContract.nativeDocument}
+          title={headline || sceneContract.nativeDocument.name}
+        />
 
         {/* Architecture Diagnostics */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">

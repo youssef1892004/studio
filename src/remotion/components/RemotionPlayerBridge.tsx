@@ -91,6 +91,17 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
     };
   }, [fps]);
 
+  // Reset player when document identity changes
+  useEffect(() => {
+    const player = playerRef.current;
+    if (player) {
+      player.seekTo(0);
+      setCurrentFrame(0);
+      lastNotifiedFrameRef.current = 0;
+      onFrameUpdateRef.current?.(0, 0);
+    }
+  }, [doc.id]);
+
   // Clamp currentFrame if composition durationInFrames shortens
   useEffect(() => {
     if (currentFrame >= durationInFrames && durationInFrames > 0) {
@@ -177,6 +188,7 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
         style={{ direction: 'ltr' }}
       >
         <Player<any, MotionGraphicsRemotionCompositionProps>
+          key={doc.id}
           ref={playerRef}
           component={MotionGraphicsRemotionComposition}
           inputProps={remotionProps}
