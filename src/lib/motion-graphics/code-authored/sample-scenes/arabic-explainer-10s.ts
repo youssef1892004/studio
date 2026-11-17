@@ -39,6 +39,12 @@ export function createArabicExplainer10sScene(params?: {
   // Use existing valid studio UI asset `/feature.png` unless caller explicitly specifies mediaUrl
   const mediaUrl = params?.mediaUrl !== undefined ? params.mediaUrl : '/feature.png';
 
+  const isArabicHeadline = /[\u0600-\u06FF]/.test(headline);
+  const headlineWords = headline.split(/[\s—-]+/).filter((w) => w.length > 2);
+  const dynamicHighlightWords = headlineWords.length >= 2
+    ? [headlineWords[0], headlineWords[headlineWords.length - 1]]
+    : (headlineWords.length === 1 ? headlineWords : ['تحكّم برمجي', 'حركة وإطار']);
+
   const primaryGlow = hexToRgba(primaryColor, 0.38);
   const primarySoftBg = hexToRgba(primaryColor, 0.14);
   const primaryBorder = hexToRgba(primaryColor, 0.45);
@@ -61,7 +67,7 @@ export function createArabicExplainer10sScene(params?: {
       width: 800,
       height: 800,
       borderRadius: 400,
-      backgroundColor: hexToRgba(primaryColor, 0.09),
+      backgroundColor: hexToRgba(primaryColor, 0.22),
       filter: 'blur(80px)',
       zIndex: 0,
       startTime: 0,
@@ -83,7 +89,7 @@ export function createArabicExplainer10sScene(params?: {
       width: 1800,
       height: 1008,
       borderRadius: 28,
-      borderColor: 'rgba(255, 255, 255, 0.05)',
+      borderColor: hexToRgba(primaryColor, 0.15),
       borderWidth: 1,
       zIndex: 0,
       startTime: 0,
@@ -230,12 +236,12 @@ export function createArabicExplainer10sScene(params?: {
       height: 136,
       fontSize: 40,
       fontWeight: '900',
-      fontFamily: 'Cairo',
+      fontFamily: isArabicHeadline ? 'Cairo, sans-serif' : 'Inter, sans-serif',
       textColor: '#FFFFFF',
-      textAlign: 'right',
+      textAlign: isArabicHeadline ? 'right' : 'left',
       lineHeight: 1.28,
-      highlightWords: ['تحكّم برمجي', 'حركة وإطار'],
-      highlightColor: hexToRgba(primaryColor, 0.35),
+      highlightWords: dynamicHighlightWords,
+      highlightColor: hexToRgba(primaryColor, 0.45),
       zIndex: 5,
       startTime: 1.55,
       duration: Math.max(0.5, duration - 1.55),
@@ -530,7 +536,7 @@ export function createArabicExplainer10sScene(params?: {
     fps: 30,
     layoutId: 'split_full_to_bottom_two_thirds',
     backgroundColor: '#070D18',
-    backgroundGradient: 'radial-gradient(ellipse at 50% 30%, #0F2744 0%, #070D18 80%)',
+    backgroundGradient: `radial-gradient(ellipse at 50% 30%, ${hexToRgba(primaryColor, 0.28)} 0%, #070D18 80%)`,
     backgroundType: 'gradient',
     styleTokens: {
       primaryColor,

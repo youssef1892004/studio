@@ -35,13 +35,19 @@ export default function RemotionPocPage() {
   const [generationId, setGenerationId] = useState('init');
 
   // Real scene regeneration handler
-  const handleRegenerateScene = async () => {
+  const handleRegenerateScene = async (customHeadline?: string, customPrimaryColor?: string) => {
     if (isRegenerating) return;
+
+    const targetHeadline = customHeadline !== undefined ? customHeadline : headline;
+    const targetPrimaryColor = customPrimaryColor !== undefined ? customPrimaryColor : primaryColor;
+
+    if (customHeadline !== undefined) setHeadline(customHeadline);
+    if (customPrimaryColor !== undefined) setPrimaryColor(customPrimaryColor);
 
     setIsRegenerating(true);
     console.log('[RemotionPOC] Regenerating scene with:', {
-      headline,
-      primaryColor,
+      headline: targetHeadline,
+      primaryColor: targetPrimaryColor,
       accentColor,
     });
 
@@ -52,8 +58,8 @@ export default function RemotionPocPage() {
       const newSceneId = `code_scene_ar_10s_${Date.now()}`;
       const newScene = createArabicExplainer10sScene({
         sceneId: newSceneId,
-        headline: headline.trim() || 'تحكّم برمجي كامل في كل حركة وإطار',
-        primaryColor,
+        headline: (targetHeadline || '').trim() || 'تحكّم برمجي كامل في كل حركة وإطار',
+        primaryColor: targetPrimaryColor,
         accentColor,
         duration: 10.0,
       });
@@ -102,56 +108,99 @@ export default function RemotionPocPage() {
         </div>
 
         {/* Dynamic Controls Bar */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 p-4 rounded-xl bg-slate-900/60 border border-slate-800 text-xs">
-          <div className="flex flex-col gap-1.5 md:col-span-2">
-            <label className="text-slate-400 font-medium">العنوان الرئيسي للمشهد (Dynamic Title):</label>
-            <input
-              type="text"
-              value={headline}
-              disabled={isRegenerating}
-              onChange={(e) => setHeadline(e.target.value)}
-              placeholder="اكتب عنوان المشهد هنا..."
-              className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-white outline-none focus:border-cyan-500 transition-colors"
-            />
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <label className="text-slate-400 font-medium">اللون الرئيسي (Primary):</label>
-            <div className="flex items-center gap-2">
+        <div className="flex flex-col gap-4 p-4 rounded-xl bg-slate-900/60 border border-slate-800 text-xs">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div className="flex flex-col gap-1.5 md:col-span-2">
+              <label className="text-slate-400 font-medium">العنوان الرئيسي للمشهد (Dynamic Title):</label>
               <input
-                type="color"
-                value={primaryColor}
+                type="text"
+                value={headline}
                 disabled={isRegenerating}
-                onChange={(e) => setPrimaryColor(e.target.value)}
-                className="w-9 h-9 rounded cursor-pointer bg-transparent border-0"
+                onChange={(e) => setHeadline(e.target.value)}
+                placeholder="اكتب عنوان المشهد هنا..."
+                className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-white outline-none focus:border-cyan-500 transition-colors"
               />
-              <span className="font-mono text-slate-300">{primaryColor}</span>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-slate-400 font-medium">اللون الرئيسي (Primary):</label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="color"
+                  value={primaryColor}
+                  disabled={isRegenerating}
+                  onChange={(e) => setPrimaryColor(e.target.value)}
+                  className="w-9 h-9 rounded cursor-pointer bg-transparent border-0"
+                />
+                <span className="font-mono text-slate-300">{primaryColor}</span>
+              </div>
+            </div>
+
+            <div className="flex items-end">
+              <button
+                type="button"
+                onClick={() => handleRegenerateScene()}
+                disabled={isRegenerating}
+                className={`w-full py-2.5 rounded-lg transition-all flex items-center justify-center gap-2 font-medium text-xs shadow-md ${
+                  isRegenerating
+                    ? 'bg-slate-800 text-slate-400 cursor-wait border border-slate-700'
+                    : 'bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white cursor-pointer active:scale-95 shadow-cyan-950/40'
+                }`}
+              >
+                {isRegenerating ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin text-cyan-400 shrink-0" />
+                    <span>جاري إعادة توليد المشهد...</span>
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw className="w-4 h-4 shrink-0" />
+                    <span>إعادة توليد المشهد</span>
+                  </>
+                )}
+              </button>
             </div>
           </div>
 
-          <div className="flex items-end">
-            <button
-              type="button"
-              onClick={handleRegenerateScene}
-              disabled={isRegenerating}
-              className={`w-full py-2.5 rounded-lg transition-all flex items-center justify-center gap-2 font-medium text-xs shadow-md ${
-                isRegenerating
-                  ? 'bg-slate-800 text-slate-400 cursor-wait border border-slate-700'
-                  : 'bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white cursor-pointer active:scale-95 shadow-cyan-950/40'
-              }`}
-            >
-              {isRegenerating ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin text-cyan-400 shrink-0" />
-                  <span>جاري إعادة توليد المشهد...</span>
-                </>
-              ) : (
-                <>
-                  <RefreshCw className="w-4 h-4 shrink-0" />
-                  <span>إعادة توليد المشهد</span>
-                </>
-              )}
-            </button>
+          {/* Verification Presets & Active Scene Meta */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-800/80">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-slate-400 text-[11px] font-medium">سيناريوهات التحقق (Test Scenarios):</span>
+              <button
+                type="button"
+                disabled={isRegenerating}
+                onClick={() => handleRegenerateScene('Muejam Studio — AI Video Editor', '#0062A8')}
+                className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-[11px] transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <span className="w-2 h-2 rounded-full bg-[#0062A8] inline-block" />
+                Test A (#0062A8)
+              </button>
+              <button
+                type="button"
+                disabled={isRegenerating}
+                onClick={() => handleRegenerateScene('Create Professional Videos with Remotion', '#E63946')}
+                className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-rose-300 border border-slate-700 text-[11px] transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <span className="w-2 h-2 rounded-full bg-[#E63946] inline-block" />
+                Test B (#E63946)
+              </button>
+              <button
+                type="button"
+                disabled={isRegenerating}
+                onClick={() => handleRegenerateScene('مستقبل صناعة الفيديو بالذكاء الاصطناعي', '#16A085')}
+                className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 text-[11px] transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <span className="w-2 h-2 rounded-full bg-[#16A085] inline-block" />
+                Test C (#16A085)
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] text-slate-400 font-mono">
+              <span>المشهد النشط:</span>
+              <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-200">
+                {sceneContract.nativeDocument.id}
+              </span>
+            </div>
           </div>
         </div>
 

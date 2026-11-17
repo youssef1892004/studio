@@ -251,7 +251,7 @@ export const MuejamRemotionComposition: React.FC<RemotionProjectCompositionProps
         height: `${height}px`,
         left: 0,
         top: 0,
-        backgroundColor: background,
+        background,
         overflow: 'hidden',
         userSelect: 'none',
         direction: 'ltr', // Explicit LTR coordinate stage
