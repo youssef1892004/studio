@@ -13,9 +13,25 @@ const AWS_REGION = process.env.AWS_REGION;
 const WASABI_ENDPOINT = "https://s3.eu-south-1.wasabisys.com";
 
 const ALLOWED_MIME_PREFIXES = ['audio/', 'video/', 'image/'];
-const MAX_AUDIO_SIZE = 50 * 1024 * 1024;    // 50 MB
-const MAX_IMAGE_SIZE = 25 * 1024 * 1024;    // 25 MB
-const MAX_VIDEO_SIZE = 250 * 1024 * 1024;   // 250 MB
+const ALLOWED_REFERENCE_MIMES = new Set([
+    'application/pdf',
+    'text/plain',
+    'text/markdown',
+    'text/csv',
+    'application/json',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+]);
+const ALLOWED_REFERENCE_EXTENSIONS = new Set(['pdf', 'txt', 'md', 'markdown', 'csv', 'json', 'docx', 'pptx']);
+const MAX_AUDIO_SIZE = 50 * 1024 * 1024;     // 50 MB
+const MAX_IMAGE_SIZE = 25 * 1024 * 1024;     // 25 MB
+const MAX_VIDEO_SIZE = 250 * 1024 * 1024;    // 250 MB
+const MAX_REFERENCE_SIZE = 15 * 1024 * 1024; // 15 MB
+
+function isReferenceDocumentFile(file: File): boolean {
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    return ALLOWED_REFERENCE_MIMES.has((file.type || '').toLowerCase()) || ALLOWED_REFERENCE_EXTENSIONS.has(ext);
+}
 
 export async function POST(req: Request) {
     try {
@@ -41,9 +57,12 @@ export async function POST(req: Request) {
         const fileObj = file as File;
 
         // Validate MIME type
-        const isAllowedMime = ALLOWED_MIME_PREFIXES.some(prefix => (fileObj.type || '').startsWith(prefix));
-        if (!isAllowedMime) {
-            return NextResponse.json({ error: "Unsupported file type. Only audio, video, and image files are permitted." }, { status: 400 });
+        const isMediaMime = ALLOWED_MIME_PREFIXES.some(prefix => (fileObj.type || '').startsWith(prefix));
+        const isRefDoc = isReferenceDocumentFile(fileObj);
+        if (!isMediaMime && !isRefDoc) {
+            return NextResponse.json({
+                error: "Unsupported file type. Only audio, video, image, and reference documents (PDF/TXT/MD/JSON/CSV/DOCX/PPTX) are permitted."
+            }, { status: 400 });
         }
 
         // Validate file size limit
@@ -52,6 +71,8 @@ export async function POST(req: Request) {
             maxAllowed = MAX_VIDEO_SIZE;
         } else if (fileObj.type.startsWith('image/')) {
             maxAllowed = MAX_IMAGE_SIZE;
+        } else if (isRefDoc && !isMediaMime) {
+            maxAllowed = MAX_REFERENCE_SIZE;
         }
 
         if (fileObj.size > maxAllowed) {
@@ -104,7 +125,7 @@ export async function POST(req: Request) {
             Bucket: S3_BUCKET_NAME,
             Key: objectKey,
             Body: buffer,
-            ContentType: fileObj.type,
+            ContentType: fileObj.type || 'application/octet-stream',
             ACL: 'public-read' as any,
         };
 
@@ -198,7 +219,14 @@ export async function POST(req: Request) {
             key: objectKey,
             bucket: S3_BUCKET_NAME,
             name: fileObj.name,
-            type: fileObj.type,
+            type: fileObj.type || (isRefDoc ? 'application/octet-stream' : ''),
+            mediaCategory: fileObj.type.startsWith('video/')
+                ? 'video'
+                : fileObj.type.startsWith('image/')
+                    ? 'image'
+                    : fileObj.type.startsWith('audio/')
+                        ? 'audio'
+                        : 'reference',
             size: fileObj.size,
             created_at: dbCreatedAt
         });

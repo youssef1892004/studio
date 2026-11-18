@@ -529,6 +529,79 @@ export interface SceneAssetSelection {
   fallbackSource?: 'project_asset' | 'media_library' | 'stock_media' | 'ai_generated' | 'motion_graphics';
 }
 
+export type CreationChatStage =
+  | 'collecting_brief'
+  | 'analyzing'
+  | 'awaiting_approval'
+  | 'producing'
+  | 'ready';
+
+export type CreationChatAttachmentRole =
+  | 'logo'
+  | 'product_image'
+  | 'main_footage'
+  | 'supporting_visual'
+  | 'ui_screenshot'
+  | 'voiceover'
+  | 'music'
+  | 'reference';
+
+export interface CreationChatAttachment {
+  id: string;
+  assetId?: string;
+  name: string;
+  url: string;
+  mimeType: string;
+  mediaType: 'image' | 'video' | 'audio' | 'reference';
+  role: CreationChatAttachmentRole;
+  sizeBytes?: number;
+  status: 'uploading' | 'analyzing' | 'ready' | 'error';
+  errorMessage?: string;
+  extractedTextSnippet?: string;
+  analysis?: AssetVisionAnalysis;
+  createdAt?: string;
+}
+
+export interface CreationChatMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  kind:
+    | 'text'
+    | 'brief_submission'
+    | 'creative_analysis'
+    | 'approval_action'
+    | 'production_result'
+    | 'status_note'
+    | 'error';
+  content: string;
+  createdAt: string;
+  attachments?: CreationChatAttachment[];
+  planId?: string;
+  revisionNote?: string;
+}
+
+export interface CreationChatState {
+  version: '1.0';
+  stage: CreationChatStage;
+  activeBrief?: {
+    brief: string;
+    targetAudience?: string;
+    videoPurpose?: string;
+    durationSec: number;
+    aspectRatio: '16:9' | '9:16' | '1:1' | '4:5';
+    language: 'ar' | 'en' | 'bilingual' | 'auto';
+    brandName?: string;
+    primaryColor?: string;
+    accentColor?: string;
+  };
+  attachments: CreationChatAttachment[];
+  messages: CreationChatMessage[];
+  approvedPlanId?: string;
+  approvedAt?: string;
+  lastProductionCompletedAt?: string;
+  lastProductionSummary?: string;
+}
+
 export interface ProjectAIMetadata {
   generationPrompt?: string;
   scriptText?: string;
@@ -550,6 +623,7 @@ export interface ProjectAIMetadata {
     sceneCount: number;
     schemaVersion: string;
   }>;
+  creationChat?: CreationChatState;
 }
 
 export interface ProjectDataV2 {

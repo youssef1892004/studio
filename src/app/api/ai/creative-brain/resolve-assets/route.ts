@@ -6,6 +6,7 @@ import {
   CreativeAssetIntelligenceService,
   ResolveCreativeAssetsOptions,
 } from '@/server/ai/creative-brain/CreativeAssetIntelligenceService';
+import type { ResolvedExternalAsset } from '@/lib/creative-brain/compiler/types';
 
 export const runtime = 'nodejs';
 export const maxDuration = 120;
@@ -37,6 +38,7 @@ export async function POST(req: NextRequest) {
       generateVoiceover?: boolean;
       adjustDurationToVoiceover?: boolean;
       voiceId?: string;
+      existingResolvedAssets?: Record<string, ResolvedExternalAsset>;
     };
 
     if (!body?.plan || !Array.isArray(body.plan.scenes)) {
@@ -67,6 +69,10 @@ export async function POST(req: NextRequest) {
       generateVoiceover: body.generateVoiceover !== false,
       adjustDurationToVoiceover: body.adjustDurationToVoiceover !== false,
       voiceId: body.voiceId,
+      existingResolvedAssets:
+        body.existingResolvedAssets && typeof body.existingResolvedAssets === 'object'
+          ? body.existingResolvedAssets
+          : undefined,
     };
 
     const result = await CreativeAssetIntelligenceService.resolveAndCompilePlan(
