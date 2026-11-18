@@ -127,6 +127,8 @@ export function AICreativeBrainView({
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const [editRevision, setEditRevision] = useState(0);
   const [isCompiling, setIsCompiling] = useState(false);
+  const [isResolvingAssets, setIsResolvingAssets] = useState(false);
+  const [resolutionSummary, setResolutionSummary] = useState<string | null>(null);
   const [customAssetUrls, setCustomAssetUrls] = useState<Record<string, string>>({});
   const [expandedSceneId, setExpandedSceneId] = useState<string | null>(null);
 
@@ -357,6 +359,62 @@ export function AICreativeBrainView({
       : compiledProject.scenes.find((s) => s.sceneId === activeTargetKey)?.document ||
         compiledProject.masterDocument
     : null;
+
+  const activeTimelineItems = compiledProject
+    ? activeTargetKey === 'master'
+      ? compiledProject.masterTimelineItems || []
+      : compiledProject.scenes.find((s) => s.sceneId === activeTargetKey)?.timelineItems || []
+    : [];
+
+  const handleResolveRealAssets = async () => {
+    if (!plan || isResolvingAssets) return;
+    setIsResolvingAssets(true);
+    setResolutionSummary(null);
+    try {
+      const selectedScene =
+        activeTargetKey !== 'master'
+          ? compiledProject?.scenes.find((s) => s.sceneId === activeTargetKey)
+          : undefined;
+      const res = await fetch('/api/ai/creative-brain/resolve-assets', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(studio.token ? { Authorization: `Bearer ${studio.token}` } : {}),
+        },
+        body: JSON.stringify({
+          plan,
+          projectId: studio.projectId || undefined,
+          sceneNumbers: selectedScene ? [selectedScene.sceneNumber] : undefined,
+          includeStockMedia: true,
+          includeSfx: true,
+          generateVoiceover: true,
+          adjustDurationToVoiceover: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.compiledProject) {
+        throw new Error(data.error || t('فشل جلب وتنفيذ الأصول الحقيقية', 'Real asset intelligence execution failed'));
+      }
+      const resolvedCompiled: CompiledCreativeProject = data.compiledProject;
+      const sum = data.resolutionReport?.summary;
+      setCompiledProject(resolvedCompiled);
+      setSelectedElementId(null);
+      setEditRevision((r) => r + 1);
+      persistPlanToProject(plan, resolvedCompiled, false);
+      if (sum) {
+        const msg = `${sum.realVisualsBound} Pixabay • ${sum.svgOverlaysPreserved} SVG • ${sum.sfxBound} SFXMint • ${sum.voiceoversGenerated} Voice`;
+        setResolutionSummary(msg);
+        toast.success(
+          t(`تم تنفيذ الأصول الحقيقية: ${msg}`, `Resolved real assets: ${msg}`),
+          { icon: '🎬' }
+        );
+      }
+    } catch (err: any) {
+      toast.error(err?.message || t('حدث خطأ أثناء تنفيذ الأصول', 'Failed to resolve media & audio assets'));
+    } finally {
+      setIsResolvingAssets(false);
+    }
+  };
 
   const updateActiveDocument = (updater: (doc: MotionGraphicsDocument) => MotionGraphicsDocument) => {
     if (!compiledProject || !plan) return;
@@ -934,7 +992,38 @@ export function AICreativeBrainView({
                 <span className="text-[10px] font-mono text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-2 py-0.5 rounded-full">
                   {activeDocument.width}x{activeDocument.height} • {activeDocument.duration}s •{' '}
                   {activeDocument.elements.length} layers
+                  {activeTimelineItems.length > 0 ? ` • ${activeTimelineItems.length} audio` : ''}
                 </span>
+              </div>
+
+              {/* Phase 3 Real Media & Audio Execution Action Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-gradient-to-r from-cyan-500/10 via-violet-500/10 to-emerald-500/10 border border-cyan-500/25">
+                <div className="text-[11px] text-gray-200">
+                  <span className="font-bold text-cyan-200">
+                    {t('المرحلة 3: تنفيذ الأصول الحقيقية', 'Phase 3: AI Asset Execution')}
+                  </span>{' '}
+                  <span className="text-gray-400">
+                    ({resolutionSummary || 'Pixabay B-Roll + SFXMint + ElevenLabs -> S3'})
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={isResolvingAssets}
+                  onClick={handleResolveRealAssets}
+                  className="py-1.5 px-3 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-slate-950 font-bold text-[11px] flex items-center gap-1.5 cursor-pointer"
+                >
+                  {isResolvingAssets ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>{t('جاري جلب وربط الأصول...', 'Resolving Media & SFX...')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{t('جلب وتنفيذ الأصول الحقيقية', 'Resolve Real Media & Audio')}</span>
+                    </>
+                  )}
+                </button>
               </div>
 
               {/* Scene Target Selector: Full Master Timeline vs Individual Editable Scenes */}
@@ -974,8 +1063,9 @@ export function AICreativeBrainView({
 
               {/* Single-Source-of-Truth Remotion Player */}
               <RemotionPlayerBridge
-                key={`preview_${activeDocument.id}_${editRevision}`}
+                key={`preview_${activeDocument.id}_${editRevision}_${activeTimelineItems.length}`}
                 document={activeDocument}
+                timelineItems={activeTimelineItems}
                 showCustomControls
               />
 
@@ -1114,7 +1204,7 @@ export function AICreativeBrainView({
                         <span className="font-mono text-cyan-300">[{b.sceneId}]</span>{' '}
                         <span className="text-gray-200">{b.description}</span>
                         <span className="ms-1.5 text-emerald-300 font-mono">
-                          ({b.resolutionMode})
+                          ({b.provider ? `${b.provider}${b.rankingScore ? ` #${b.rankingScore}` : ''}` : b.resolutionMode})
                         </span>
                       </div>
                       <input
@@ -1158,10 +1248,11 @@ export function AICreativeBrainView({
                 </div>
               </div>
 
-              {/* Same Document Passed Directly to Real Remotion Browser MP4 Exporter */}
+              {/* Same Document + Audio Tracks Passed Directly to Real Remotion Browser MP4 Exporter */}
               <RemotionWebExportCard
-                key={`export_${activeDocument.id}_${editRevision}`}
+                key={`export_${activeDocument.id}_${editRevision}_${activeTimelineItems.length}`}
                 document={activeDocument}
+                timelineItems={activeTimelineItems}
                 title={activeDocument.name}
               />
             </div>

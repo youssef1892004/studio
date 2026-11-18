@@ -13,16 +13,20 @@ export class SFXMintProvider implements ISfxProvider {
   public readonly name = 'sfxmint' as const;
   private baseUrl: string;
   private defaultTimeoutMs: number;
+  private apiKey: string;
+  public lastRateLimitError: string | null = null;
 
-  constructor(options?: { baseUrl?: string; timeoutMs?: number }) {
+  constructor(options?: { baseUrl?: string; timeoutMs?: number; apiKey?: string }) {
     this.baseUrl = options?.baseUrl || 'https://sfxmint.com/api/v1/search';
     this.defaultTimeoutMs = options?.timeoutMs || 10_000;
+    this.apiKey = options?.apiKey || process.env.SFXMINT_API_KEY || '';
   }
 
   /**
    * Searches the SFXMint library using SfxSearchQuery
    */
   public async search(query: SfxSearchQuery): Promise<SfxCandidate[]> {
+    this.lastRateLimitError = null;
     const queries = (query.queries || []).filter((q) => typeof q === 'string' && q.trim().length > 0);
     if (queries.length === 0) {
       return [];
@@ -34,9 +38,9 @@ export class SFXMintProvider implements ISfxProvider {
 
     const candidatesBySlug = new Map<string, SfxCandidate>();
 
-    // Query each search phrase (primary first, then semantic fallbacks)
+    // Query primary first and short-circuit immediately once candidates exist (conserves lookup quota)
     for (const q of queries) {
-      if (candidatesBySlug.size >= limit * 2) break;
+      if (candidatesBySlug.size >= Math.min(limit, 3)) break;
 
       try {
         const results = await this.executeSearchRequest({
@@ -53,7 +57,12 @@ export class SFXMintProvider implements ISfxProvider {
           }
         }
       } catch (err: any) {
-        console.warn(`[SFXMintProvider] Search error for query "${q}":`, err?.message || err);
+        const msg = String(err?.message || err);
+        console.warn(`[SFXMintProvider] Search error for query "${q}":`, msg);
+        if (msg.includes('429')) {
+          this.lastRateLimitError = msg;
+          break;
+        }
       }
     }
 
@@ -93,6 +102,7 @@ export class SFXMintProvider implements ISfxProvider {
         headers: {
           'Accept': 'application/json',
           'User-Agent': 'Muejam-Studio-SFX-Client/1.0',
+          ...(this.apiKey ? { 'Authorization': `Bearer ${this.apiKey}`, 'x-api-key': this.apiKey } : {}),
         },
         signal: controller.signal,
       });

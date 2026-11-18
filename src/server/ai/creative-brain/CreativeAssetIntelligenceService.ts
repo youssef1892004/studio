@@ -1,0 +1,1233 @@
+/**
+ * Muejam Studio — Phase 3: AI Visual Asset Intelligence & Creative Execution
+ *
+ * Bridges DeepSeek V4 Pro CreativeProductionPlans to Muejam Studio's REAL
+ * existing media & audio providers without duplicating providers or bypassing architecture:
+ * - Visual Stock Search: PixabayProvider (w/ 24h PixabayCache + rate limit)
+ * - Deterministic Media Ranking: AssetRankingEngine (6-factor scoring)
+ * - Sound Effects: SFXMintProvider (CC0-1.0) + SfxRankingEngine + local query cache
+ * - Voiceover Synthesis: ElevenLabsAdapter (when narration.hasVoiceover === true)
+ * - Persistent Cloud Storage: Wasabi S3 (uploadDeterministicToS3 + headS3Object dedupe)
+ * - Remotion Integration: CORS/Range-safe /api/asset-proxy URLs + SceneCompiler
+ */
+
+import crypto from 'node:crypto';
+import getMP3Duration from 'get-mp3-duration';
+import { ListObjectsV2Command } from '@aws-sdk/client-s3';
+import { s3Client, downloadFromS3, uploadDeterministicToS3, headS3Object } from '@/lib/s3-server';
+import { getRecommendedVoiceForBrief } from '@/lib/director/voice-profiles';
+import { CreativeProductionPlan, CreativeScenePlan, SceneRequiredAsset, SceneSoundEffectCue } from '@/lib/creative-brain/types';
+import { SceneCompiler } from '@/lib/creative-brain/compiler/SceneCompiler';
+import type {
+  CompileSceneOptions,
+  CompiledCreativeProject,
+  ResolvedExternalAsset,
+  ResolvedSfxTrack,
+  ResolvedVoiceoverTrack,
+} from '@/lib/creative-brain/compiler/types';
+import { PixabayProvider } from '@/server/providers/stock/PixabayProvider';
+import type { RawStockItem } from '@/server/providers/stock/IStockMediaProvider';
+import { AssetRankingEngine } from '@/server/ai/editing/search/AssetRankingEngine';
+import { SFXMintProvider } from '@/server/providers/sfx/SFXMintProvider';
+import type { SfxCandidate } from '@/server/providers/sfx/ISfxProvider';
+import { SfxRankingEngine } from '@/server/ai/editing/search/SfxRankingEngine';
+import { ElevenLabsAdapter } from '@/server/adapters/ElevenLabsAdapter';
+
+export interface ResolveCreativeAssetsOptions {
+  /** Optional subset of 1-based scene numbers to execute (e.g. [1, 3, 5]) */
+  readonly sceneNumbers?: number[];
+  readonly projectId?: string;
+  readonly includeStockMedia?: boolean;
+  readonly includeSfx?: boolean;
+  readonly generateVoiceover?: boolean;
+  readonly adjustDurationToVoiceover?: boolean;
+  readonly voiceId?: string;
+  readonly existingResolvedAssets?: Record<string, ResolvedExternalAsset>;
+}
+
+export interface VisualAssetProvenance {
+  readonly sceneNumber: number;
+  readonly sceneId: string;
+  readonly requirementId: string;
+  readonly layerRole: 'replace_zone' | 'atmospheric_backdrop';
+  readonly decision: 'pixabay_stock_to_s3' | 'svg_technical_overlay' | 'existing_user_asset' | 'skipped';
+  readonly reason: string;
+  readonly queriesSearched: string[];
+  readonly candidatesEvaluated: number;
+  readonly provider?: 'pixabay';
+  readonly providerAssetId?: string;
+  readonly mediaType?: 'image' | 'video';
+  readonly title?: string;
+  readonly rankingScore?: number;
+  readonly matchReasons?: string[];
+  readonly sourcePageUrl?: string;
+  readonly s3Url?: string;
+  readonly proxyUrl?: string;
+  readonly reusedFromS3?: boolean;
+}
+
+export interface SfxProvenance {
+  readonly sceneNumber: number;
+  readonly sceneId: string;
+  readonly cueIndex: number;
+  readonly cueTimeOffsetSec: number;
+  readonly description: string;
+  readonly queriesSearched: string[];
+  readonly status: 'resolved' | 'not_found' | 'failed';
+  readonly provider?: 'sfxmint';
+  readonly providerAssetId?: string;
+  readonly title?: string;
+  readonly license?: string;
+  readonly rankingScore?: number;
+  readonly matchReasons?: string[];
+  readonly durationSec?: number;
+  readonly s3Url?: string;
+  readonly proxyUrl?: string;
+  readonly reusedFromS3?: boolean;
+  readonly error?: string;
+}
+
+export interface VoiceoverProvenance {
+  readonly sceneNumber: number;
+  readonly sceneId: string;
+  readonly hasVoiceover: boolean;
+  readonly status: 'resolved' | 'skipped' | 'failed';
+  readonly voiceId?: string;
+  readonly spokenScript: string;
+  readonly measuredDurationSec?: number;
+  readonly s3Url?: string;
+  readonly proxyUrl?: string;
+  readonly reusedFromS3?: boolean;
+  readonly error?: string;
+}
+
+export interface CreativeAssetResolutionReport {
+  readonly planId: string;
+  readonly processedSceneNumbers: number[];
+  readonly providerAvailability: {
+    readonly pixabayConfigured: boolean;
+    readonly elevenLabsConfigured: boolean;
+    readonly sfxMintAvailable: boolean;
+    readonly wasabiConfigured: boolean;
+  };
+  readonly visualDecisions: VisualAssetProvenance[];
+  readonly sfxResolutions: SfxProvenance[];
+  readonly voiceoverResolutions: VoiceoverProvenance[];
+  readonly summary: {
+    readonly realVisualsBound: number;
+    readonly svgOverlaysPreserved: number;
+    readonly sfxBound: number;
+    readonly voiceoversGenerated: number;
+    readonly warnings: string[];
+  };
+}
+
+const ALLOWED_STOCK_HOST_SUFFIXES = [
+  'pixabay.com',
+  'cdn.pixabay.com',
+  'vimeocdn.com',
+  'images.unsplash.com',
+  'commondatastorage.googleapis.com',
+];
+
+const ALLOWED_SFX_HOST_SUFFIXES = [
+  'sfxmint.com',
+  'dl.sfxmint.com',
+  'cdn.sfxmint.com',
+];
+
+const MAX_STOCK_IMAGE_BYTES = 25 * 1024 * 1024;
+const MAX_STOCK_VIDEO_BYTES = 35 * 1024 * 1024; // Prefer <= 35MB renditions for responsive WebCodecs decoding
+const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+const MEDIA_DOWNLOAD_TIMEOUT_MS = 45_000;
+const VOICEOVER_TIMEOUT_MS = 30_000;
+const MAX_SFX_PER_SCENE = 2;
+const SFX_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+
+function isAllowedHost(rawUrl: string, allowlist: string[]): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return allowlist.some((s) => host === s || host.endsWith(`.${s}`));
+  } catch {
+    return false;
+  }
+}
+
+function toAssetProxyUrl(rawUrl: string): string {
+  if (!rawUrl || rawUrl.startsWith('/') || rawUrl.startsWith('data:') || rawUrl.startsWith('blob:')) {
+    return rawUrl;
+  }
+  return `/api/asset-proxy?url=${encodeURIComponent(rawUrl)}`;
+}
+
+function resolveExtensionFromResponse(contentType: string, url: string, fallback: string): string {
+  const ct = contentType.toLowerCase();
+  if (ct.includes('mp4')) return 'mp4';
+  if (ct.includes('webm')) return 'webm';
+  if (ct.includes('jpeg') || ct.includes('jpg')) return 'jpg';
+  if (ct.includes('png')) return 'png';
+  if (ct.includes('webp')) return 'webp';
+  if (ct.includes('mpeg') || ct.includes('mp3')) return 'mp3';
+  if (ct.includes('wav')) return 'wav';
+  if (ct.includes('ogg')) return 'ogg';
+  try {
+    const seg = (new URL(url).pathname.split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (seg && seg.length <= 5) return seg;
+  } catch {}
+  return fallback;
+}
+
+async function boundedDownloadBuffer(params: {
+  url: string;
+  allowlist: string[];
+  maxBytes: number;
+  expectedPrefix: 'image/' | 'video/' | 'audio/';
+  fallbackContentType: string;
+  timeoutMs?: number;
+}): Promise<{ buffer: Buffer; contentType: string }> {
+  const { url, allowlist, maxBytes, expectedPrefix, fallbackContentType, timeoutMs = MEDIA_DOWNLOAD_TIMEOUT_MS } = params;
+  if (!isAllowedHost(url, allowlist)) {
+    throw new Error(`Blocked unallowlisted remote media host for URL: ${url}`);
+  }
+
+  let lastError: any;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, {
+        signal: controller.signal,
+        redirect: 'follow',
+        headers: { 'User-Agent': 'Muejam-Studio-Asset-Execution/1.0' },
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} downloading ${url}`);
+      }
+      if (res.url && !isAllowedHost(res.url, allowlist)) {
+        throw new Error(`Redirect target not in allowlist: ${res.url}`);
+      }
+
+      const declaredLen = Number(res.headers.get('content-length') || 0);
+      if (declaredLen > 0 && declaredLen > maxBytes) {
+        throw new Error(`Remote file size (${declaredLen} bytes) exceeds limit (${maxBytes} bytes).`);
+      }
+
+      const rawCt = (res.headers.get('content-type') || fallbackContentType).split(';')[0].trim().toLowerCase();
+      const ctValid =
+        rawCt.startsWith(expectedPrefix) ||
+        rawCt === 'application/octet-stream' ||
+        rawCt === 'binary/octet-stream';
+      if (!ctValid) {
+        throw new Error(`Unexpected content-type "${rawCt}" (expected ${expectedPrefix}*)`);
+      }
+
+      const arr = await res.arrayBuffer();
+      const buffer = Buffer.from(arr);
+      if (buffer.byteLength === 0 || buffer.byteLength > maxBytes) {
+        throw new Error(`Downloaded buffer invalid size (${buffer.byteLength} bytes).`);
+      }
+
+      return {
+        buffer,
+        contentType: rawCt.includes('octet-stream') ? fallbackContentType : rawCt,
+      };
+    } catch (err: any) {
+      lastError = err;
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 400 * attempt));
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastError || new Error(`Download failed for ${url}`);
+}
+
+/**
+ * Classifies whether an AI requiredAsset belongs strictly to SVG/technical diagrams
+ * vs real photography / stock footage / atmospheric environment media (Section 4).
+ */
+function shouldKeepAsSvgDiagram(req: SceneRequiredAsset): boolean {
+  if (req.assetKind === 'ui_screen' || req.assetKind === 'brand_logo') {
+    return true;
+  }
+  if (req.assetKind === 'motion_graphic_primitive') {
+    // Keep foreground/hero terminals, charts, wireframes as sharp SVG unless background environment
+    if (req.role !== 'background' && req.role !== 'supporting_broll') {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Translates an AI visual asset / scene concept into clean, photographic/cinematic Pixabay queries
+ * instead of overly UI-specific wireframe phrases that return zero stock hits.
+ */
+function buildStockQueriesForRequirement(
+  req: SceneRequiredAsset | null,
+  scene: CreativeScenePlan
+): { queries: string[]; mediaType: 'video' | 'image'; intentText: string } {
+  const hay = [
+    req?.description || '',
+    req?.visualStyleNotes || '',
+    ...(req?.searchKeywords || []),
+    scene.visualConcept,
+    scene.narrativeRole,
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  // Texture / gradient / fluid data backdrop
+  if (req?.assetKind === 'texture_overlay' || /heatmap|gradient/i.test(hay)) {
+    return {
+      queries: ['abstract blue green technology network', 'digital matrix particles dark'],
+      mediaType: 'video',
+      intentText: req?.description || scene.visualConcept,
+    };
+  }
+
+  // Server rack / cloud / GPU / latency themes
+  if (/gpu|server|rack|cluster|kubernetes|cloud|cold start|orchestration|deploy/i.test(hay)) {
+    if (/error|latency|fail|timeout|45s|spike|idle|empty/i.test(hay)) {
+      return {
+        queries: ['dark server room technology', 'computer code screen dark'],
+        mediaType: 'video',
+        intentText: scene.visualConcept,
+      };
+    }
+    if (/380ms|fast|proof|telemetry|scale|autoscaler|node/i.test(hay)) {
+      return {
+        queries: ['data center glowing lights', 'fiber optic technology fast'],
+        mediaType: 'video',
+        intentText: scene.visualConcept,
+      };
+    }
+  }
+
+  // Generic creative distillation for arbitrary briefs (perfume, robotics, real footage, etc.)
+  const seedTerms = (req?.searchKeywords || [])
+    .map((kw) => kw.replace(/wireframe|isometric|monospace|ui|silhouette|overlay/gi, '').trim())
+    .filter((kw) => kw.split(/\s+/).length >= 1 && kw.length >= 4);
+
+  const queries: string[] = [];
+  if (seedTerms.length > 0) queries.push(seedTerms[0]);
+  if (seedTerms.length > 1) queries.push(seedTerms[1]);
+  if (queries.length === 0) {
+    const cleanedTitle = `${scene.title} ${scene.narrativeRole}`
+      .replace(/[^a-zA-Z0-9\u0600-\u06FF\s]/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 3)
+      .join(' ');
+    queries.push(cleanedTitle || 'abstract dark technology');
+  }
+
+  const preferImage = req?.assetKind === 'still_image' || req?.assetKind === 'product_visual';
+  return {
+    queries: queries.slice(0, 2),
+    mediaType: preferImage ? 'image' : 'video',
+    intentText: req?.description || scene.visualConcept,
+  };
+}
+
+/**
+ * Distills clean acoustic terms from AI sound design instructions for SFXMint.
+ */
+function buildSfxQueries(cue: SceneSoundEffectCue): string[] {
+  const rawList = [...(cue.searchKeywords || []), cue.sfxDescription];
+  const colorStopWords = /\b(emerald|cyan|blue|red|crimson|dark|slate|short|brief|subtle|prominent|underscore|with|over|for|as|the|and|into)\b/gi;
+  const cleaned: string[] = [];
+
+  for (const item of rawList) {
+    const clean = item
+      .replace(colorStopWords, ' ')
+      .replace(/[^a-zA-Z0-9\s-]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (clean.length >= 3) {
+      const words = clean.split(' ');
+      cleaned.push(words.slice(0, 2).join(' '));
+      if (words.length >= 1) cleaned.push(words[words.length - 1]);
+    }
+  }
+
+  // Add well-tested acoustic fallback nouns strictly derived from the cue semantics
+  const cueLower = `${cue.sfxDescription} ${(cue.searchKeywords || []).join(' ')}`.toLowerCase();
+  if (/keyboard|keystroke|typing/i.test(cueLower)) cleaned.push('keyboard typing', 'keyboard');
+  else if (/glitch|error|distortion/i.test(cueLower)) cleaned.push('glitch', 'error');
+  else if (/power[- ]?down|sigh|shut/i.test(cueLower)) cleaned.push('power down', 'hum');
+  else if (/chime|validation|success|blip/i.test(cueLower)) cleaned.push('chime', 'notification');
+  else if (/tick|click/i.test(cueLower)) cleaned.push('tick', 'click');
+  else if (/whoosh|swoosh|riser/i.test(cueLower)) cleaned.push('whoosh', 'transition');
+
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const q of cleaned) {
+    const key = q.toLowerCase();
+    if (!seen.has(key) && q.length >= 3) {
+      seen.add(key);
+      unique.push(q);
+    }
+  }
+  return unique.slice(0, 3);
+}
+
+export class CreativeAssetIntelligenceService {
+  private static sfxSearchCache = new Map<string, { ts: number; data: SfxCandidate[] }>();
+
+  /**
+   * Executes real Pixabay media search+ranking, SFXMint effect matching, optional ElevenLabs narration,
+   * persists assets to Wasabi S3 cleanly, and returns the compiled CORS-safe Remotion production project.
+   */
+  public static async resolveAndCompilePlan(
+    plan: CreativeProductionPlan,
+    options: ResolveCreativeAssetsOptions = {}
+  ): Promise<{
+    compiledProject: CompiledCreativeProject;
+    resolutionReport: CreativeAssetResolutionReport;
+  }> {
+    const safeProjectId = String(options.projectId || plan.planId || 'creative-brain').replace(/[^a-zA-Z0-9_-]/g, '');
+    const targetSceneSet =
+      options.sceneNumbers && options.sceneNumbers.length > 0
+        ? new Set(options.sceneNumbers)
+        : null;
+
+    const targetScenes = (plan.scenes || []).filter((s) =>
+      targetSceneSet ? targetSceneSet.has(s.sceneNumber) : true
+    );
+
+    const hasPixabay = Boolean(process.env.PIXABAY_API_KEY && process.env.PIXABAY_API_KEY.length > 5);
+    const hasElevenLabs = Boolean(process.env.ELEVENLABS_API_KEY && process.env.ELEVENLABS_API_KEY.length > 5);
+    const hasWasabi = Boolean(
+      process.env.AWS_ACCESS_KEY_ID &&
+        process.env.AWS_SECRET_ACCESS_KEY &&
+        (process.env.AWS_S3_BUCKET_NAME || process.env.S3_BUCKET_NAME)
+    );
+
+    const pixabay = hasPixabay ? new PixabayProvider() : null;
+    const sfxProvider = new SFXMintProvider({ timeoutMs: 12_000 });
+    const elevenLabs = hasElevenLabs && options.generateVoiceover !== false ? new ElevenLabsAdapter() : null;
+
+    const targetAspect: '9:16' | '16:9' | '1:1' =
+      plan.aspectRatio === '9:16' || plan.aspectRatio === '1:1' ? plan.aspectRatio : '16:9';
+    const orientation: 'horizontal' | 'vertical' | 'all' =
+      targetAspect === '9:16' ? 'vertical' : targetAspect === '16:9' ? 'horizontal' : 'all';
+
+    const resolvedAssets: Record<string, ResolvedExternalAsset> = {
+      ...(options.existingResolvedAssets || {}),
+    };
+    const resolvedSceneBackdrops: Record<string, ResolvedExternalAsset> = {};
+    const resolvedVoiceovers: Record<string, ResolvedVoiceoverTrack> = {};
+    const resolvedSfx: Record<string, ResolvedSfxTrack> = {};
+
+    const usedStockIds: string[] = [];
+    const usedSfxIds: string[] = [];
+
+    const visualDecisions: VisualAssetProvenance[] = [];
+    const sfxResolutions: SfxProvenance[] = [];
+    const voiceoverResolutions: VoiceoverProvenance[] = [];
+    const warnings: string[] = [];
+
+    if (!hasPixabay && options.includeStockMedia !== false) {
+      warnings.push('PIXABAY_API_KEY is not configured; visual B-roll resolution skipped.');
+    }
+    if (!hasWasabi) {
+      warnings.push('Wasabi S3 environment variables are missing; remote URLs will stream through proxy without S3 persistence.');
+    }
+
+    const recommendedVoice = getRecommendedVoiceForBrief(
+      `${plan.title} ${plan.creativeDirection.overallCreativeConcept}`,
+      'cinematic'
+    );
+    const voiceId = options.voiceId || recommendedVoice.voiceId;
+
+    for (const scene of targetScenes) {
+      // -----------------------------------------------------------------------
+      // A. Visual Assets Resolution (Respecting SVG vs Real Media Roles)
+      // -----------------------------------------------------------------------
+      let sceneHasZoneMediaReplacement = false;
+
+      if (options.includeStockMedia !== false && pixabay) {
+        const visualReqs = (scene.requiredAssets || []).filter(
+          (r) => r.assetKind !== 'voiceover' && r.assetKind !== 'music_stem' && r.assetKind !== 'sfx'
+        );
+
+        for (const req of visualReqs) {
+          // 1. Existing user asset already bound cleanly
+          if (req.matchedUserAssetId && resolvedAssets[req.matchedUserAssetId]) {
+            visualDecisions.push({
+              sceneNumber: scene.sceneNumber,
+              sceneId: scene.sceneId,
+              requirementId: req.assetRequirementId,
+              layerRole: 'replace_zone',
+              decision: 'existing_user_asset',
+              reason: `Reusing matched user asset "${req.matchedUserAssetId}"`,
+              queriesSearched: [],
+              candidatesEvaluated: 0,
+              proxyUrl: toAssetProxyUrl(resolvedAssets[req.matchedUserAssetId].url),
+            });
+            continue;
+          }
+
+          // 2. Keep SVG in its proper UI / telemetry / diagram role
+          if (shouldKeepAsSvgDiagram(req)) {
+            visualDecisions.push({
+              sceneNumber: scene.sceneNumber,
+              sceneId: scene.sceneId,
+              requirementId: req.assetRequirementId,
+              layerRole: 'replace_zone',
+              decision: 'svg_technical_overlay',
+              reason: `Preserved crisp procedural SVG for ${req.assetKind} ("${req.description.slice(0, 60)}")`,
+              queriesSearched: [],
+              candidatesEvaluated: 0,
+            });
+            continue;
+          }
+
+          // 3. Explicit footage / image / texture overlay -> Search Pixabay + Rank + Persist to S3
+          if (sceneHasZoneMediaReplacement) {
+            continue; // Strict cap: at most 1 primary zone replacement per scene to preserve contrast & focus
+          }
+
+          const { queries, mediaType, intentText } = buildStockQueriesForRequirement(req, scene);
+          const candidateResult = await this.searchAndRankPixabay({
+            pixabay,
+            queries,
+            mediaType,
+            orientation,
+            targetAspect,
+            targetDuration: scene.durationSec,
+            intentText,
+            usedStockIds,
+          });
+
+          if (!candidateResult.winner) {
+            visualDecisions.push({
+              sceneNumber: scene.sceneNumber,
+              sceneId: scene.sceneId,
+              requirementId: req.assetRequirementId,
+              layerRole: 'replace_zone',
+              decision: 'svg_technical_overlay',
+              reason: 'No Pixabay candidate matched cleanly; kept programmatic SVG substrate.',
+              queriesSearched: queries,
+              candidatesEvaluated: candidateResult.evaluatedCount,
+            });
+            continue;
+          }
+
+          const persisted = await this.persistStockCandidateToS3({
+            candidate: candidateResult.winner.item,
+            safeProjectId,
+            hasWasabi,
+          });
+
+          usedStockIds.push(candidateResult.winner.item.id);
+          sceneHasZoneMediaReplacement = true;
+
+          const isTexture = req.assetKind === 'texture_overlay';
+          const scopedAssetKey = `${scene.sceneId}::${req.assetRequirementId}`;
+          resolvedAssets[scopedAssetKey] = {
+            assetRequirementId: req.assetRequirementId,
+            url: persisted.url,
+            proxyUrl: toAssetProxyUrl(persisted.url),
+            mediaType: candidateResult.winner.item.mediaType === 'image' ? 'image' : 'video',
+            layerRole: isTexture || req.role === 'background' ? 'atmospheric_backdrop' : 'replace_zone',
+            fit: 'cover',
+            opacity: isTexture || req.role === 'background' ? 0.38 : undefined,
+            durationSec: candidateResult.winner.item.duration,
+            provider: 'pixabay',
+            providerAssetId: candidateResult.winner.item.providerAssetId,
+            sourcePageUrl: candidateResult.winner.item.sourcePageUrl,
+            title: candidateResult.winner.item.title,
+            rankingScore: candidateResult.winner.score,
+            matchReasons: candidateResult.winner.matchReasons,
+          };
+
+          visualDecisions.push({
+            sceneNumber: scene.sceneNumber,
+            sceneId: scene.sceneId,
+            requirementId: req.assetRequirementId,
+            layerRole: 'replace_zone',
+            decision: 'pixabay_stock_to_s3',
+            reason: `Selected top ranked ${candidateResult.winner.item.mediaType} (score ${candidateResult.winner.score}/100) for ${req.assetKind}`,
+            queriesSearched: queries,
+            candidatesEvaluated: candidateResult.evaluatedCount,
+            provider: 'pixabay',
+            providerAssetId: candidateResult.winner.item.providerAssetId,
+            mediaType: candidateResult.winner.item.mediaType === 'image' ? 'image' : 'video',
+            title: candidateResult.winner.item.title,
+            rankingScore: candidateResult.winner.score,
+            matchReasons: candidateResult.winner.matchReasons,
+            sourcePageUrl: candidateResult.winner.item.sourcePageUrl,
+            s3Url: persisted.url,
+            proxyUrl: toAssetProxyUrl(persisted.url),
+            reusedFromS3: persisted.reused,
+          });
+        }
+
+        // 4. Atmospheric Environmental B-Roll Backdrop when scene only declared primitives/UI screens
+        if (!sceneHasZoneMediaReplacement && !resolvedSceneBackdrops[scene.sceneId]) {
+          const { queries, mediaType, intentText } = buildStockQueriesForRequirement(null, scene);
+          const candidateResult = await this.searchAndRankPixabay({
+            pixabay,
+            queries,
+            mediaType,
+            orientation,
+            targetAspect,
+            targetDuration: scene.durationSec,
+            intentText,
+            usedStockIds,
+          });
+
+          if (candidateResult.winner) {
+            const persisted = await this.persistStockCandidateToS3({
+              candidate: candidateResult.winner.item,
+              safeProjectId,
+              hasWasabi,
+            });
+            usedStockIds.push(candidateResult.winner.item.id);
+
+            resolvedSceneBackdrops[scene.sceneId] = {
+              assetRequirementId: `atmospheric_broll_${scene.sceneId}`,
+              url: persisted.url,
+              proxyUrl: toAssetProxyUrl(persisted.url),
+              mediaType: candidateResult.winner.item.mediaType === 'image' ? 'image' : 'video',
+              layerRole: 'atmospheric_backdrop',
+              fit: 'cover',
+              opacity: 0.44,
+              durationSec: candidateResult.winner.item.duration,
+              provider: 'pixabay',
+              providerAssetId: candidateResult.winner.item.providerAssetId,
+              sourcePageUrl: candidateResult.winner.item.sourcePageUrl,
+              title: candidateResult.winner.item.title,
+              rankingScore: candidateResult.winner.score,
+              matchReasons: candidateResult.winner.matchReasons,
+            };
+
+            visualDecisions.push({
+              sceneNumber: scene.sceneNumber,
+              sceneId: scene.sceneId,
+              requirementId: `atmospheric_broll_${scene.sceneId}`,
+              layerRole: 'atmospheric_backdrop',
+              decision: 'pixabay_stock_to_s3',
+              reason: `Added graded atmospheric ${candidateResult.winner.item.mediaType} B-roll under SVG telemetry overlays (score ${candidateResult.winner.score}/100)`,
+              queriesSearched: queries,
+              candidatesEvaluated: candidateResult.evaluatedCount,
+              provider: 'pixabay',
+              providerAssetId: candidateResult.winner.item.providerAssetId,
+              mediaType: candidateResult.winner.item.mediaType === 'image' ? 'image' : 'video',
+              title: candidateResult.winner.item.title,
+              rankingScore: candidateResult.winner.score,
+              matchReasons: candidateResult.winner.matchReasons,
+              sourcePageUrl: candidateResult.winner.item.sourcePageUrl,
+              s3Url: persisted.url,
+              proxyUrl: toAssetProxyUrl(persisted.url),
+              reusedFromS3: persisted.reused,
+            });
+          }
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // B. Sound Effects Resolution (SFXMint + SfxRankingEngine -> Wasabi S3)
+      // -----------------------------------------------------------------------
+      if (options.includeSfx !== false) {
+        const sfxCues = (scene.audioInstructions?.soundEffects || []).slice(0, MAX_SFX_PER_SCENE);
+        let sceneSfxCountInCacheMode = 0;
+
+        for (let cIdx = 0; cIdx < sfxCues.length; cIdx++) {
+          if (sceneSfxCountInCacheMode >= 1) break; // Distribute scarce S3 pool cleanly 1 per scene when rate-limited
+          const cue = sfxCues[cIdx];
+          const queries = buildSfxQueries(cue);
+          try {
+            const { candidates: rawCandidates, usedS3Cache, rateLimitedMsg } =
+              await this.searchSfxWithS3CacheFallback(sfxProvider, queries.slice(0, 1), hasWasabi);
+
+            if (rateLimitedMsg && !warnings.includes(rateLimitedMsg)) {
+              warnings.push(rateLimitedMsg);
+            }
+
+            const rankingOpts = {
+              intent: cue.sfxDescription,
+              searchQueries: queries,
+              targetDuration: Math.min(2.5, Math.max(0.5, scene.durationSec - cue.cueTimeOffsetSec)),
+              previouslyUsedAssetIds: usedSfxIds,
+            };
+            const ranked = SfxRankingEngine.rankCandidates(rawCandidates, rankingOpts);
+
+            if (ranked.length === 0) {
+              sfxResolutions.push({
+                sceneNumber: scene.sceneNumber,
+                sceneId: scene.sceneId,
+                cueIndex: cIdx,
+                cueTimeOffsetSec: cue.cueTimeOffsetSec,
+                description: cue.sfxDescription,
+                queriesSearched: queries,
+                status: 'not_found',
+              });
+              continue;
+            }
+
+            const unusedWinner = ranked.find((r) => !usedSfxIds.includes(r.providerAssetId));
+            if (usedS3Cache && !unusedWinner) {
+              continue;
+            }
+            // In S3 cache mode, defer if a subsequent cue in this scene scores much stronger
+            if (usedS3Cache && cIdx < sfxCues.length - 1 && unusedWinner) {
+              const currScore = unusedWinner.score || 0;
+              const laterBetter = sfxCues.slice(cIdx + 1).some((laterCue) => {
+                const laterRanked = SfxRankingEngine.rankCandidates(rawCandidates, {
+                  intent: laterCue.sfxDescription,
+                  searchQueries: buildSfxQueries(laterCue),
+                  previouslyUsedAssetIds: usedSfxIds,
+                }).filter((r) => !usedSfxIds.includes(r.providerAssetId));
+                return (laterRanked[0]?.score ?? 0) >= currScore;
+              });
+              if (laterBetter) continue;
+            }
+            const winner = unusedWinner || ranked[0];
+            usedSfxIds.push(winner.id, winner.providerAssetId);
+            if (usedS3Cache) sceneSfxCountInCacheMode++;
+
+            let resolvedUrl: string;
+            let reused = usedS3Cache;
+            let measuredDur = winner.duration;
+
+            if (usedS3Cache && winner.downloadUrl.includes('wasabisys.com')) {
+              resolvedUrl = winner.downloadUrl;
+            } else {
+              const persisted = await this.persistSfxCandidateToS3({
+                candidate: winner,
+                safeProjectId,
+                hasWasabi,
+              });
+              resolvedUrl = persisted.url;
+              reused = persisted.reused;
+              measuredDur = persisted.measuredDurationSec || winner.duration;
+            }
+
+            const cueKey = `${scene.sceneId}_sfx_${cIdx}`;
+            resolvedSfx[cueKey] = {
+              url: resolvedUrl,
+              proxyUrl: toAssetProxyUrl(resolvedUrl),
+              durationSec: measuredDur,
+              provider: 'sfxmint',
+              providerAssetId: winner.providerAssetId,
+              title: winner.title,
+              license: winner.license,
+              rankingScore: winner.score,
+              matchReasons: winner.matchReasons,
+            };
+
+            sfxResolutions.push({
+              sceneNumber: scene.sceneNumber,
+              sceneId: scene.sceneId,
+              cueIndex: cIdx,
+              cueTimeOffsetSec: cue.cueTimeOffsetSec,
+              description: cue.sfxDescription,
+              queriesSearched: queries,
+              status: 'resolved',
+              provider: 'sfxmint',
+              providerAssetId: winner.providerAssetId,
+              title: winner.title,
+              license: winner.license,
+              rankingScore: winner.score,
+              matchReasons: winner.matchReasons,
+              durationSec: measuredDur,
+              s3Url: resolvedUrl,
+              proxyUrl: toAssetProxyUrl(resolvedUrl),
+              reusedFromS3: reused,
+            });
+          } catch (err: any) {
+            warnings.push(`Scene ${scene.sceneNumber} SFX[${cIdx}] failed: ${err?.message || err}`);
+            sfxResolutions.push({
+              sceneNumber: scene.sceneNumber,
+              sceneId: scene.sceneId,
+              cueIndex: cIdx,
+              cueTimeOffsetSec: cue.cueTimeOffsetSec,
+              description: cue.sfxDescription,
+              queriesSearched: queries,
+              status: 'failed',
+              error: err?.message || String(err),
+            });
+          }
+        }
+      }
+
+      // -----------------------------------------------------------------------
+      // C. ElevenLabs Voiceover Synthesis (Only when plan requires narration)
+      // -----------------------------------------------------------------------
+      const narration = scene.audioInstructions?.narration;
+      if (narration?.hasVoiceover && narration.spokenScript?.trim()) {
+        if (!elevenLabs) {
+          voiceoverResolutions.push({
+            sceneNumber: scene.sceneNumber,
+            sceneId: scene.sceneId,
+            hasVoiceover: true,
+            status: 'skipped',
+            spokenScript: narration.spokenScript,
+            error: options.generateVoiceover === false ? 'Voiceover skipped by request option' : 'ELEVENLABS_API_KEY not configured',
+          });
+        } else {
+          try {
+            const vo = await this.synthesizeOrReuseVoiceover({
+              elevenLabs,
+              text: narration.spokenScript.trim(),
+              voiceId,
+              sceneId: scene.sceneId,
+              safeProjectId,
+              hasWasabi,
+            });
+
+            resolvedVoiceovers[scene.sceneId] = {
+              url: vo.url,
+              proxyUrl: toAssetProxyUrl(vo.url),
+              durationSec: vo.durationSec,
+              voiceId,
+              providerAssetId: vo.hash,
+            };
+
+            voiceoverResolutions.push({
+              sceneNumber: scene.sceneNumber,
+              sceneId: scene.sceneId,
+              hasVoiceover: true,
+              status: 'resolved',
+              voiceId,
+              spokenScript: narration.spokenScript,
+              measuredDurationSec: vo.durationSec,
+              s3Url: vo.url,
+              proxyUrl: toAssetProxyUrl(vo.url),
+              reusedFromS3: vo.reused,
+            });
+          } catch (voErr: any) {
+            warnings.push(`Scene ${scene.sceneNumber} Voiceover failed: ${voErr?.message || voErr}`);
+            voiceoverResolutions.push({
+              sceneNumber: scene.sceneNumber,
+              sceneId: scene.sceneId,
+              hasVoiceover: true,
+              status: 'failed',
+              voiceId,
+              spokenScript: narration.spokenScript,
+              error: voErr?.message || String(voErr),
+            });
+          }
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // D. Recompile Plan with Bound Real Media, SVG Overlays & Synchronized Audio
+    // -------------------------------------------------------------------------
+    const compileOpts: CompileSceneOptions = {
+      resolvedAssets,
+      resolvedSceneBackdrops,
+      resolvedVoiceovers,
+      resolvedSfx,
+      adjustDurationToVoiceover: options.adjustDurationToVoiceover !== false,
+    };
+
+    const compiledProject = SceneCompiler.compileProductionPlan(plan, compileOpts);
+
+    const resolutionReport: CreativeAssetResolutionReport = {
+      planId: plan.planId,
+      processedSceneNumbers: targetScenes.map((s) => s.sceneNumber),
+      providerAvailability: {
+        pixabayConfigured: hasPixabay,
+        elevenLabsConfigured: hasElevenLabs,
+        sfxMintAvailable: true,
+        wasabiConfigured: hasWasabi,
+      },
+      visualDecisions,
+      sfxResolutions,
+      voiceoverResolutions,
+      summary: {
+        realVisualsBound: visualDecisions.filter((v) => v.decision === 'pixabay_stock_to_s3').length,
+        svgOverlaysPreserved: visualDecisions.filter((v) => v.decision === 'svg_technical_overlay').length,
+        sfxBound: sfxResolutions.filter((s) => s.status === 'resolved').length,
+        voiceoversGenerated: voiceoverResolutions.filter((v) => v.status === 'resolved').length,
+        warnings,
+      },
+    };
+
+    return {
+      compiledProject,
+      resolutionReport,
+    };
+  }
+
+  private static async searchAndRankPixabay(params: {
+    pixabay: PixabayProvider;
+    queries: string[];
+    mediaType: 'video' | 'image';
+    orientation: 'horizontal' | 'vertical' | 'all';
+    targetAspect: '9:16' | '16:9' | '1:1';
+    targetDuration: number;
+    intentText: string;
+    usedStockIds: string[];
+  }) {
+    const { pixabay, queries, mediaType, orientation, targetAspect, targetDuration, intentText, usedStockIds } = params;
+    const rawItems: RawStockItem[] = [];
+    const seen = new Set<string>();
+
+    for (const q of queries.slice(0, 2)) {
+      const hits =
+        mediaType === 'image'
+          ? await pixabay.searchImages({ query: q, orientation, perPage: 6 })
+          : await pixabay.searchVideos({ query: q, orientation, perPage: 6 });
+
+      for (const h of hits) {
+        if (!seen.has(h.id)) {
+          seen.add(h.id);
+          rawItems.push(h);
+        }
+      }
+      if (rawItems.length >= 4) break;
+    }
+
+    if (rawItems.length === 0 && mediaType === 'video') {
+      // Fallback to Pixabay high-res photography if video query returned zero hits
+      const imgHits = await pixabay.searchImages({ query: queries[0] || 'data center technology', orientation, perPage: 6 });
+      for (const h of imgHits) {
+        if (!seen.has(h.id)) {
+          seen.add(h.id);
+          rawItems.push(h);
+        }
+      }
+    }
+
+    const ranked = AssetRankingEngine.rankCandidates(
+      rawItems,
+      {
+        intent: intentText,
+        searchQueries: queries,
+        targetDuration,
+        targetAspectRatio: targetAspect,
+        previouslyUsedAssetIds: usedStockIds,
+      },
+      targetAspect
+    );
+
+    const freshWinner = ranked.find((r) => !usedStockIds.includes(r.item.id)) || ranked[0] || null;
+    return {
+      winner: freshWinner,
+      evaluatedCount: ranked.length,
+    };
+  }
+
+  private static async persistStockCandidateToS3(params: {
+    candidate: RawStockItem;
+    safeProjectId: string;
+    hasWasabi: boolean;
+  }): Promise<{ url: string; reused: boolean }> {
+    const { candidate, safeProjectId, hasWasabi } = params;
+    const isImage = candidate.mediaType === 'image';
+    // Prefer responsive preview MP4 if different from large rendition so WebCodecs stays fast
+    const sourceUrl =
+      !isImage && candidate.previewUrl && candidate.previewUrl.includes('.mp4')
+        ? candidate.previewUrl
+        : candidate.downloadUrl || candidate.previewUrl;
+
+    if (!hasWasabi) {
+      return { url: sourceUrl, reused: false };
+    }
+
+    const bucket = (process.env.AWS_S3_BUCKET_NAME || process.env.S3_BUCKET_NAME)!;
+    const providerAssetId = String(candidate.providerAssetId || candidate.id).replace(/[^a-zA-Z0-9_-]/g, '');
+    const defaultExt = isImage ? 'jpg' : 'mp4';
+    const expectedKey = `studio-uploads/${safeProjectId}/creative-brain/pixabay-${candidate.mediaType}-${providerAssetId}.${defaultExt}`;
+
+    const head = await headS3Object(expectedKey, bucket);
+    if (head.exists && (head.contentLength ?? 0) > 0) {
+      return {
+        url: `https://s3.eu-south-1.wasabisys.com/${bucket}/${expectedKey}`,
+        reused: true,
+      };
+    }
+
+    const dl = await boundedDownloadBuffer({
+      url: sourceUrl,
+      allowlist: ALLOWED_STOCK_HOST_SUFFIXES,
+      maxBytes: isImage ? MAX_STOCK_IMAGE_BYTES : MAX_STOCK_VIDEO_BYTES,
+      expectedPrefix: isImage ? 'image/' : 'video/',
+      fallbackContentType: isImage ? 'image/jpeg' : 'video/mp4',
+    });
+
+    const ext = resolveExtensionFromResponse(dl.contentType, sourceUrl, defaultExt);
+    const key = `studio-uploads/${safeProjectId}/creative-brain/pixabay-${candidate.mediaType}-${providerAssetId}.${ext}`;
+    const uploaded = await uploadDeterministicToS3({
+      key,
+      buffer: dl.buffer,
+      contentType: dl.contentType,
+      metadata: {
+        provider: 'pixabay',
+        'provider-asset-id': providerAssetId,
+        'source-page': (candidate.sourcePageUrl || '').slice(0, 512),
+      },
+    });
+    return { url: uploaded.url, reused: uploaded.reused };
+  }
+
+  private static s3SfxPoolCache: { ts: number; data: SfxCandidate[] } | null = null;
+  private static sfxMintRateLimitedUntil = 0;
+
+  private static async searchSfxWithS3CacheFallback(
+    provider: SFXMintProvider,
+    queries: string[],
+    hasWasabi: boolean
+  ): Promise<{ candidates: SfxCandidate[]; usedS3Cache: boolean; rateLimitedMsg?: string }> {
+    const key = queries.join('|').toLowerCase();
+    const cached = CreativeAssetIntelligenceService.sfxSearchCache.get(key);
+    if (cached && Date.now() - cached.ts < SFX_CACHE_TTL_MS && cached.data.length > 0) {
+      return { candidates: cached.data, usedS3Cache: false };
+    }
+
+    if (Date.now() > CreativeAssetIntelligenceService.sfxMintRateLimitedUntil) {
+      const results = await provider.search({
+        queries: queries.slice(0, 1),
+        format: 'mp3',
+        maxDurationMs: 6000,
+        limit: 6,
+      });
+      if (results.length > 0) {
+        CreativeAssetIntelligenceService.sfxSearchCache.set(key, { ts: Date.now(), data: results });
+        return { candidates: results, usedS3Cache: false };
+      }
+      if (provider.lastRateLimitError) {
+        // Pause further live SFXMint API calls for 10 minutes so we don't spam 429s
+        CreativeAssetIntelligenceService.sfxMintRateLimitedUntil = Date.now() + 10 * 60 * 1000;
+      }
+    }
+
+    if (hasWasabi) {
+      const s3Pool = await CreativeAssetIntelligenceService.loadSfxMintObjectsFromWasabiS3();
+      if (s3Pool.length > 0) {
+        return {
+          candidates: s3Pool,
+          usedS3Cache: true,
+          rateLimitedMsg:
+            'SFXMint live lookup API reached HTTP 429 limit; reused verified CC0 SFXMint assets persisted in Wasabi S3.',
+        };
+      }
+    }
+
+    return { candidates: [], usedS3Cache: false };
+  }
+
+  private static async loadSfxMintObjectsFromWasabiS3(): Promise<SfxCandidate[]> {
+    if (
+      CreativeAssetIntelligenceService.s3SfxPoolCache &&
+      Date.now() - CreativeAssetIntelligenceService.s3SfxPoolCache.ts < SFX_CACHE_TTL_MS
+    ) {
+      return CreativeAssetIntelligenceService.s3SfxPoolCache.data;
+    }
+
+    const bucket = process.env.AWS_S3_BUCKET_NAME || process.env.S3_BUCKET_NAME;
+    if (!bucket) return [];
+
+    const keys: string[] = [];
+    let continuationToken: string | undefined;
+    let pages = 0;
+    do {
+      const resp = await s3Client.send(
+        new ListObjectsV2Command({
+          Bucket: bucket,
+          Prefix: 'studio-uploads/',
+          ContinuationToken: continuationToken,
+          MaxKeys: 500,
+        })
+      );
+      for (const obj of resp.Contents || []) {
+        if (obj.Key && /sfxmint-.*\.(mp3|wav|ogg)$/i.test(obj.Key) && (obj.Size || 0) > 1000) {
+          keys.push(obj.Key);
+        }
+      }
+      continuationToken = resp.NextContinuationToken;
+      pages++;
+    } while (continuationToken && pages < 5 && keys.length < 30);
+
+    const candidates: SfxCandidate[] = [];
+    for (const key of keys) {
+      const fileName = key.split('/').pop() || key;
+      const slug = fileName.replace(/^sfxmint-/i, '').replace(/\.(mp3|wav|ogg)$/i, '');
+      const words = slug
+        .split(/[-_]+/)
+        .map((w) => w.toLowerCase())
+        .filter((w) => w.length >= 2);
+      const title = words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+      const url = `https://s3.eu-south-1.wasabisys.com/${bucket}/${key}`;
+      let measuredDur = 1.5;
+      try {
+        const obj = await downloadFromS3(key, bucket);
+        const ms = getMP3Duration(obj.buffer);
+        if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) {
+          measuredDur = Number((ms / 1000).toFixed(2));
+        }
+      } catch {}
+
+      candidates.push({
+        id: `sfx_${slug}`,
+        provider: 'sfxmint',
+        providerAssetId: slug,
+        title,
+        description: `Verified SFXMint CC0 audio asset (${title}) stored in Wasabi S3`,
+        tags: words,
+        duration: measuredDur,
+        format: 'mp3',
+        previewUrl: url,
+        downloadUrl: url,
+        sourcePageUrl: `https://sfxmint.com/sounds/${slug}`,
+        license: 'CC0-1.0',
+        category: 'sfx',
+        matchReasons: ['Previously persisted SFXMint CC0 asset in Wasabi S3'],
+      });
+    }
+
+    CreativeAssetIntelligenceService.s3SfxPoolCache = { ts: Date.now(), data: candidates };
+    return candidates;
+  }
+
+  private static async persistSfxCandidateToS3(params: {
+    candidate: SfxCandidate;
+    safeProjectId: string;
+    hasWasabi: boolean;
+  }): Promise<{ url: string; reused: boolean; measuredDurationSec?: number }> {
+    const { candidate, safeProjectId, hasWasabi } = params;
+    const sourceUrl = candidate.downloadUrl || candidate.previewUrl;
+    if (!hasWasabi) {
+      return { url: sourceUrl, reused: false, measuredDurationSec: candidate.duration };
+    }
+
+    const bucket = (process.env.AWS_S3_BUCKET_NAME || process.env.S3_BUCKET_NAME)!;
+    const safeSlug = String(candidate.providerAssetId || candidate.id).replace(/[^a-zA-Z0-9_-]/g, '');
+    const ext = candidate.format || 'mp3';
+    const key = `studio-uploads/${safeProjectId}/creative-brain/sfxmint-${safeSlug}.${ext}`;
+
+    const head = await headS3Object(key, bucket);
+    if (head.exists && (head.contentLength ?? 0) > 0) {
+      return {
+        url: `https://s3.eu-south-1.wasabisys.com/${bucket}/${key}`,
+        reused: true,
+        measuredDurationSec: candidate.duration,
+      };
+    }
+
+    const dl = await boundedDownloadBuffer({
+      url: sourceUrl,
+      allowlist: ALLOWED_SFX_HOST_SUFFIXES,
+      maxBytes: MAX_AUDIO_BYTES,
+      expectedPrefix: 'audio/',
+      fallbackContentType: 'audio/mpeg',
+    });
+
+    let measuredDurationSec = candidate.duration;
+    try {
+      const ms = getMP3Duration(dl.buffer);
+      if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) {
+        measuredDurationSec = Number((ms / 1000).toFixed(2));
+      }
+    } catch {}
+
+    const uploaded = await uploadDeterministicToS3({
+      key,
+      buffer: dl.buffer,
+      contentType: dl.contentType,
+      metadata: {
+        provider: 'sfxmint',
+        license: candidate.license,
+        'provider-asset-id': safeSlug,
+      },
+    });
+    return {
+      url: uploaded.url,
+      reused: uploaded.reused,
+      measuredDurationSec,
+    };
+  }
+
+  private static async synthesizeOrReuseVoiceover(params: {
+    elevenLabs: ElevenLabsAdapter;
+    text: string;
+    voiceId: string;
+    sceneId: string;
+    safeProjectId: string;
+    hasWasabi: boolean;
+  }): Promise<{ url: string; durationSec: number; reused: boolean; hash: string }> {
+    const { elevenLabs, text, voiceId, sceneId, safeProjectId, hasWasabi } = params;
+    const hash = crypto
+      .createHash('sha1')
+      .update(`${voiceId}|${text}`)
+      .digest('hex')
+      .slice(0, 12);
+
+    const key = `studio-uploads/${safeProjectId}/creative-brain/vo-${sceneId}-${hash}.mp3`;
+    if (hasWasabi) {
+      const bucket = (process.env.AWS_S3_BUCKET_NAME || process.env.S3_BUCKET_NAME)!;
+      const head = await headS3Object(key, bucket);
+      if (head.exists && (head.contentLength ?? 0) > 0) {
+        const s3Obj = await downloadFromS3(key, bucket);
+        let dur = Math.max(1.5, Number(((text.split(/\s+/).length / 140) * 60).toFixed(2)));
+        try {
+          const ms = getMP3Duration(s3Obj.buffer);
+          if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) {
+            dur = Number((ms / 1000).toFixed(2));
+          }
+        } catch {}
+        return {
+          url: `https://s3.eu-south-1.wasabisys.com/${bucket}/${key}`,
+          durationSec: dur,
+          reused: true,
+          hash,
+        };
+      }
+    }
+
+    const audioBuffer = await Promise.race([
+      elevenLabs.generateSpeech({
+        text,
+        voiceId,
+        modelId: 'eleven_multilingual_v2',
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`ElevenLabs timed out after ${VOICEOVER_TIMEOUT_MS}ms`)), VOICEOVER_TIMEOUT_MS)
+      ),
+    ]);
+
+    let durationSec = Math.max(1.5, Number(((text.split(/\s+/).length / 140) * 60).toFixed(2)));
+    try {
+      const ms = getMP3Duration(audioBuffer);
+      if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) {
+        durationSec = Number((ms / 1000).toFixed(2));
+      }
+    } catch {}
+
+    if (!hasWasabi) {
+      return {
+        url: `data:audio/mpeg;base64,${audioBuffer.toString('base64')}`,
+        durationSec,
+        reused: false,
+        hash,
+      };
+    }
+
+    const uploaded = await uploadDeterministicToS3({
+      key,
+      buffer: audioBuffer,
+      contentType: 'audio/mpeg',
+      metadata: {
+        provider: 'elevenlabs',
+        'voice-id': voiceId,
+        'scene-id': sceneId,
+      },
+    });
+
+    return {
+      url: uploaded.url,
+      durationSec,
+      reused: uploaded.reused,
+      hash,
+    };
+  }
+}

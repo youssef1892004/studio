@@ -1,15 +1,17 @@
 /**
- * Muejam Studio — Phase 2 AI Scene Compiler Contracts
+ * Muejam Studio — Phase 2 & 3 AI Scene Compiler Contracts
  *
  * Bridges CreativeProductionPlan v1.0.0 -> Editable MotionGraphicsDocument scenes,
- * Asset Intelligence resolution bindings, and synchronized Audio Timeline Manifests
- * without fixed template selection or Native Timeline mutation.
+ * real stock/SFX/voice Asset Intelligence bindings (Pixabay + SFXMint + ElevenLabs + Wasabi S3),
+ * and synchronized Remotion TimelineItem audio/video execution without fixed templates
+ * or Native Timeline mutation.
  */
 
 import {
   MotionGraphicsDocument,
   TransitionPatternId,
 } from '@/lib/motion-graphics/types';
+import type { TimelineItem } from '@/lib/types';
 import {
   CreativeAssetKind,
   CreativeProductionPlan,
@@ -23,14 +25,54 @@ export interface ResolvedExternalAsset {
   readonly assetId?: string;
   readonly assetRequirementId?: string;
   readonly url: string;
+  readonly proxyUrl?: string;
   readonly mediaType?: 'image' | 'video' | 'audio';
   readonly name?: string;
+  readonly title?: string;
   readonly fit?: 'cover' | 'contain';
+  readonly layerRole?: 'replace_zone' | 'atmospheric_backdrop';
+  readonly opacity?: number;
+  readonly durationSec?: number;
+  readonly trimBeforeSec?: number;
+  readonly volume?: number;
+  readonly provider?: string;
+  readonly providerAssetId?: string;
+  readonly sourcePageUrl?: string;
+  readonly rankingScore?: number;
+  readonly matchReasons?: string[];
+}
+
+export interface ResolvedVoiceoverTrack {
+  readonly url: string;
+  readonly proxyUrl?: string;
+  readonly durationSec: number;
+  readonly voiceId?: string;
+  readonly providerAssetId?: string;
+}
+
+export interface ResolvedSfxTrack {
+  readonly url: string;
+  readonly proxyUrl?: string;
+  readonly durationSec?: number;
+  readonly provider?: string;
+  readonly providerAssetId?: string;
+  readonly title?: string;
+  readonly license?: string;
+  readonly rankingScore?: number;
+  readonly matchReasons?: string[];
 }
 
 export interface CompileSceneOptions {
   /** Map of assetId / matchedUserAssetId / assetRequirementId -> resolved URL + metadata */
   readonly resolvedAssets?: Record<string, ResolvedExternalAsset>;
+  /** Scene-level atmospheric background footage/images resolved from real providers (keyed by sceneId or `scene_${sceneNumber}`) */
+  readonly resolvedSceneBackdrops?: Record<string, ResolvedExternalAsset>;
+  /** Synthesized ElevenLabs voiceover tracks keyed by sceneId */
+  readonly resolvedVoiceovers?: Record<string, ResolvedVoiceoverTrack>;
+  /** Resolved SFXMint effects keyed by `${sceneId}_sfx_${cueIndex}` */
+  readonly resolvedSfx?: Record<string, ResolvedSfxTrack>;
+  /** Extend scene duration slightly when measured narration exceeds planned scene duration */
+  readonly adjustDurationToVoiceover?: boolean;
   readonly fpsOverride?: number;
   /** Trim end by 1 frame in master multi-scene stitching so cuts never overlap on boundary frame */
   readonly trimEndEpsilonSec?: number;
@@ -46,6 +88,13 @@ export interface CompiledAssetBinding {
   readonly description: string;
   readonly matchedUserAssetId?: string;
   readonly resolvedUrl?: string;
+  readonly proxyUrl?: string;
+  readonly mediaType?: 'image' | 'video' | 'audio';
+  readonly provider?: string;
+  readonly providerAssetId?: string;
+  readonly sourcePageUrl?: string;
+  readonly rankingScore?: number;
+  readonly matchReasons?: string[];
   readonly resolutionMode: 'user_or_ai_asset' | 'procedural_vector_substrate' | 'native_motion_primitive';
   readonly generatedElementId: string;
   readonly searchKeywords: string[];
@@ -67,12 +116,21 @@ export interface CompiledSceneAudioSpec {
     readonly syncWithVisualCue: string;
     readonly status: 'pending_synthesis' | 'resolved' | 'silent';
     readonly resolvedAudioUrl?: string;
+    readonly measuredDurationSec?: number;
+    readonly voiceId?: string;
   };
   readonly musicCue: CreativeScenePlan['audioInstructions']['musicCue'];
   readonly soundEffects: Array<
     SceneSoundEffectCue & {
       readonly absoluteTimeSec: number;
       readonly resolvedAudioUrl?: string;
+      readonly provider?: string;
+      readonly providerAssetId?: string;
+      readonly license?: string;
+      readonly title?: string;
+      readonly matchedDurationSec?: number;
+      readonly rankingScore?: number;
+      readonly matchReasons?: string[];
     }
   >;
   readonly audioTransitionNote: string;
@@ -88,6 +146,7 @@ export interface CompiledSceneResult {
   readonly durationSec: number;
   readonly compositionApproach: string;
   readonly document: MotionGraphicsDocument;
+  readonly timelineItems: TimelineItem[];
   readonly assetBindings: CompiledAssetBinding[];
   readonly audioSpec: CompiledSceneAudioSpec;
   readonly transitionOut: {
@@ -113,6 +172,7 @@ export interface CompiledCreativeProject {
   readonly textDirection: 'rtl' | 'ltr';
   readonly scenes: CompiledSceneResult[];
   readonly masterDocument: MotionGraphicsDocument;
+  readonly masterTimelineItems: TimelineItem[];
   readonly assetQueue: AssetIntelligenceBriefItem[];
   readonly audioTimelineManifest: {
     readonly voiceoverPhilosophy: string;

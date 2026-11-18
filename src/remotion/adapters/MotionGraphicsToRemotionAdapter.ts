@@ -22,6 +22,28 @@ export class MotionGraphicsToRemotionAdapter {
   private static readonly DEFAULT_HEIGHT = 1080;
 
   /**
+   * Routes remote HTTP/HTTPS URLs through /api/asset-proxy for CORS/Range-safe WebCodecs decoding
+   * while leaving local relative URLs, /api/asset-proxy links, data: URIs, and blob: URIs untouched.
+   */
+  public static resolveBrowserMediaUrl(rawUrl: string): string {
+    if (!rawUrl || typeof rawUrl !== 'string') return '';
+    const trimmed = rawUrl.trim();
+    if (
+      !trimmed ||
+      trimmed.startsWith('/') ||
+      trimmed.startsWith('data:') ||
+      trimmed.startsWith('blob:') ||
+      trimmed.includes('/api/asset-proxy')
+    ) {
+      return trimmed;
+    }
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return `/api/asset-proxy?url=${encodeURIComponent(trimmed)}`;
+    }
+    return trimmed;
+  }
+
+  /**
    * Pure deterministic conversion from MotionGraphicsDocument to Remotion Props.
    */
   public static adapt(
@@ -76,6 +98,29 @@ export class MotionGraphicsToRemotionAdapter {
         h = (el.height / 100) * height;
       }
 
+      const isRtlElement =
+        el.direction === 'rtl' ||
+        (el.direction !== 'ltr' && typeof (el.content || el.text) === 'string' && /[\u0600-\u06FF]/.test(el.content || el.text || ''));
+
+      let resolvedJustify: React.CSSProperties['justifyContent'] = 'flex-start';
+      if (el.textAlign === 'center') {
+        resolvedJustify = 'center';
+      } else if (isRtlElement) {
+        resolvedJustify = el.textAlign === 'left' ? 'flex-end' : 'flex-start';
+      } else {
+        resolvedJustify = el.textAlign === 'right' ? 'flex-end' : 'flex-start';
+      }
+
+      const bgColor = el.backgroundColor || el.fillColor || undefined;
+      const bgStyle = (el as any).background || undefined;
+      const borderColor = el.borderColor || el.strokeColor || undefined;
+      const borderWidth = el.borderWidth !== undefined ? el.borderWidth : el.strokeWidth;
+
+      const alignVertical =
+        (el as any).verticalAlign === 'center' || el.type === 'badge' || el.type === 'counter'
+          ? 'center'
+          : 'flex-start';
+
       // Base CSS styles
       const style: React.CSSProperties = {
         position: 'absolute',
@@ -85,26 +130,40 @@ export class MotionGraphicsToRemotionAdapter {
         height: `${h}px`,
         zIndex: el.zIndex || 1,
         borderRadius: el.borderRadius ? `${el.borderRadius}px` : undefined,
-        backgroundColor: el.backgroundColor || undefined,
-        borderColor: el.borderColor || undefined,
-        borderWidth: el.borderWidth ? `${el.borderWidth}px` : undefined,
-        borderStyle: el.borderWidth ? 'solid' : undefined,
+        backgroundColor: bgStyle ? undefined : bgColor,
+        background: bgStyle,
+        borderColor,
+        borderWidth: borderWidth ? `${borderWidth}px` : undefined,
+        borderStyle: borderWidth ? 'solid' : undefined,
         boxShadow: el.boxShadow || undefined,
-        color: el.textColor || undefined,
+        filter: el.filter || undefined,
+        color: el.textColor || el.color || undefined,
         fontSize: el.fontSize ? `${el.fontSize}px` : undefined,
         fontWeight: el.fontWeight || undefined,
         fontFamily: el.fontFamily || 'Cairo, Inter, sans-serif',
-        textAlign: (el.textAlign as any) || undefined,
+        textAlign: (el.textAlign as any) || (isRtlElement ? 'right' : 'left'),
         lineHeight: el.lineHeight ? `${el.lineHeight}` : undefined,
+        letterSpacing: el.letterSpacing !== undefined ? `${el.letterSpacing}px` : undefined,
+        textShadow: el.textShadow || undefined,
+        padding: (el as any).padding || undefined,
         display: 'flex',
-        alignItems: el.type === 'badge' ? 'center' : (el.textAlign === 'center' ? 'center' : 'flex-start'),
-        justifyContent: el.textAlign === 'center' ? 'center' : 'flex-start',
+        alignItems: alignVertical,
+        justifyContent: resolvedJustify,
         overflow: 'hidden',
         boxSizing: 'border-box',
-        direction: 'ltr',
+        direction: isRtlElement ? 'rtl' : 'ltr',
         transformOrigin: 'center center',
         whiteSpace: 'pre-line',
       };
+
+      let normalizedRawElement = el;
+      if (el.type === 'image' || el.type === 'video') {
+        const candidateSrc = el.src || el.mediaUrl || el.url || '';
+        const proxiedSrc = MotionGraphicsToRemotionAdapter.resolveBrowserMediaUrl(candidateSrc);
+        if (proxiedSrc && proxiedSrc !== el.src) {
+          normalizedRawElement = { ...el, src: proxiedSrc, mediaUrl: proxiedSrc };
+        }
+      }
 
       adaptedElements.push({
         id: el.id,
@@ -118,7 +177,7 @@ export class MotionGraphicsToRemotionAdapter {
         height: h,
         zIndex: el.zIndex || 1,
         opacity: el.opacity !== undefined ? el.opacity : 1.0,
-        rawElement: el,
+        rawElement: normalizedRawElement,
         style,
       });
     }

@@ -11,12 +11,17 @@
 import React, { useRef, useMemo, useEffect, useState, useCallback } from 'react';
 import { Player, PlayerRef } from '@remotion/player';
 import { MotionGraphicsDocument } from '../../lib/motion-graphics/types';
+import type { TimelineItem } from '../../lib/types';
 import { MotionGraphicsToRemotionAdapter } from '../adapters/MotionGraphicsToRemotionAdapter';
+import { ProjectToRemotionAdapter } from '../adapters/ProjectToRemotionAdapter';
 import { MotionGraphicsRemotionComposition, MotionGraphicsRemotionCompositionProps } from '../compositions/MotionGraphicsRemotionComposition';
+import { MuejamRemotionComposition } from '../compositions/MuejamRemotionComposition';
+import type { RemotionProjectCompositionProps } from '../types/project-render.types';
 import { Monitor, CheckCircle, AlertCircle, Play, Pause, RotateCcw } from 'lucide-react';
 
 export interface RemotionPlayerBridgeProps {
   document: MotionGraphicsDocument;
+  timelineItems?: TimelineItem[];
   autoPlay?: boolean;
   className?: string;
   showCustomControls?: boolean;
@@ -25,6 +30,7 @@ export interface RemotionPlayerBridgeProps {
 
 export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
   document: doc,
+  timelineItems,
   autoPlay = false,
   className = '',
   showCustomControls = true,
@@ -37,8 +43,27 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
     return MotionGraphicsToRemotionAdapter.adapt(doc);
   }, [doc]);
 
+  const useUnifiedProjectComp = Boolean(timelineItems && timelineItems.length > 0);
+  const projectProps: RemotionProjectCompositionProps | null = useMemo(() => {
+    if (!useUnifiedProjectComp) return null;
+    return ProjectToRemotionAdapter.adapt({
+      projectId: doc.id,
+      title: doc.name,
+      timelineItems: timelineItems || [],
+      motionDoc: doc,
+      settings: {
+        width: doc.width,
+        height: doc.height,
+        fps: doc.fps,
+        duration: doc.duration,
+        background: doc.backgroundGradient || doc.backgroundColor,
+      },
+    });
+  }, [useUnifiedProjectComp, timelineItems, doc]);
+
   const { props: remotionProps, config } = adapterResult;
-  const { fps, durationInFrames, width, height } = config;
+  const { fps, durationInFrames: docDurationFrames, width, height } = config;
+  const durationInFrames = projectProps?.durationInFrames || docDurationFrames;
 
   const [currentFrame, setCurrentFrame] = useState(0);
   const [isPlaying, setIsPlaying] = useState(autoPlay);
@@ -64,8 +89,8 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
       onFrameUpdateRef.current?.(initialFrame, initialFrame / fps);
     }
 
-    const onFrame = () => {
-      const frame = player.getCurrentFrame();
+    const onFrame = (e?: { detail?: { frame?: number } }) => {
+      const frame = typeof e?.detail?.frame === 'number' ? e.detail.frame : player.getCurrentFrame();
 
       // Deduplicate state update: only update when the frame actually differs
       setCurrentFrame((prev) => (prev === frame ? prev : frame));
@@ -81,15 +106,19 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
     const onPause = () => setIsPlaying(false);
 
     player.addEventListener('frameupdate', onFrame);
+    player.addEventListener('timeupdate', onFrame);
+    player.addEventListener('seeked', onFrame);
     player.addEventListener('play', onPlay);
     player.addEventListener('pause', onPause);
 
     return () => {
       player.removeEventListener('frameupdate', onFrame);
+      player.removeEventListener('timeupdate', onFrame);
+      player.removeEventListener('seeked', onFrame);
       player.removeEventListener('play', onPlay);
       player.removeEventListener('pause', onPause);
     };
-  }, [fps]);
+  }, [fps, doc.id]);
 
   // Reset player when document identity changes
   useEffect(() => {
@@ -187,27 +216,51 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
         dir="ltr"
         style={{ direction: 'ltr' }}
       >
-        <Player<any, MotionGraphicsRemotionCompositionProps>
-          key={doc.id}
-          ref={playerRef}
-          component={MotionGraphicsRemotionComposition}
-          inputProps={remotionProps}
-          durationInFrames={durationInFrames}
-          compositionWidth={width}
-          compositionHeight={height}
-          fps={fps}
-          style={{
-            width: '100%',
-            aspectRatio: `${width} / ${height}`,
-            maxHeight: '100%',
-            direction: 'ltr',
-          }}
-          controls={false}
-          autoPlay={autoPlay}
-          loop
-          spaceKeyToPlayOrPause
-          clickToPlay
-        />
+        {useUnifiedProjectComp && projectProps ? (
+          <Player<any, RemotionProjectCompositionProps>
+            key={`${doc.id}_proj_${projectProps.audioItems.length}`}
+            ref={playerRef}
+            component={MuejamRemotionComposition}
+            inputProps={projectProps}
+            durationInFrames={durationInFrames}
+            compositionWidth={width}
+            compositionHeight={height}
+            fps={fps}
+            style={{
+              width: '100%',
+              aspectRatio: `${width} / ${height}`,
+              maxHeight: '100%',
+              direction: 'ltr',
+            }}
+            controls={false}
+            autoPlay={autoPlay}
+            loop
+            spaceKeyToPlayOrPause
+            clickToPlay
+          />
+        ) : (
+          <Player<any, MotionGraphicsRemotionCompositionProps>
+            key={doc.id}
+            ref={playerRef}
+            component={MotionGraphicsRemotionComposition}
+            inputProps={remotionProps}
+            durationInFrames={durationInFrames}
+            compositionWidth={width}
+            compositionHeight={height}
+            fps={fps}
+            style={{
+              width: '100%',
+              aspectRatio: `${width} / ${height}`,
+              maxHeight: '100%',
+              direction: 'ltr',
+            }}
+            controls={false}
+            autoPlay={autoPlay}
+            loop
+            spaceKeyToPlayOrPause
+            clickToPlay
+          />
+        )}
       </div>
 
       {/* Player Controls */}
@@ -231,15 +284,17 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
           <div className="flex items-center justify-between pt-1">
             <div className="flex items-center gap-2">
               <button
+                type="button"
                 onClick={handleTogglePlay}
-                className="p-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold transition-colors flex items-center gap-1 text-xs px-3 shadow-md shadow-cyan-500/20"
+                className="p-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold transition-colors flex items-center gap-1 text-xs px-3 shadow-md shadow-cyan-500/20 cursor-pointer"
               >
                 {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                 <span>{isPlaying ? 'إيقاف' : 'تشغيل'}</span>
               </button>
               <button
+                type="button"
                 onClick={handleRestart}
-                className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors text-xs flex items-center gap-1"
+                className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors text-xs flex items-center gap-1 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>إعادة البدء</span>

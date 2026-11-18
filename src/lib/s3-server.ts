@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { v4 as uuidv4 } from 'uuid';
 
 const AWS_ACCESS_KEY_ID = process.env.AWS_ACCESS_KEY_ID;
@@ -140,5 +140,74 @@ export async function downloadFromS3(
     return {
         buffer: Buffer.concat(chunks),
         contentType: res.ContentType,
+    };
+}
+
+/**
+ * Checks if an object already exists in Wasabi S3 by key (for deterministic asset deduplication).
+ */
+export async function headS3Object(
+    key: string,
+    bucketName: string = S3_BUCKET_NAME || ''
+): Promise<{ exists: boolean; contentLength?: number; contentType?: string }> {
+    if (!bucketName || !AWS_ACCESS_KEY_ID || !AWS_SECRET_ACCESS_KEY) {
+        return { exists: false };
+    }
+    const cleanKey = decodeURIComponent(key).replace(/^\/+/, '');
+    try {
+        const res = await s3Client.send(
+            new HeadObjectCommand({
+                Bucket: bucketName,
+                Key: cleanKey,
+            })
+        );
+        return {
+            exists: true,
+            contentLength: res.ContentLength,
+            contentType: res.ContentType,
+        };
+    } catch {
+        return { exists: false };
+    }
+}
+
+/**
+ * Uploads an object to Wasabi S3 at an explicit deterministic key (skips upload if already present).
+ */
+export async function uploadDeterministicToS3(params: {
+    key: string;
+    buffer: Buffer;
+    contentType: string;
+    metadata?: Record<string, string>;
+    bucketName?: string;
+}): Promise<{ url: string; key: string; reused: boolean }> {
+    const bucket = params.bucketName || S3_BUCKET_NAME;
+    if (!bucket) throw new Error('S3_BUCKET_NAME is not defined');
+
+    const cleanKey = params.key.replace(/^\/+/, '');
+    const head = await headS3Object(cleanKey, bucket);
+    if (head.exists && (head.contentLength ?? 1) > 0) {
+        return {
+            url: `${WASABI_ENDPOINT}/${bucket}/${cleanKey}`,
+            key: cleanKey,
+            reused: true,
+        };
+    }
+
+    await s3Client.send(
+        new PutObjectCommand({
+            Bucket: bucket,
+            Key: cleanKey,
+            Body: params.buffer,
+            ContentType: params.contentType,
+            ACL: 'public-read' as any,
+            Metadata: params.metadata,
+        })
+    );
+
+    return {
+        url: `${WASABI_ENDPOINT}/${bucket}/${cleanKey}`,
+        key: cleanKey,
+        reused: false,
     };
 }

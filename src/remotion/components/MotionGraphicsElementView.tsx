@@ -7,7 +7,8 @@
  */
 
 import React from 'react';
-import { interpolate, Img } from 'remotion';
+import { interpolate, Img, Sequence } from 'remotion';
+import { Video } from '@remotion/media';
 import { AdaptedRemotionElement } from '../types';
 
 export interface MotionGraphicsElementViewProps {
@@ -148,6 +149,23 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
           transformOrigin = 'left center';
           transform += ` scaleX(${progress})`;
           break;
+        case 'wipe_reveal_right':
+          computedOpacity *= progress;
+          transformOrigin = 'right center';
+          transform += ` scaleX(${progress})`;
+          break;
+        case 'wipe_reveal_down':
+        case 'scaleY':
+        case 'scaley':
+          computedOpacity *= progress;
+          transformOrigin = 'center top';
+          transform += ` scaleY(${progress})`;
+          break;
+        case 'wipe_reveal_up':
+          computedOpacity *= progress;
+          transformOrigin = 'center bottom';
+          transform += ` scaleY(${progress})`;
+          break;
       }
     }
   }
@@ -182,6 +200,16 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
         case 'slide_out_up':
           computedOpacity *= (1 - exitProgress);
           transform += ` translateY(${-exitProgress * 60}px)`;
+          break;
+        case 'slideLeft':
+        case 'slide_out_left':
+          computedOpacity *= (1 - exitProgress);
+          transform += ` translateX(${-exitProgress * 80}px)`;
+          break;
+        case 'slideRight':
+        case 'slide_out_right':
+          computedOpacity *= (1 - exitProgress);
+          transform += ` translateX(${exitProgress * 80}px)`;
           break;
         case 'scale_down':
         case 'pop_out':
@@ -219,6 +247,14 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
     transform += ` scale(${pzScale})`;
   }
 
+  // 2E. Base element rotation / scale overrides
+  if (rawElement.rotation !== undefined && rawElement.rotation !== 0) {
+    transform += ` rotate(${rawElement.rotation}deg)`;
+  }
+  if (rawElement.scale !== undefined && rawElement.scale !== 1) {
+    transform += ` scale(${rawElement.scale})`;
+  }
+
   // Combine element styles with dynamic coordinates, transform and opacity
   const mergedStyle: React.CSSProperties = {
     ...style,
@@ -232,16 +268,20 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
     transformOrigin,
   };
 
-  const isArabic = typeof rawElement.content === 'string' && /[\u0600-\u06FF]/.test(rawElement.content);
+  const rawText = rawElement.content ?? rawElement.text ?? '';
+  const isArabic =
+    rawElement.direction === 'rtl' ||
+    (rawElement.direction !== 'ltr' && typeof rawText === 'string' && /[\u0600-\u06FF]/.test(rawText));
 
   // Render element content by type
   switch (rawElement.type) {
-    case 'image':
+    case 'image': {
+      const imgSrc = rawElement.src || rawElement.mediaUrl || rawElement.url;
       return (
         <div style={mergedStyle}>
-          {rawElement.src ? (
+          {imgSrc ? (
             <Img
-              src={rawElement.src}
+              src={imgSrc}
               alt={rawElement.name || rawElement.id}
               style={{
                 width: '100%',
@@ -255,25 +295,64 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
           )}
         </div>
       );
+    }
 
-    case 'counter':
-      const startVal = rawElement.startValue || 0;
-      const endVal = rawElement.endValue || 100;
-      const counterProgress = interpolate(localFrame, [0, element.durationInFrames * 0.75], [0, 1], {
+    case 'video': {
+      const videoSrc = rawElement.src || rawElement.mediaUrl || rawElement.url;
+      const vidAny = rawElement as any;
+      return (
+        <div style={mergedStyle}>
+          {videoSrc ? (
+            <Sequence from={startFrame} durationInFrames={element.durationInFrames} layout="none">
+              <Video
+                src={videoSrc}
+                trimBefore={vidAny.trimBefore ?? vidAny.mediaStartOffset ?? 0}
+                playbackRate={vidAny.playbackRate ?? 1.0}
+                muted={vidAny.muted ?? true}
+                volume={vidAny.volume ?? 0}
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: (rawElement.mediaFit as any) || 'cover',
+                  borderRadius: mergedStyle.borderRadius,
+                }}
+                disallowFallbackToOffthreadVideo
+              />
+            </Sequence>
+          ) : (
+            <div style={{ width: '100%', height: '100%', backgroundColor: 'rgba(255,255,255,0.05)' }} />
+          )}
+        </div>
+      );
+    }
+
+    case 'counter': {
+      const startVal = rawElement.startValue ?? rawElement.counterStart ?? 0;
+      const endVal = rawElement.endValue ?? rawElement.counterEnd ?? 100;
+      const decimals = rawElement.decimals ?? rawElement.counterDecimals ?? 0;
+      const counterProgress = interpolate(localFrame, [0, Math.max(1, element.durationInFrames * 0.55)], [0, 1], {
         extrapolateLeft: 'clamp',
         extrapolateRight: 'clamp',
       });
-      const currentVal = Math.round(startVal + counterProgress * (endVal - startVal));
+      const rawVal = startVal + counterProgress * (endVal - startVal);
+      const currentVal = decimals > 0 ? rawVal.toFixed(decimals) : Math.round(rawVal);
+      const prefix = rawElement.prefix ?? rawElement.counterPrefix ?? '';
+      const suffix = rawElement.suffix ?? rawElement.counterSuffix ?? '';
       return (
-        <div style={mergedStyle}>
-          {currentVal}
-          {rawElement.suffix || ''}
+        <div style={{ ...mergedStyle, direction: 'ltr' }}>
+          <span>
+            {prefix}
+            {currentVal}
+            {suffix}
+          </span>
         </div>
       );
+    }
 
     case 'progress_bar':
-    case 'progressBar':
-      const fillProgress = interpolate(localFrame, [0, element.durationInFrames * 0.75], [0, 1], {
+    case 'progressBar': {
+      const targetPercent = Math.max(0, Math.min(100, rawElement.progressValue ?? rawElement.progressPercent ?? 100));
+      const fillProgress = interpolate(localFrame, [0, Math.max(1, element.durationInFrames * 0.6)], [0, 1], {
         extrapolateLeft: 'clamp',
         extrapolateRight: 'clamp',
       });
@@ -282,21 +361,52 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
           <div
             style={{
               height: '100%',
-              width: `${fillProgress * 100}%`,
+              width: `${fillProgress * targetPercent}%`,
               backgroundColor: rawElement.fillColor || rawElement.textColor || '#00B4D8',
               borderRadius: mergedStyle.borderRadius,
-              transition: 'width 0.05s linear',
             }}
           />
         </div>
       );
+    }
 
     case 'card':
     case 'shape':
     case 'container':
     case 'badge':
+    case 'divider':
     case 'text':
-    default:
+    default: {
+      const highlightWords = rawElement.highlightWords;
+      const highlightBg = rawElement.highlightColor;
+      let renderedText: React.ReactNode = rawText;
+
+      if (rawText && Array.isArray(highlightWords) && highlightWords.length > 0 && highlightBg) {
+        const escaped = highlightWords.filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        if (escaped.length > 0) {
+          const pattern = new RegExp(`(${escaped.join('|')})`, 'gi');
+          const parts = rawText.split(pattern);
+          renderedText = parts.map((part, idx) => {
+            const isMatch = escaped.some((w) => new RegExp(`^${w}$`, 'i').test(part));
+            if (isMatch) {
+              return (
+                <span
+                  key={idx}
+                  style={{
+                    backgroundColor: highlightBg,
+                    padding: '2px 10px',
+                    borderRadius: '8px',
+                  }}
+                >
+                  {part}
+                </span>
+              );
+            }
+            return <React.Fragment key={idx}>{part}</React.Fragment>;
+          });
+        }
+      }
+
       return (
         <div
           style={{
@@ -304,8 +414,13 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
             direction: isArabic ? 'rtl' : 'ltr',
           }}
         >
-          {rawElement.content || ''}
+          {rawText ? (
+            <span style={{ width: rawElement.type === 'badge' ? 'auto' : '100%', display: 'inline-block' }}>
+              {renderedText}
+            </span>
+          ) : null}
         </div>
       );
+    }
   }
 };

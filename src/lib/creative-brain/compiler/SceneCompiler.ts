@@ -23,6 +23,7 @@ import {
   MotionGraphicsDocument,
   MotionStyleTokens,
 } from '@/lib/motion-graphics/types';
+import type { TimelineItem } from '@/lib/types';
 import { extractAssetRequirements } from '../handoff';
 import {
   CreativeAspectRatio,
@@ -111,16 +112,34 @@ function inferFonts(
 function zoneDepthToBaseZIndex(depth: SpatialCompositionZone['layerDepth']): number {
   switch (depth) {
     case 'background':
-      return 2;
+      return 3;
     case 'midground':
-      return 5;
+      return 6;
     case 'foreground':
-      return 8;
+      return 9;
     case 'overlay':
       return 12;
     default:
-      return 5;
+      return 6;
   }
+}
+
+function toBrowserMediaUrl(asset: { proxyUrl?: string; url?: string }): string {
+  if (asset.proxyUrl) return asset.proxyUrl;
+  const raw = (asset.url || '').trim();
+  if (!raw) return '';
+  if (
+    raw.startsWith('/') ||
+    raw.startsWith('data:') ||
+    raw.startsWith('blob:') ||
+    raw.includes('/api/asset-proxy')
+  ) {
+    return raw;
+  }
+  if (raw.startsWith('http://') || raw.startsWith('https://')) {
+    return `/api/asset-proxy?url=${encodeURIComponent(raw)}`;
+  }
+  return raw;
 }
 
 function rectsOverlap(a: RectBox, b: RectBox, padding = 14): boolean {
@@ -179,16 +198,22 @@ function matchAssetsToZone(
 }
 
 function findResolvedExternalAsset(
+  sceneId: string,
   matchingAssets: SceneRequiredAsset[],
   resolvedAssets?: Record<string, ResolvedExternalAsset>
 ): { matchedReq?: SceneRequiredAsset; external?: ResolvedExternalAsset } {
   if (!resolvedAssets || matchingAssets.length === 0) return {};
-  for (const req of matchingAssets) {
-    if (req.matchedUserAssetId && resolvedAssets[req.matchedUserAssetId]) {
-      return { matchedReq: req, external: resolvedAssets[req.matchedUserAssetId] };
-    }
-    if (resolvedAssets[req.assetRequirementId]) {
-      return { matchedReq: req, external: resolvedAssets[req.assetRequirementId] };
+  // Check primary matched asset strictly so secondary background/texture assets never hijack a UI/terminal zone
+  const primaryReq = matchingAssets[0];
+  const candidatesToCheck = [
+    primaryReq.matchedUserAssetId,
+    `${sceneId}::${primaryReq.assetRequirementId}`,
+    primaryReq.assetRequirementId,
+  ].filter(Boolean) as string[];
+
+  for (const key of candidatesToCheck) {
+    if (resolvedAssets[key]) {
+      return { matchedReq: primaryReq, external: resolvedAssets[key] };
     }
   }
   return {};
@@ -294,13 +319,20 @@ export class SceneCompiler {
       plan.textDirection === 'rtl' || containsArabic(sampleHeadline) ? 'rtl' : 'ltr';
     const fonts = inferFonts(direction, scene.textAndTypography.typographyDirection.fontPairingMood);
 
-    const rawDurationSec = Math.max(1.2, Number(scene.durationSec) || 5);
+    const resolvedVo = options.resolvedVoiceovers?.[scene.sceneId];
+    const baseSceneDur = Math.max(1.2, Number(scene.durationSec) || 5);
+    const voMinDur =
+      options.adjustDurationToVoiceover && resolvedVo?.durationSec
+        ? Number((resolvedVo.durationSec + 0.35).toFixed(3))
+        : baseSceneDur;
+    const rawDurationSec = Math.max(baseSceneDur, voMinDur);
     const trimEps = Math.max(0, Math.min(0.25, options.trimEndEpsilonSec ?? 0));
     const effectiveDurationSec = Math.max(0.8, Number((rawDurationSec - trimEps).toFixed(3)));
     const timeOffset = Math.max(0, options.masterTimeOffsetSec ?? 0);
     const idPrefix = options.masterTimeOffsetSec !== undefined ? `sc${scene.sceneNumber}_` : '';
 
     const elements: MotionElement[] = [];
+    const timelineItems: TimelineItem[] = [];
     const assetBindings: CompiledAssetBinding[] = [];
     const boundAssetIds = new Set<string>();
     const occupiedTextBoxes: RectBox[] = [];
@@ -336,6 +368,91 @@ export class SceneCompiler {
           ? makeEntrance('fade_in', 0.25)
           : undefined,
     } as MotionElement);
+
+    // 1B. Optional Atmospheric Real Media Backdrop (Pixabay footage / photo under SVG diagrams)
+    const sceneBackdrop =
+      options.resolvedSceneBackdrops?.[scene.sceneId] ||
+      options.resolvedSceneBackdrops?.[`scene_${scene.sceneNumber}`];
+    if (sceneBackdrop?.url) {
+      const backdropSrc = toBrowserMediaUrl(sceneBackdrop);
+      const isVid = sceneBackdrop.mediaType === 'video';
+      const elDurTrimmed =
+        isVid && sceneBackdrop.durationSec && sceneBackdrop.durationSec < effectiveDurationSec
+          ? effectiveDurationSec
+          : effectiveDurationSec;
+
+      elements.push({
+        id: `${idPrefix}broll_media_${scene.sceneId}`,
+        type: isVid ? 'video' : 'image',
+        name: `${sceneBackdrop.title || 'Atmospheric B-Roll'} (${sceneBackdrop.provider || 'pixabay'})`,
+        slotId: `backdrop_${scene.sceneId}`,
+        src: backdropSrc,
+        mediaUrl: backdropSrc,
+        mediaFit: sceneBackdrop.fit || 'cover',
+        x: 0,
+        y: 0,
+        width: canvasW,
+        height: canvasH,
+        coordinateSpace: 'px',
+        opacity: sceneBackdrop.opacity ?? 0.36,
+        zIndex: 1,
+        startTime: Number(timeOffset.toFixed(3)),
+        duration: elDurTrimmed,
+        panZoom: !isVid ? cameraPanZoom : undefined,
+        ...({
+          trimBefore: sceneBackdrop.trimBeforeSec ?? 0,
+          muted: true,
+          volume: 0,
+          playbackRate:
+            isVid && sceneBackdrop.durationSec && sceneBackdrop.durationSec < effectiveDurationSec
+              ? Number(Math.max(0.5, sceneBackdrop.durationSec / effectiveDurationSec).toFixed(3))
+              : 1.0,
+        } as Record<string, unknown>),
+        animation: makeEntrance('fade_in', 0.45),
+      } as MotionElement);
+
+      // Contrast scrim guarantees foreground SVG telemetry + typography stay crisp over B-roll
+      elements.push({
+        id: `${idPrefix}scrim_${scene.sceneId}`,
+        type: 'shape',
+        shapeKind: 'rectangle',
+        name: 'Cinematography Contrast Veil',
+        x: 0,
+        y: 0,
+        width: canvasW,
+        height: canvasH,
+        coordinateSpace: 'px',
+        opacity: 0.56,
+        zIndex: 2,
+        startTime: Number(timeOffset.toFixed(3)),
+        duration: effectiveDurationSec,
+        fillColor: palette.background,
+        backgroundColor: palette.background,
+        ...({
+          background: `radial-gradient(circle at 50% 45%, ${hexToRgba(palette.background, 0.52)} 0%, ${hexToRgba(palette.background, 0.84)} 100%)`,
+        } as Record<string, unknown>),
+      } as MotionElement);
+
+      assetBindings.push({
+        assetRequirementId: sceneBackdrop.assetRequirementId || `atmospheric_broll_${scene.sceneId}`,
+        sceneId: scene.sceneId,
+        assetKind: isVid ? 'video_footage' : 'still_image',
+        role: 'background',
+        description: sceneBackdrop.title || `Environmental B-roll for ${scene.title}`,
+        resolvedUrl: sceneBackdrop.url,
+        proxyUrl: backdropSrc,
+        mediaType: isVid ? 'video' : 'image',
+        provider: sceneBackdrop.provider || 'pixabay',
+        providerAssetId: sceneBackdrop.providerAssetId,
+        sourcePageUrl: sceneBackdrop.sourcePageUrl,
+        rankingScore: sceneBackdrop.rankingScore,
+        matchReasons: sceneBackdrop.matchReasons,
+        resolutionMode: 'user_or_ai_asset',
+        generatedElementId: `${idPrefix}broll_media_${scene.sceneId}`,
+        searchKeywords: [],
+        priority: 'recommended',
+      });
+    }
 
     // Subtle accent edge rule anchored from scene narrative mood
     const accentGlowColor = isErrorScene ? '#E11D48' : palette.primary;
@@ -379,7 +496,7 @@ export class SceneCompiler {
         );
 
       const matchingAssets = matchAssetsToZone(zone, scene.requiredAssets || []);
-      const resolved = findResolvedExternalAsset(matchingAssets, options.resolvedAssets);
+      const resolved = findResolvedExternalAsset(scene.sceneId, matchingAssets, options.resolvedAssets);
 
       const beat = resolveBeatForTarget(
         scene.animationInstructions.timingBeats || [],
@@ -395,7 +512,9 @@ export class SceneCompiler {
       for (const req of matchingAssets) {
         if (boundAssetIds.has(req.assetRequirementId)) continue;
         boundAssetIds.add(req.assetRequirementId);
-        const isResolvedImage = Boolean(resolved.external?.url && resolved.external.mediaType !== 'video');
+        const hasExternalMedia = Boolean(
+          resolved.external?.url && resolved.external.mediaType !== 'audio'
+        );
         assetBindings.push({
           assetRequirementId: req.assetRequirementId,
           sceneId: scene.sceneId,
@@ -403,8 +522,15 @@ export class SceneCompiler {
           role: req.role,
           description: req.description,
           matchedUserAssetId: req.matchedUserAssetId,
-          resolvedUrl: isResolvedImage ? resolved.external?.url : undefined,
-          resolutionMode: isResolvedImage ? 'user_or_ai_asset' : 'procedural_vector_substrate',
+          resolvedUrl: hasExternalMedia ? resolved.external?.url : undefined,
+          proxyUrl: hasExternalMedia && resolved.external ? toBrowserMediaUrl(resolved.external) : undefined,
+          mediaType: resolved.external?.mediaType,
+          provider: resolved.external?.provider,
+          providerAssetId: resolved.external?.providerAssetId,
+          sourcePageUrl: resolved.external?.sourcePageUrl,
+          rankingScore: resolved.external?.rankingScore,
+          matchReasons: resolved.external?.matchReasons,
+          resolutionMode: hasExternalMedia ? 'user_or_ai_asset' : 'procedural_vector_substrate',
           generatedElementId: elementId,
           searchKeywords: req.searchKeywords || [],
           generationPrompt: req.generationPrompt,
@@ -412,31 +538,83 @@ export class SceneCompiler {
         });
       }
 
-      if (resolved.external?.url && resolved.external.mediaType !== 'video') {
+      if (resolved.external?.url && resolved.external.mediaType !== 'audio') {
+        const mediaUrl = toBrowserMediaUrl(resolved.external);
+        const isVideo = resolved.external.mediaType === 'video';
+        const isTextureOverlay =
+          resolved.matchedReq?.assetKind === 'texture_overlay' ||
+          resolved.external.layerRole === 'atmospheric_backdrop' ||
+          (zone.layerDepth === 'midground' && /heatmap|overlay|gradient/i.test(zone.role + zone.contentDescription));
+        const targetOpacity =
+          resolved.external.opacity ??
+          (isTextureOverlay ? 0.34 : parseLayerOpacity(scene.layeringAndDepth.layers || [], 0.96));
+
         elements.push({
           id: elementId,
-          type: 'image',
-          name: zone.role,
+          type: isVideo ? 'video' : 'image',
+          name: `${zone.role} (${resolved.external.provider || 'Asset'})`,
           slotId: resolved.matchedReq?.assetRequirementId || zone.zoneId,
-          src: resolved.external.url,
-          mediaUrl: resolved.external.url,
+          src: mediaUrl,
+          mediaUrl,
           mediaFit: resolved.external.fit || 'cover',
           x: zX,
           y: zY,
           width: zW,
           height: zH,
           coordinateSpace: 'px',
-          opacity: parseLayerOpacity(scene.layeringAndDepth.layers || [], 0.96),
-          zIndex: baseZ,
+          opacity: targetOpacity,
+          zIndex: isTextureOverlay ? Math.max(1, baseZ - 1) : baseZ,
           startTime: elStart,
           duration: elDuration,
           borderRadius: 14,
           borderColor: hexToRgba(palette.primary, 0.35),
           borderWidth: 1,
           boxShadow: `0 22px 54px ${hexToRgba('#000000', 0.55)}`,
-          panZoom: zone.layerDepth !== 'overlay' ? cameraPanZoom : undefined,
+          panZoom: !isVideo && zone.layerDepth !== 'overlay' ? cameraPanZoom : undefined,
+          ...({
+            trimBefore: resolved.external.trimBeforeSec ?? 0,
+            muted: true,
+            volume: 0,
+            playbackRate:
+              isVideo && resolved.external.durationSec && resolved.external.durationSec < elDuration
+                ? Number(Math.max(0.5, resolved.external.durationSec / elDuration).toFixed(3))
+                : 1.0,
+          } as Record<string, unknown>),
           animation: makeEntrance(beat.entrancePreset, beat.entDuration),
-        });
+        } as MotionElement);
+
+        // Preserve SVG technical artwork ABOVE backdrop/texture layer if this zone originally represented a structural/heatmap diagram
+        if (resolved.external.layerRole === 'atmospheric_backdrop' || isTextureOverlay) {
+          const overlayVisual = synthesizeZoneVisual({
+            zone,
+            pixelWidth: zW,
+            pixelHeight: zH,
+            scene,
+            palette,
+            matchingAssets,
+          });
+          if (overlayVisual.kind === 'svg_image' && overlayVisual.svgDataUri) {
+            elements.push({
+              id: `${elementId}_svg_diagram`,
+              type: 'image',
+              name: `${zone.role} (SVG Telemetry Overlay)`,
+              src: overlayVisual.svgDataUri,
+              mediaUrl: overlayVisual.svgDataUri,
+              mediaFit: 'contain',
+              x: zX,
+              y: zY,
+              width: zW,
+              height: zH,
+              coordinateSpace: 'px',
+              opacity: isTextureOverlay ? 0.88 : 0.65,
+              zIndex: baseZ + 1,
+              startTime: elStart,
+              duration: elDuration,
+              borderRadius: overlayVisual.borderRadius ?? 12,
+              animation: makeEntrance('fade_in', 0.4),
+            });
+          }
+        }
         return;
       }
 
@@ -971,25 +1149,102 @@ export class SceneCompiler {
       baseline,
     };
 
+    const voBrowserUrl = resolvedVo ? toBrowserMediaUrl(resolvedVo) : undefined;
+    if (resolvedVo && voBrowserUrl) {
+      const voLeadSec = 0.15;
+      const voDur = Math.max(
+        0.5,
+        Math.min(effectiveDurationSec - voLeadSec, resolvedVo.durationSec || effectiveDurationSec - 0.3)
+      );
+      timelineItems.push({
+        id: `${idPrefix}vo_${scene.sceneId}`,
+        name: `Voiceover S${scene.sceneNumber}`,
+        type: 'voice',
+        content: scene.audioInstructions.narration.spokenScript,
+        start: Number((timeOffset + voLeadSec).toFixed(3)),
+        duration: Number(voDur.toFixed(3)),
+        layerIndex: 0,
+        url: voBrowserUrl,
+        audioUrl: voBrowserUrl,
+        volume: 1.0,
+        fadeIn: 0.04,
+        fadeOut: 0.08,
+        sourceType: 'ai_voice',
+        visible: true,
+      });
+    }
+
+    const compiledSfxEntries = (scene.audioInstructions.soundEffects || []).map((sfx, sfxIdx) => {
+      const cueKey = `${scene.sceneId}_sfx_${sfxIdx}`;
+      const matchedSfx = options.resolvedSfx?.[cueKey];
+      const offsetWithinScene = Math.max(
+        0,
+        Math.min(effectiveDurationSec - 0.35, Number(sfx.cueTimeOffsetSec) || 0)
+      );
+      const absSec = Number((timeOffset + offsetWithinScene).toFixed(3));
+      const sfxBrowserUrl = matchedSfx ? toBrowserMediaUrl(matchedSfx) : undefined;
+
+      if (matchedSfx && sfxBrowserUrl) {
+        const remainingInScene = Math.max(0.35, effectiveDurationSec - offsetWithinScene);
+        const sfxDur = Math.max(
+          0.35,
+          Math.min(remainingInScene, matchedSfx.durationSec || remainingInScene)
+        );
+        const vol = sfx.intensity === 'prominent' ? 0.85 : sfx.intensity === 'medium' ? 0.65 : 0.45;
+        timelineItems.push({
+          id: `${idPrefix}sfx_${scene.sceneNumber}_${sfxIdx + 1}`,
+          name: matchedSfx.title || sfx.sfxDescription,
+          type: 'sfx',
+          content: sfx.sfxDescription,
+          start: absSec,
+          duration: Number(sfxDur.toFixed(3)),
+          layerIndex: 1,
+          url: sfxBrowserUrl,
+          audioUrl: sfxBrowserUrl,
+          volume: vol,
+          fadeIn: 0.02,
+          fadeOut: Number(Math.min(0.22, sfxDur * 0.25).toFixed(3)),
+          visible: true,
+        });
+      }
+
+      return {
+        ...sfx,
+        absoluteTimeSec: absSec,
+        resolvedAudioUrl: matchedSfx?.url,
+        provider: matchedSfx?.provider || (matchedSfx ? 'sfxmint' : undefined),
+        providerAssetId: matchedSfx?.providerAssetId,
+        license: matchedSfx?.license,
+        title: matchedSfx?.title,
+        matchedDurationSec: matchedSfx?.durationSec,
+        rankingScore: matchedSfx?.rankingScore,
+        matchReasons: matchedSfx?.matchReasons,
+      };
+    });
+
     const audioSpec: CompiledSceneAudioSpec = {
       sceneId: scene.sceneId,
       sceneNumber: scene.sceneNumber,
-      startTimeSec: scene.startTimeSec,
-      endTimeSec: scene.endTimeSec,
-      durationSec: scene.durationSec,
+      startTimeSec: Number(timeOffset.toFixed(3)),
+      endTimeSec: Number((timeOffset + rawDurationSec).toFixed(3)),
+      durationSec: rawDurationSec,
       narration: {
         hasVoiceover: scene.audioInstructions.narration.hasVoiceover,
         spokenScript: scene.audioInstructions.narration.spokenScript,
         vocalDeliveryTone: scene.audioInstructions.narration.vocalDeliveryTone,
         pacingWpmTarget: scene.audioInstructions.narration.pacingWpmTarget,
         syncWithVisualCue: scene.audioInstructions.narration.syncWithVisualCue,
-        status: scene.audioInstructions.narration.hasVoiceover ? 'pending_synthesis' : 'silent',
+        status: resolvedVo
+          ? 'resolved'
+          : scene.audioInstructions.narration.hasVoiceover
+            ? 'pending_synthesis'
+            : 'silent',
+        resolvedAudioUrl: resolvedVo?.url,
+        measuredDurationSec: resolvedVo?.durationSec,
+        voiceId: resolvedVo?.voiceId,
       },
       musicCue: scene.audioInstructions.musicCue,
-      soundEffects: (scene.audioInstructions.soundEffects || []).map((sfx) => ({
-        ...sfx,
-        absoluteTimeSec: Number((scene.startTimeSec + (sfx.cueTimeOffsetSec || 0)).toFixed(3)),
-      })),
+      soundEffects: compiledSfxEntries,
       audioTransitionNote: scene.audioInstructions.audioTransitionNote,
     };
 
@@ -998,11 +1253,12 @@ export class SceneCompiler {
       sceneId: scene.sceneId,
       title: titleText,
       narrativeRole: scene.narrativeRole,
-      startTimeSec: scene.startTimeSec,
-      endTimeSec: scene.endTimeSec,
-      durationSec: scene.durationSec,
+      startTimeSec: Number(timeOffset.toFixed(3)),
+      endTimeSec: Number((timeOffset + rawDurationSec).toFixed(3)),
+      durationSec: rawDurationSec,
       compositionApproach: scene.layoutDecisions.compositionApproach,
       document: doc,
+      timelineItems,
       assetBindings,
       audioSpec,
       transitionOut: {
@@ -1050,20 +1306,28 @@ export class SceneCompiler {
     );
 
     const masterElements: MotionElement[] = [];
+    const masterTimelineItems: TimelineItem[] = [];
     const scenes = plan.scenes || [];
+    let stitchCursorSec = 0;
+
     scenes.forEach((sc, idx) => {
       const isLast = idx === scenes.length - 1;
+      const standalone = compiledScenes[idx];
+      const sceneOffset = options.adjustDurationToVoiceover ? stitchCursorSec : sc.startTimeSec;
       const stitched = SceneCompiler.compileScene(plan, sc, {
         ...options,
-        masterTimeOffsetSec: sc.startTimeSec,
+        masterTimeOffsetSec: sceneOffset,
         trimEndEpsilonSec: isLast ? 0 : 0.04,
       });
       masterElements.push(...stitched.document.elements);
+      masterTimelineItems.push(...stitched.timelineItems);
+      stitchCursorSec += standalone.durationSec;
     });
 
     const totalDurationSec = Number(
       Math.max(
         plan.totalDurationSec || 10,
+        stitchCursorSec,
         ...scenes.map((s) => s.endTimeSec || 0)
       ).toFixed(3)
     );
@@ -1119,6 +1383,7 @@ export class SceneCompiler {
       textDirection: direction,
       scenes: compiledScenes,
       masterDocument,
+      masterTimelineItems,
       assetQueue: extractAssetRequirements(plan),
       audioTimelineManifest: {
         voiceoverPhilosophy:
