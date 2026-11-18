@@ -3,9 +3,11 @@
 import { MouseEvent } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { Clock, Edit, Trash2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Clock, Edit, Sparkles, Trash2 } from "lucide-react";
 import { motion } from "framer-motion";
 import { Project } from "@/lib/types";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { ViewMode } from "./types";
 
 export interface ProjectCardProps {
@@ -23,6 +25,16 @@ export function ProjectCard({
   onDelete,
   index,
 }: ProjectCardProps) {
+  const router = useRouter();
+  const { locale } = useLanguage();
+  const uiLocale = locale === "en" ? "en" : "ar";
+
+  const handleOpenCreationChat = (e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    router.push(`/${uiLocale}/projects/${project.id}/create`);
+  };
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 10 }}
@@ -76,6 +88,16 @@ export function ProjectCard({
                 className={`flex gap-1 ${viewMode === "grid" ? "" : "hidden"}`}
               >
                 <button
+                  type="button"
+                  onClick={handleOpenCreationChat}
+                  data-testid={`project-create-chat-${project.id}`}
+                  title={uiLocale === "ar" ? "إنشاء بالذكاء الاصطناعي" : "Create with AI"}
+                  className="text-cyan-300 hover:text-cyan-100 px-1.5 py-1 hover:bg-cyan-500/20 rounded flex items-center gap-1 text-[10px] font-semibold"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>{uiLocale === "ar" ? "AI" : "AI"}</span>
+                </button>
+                <button
                   onClick={onEdit}
                   className="text-[#9CA3AF] hover:text-white p-1 hover:bg-white/10 rounded"
                 >
@@ -106,6 +128,15 @@ export function ProjectCard({
           <div
             className={`flex items-center gap-2 ${viewMode === "grid" ? "hidden" : ""}`}
           >
+            <button
+              type="button"
+              onClick={handleOpenCreationChat}
+              data-testid={`project-list-create-chat-${project.id}`}
+              className="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-200 text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{uiLocale === "ar" ? "إنشاء بالذكاء" : "AI Chat"}</span>
+            </button>
             <button
               onClick={onEdit}
               className="p-2 hover:bg-white/10 rounded-full text-[#9CA3AF] hover:text-[#00A6FB]"

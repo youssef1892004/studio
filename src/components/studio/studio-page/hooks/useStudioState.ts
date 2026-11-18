@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import {
   Project,
   Voice,
@@ -38,6 +38,15 @@ export function useStudioState() {
 
   const [activeLeftTool, setActiveLeftTool] = useState<string>("media");
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const requestedTool = new URLSearchParams(window.location.search).get("tool");
+    if (requestedTool === "ai_director") {
+      setActiveLeftTool("ai_director");
+      setIsSidebarOpen(true);
+    }
+  }, []);
 
   const [canvasSettings, setCanvasSettings] = useState<{
     bgColor: string;

@@ -1,0 +1,292 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  Edit3,
+  Film,
+  Loader2,
+  Palette,
+  Send,
+  Sparkles,
+  Video,
+} from 'lucide-react';
+import type { CreativeProductionPlan } from '@/lib/creative-brain/types';
+import { buildFriendlyStoryboardView } from '@/lib/creation-chat/chat-helpers';
+
+export interface StoryboardApprovalCardProps {
+  uiLocale: 'ar' | 'en';
+  plan: CreativeProductionPlan;
+  isApproved: boolean;
+  isProducing: boolean;
+  isRevising: boolean;
+  onApproveAndProduce: () => void;
+  onRequestChanges: (feedback: string) => void;
+}
+
+export const StoryboardApprovalCard: React.FC<StoryboardApprovalCardProps> = ({
+  uiLocale,
+  plan,
+  isApproved,
+  isProducing,
+  isRevising,
+  onApproveAndProduce,
+  onRequestChanges,
+}) => {
+  const isAr = uiLocale === 'ar';
+  const storyboard = useMemo(() => buildFriendlyStoryboardView(plan, uiLocale), [plan, uiLocale]);
+  const [showChangeInput, setShowChangeInput] = useState(false);
+  const [changeFeedback, setChangeFeedback] = useState('');
+
+  const handleSubmitChanges = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = changeFeedback.trim();
+    if (!trimmed) return;
+    onRequestChanges(trimmed);
+    setChangeFeedback('');
+    setShowChangeInput(false);
+  };
+
+  return (
+    <div
+      data-testid="storyboard-approval-card"
+      className="rounded-2xl bg-[#0D1829]/95 border border-cyan-400/25 shadow-xl shadow-black/30 overflow-hidden"
+    >
+      {/* Top Creative Summary */}
+      <div className="p-4 sm:p-5 bg-gradient-to-br from-[#00B4D8]/15 via-[#0D1829] to-violet-500/10 border-b border-white/10 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1 min-w-0 flex-1">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-cyan-300">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{isAr ? 'مقترح لوحة القصة والإنتاج' : 'Creative Storyboard Proposal'}</span>
+            </div>
+            <h3 className="text-base sm:text-lg font-bold text-white leading-snug">
+              {storyboard.title}
+            </h3>
+            <p className="text-xs sm:text-sm text-gray-300 leading-relaxed">{storyboard.logline}</p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs">
+            <span className="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-gray-200 flex items-center gap-1">
+              <Clock className="w-3.5 h-3.5 text-cyan-400" />
+              <span>{storyboard.totalDurationSec}s</span>
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-gray-200">
+              {storyboard.aspectRatio}
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-gray-200">
+              {storyboard.languageLabel}
+            </span>
+          </div>
+        </div>
+
+        {/* Visual Identity & Concept */}
+        <div className="p-3 rounded-xl bg-black/25 border border-white/5 space-y-2">
+          <div className="text-xs text-gray-200 leading-relaxed">{storyboard.creativeConcept}</div>
+          <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-gray-400">
+            <div className="flex items-center gap-1.5">
+              <Palette className="w-3.5 h-3.5 text-cyan-400" />
+              <span>{isAr ? 'لوحة الألوان:' : 'Color palette:'}</span>
+              <div className="flex items-center gap-1">
+                {storyboard.paletteSwatches.map((hex, idx) => (
+                  <span
+                    key={`${hex}_${idx}`}
+                    title={hex}
+                    className="w-3.5 h-3.5 rounded-full border border-white/25"
+                    style={{ backgroundColor: hex }}
+                  />
+                ))}
+              </div>
+            </div>
+            <span>•</span>
+            <span>
+              {isAr ? 'الإيقاع:' : 'Pacing:'}{' '}
+              <strong className="text-gray-200 font-medium">{storyboard.pacingProfile}</strong>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* User-Friendly Scene Storyboard Cards */}
+      <div className="p-4 sm:p-5 space-y-3">
+        <div className="text-xs font-bold text-gray-300 flex items-center gap-1.5">
+          <Film className="w-3.5 h-3.5 text-cyan-400" />
+          <span>
+            {isAr
+              ? `مشاهد الفيديو (${storyboard.scenes.length} مشاهد)`
+              : `Scene-by-Scene Breakdown (${storyboard.scenes.length} scenes)`}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {storyboard.scenes.map((scene) => (
+            <div
+              key={scene.sceneId}
+              className="p-3.5 rounded-xl bg-[#070E1A]/80 border border-white/10 space-y-2 hover:border-cyan-400/30 transition-colors"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-6 h-6 rounded-lg bg-cyan-500/20 text-cyan-300 text-xs font-bold flex items-center justify-center shrink-0">
+                    {scene.sceneNumber}
+                  </span>
+                  <span className="text-xs sm:text-sm font-bold text-white truncate">
+                    {scene.headline}
+                  </span>
+                </div>
+                <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-white/5 text-gray-300 shrink-0">
+                  {scene.durationSec}s
+                </span>
+              </div>
+
+              <p className="text-xs text-gray-300 leading-relaxed">{scene.visualStory}</p>
+
+              {scene.narrationText && (
+                <div className="p-2 rounded-lg bg-white/[0.03] border border-white/5 text-[11px] text-cyan-100/90 leading-relaxed">
+                  <span className="text-cyan-400 font-semibold me-1">
+                    {isAr ? 'التعليق الصوتي:' : 'Voiceover:'}
+                  </span>
+                  <span>“{scene.narrationText}”</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-gray-400 pt-0.5">
+                <span className="truncate">{scene.cameraAndMood}</span>
+                {scene.assetCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-white/5 text-gray-300 shrink-0">
+                    {isAr ? `${scene.assetCount} عنصر بصري` : `${scene.assetCount} visual(s)`}
+                  </span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Collapsible Technical Specs (hidden from ordinary users by default) */}
+        <details className="pt-1">
+          <summary className="text-[11px] text-gray-400 hover:text-gray-200 cursor-pointer select-none inline-flex items-center gap-1">
+            <ChevronDown className="w-3.5 h-3.5" />
+            <span>
+              {isAr
+                ? 'عرض التفاصيل الإنتاجية المتقدمة'
+                : 'Advanced production details'}
+            </span>
+          </summary>
+          <div className="mt-2 p-3 rounded-xl bg-black/30 border border-white/10 text-[11px] text-gray-300 space-y-1.5">
+            <div>
+              {isAr ? 'النموذج المستخدم:' : 'Creative model:'}{' '}
+              <span className="font-mono text-violet-300">
+                {plan.modelAttribution?.returnedModel || plan.modelAttribution?.model}
+              </span>
+            </div>
+            <div>
+              {isAr ? 'إجمالي النبضات الحركية المخططة:' : 'Planned animation beats:'}{' '}
+              <span className="font-mono text-cyan-300">
+                {plan.scenes.reduce((acc, s) => acc + (s.animationInstructions?.timingBeats?.length || 0), 0)}
+              </span>
+            </div>
+            <div>
+              {isAr ? 'المؤثرات الصوتية المطلوبة:' : 'Planned SFX cues:'}{' '}
+              <span className="font-mono text-amber-300">
+                {plan.scenes.reduce((acc, s) => acc + (s.audioInstructions?.soundEffects?.length || 0), 0)}
+              </span>
+            </div>
+          </div>
+        </details>
+
+        {/* Revision Feedback Input (when requested) */}
+        {showChangeInput && (
+          <form onSubmit={handleSubmitChanges} className="pt-2 space-y-2">
+            <textarea
+              rows={2}
+              value={changeFeedback}
+              onChange={(e) => setChangeFeedback(e.target.value)}
+              placeholder={
+                isAr
+                  ? 'اكتب التعديلات المطلوبة قبل الإنتاج (مثال: اختصر المشهد الثاني واجعل النبرة أكثر حيوية)...'
+                  : 'Describe what you would like adjusted before production (e.g., make Scene 2 faster and highlight pricing)...'
+              }
+              className="w-full rounded-xl bg-[#070E1A] border border-cyan-400/30 p-2.5 text-xs sm:text-sm text-white placeholder-gray-500 outline-none focus:border-cyan-400"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowChangeInput(false)}
+                className="px-3 py-1.5 rounded-lg text-xs text-gray-400 hover:text-white"
+              >
+                {isAr ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                disabled={!changeFeedback.trim() || isRevising}
+                className="px-4 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-40"
+              >
+                {isRevising ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                <span>{isAr ? 'تحديث الخطة' : 'Update Plan'}</span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Approval & Production Buttons */}
+        <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="text-xs text-gray-400">
+            {isApproved ? (
+              <span className="inline-flex items-center gap-1.5 text-emerald-300 font-semibold">
+                <CheckCircle2 className="w-4 h-4" />
+                {isAr ? 'تم اعتماد الخطة ودخلت مسار الإنتاج' : 'Approved and sent to production'}
+              </span>
+            ) : (
+              <span>
+                {isAr
+                  ? 'راجع المشاهد ثم اعتمد الخطة لبدء تجهيز الوسائط والصوت والمعاينة.'
+                  : 'Review the storyboard above, then approve to produce visuals, voice, and video.'}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isProducing || isRevising}
+              onClick={() => setShowChangeInput((v) => !v)}
+              className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-semibold text-gray-200 flex items-center gap-1.5 transition-colors disabled:opacity-40"
+            >
+              <Edit3 className="w-3.5 h-3.5 text-violet-300" />
+              <span>{isAr ? 'طلب تعديل' : 'Request Changes'}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="approve-produce-btn"
+              disabled={isProducing || isRevising}
+              onClick={onApproveAndProduce}
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#00B4D8] to-blue-600 hover:from-[#00C4EB] hover:to-blue-500 text-white text-xs sm:text-sm font-bold flex items-center gap-2 shadow-lg shadow-cyan-950/50 transition-all disabled:opacity-50"
+            >
+              {isProducing ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>{isAr ? 'جاري الإنتاج...' : 'Producing Video...'}</span>
+                </>
+              ) : (
+                <>
+                  <Video className="w-4 h-4" />
+                  <span>
+                    {isApproved
+                      ? isAr
+                        ? 'إعادة إنتاج الفيديو'
+                        : 'Re-run Production'
+                      : isAr
+                        ? 'الموافقة وإنتاج الفيديو'
+                        : 'Approve & Produce'}
+                  </span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

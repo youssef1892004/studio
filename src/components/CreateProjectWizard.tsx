@@ -155,7 +155,10 @@ export default function CreateProjectWizard({
     }
   };
 
-  const handleSubmit = async (e?: React.FormEvent) => {
+  const handleSubmit = async (
+    e?: React.FormEvent,
+    destination: 'studio' | 'create' = 'studio'
+  ) => {
     if (e) e.preventDefault();
 
     if (!title.trim() || !description.trim()) {
@@ -173,12 +176,20 @@ export default function CreateProjectWizard({
       const project = await insertProject(title.trim(), enrichedDescription, user.id);
 
       toast.success(
-        isRtl
-          ? 'تم إنشاء المشروع بنجاح! جاري فتح الاستوديو...'
-          : 'Project created successfully! Opening studio...'
+        destination === 'create'
+          ? isRtl
+            ? 'تم إنشاء المشروع بنجاح! جاري فتح محادثة الإنشاء...'
+            : 'Project created! Opening AI Creation Chat...'
+          : isRtl
+            ? 'تم إنشاء المشروع بنجاح! جاري فتح الاستوديو...'
+            : 'Project created successfully! Opening studio...'
       );
       onClose();
-      router.push(`/${locale}/studio/${project.id}`);
+      router.push(
+        destination === 'create'
+          ? `/${locale}/projects/${project.id}/create`
+          : `/${locale}/studio/${project.id}`
+      );
     } catch (error: any) {
       toast.error(
         error.message ||
@@ -308,7 +319,7 @@ export default function CreateProjectWizard({
               </div>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-4 animate-in slide-in-from-left-4 duration-300">
+            <form onSubmit={(e) => handleSubmit(e, 'studio')} className="space-y-4 animate-in slide-in-from-left-4 duration-300">
               <div className="text-center sm:text-start">
                 <h2 className="text-sm sm:text-base font-bold text-slate-100">
                   {isRtl ? 'بيانات المشروع والفكرة' : 'Project Information & Concept'}
@@ -374,20 +385,33 @@ export default function CreateProjectWizard({
                   <span>{isRtl ? 'عودة' : 'Back'}</span>
                 </button>
 
-                <button
-                  type="submit"
-                  disabled={!title.trim() || !description.trim() || isLoading}
-                  className="px-7 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs sm:text-sm transition-all shadow-lg shadow-blue-600/30 flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {isLoading ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin text-white" />
-                      <span>{isRtl ? 'جاري إنشاء المشروع...' : 'Creating Project...'}</span>
-                    </>
-                  ) : (
-                    <span>{isRtl ? 'ابدأ المشروع 🚀' : 'Start Project 🚀'}</span>
-                  )}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="wizard-start-ai-chat"
+                    disabled={!title.trim() || !description.trim() || isLoading}
+                    onClick={() => void handleSubmit(undefined, 'create')}
+                    className="px-4 py-2.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-cyan-200 font-bold text-xs sm:text-sm transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
+                    <span>{isRtl ? 'البدء بمحادثة AI' : 'Start with AI Chat'}</span>
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={!title.trim() || !description.trim() || isLoading}
+                    className="px-7 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs sm:text-sm transition-all shadow-lg shadow-blue-600/30 flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {isLoading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin text-white" />
+                        <span>{isRtl ? 'جاري إنشاء المشروع...' : 'Creating Project...'}</span>
+                      </>
+                    ) : (
+                      <span>{isRtl ? 'ابدأ المشروع 🚀' : 'Start Project 🚀'}</span>
+                    )}
+                  </button>
+                </div>
               </div>
             </form>
           )}

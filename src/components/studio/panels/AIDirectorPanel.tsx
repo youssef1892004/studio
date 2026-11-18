@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import Link from 'next/link';
+import { useLanguage } from '@/contexts/LanguageContext';
 import {
   Wand2,
   Sparkles,
@@ -140,6 +142,7 @@ interface ProductionProgressStep {
 }
 
 export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
+  const { locale: routeLocale } = useLanguage();
   // Language toggle: supports both Arabic and English seamlessly
   const [uiLang, setUiLang] = useState<'ar' | 'en'>('ar');
   const isAr = uiLang === 'ar';
@@ -147,6 +150,14 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
 
   // Workspace Mode: Classic 3-stage AI Director vs Phase 1 AI Creative Brain
   const [workspaceMode, setWorkspaceMode] = useState<'director' | 'creative_brain'>('director');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const requestedMode = new URLSearchParams(window.location.search).get('mode');
+    if (requestedMode === 'creative_brain') {
+      setWorkspaceMode('creative_brain');
+    }
+  }, []);
 
   // 3-Stage Simplified Workflow: 'brief' (Stage 1) | 'assets' (Stage 2) | 'review' (Stage 3)
   const [stage, setStage] = useState<'brief' | 'assets' | 'review'>('brief');
@@ -1792,6 +1803,17 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {studio.projectId && (
+              <Link
+                href={`/${routeLocale === 'en' ? 'en' : 'ar'}/projects/${studio.projectId}/create`}
+                data-testid="studio-open-creation-chat"
+                className="px-2 py-1 rounded-lg bg-white/5 hover:bg-cyan-500/15 border border-white/10 hover:border-cyan-400/30 text-[10px] font-semibold text-cyan-200 flex items-center gap-1 transition-colors"
+                title={t('فتح محادثة الإنشاء بالذكاء الاصطناعي', 'Open AI Creation Chat')}
+              >
+                <Sparkles className="w-3 h-3 text-cyan-300" />
+                <span className="hidden sm:inline">{t('محادثة AI', 'AI Chat')}</span>
+              </Link>
+            )}
             {studio.aiGenerationCenter && (
               <button
                 type="button"
