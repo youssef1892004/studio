@@ -35,6 +35,11 @@ import {
 } from '../types';
 import { synthesizeZoneVisual } from './AssetVisualSynthesizer';
 import {
+  AIMotionDirectorEngine,
+  CameraPulseBeat,
+  CameraRigSegment,
+} from '../motion';
+import {
   buildCameraPanZoom,
   mapTransitionPattern,
   parseLayerOpacity,
@@ -1081,16 +1086,31 @@ export class SceneCompiler {
     const titleText = scene.textAndTypography.headline?.text || scene.narrativeRole;
     const subtitleText = scene.textAndTypography.subtext?.text || scene.objective;
 
+    const directedMotion = AIMotionDirectorEngine.directScene({
+      scene,
+      palette,
+      elements,
+      canvasW,
+      canvasH,
+      timeOffset,
+      effectiveDurationSec,
+      idPrefix,
+      isErrorScene,
+      isStandaloneScene: options.masterTimeOffsetSec === undefined,
+      resolvedVoDurationSec: resolvedVo?.durationSec,
+    });
+    const directedElements = directedMotion.elements;
+
     const baseline: MotionGraphicsBaseline = {
       backgroundColor: palette.background,
       backgroundGradient: bgGradient,
       backgroundType: 'gradient',
       duration: effectiveDurationSec,
-      elements: structuredClone(elements),
+      elements: structuredClone(directedElements),
     };
 
-    const transitionPattern = mapTransitionPattern(scene.transitionToNext);
-    const transitionDur = Math.max(0.2, Math.min(1.5, Number(scene.transitionToNext.durationSec) || 0.45));
+    const transitionPattern = directedMotion.transitionFx.pattern;
+    const transitionDur = directedMotion.transitionFx.durationSec;
 
     const doc: MotionGraphicsDocument = {
       version: '1.0',
@@ -1137,7 +1157,7 @@ export class SceneCompiler {
         pattern: transitionPattern,
         duration: transitionDur,
       },
-      elements,
+      elements: directedElements,
       metadata: {
         direction,
         planId: plan.planId,
@@ -1145,6 +1165,8 @@ export class SceneCompiler {
         sceneNumber: scene.sceneNumber,
         narrativeRole: scene.narrativeRole,
         model: plan.modelAttribution?.returnedModel || 'deepseek-v4-pro',
+        cameraRig: directedMotion.cameraRig,
+        motionReport: directedMotion.report,
       },
       baseline,
     };
@@ -1307,6 +1329,8 @@ export class SceneCompiler {
 
     const masterElements: MotionElement[] = [];
     const masterTimelineItems: TimelineItem[] = [];
+    const masterCameraSegments: CameraRigSegment[] = [];
+    const masterCameraPulses: CameraPulseBeat[] = [];
     const scenes = plan.scenes || [];
     let stitchCursorSec = 0;
 
@@ -1321,6 +1345,9 @@ export class SceneCompiler {
       });
       masterElements.push(...stitched.document.elements);
       masterTimelineItems.push(...stitched.timelineItems);
+      const sceneRig = stitched.document.metadata?.cameraRig;
+      if (sceneRig?.segments) masterCameraSegments.push(...sceneRig.segments);
+      if (sceneRig?.pulses) masterCameraPulses.push(...sceneRig.pulses);
       stitchCursorSec += standalone.durationSec;
     });
 
@@ -1355,6 +1382,14 @@ export class SceneCompiler {
         isMasterStitch: true,
         sceneCount: compiledScenes.length,
         model: plan.modelAttribution?.returnedModel || 'deepseek-v4-pro',
+        cameraRig: {
+          enabled: true,
+          parallaxByLayer: true,
+          originXPercent: 50,
+          originYPercent: 50,
+          segments: masterCameraSegments,
+          pulses: masterCameraPulses,
+        },
       },
       baseline: {
         backgroundColor: palette.background,

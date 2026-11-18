@@ -6,6 +6,7 @@
  */
 
 import {
+  EasingType,
   MotionAnimationPreset,
   MotionElement,
   TransitionPatternId,
@@ -64,20 +65,65 @@ export function mapTransitionPattern(transition: SceneTransitionInstruction): Tr
 }
 
 /**
- * Translates AI cameraMovement into native MotionElement panZoom settings.
+ * Maps natural-language AI speed/easing descriptions onto canonical EasingType curves.
+ */
+export function mapEasingFeelToType(
+  easingFeel = '',
+  fallback: EasingType = 'easeOutCubic'
+): EasingType {
+  const txt = easingFeel.toLowerCase();
+  if (/mechanical|linear|constant|steady/i.test(txt)) return 'linear';
+  if (/elastic|spring|rubber/i.test(txt)) return 'easeOutElastic';
+  if (/back|overshoot|bounce|snap/i.test(txt)) return 'easeOutBack';
+  if (/ease-?in-?out.*cubic|smooth.*in.*out/i.test(txt)) return 'easeInOutCubic';
+  if (/ease-?in-?out/i.test(txt)) return 'easeInOutQuad';
+  if (/ease-?in.*cubic|accelerat/i.test(txt)) return 'easeInCubic';
+  if (/ease-?in/i.test(txt)) return 'easeInQuad';
+  if (/ease-?out.*expo|sharp.*out|decelerat/i.test(txt)) return 'easeOutCubic';
+  if (/ease-?out/i.test(txt)) return 'easeOutQuad';
+  return fallback;
+}
+
+/**
+ * Translates AI cameraMovement into native MotionElement panZoom settings (scale + lateral pan + easing).
  */
 export function buildCameraPanZoom(camera: SceneCameraMovement): MotionElement['panZoom'] | undefined {
   const desc = `${camera.movementType} ${camera.motionPathDescription}`.toLowerCase();
-  const deltaByIntensity = camera.intensity === 'dynamic' ? 0.12 : camera.intensity === 'moderate' ? 0.08 : 0.04;
+  const deltaByIntensity = camera.intensity === 'dynamic' ? 0.12 : camera.intensity === 'moderate' ? 0.08 : 0.045;
+  const easing = mapEasingFeelToType(camera.speedCurve, 'easeInOutCubic');
 
   if (/static|locked|fixed hold/i.test(camera.movementType) && !/push|pull|drift|zoom|rise/i.test(desc)) {
     return undefined;
   }
 
-  if (/pull-back|pull back|zoom out|recede|expand/i.test(desc)) {
+  let startX = 0;
+  let endX = 0;
+  let startY = 0;
+  let endY = 0;
+
+  const pctLeftMatch = desc.match(/(\d+(?:\.\d+)?)\s*%\s*(?:to the\s*)?left|drift(?:ing|s)?\s*(\d+(?:\.\d+)?)\s*%\s*left/i);
+  const pctRightMatch = desc.match(/(\d+(?:\.\d+)?)\s*%\s*(?:to the\s*)?right|drift(?:ing|s)?\s*(\d+(?:\.\d+)?)\s*%\s*right/i);
+  if (pctLeftMatch) {
+    endX = -Math.min(5, Math.max(0.8, Number(pctLeftMatch[1] || pctLeftMatch[2] || 2)));
+  } else if (pctRightMatch) {
+    endX = Math.min(5, Math.max(0.8, Number(pctRightMatch[1] || pctRightMatch[2] || 2)));
+  } else if (/lateral drift|subtle.*drift|pan left/i.test(desc)) {
+    endX = /right/i.test(desc) ? 2.2 : -2.2;
+  }
+
+  if (/vertical rise|rises/i.test(desc)) {
+    endY = -2.0;
+  }
+
+  if (/pull-?back|pull back|zoom out|recede|expand/i.test(desc)) {
     return {
       startScale: Number((1.0 + deltaByIntensity).toFixed(3)),
       endScale: 1.0,
+      startX,
+      endX,
+      startY,
+      endY,
+      easing,
     };
   }
 
@@ -85,6 +131,11 @@ export function buildCameraPanZoom(camera: SceneCameraMovement): MotionElement['
   return {
     startScale: 1.0,
     endScale: Number((1.0 + deltaByIntensity).toFixed(3)),
+    startX,
+    endX,
+    startY,
+    endY,
+    easing,
   };
 }
 

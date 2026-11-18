@@ -72,6 +72,10 @@ export class MotionGraphicsToRemotionAdapter {
     const sorted = [...(doc.elements || [])].sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
 
     for (const el of sorted) {
+      if (el.hidden) {
+        continue;
+      }
+
       // Validate supported element types
       if (el.type === 'waveform') {
         unsupportedFeatures.push(`Element '${el.id}' (${el.type}): Audio waveform visualizer mapped to static proxy in POC.`);
@@ -137,6 +141,7 @@ export class MotionGraphicsToRemotionAdapter {
         borderStyle: borderWidth ? 'solid' : undefined,
         boxShadow: el.boxShadow || undefined,
         filter: el.filter || undefined,
+        clipPath: el.clipPath || undefined,
         color: el.textColor || el.color || undefined,
         fontSize: el.fontSize ? `${el.fontSize}px` : undefined,
         fontWeight: el.fontWeight || undefined,

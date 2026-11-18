@@ -40,6 +40,7 @@ export type EasingType =
   | 'easeInOutQuad'
   | 'easeInCubic'
   | 'easeOutCubic'
+  | 'easeInOutCubic'
   | 'easeOutBack'
   | 'easeOutElastic';
 
@@ -259,6 +260,8 @@ export interface MotionKeyframe {
   properties: {
     x?: number;
     y?: number;
+    dx?: number;
+    dy?: number;
     width?: number;
     height?: number;
     scale?: number;
@@ -269,6 +272,7 @@ export interface MotionKeyframe {
     borderRadius?: number;
   };
   easing?: EasingType;
+  timeSpace?: 'scene' | 'local';
 }
 
 export interface MotionElement {
@@ -368,6 +372,7 @@ export interface MotionElement {
     endX?: number;
     startY?: number;
     endY?: number;
+    easing?: EasingType;
   };
 
   // Animation Sequences

@@ -10,6 +10,11 @@ import React from 'react';
 import { interpolate, Img, Sequence } from 'remotion';
 import { Video } from '@remotion/media';
 import { AdaptedRemotionElement } from '../types';
+import { evaluateEasing } from '../../lib/motion-graphics/evaluator';
+import {
+  deterministicSignedNoise,
+  evaluateElementKeyframes,
+} from '../motion/cameraAndKeyframeEvaluator';
 
 export interface MotionGraphicsElementViewProps {
   element: AdaptedRemotionElement;
@@ -24,8 +29,8 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
 }) => {
   const { startFrame, endFrame, rawElement, style } = element;
 
-  // Check element visibility window
-  if (currentFrame < startFrame || currentFrame > endFrame) {
+  // Check element visibility window & editor visibility flag
+  if (rawElement.hidden || currentFrame < startFrame || currentFrame > endFrame) {
     return null;
   }
 
@@ -70,10 +75,11 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
         currentHeight = toH;
         if (to.borderRadius !== undefined) currentBorderRadius = to.borderRadius;
       } else {
-        const p = interpolate(currentFrame, [tfStartFrame, tfEndFrame], [0, 1], {
+        const rawP = interpolate(currentFrame, [tfStartFrame, tfEndFrame], [0, 1], {
           extrapolateLeft: 'clamp',
           extrapolateRight: 'clamp',
         });
+        const p = evaluateEasing(tfAnim.easing || 'easeOutCubic', rawP);
         currentX = fromX + p * (toX - fromX);
         currentY = fromY + p * (toY - fromY);
         currentWidth = fromW + p * (toW - fromW);
@@ -87,9 +93,27 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
 
   // 2. Animation progress calculations
   const localFrame = currentFrame - startFrame;
-  let computedOpacity = element.opacity;
+  const sceneTimeSec = currentFrame / Math.max(1, fps);
+  const localTimeSec = localFrame / Math.max(1, fps);
+
+  // 1B. Keyframe Choreography Overrides
+  const kfState = evaluateElementKeyframes(rawElement.keyframes, sceneTimeSec, localTimeSec);
+  if (kfState.x !== undefined) currentX = kfState.x;
+  if (kfState.y !== undefined) currentY = kfState.y;
+  if (kfState.width !== undefined) currentWidth = kfState.width;
+  if (kfState.height !== undefined) currentHeight = kfState.height;
+  if (kfState.borderRadius !== undefined) currentBorderRadius = kfState.borderRadius;
+
+  let computedOpacity = kfState.opacity !== undefined ? kfState.opacity : element.opacity;
   let transform = '';
-  let transformOrigin = 'center center';
+  let transformOrigin = (rawElement as any).transformOrigin || 'center center';
+  let dynamicClipPath: string | undefined = style.clipPath as string | undefined;
+  let typewriterChars: number | null = null;
+  let showTypewriterCursor = false;
+
+  if (kfState.dx || kfState.dy) {
+    transform += ` translate(${kfState.dx ?? 0}px, ${kfState.dy ?? 0}px)`;
+  }
 
   const anim = rawElement.animation;
 
@@ -98,73 +122,120 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
     const entDurationFrames = Math.max(1, Math.round((anim.entrance.duration || 0.5) * fps));
     const entStartFrame = Math.round((anim.entrance.startTime || 0) * fps);
     const entEndFrame = entStartFrame + entDurationFrames;
+    const initialOpacity =
+      typeof (anim.entrance as any).initialOpacity === 'number'
+        ? Math.max(0, Math.min(1, (anim.entrance as any).initialOpacity))
+        : 0;
+    const defaultEasing =
+      anim.entrance.type === 'overshoot_in' || anim.entrance.type === 'bounce_in'
+        ? 'easeOutBack'
+        : 'easeOutCubic';
+    const entEasing = anim.entrance.easing || defaultEasing;
+    const dist = (anim.entrance as any).distance ?? 60;
 
-    if (localFrame < entEndFrame) {
-      const progress = interpolate(localFrame, [entStartFrame, entEndFrame], [0, 1], {
+    if (anim.entrance.type === 'typewriter_reveal') {
+      const rawProgress = interpolate(localFrame, [entStartFrame, entEndFrame], [0, 1], {
         extrapolateLeft: 'clamp',
         extrapolateRight: 'clamp',
       });
+      const progress = evaluateEasing(anim.entrance.easing || 'linear', rawProgress);
+      const rawTxtLen = (rawElement.content ?? rawElement.text ?? '').length;
+      if ((rawElement.type === 'text' || rawElement.type === 'badge') && rawTxtLen > 0 && rawTxtLen <= 96) {
+        typewriterChars = rawProgress < 1 ? Math.max(0, Math.round(progress * rawTxtLen)) : null;
+        const cursorHoldFrames = Math.round(((anim.entrance as any).cursorHoldSec ?? 0.55) * fps);
+        const blinkOn = Math.floor(localFrame / Math.max(2, Math.round(fps / 4))) % 2 === 0;
+        showTypewriterCursor = localFrame >= entStartFrame && localFrame <= entEndFrame + cursorHoldFrames && blinkOn;
+      } else {
+        const rightPct = (1 - progress) * 100;
+        dynamicClipPath = `inset(0 ${rightPct.toFixed(2)}% 0 0)`;
+      }
+    } else if (localFrame < entEndFrame) {
+      const rawProgress = interpolate(localFrame, [entStartFrame, entEndFrame], [0, 1], {
+        extrapolateLeft: 'clamp',
+        extrapolateRight: 'clamp',
+      });
+      const progress = evaluateEasing(entEasing, rawProgress);
+      const opFactor = initialOpacity + Math.max(0, Math.min(1, progress)) * (1 - initialOpacity);
 
       switch (anim.entrance.type) {
         case 'fade':
         case 'fade_in':
         case 'text_highlight_sweep':
-          computedOpacity *= progress;
+          computedOpacity *= opFactor;
           break;
         case 'slideUp':
         case 'slide_in_up':
-          computedOpacity *= progress;
-          const translateY = (1 - progress) * 60;
-          transform += ` translateY(${translateY}px)`;
+          computedOpacity *= opFactor;
+          transform += ` translateY(${(1 - progress) * dist}px)`;
           break;
         case 'slideDown':
         case 'slide_in_down':
-          computedOpacity *= progress;
-          transform += ` translateY(${-(1 - progress) * 60}px)`;
+          computedOpacity *= opFactor;
+          transform += ` translateY(${-(1 - progress) * dist}px)`;
           break;
         case 'pop':
         case 'pop_in':
         case 'scale_up':
         case 'bounce_in':
-        case 'overshoot_in':
-          computedOpacity *= progress;
-          const scale = 0.5 + progress * 0.5;
+        case 'overshoot_in': {
+          computedOpacity *= opFactor;
+          const minScale = (anim.entrance as any).scaleStart ?? (anim.entrance.type === 'overshoot_in' ? 0.78 : 0.55);
+          const scale = minScale + progress * (1 - minScale);
           transform += ` scale(${scale})`;
           break;
+        }
+        case 'glow_expand':
+        case 'radial_expand': {
+          computedOpacity *= opFactor;
+          const scale = 0.9 + progress * 0.1;
+          transform += ` scale(${scale})`;
+          break;
+        }
+        case 'badge_drop': {
+          computedOpacity *= opFactor;
+          transform += ` translateY(${-(1 - progress) * 40}px) scale(${0.92 + progress * 0.08})`;
+          break;
+        }
+        case 'curtain_reveal': {
+          computedOpacity *= Math.max(initialOpacity, Math.min(1, opFactor * 1.15));
+          const insetPct = (1 - Math.max(0, Math.min(1, progress))) * 50;
+          dynamicClipPath = `inset(0 ${insetPct.toFixed(2)}% 0 ${insetPct.toFixed(2)}%)`;
+          break;
+        }
         case 'slideRight':
         case 'slide_in_right':
-          computedOpacity *= progress;
-          transform += ` translateX(${-(1 - progress) * 80}px)`;
+          computedOpacity *= opFactor;
+          transform += ` translateX(${-(1 - progress) * Math.max(dist, 72)}px)`;
           break;
         case 'slideLeft':
         case 'slide_in_left':
-          computedOpacity *= progress;
-          transform += ` translateX(${(1 - progress) * 80}px)`;
+          computedOpacity *= opFactor;
+          transform += ` translateX(${(1 - progress) * Math.max(dist, 72)}px)`;
           break;
         case 'divider_draw':
         case 'wipe_reveal_left':
         case 'scaleX':
         case 'scalex':
-          computedOpacity *= progress;
+          computedOpacity *= opFactor;
           transformOrigin = 'left center';
-          transform += ` scaleX(${progress})`;
+          transform += ` scaleX(${Math.max(0.001, progress)})`;
           break;
         case 'wipe_reveal_right':
-          computedOpacity *= progress;
+          computedOpacity *= opFactor;
           transformOrigin = 'right center';
-          transform += ` scaleX(${progress})`;
+          transform += ` scaleX(${Math.max(0.001, progress)})`;
           break;
         case 'wipe_reveal_down':
         case 'scaleY':
         case 'scaley':
-          computedOpacity *= progress;
+          computedOpacity *= opFactor;
           transformOrigin = 'center top';
-          transform += ` scaleY(${progress})`;
+          transform += ` scaleY(${Math.max(0.001, progress)})`;
           break;
         case 'wipe_reveal_up':
-          computedOpacity *= progress;
+          computedOpacity *= opFactor;
           transformOrigin = 'center bottom';
-          transform += ` scaleY(${progress})`;
+          transform += ` scaleY(${Math.max(0.001, progress)})`;
           break;
       }
     }
@@ -181,10 +252,11 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
     const exitEndFrame = exitStartFrame + exitDurFrames;
 
     if (localFrame >= exitStartFrame) {
-      const exitProgress = interpolate(localFrame, [exitStartFrame, exitEndFrame], [0, 1], {
+      const rawExitProgress = interpolate(localFrame, [exitStartFrame, exitEndFrame], [0, 1], {
         extrapolateLeft: 'clamp',
         extrapolateRight: 'clamp',
       });
+      const exitProgress = evaluateEasing(anim.exit.easing || 'easeInOutQuad', rawExitProgress);
 
       switch (anim.exit.type) {
         case 'fade':
@@ -212,47 +284,123 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
           transform += ` translateX(${exitProgress * 80}px)`;
           break;
         case 'scale_down':
-        case 'pop_out':
+        case 'pop_out': {
           computedOpacity *= (1 - exitProgress);
           const sc = 1 - exitProgress * 0.5;
           transform += ` scale(${sc})`;
           break;
+        }
+        case 'zoom_out': {
+          computedOpacity *= (1 - exitProgress * 0.85);
+          transform += ` scale(${1 - exitProgress * 0.14})`;
+          break;
+        }
+        case 'wipe_out': {
+          dynamicClipPath = `inset(0 0 0 ${(exitProgress * 100).toFixed(2)}%)`;
+          break;
+        }
+        case 'glitch_out': {
+          const snapX = deterministicSignedNoise(currentFrame, 19) * 28 * exitProgress;
+          const snapY = deterministicSignedNoise(currentFrame, 37) * 6 * exitProgress;
+          transform += ` translate(${snapX.toFixed(1)}px, ${snapY.toFixed(1)}px) scaleX(${1 + exitProgress * 0.08})`;
+          const flicker = deterministicSignedNoise(currentFrame, 53) > 0.35 ? 0.45 : 1;
+          computedOpacity *= Math.max(0, (1 - Math.pow(exitProgress, 1.8)) * flicker);
+          break;
+        }
       }
     }
   }
 
-  // 2C. Continuous Animation (Float, Pulse, Pan/Zoom)
+  // 2C. Continuous Animation (Float, Pulse, Glitch Jitter, Strobe Flash, Scanline Sweep)
   if (anim?.continuous) {
     const durationFrames = Math.max(1, Math.round((anim.continuous.duration || 3.0) * fps));
     const cycle = (localFrame % durationFrames) / durationFrames;
+    const intensity = anim.continuous.intensity ?? 1;
 
     if (anim.continuous.type === 'float') {
       const floatY = Math.sin(cycle * Math.PI * 2) * (anim.continuous.intensity || 6);
-      transform += ` translateY(${floatY}px)`;
-    } else if (anim.continuous.type === 'pulse') {
-      const pulseScale = 1 + Math.sin(cycle * Math.PI * 2) * 0.03 * (anim.continuous.intensity || 1);
+      const swayPx = (anim.continuous as any).swayPx || 0;
+      const floatX = swayPx ? Math.cos(cycle * Math.PI * 2) * swayPx : 0;
+      transform += ` translate(${floatX}px, ${floatY}px)`;
+    } else if (anim.continuous.type === 'pulse' || anim.continuous.type === 'breathing_glow') {
+      const pulseScale = 1 + Math.sin(cycle * Math.PI * 2) * 0.028 * intensity;
       transform += ` scale(${pulseScale})`;
+      if (anim.continuous.type === 'breathing_glow') {
+        const minOp = (anim.continuous as any).minOpacity ?? 0.72;
+        const maxOp = (anim.continuous as any).maxOpacity ?? 1.0;
+        const wave = 0.5 + 0.5 * Math.sin(cycle * Math.PI * 2);
+        computedOpacity *= minOp + wave * (maxOp - minOp);
+      }
+    } else if (anim.continuous.type === 'glitch_jitter') {
+      const beats: number[] | undefined = (anim.continuous as any).beatTimesSec;
+      const inBeatWindow = Array.isArray(beats)
+        ? beats.some((b) => sceneTimeSec >= b - 0.04 && sceneTimeSec <= b + 0.28)
+        : cycle < 0.16;
+      if (inBeatWindow) {
+        const gx = deterministicSignedNoise(currentFrame, 7) * (anim.continuous.intensity || 10);
+        const gy = deterministicSignedNoise(currentFrame, 11) * Math.max(2, (anim.continuous.intensity || 10) * 0.25);
+        transform += ` translate(${gx.toFixed(1)}px, ${gy.toFixed(1)}px)`;
+        computedOpacity *= deterministicSignedNoise(currentFrame, 29) > 0.6 ? 0.72 : 1;
+      }
+    } else if (anim.continuous.type === 'strobe_flash') {
+      const winStart = (anim.continuous as any).windowStartSec ?? 0;
+      const winEnd = (anim.continuous as any).windowEndSec ?? Number.POSITIVE_INFINITY;
+      if (sceneTimeSec >= winStart && sceneTimeSec <= winEnd) {
+        const freq = (anim.continuous as any).frequencyHz ?? 7.5;
+        const step = Math.floor(sceneTimeSec * freq * 2);
+        const minOp = (anim.continuous as any).minOpacity ?? 0.08;
+        const maxOp = (anim.continuous as any).maxOpacity ?? 0.9;
+        computedOpacity *= step % 2 === 0 ? maxOp : minOp;
+      } else {
+        computedOpacity *= (anim.continuous as any).idleOpacity ?? 0;
+      }
+    } else if (anim.continuous.type === 'scanline_sweep') {
+      const sweepRange = (anim.continuous as any).sweepRangePx ?? 980;
+      transform += ` translateY(${Math.round(cycle * sweepRange)}px)`;
     }
   }
 
-  // 2D. Pan & Zoom
+  // 2D. Pan & Zoom (image/video inner transform keeps box bounded; shape fallback transforms element)
+  let mediaInnerTransform: string | undefined;
   if (rawElement.panZoom) {
-    const pzStart = rawElement.panZoom.startScale || 1.0;
-    const pzEnd = rawElement.panZoom.endScale || 1.0;
-    const pzProgress = interpolate(localFrame, [0, element.durationInFrames], [0, 1], {
+    const pzStart = rawElement.panZoom.startScale ?? 1.0;
+    const pzEnd = rawElement.panZoom.endScale ?? 1.0;
+    const pzStartX = rawElement.panZoom.startX ?? 0;
+    const pzEndX = rawElement.panZoom.endX ?? pzStartX;
+    const pzStartY = rawElement.panZoom.startY ?? 0;
+    const pzEndY = rawElement.panZoom.endY ?? pzStartY;
+
+    const pzRaw = interpolate(localFrame, [0, Math.max(1, element.durationInFrames)], [0, 1], {
       extrapolateLeft: 'clamp',
       extrapolateRight: 'clamp',
     });
+    const pzProgress = evaluateEasing(rawElement.panZoom.easing || 'easeInOut', pzRaw);
     const pzScale = pzStart + pzProgress * (pzEnd - pzStart);
-    transform += ` scale(${pzScale})`;
+    const pzX = pzStartX + pzProgress * (pzEndX - pzStartX);
+    const pzY = pzStartY + pzProgress * (pzEndY - pzStartY);
+
+    if (rawElement.type === 'image' || rawElement.type === 'video') {
+      // Ensure sufficient overscan so lateral panning inside the media box never reveals edges
+      const safeScale = Math.max(pzScale, 1 + Math.abs(pzX) * 0.022 + Math.abs(pzY) * 0.022);
+      mediaInnerTransform = `translate(${pzX.toFixed(3)}%, ${pzY.toFixed(3)}%) scale(${safeScale.toFixed(4)})`;
+    } else {
+      transform += ` translate(${pzX.toFixed(2)}%, ${pzY.toFixed(2)}%) scale(${pzScale.toFixed(4)})`;
+    }
   }
 
-  // 2E. Base element rotation / scale overrides
-  if (rawElement.rotation !== undefined && rawElement.rotation !== 0) {
-    transform += ` rotate(${rawElement.rotation}deg)`;
+  // 2E. Base & Keyframed element rotation / scale overrides
+  const effectiveRotation = kfState.rotation !== undefined ? kfState.rotation : rawElement.rotation;
+  if (effectiveRotation !== undefined && effectiveRotation !== 0) {
+    transform += ` rotate(${effectiveRotation}deg)`;
   }
-  if (rawElement.scale !== undefined && rawElement.scale !== 1) {
-    transform += ` scale(${rawElement.scale})`;
+  const effectiveScale = kfState.scale !== undefined ? kfState.scale : rawElement.scale;
+  if (effectiveScale !== undefined && effectiveScale !== 1) {
+    transform += ` scale(${effectiveScale})`;
+  }
+  const effectiveScaleX = kfState.scaleX !== undefined ? kfState.scaleX : rawElement.scaleX;
+  const effectiveScaleY = kfState.scaleY !== undefined ? kfState.scaleY : rawElement.scaleY;
+  if ((effectiveScaleX !== undefined && effectiveScaleX !== 1) || (effectiveScaleY !== undefined && effectiveScaleY !== 1)) {
+    transform += ` scale(${effectiveScaleX ?? 1}, ${effectiveScaleY ?? 1})`;
   }
 
   // Combine element styles with dynamic coordinates, transform and opacity
@@ -263,6 +411,7 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
     width: `${currentWidth}px`,
     height: `${currentHeight}px`,
     borderRadius: currentBorderRadius !== undefined ? `${currentBorderRadius}px` : style.borderRadius,
+    clipPath: dynamicClipPath || style.clipPath,
     opacity: Math.max(0, Math.min(1, computedOpacity)),
     transform: transform.trim() || undefined,
     transformOrigin,
@@ -288,6 +437,8 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
                 height: '100%',
                 objectFit: (rawElement.mediaFit as any) || 'cover',
                 borderRadius: mergedStyle.borderRadius,
+                transform: mediaInnerTransform,
+                transformOrigin: 'center center',
               }}
             />
           ) : (
@@ -315,6 +466,8 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
                   height: '100%',
                   objectFit: (rawElement.mediaFit as any) || 'cover',
                   borderRadius: mergedStyle.borderRadius,
+                  transform: mediaInnerTransform,
+                  transformOrigin: 'center center',
                 }}
                 disallowFallbackToOffthreadVideo
               />
@@ -330,10 +483,15 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
       const startVal = rawElement.startValue ?? rawElement.counterStart ?? 0;
       const endVal = rawElement.endValue ?? rawElement.counterEnd ?? 100;
       const decimals = rawElement.decimals ?? rawElement.counterDecimals ?? 0;
-      const counterProgress = interpolate(localFrame, [0, Math.max(1, element.durationInFrames * 0.55)], [0, 1], {
+      const delayFrames = Math.round(((rawElement as any).counterDelaySec || 0) * fps);
+      const countDurFrames = (rawElement as any).counterDurationSec
+        ? Math.max(1, Math.round((rawElement as any).counterDurationSec * fps))
+        : Math.max(1, Math.round(element.durationInFrames * 0.55));
+      const rawCounterProgress = interpolate(localFrame - delayFrames, [0, countDurFrames], [0, 1], {
         extrapolateLeft: 'clamp',
         extrapolateRight: 'clamp',
       });
+      const counterProgress = evaluateEasing((rawElement as any).counterEasing || 'easeOutCubic', rawCounterProgress);
       const rawVal = startVal + counterProgress * (endVal - startVal);
       const currentVal = decimals > 0 ? rawVal.toFixed(decimals) : Math.round(rawVal);
       const prefix = rawElement.prefix ?? rawElement.counterPrefix ?? '';
@@ -352,10 +510,15 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
     case 'progress_bar':
     case 'progressBar': {
       const targetPercent = Math.max(0, Math.min(100, rawElement.progressValue ?? rawElement.progressPercent ?? 100));
-      const fillProgress = interpolate(localFrame, [0, Math.max(1, element.durationInFrames * 0.6)], [0, 1], {
+      const delayFrames = Math.round(((rawElement as any).progressDelaySec || 0) * fps);
+      const fillDurFrames = (rawElement as any).progressDurationSec
+        ? Math.max(1, Math.round((rawElement as any).progressDurationSec * fps))
+        : Math.max(1, Math.round(element.durationInFrames * 0.6));
+      const rawFillProgress = interpolate(localFrame - delayFrames, [0, fillDurFrames], [0, 1], {
         extrapolateLeft: 'clamp',
         extrapolateRight: 'clamp',
       });
+      const fillProgress = evaluateEasing((rawElement as any).progressEasing || 'easeOutCubic', rawFillProgress);
       return (
         <div style={mergedStyle}>
           <div
@@ -379,13 +542,15 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
     default: {
       const highlightWords = rawElement.highlightWords;
       const highlightBg = rawElement.highlightColor;
-      let renderedText: React.ReactNode = rawText;
+      const displayedText =
+        typewriterChars !== null ? rawText.slice(0, typewriterChars) : rawText;
+      let renderedText: React.ReactNode = displayedText;
 
-      if (rawText && Array.isArray(highlightWords) && highlightWords.length > 0 && highlightBg) {
+      if (displayedText && typewriterChars === null && Array.isArray(highlightWords) && highlightWords.length > 0 && highlightBg) {
         const escaped = highlightWords.filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
         if (escaped.length > 0) {
           const pattern = new RegExp(`(${escaped.join('|')})`, 'gi');
-          const parts = rawText.split(pattern);
+          const parts = displayedText.split(pattern);
           renderedText = parts.map((part, idx) => {
             const isMatch = escaped.some((w) => new RegExp(`^${w}$`, 'i').test(part));
             if (isMatch) {
@@ -414,9 +579,12 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
             direction: isArabic ? 'rtl' : 'ltr',
           }}
         >
-          {rawText ? (
+          {displayedText || showTypewriterCursor ? (
             <span style={{ width: rawElement.type === 'badge' ? 'auto' : '100%', display: 'inline-block' }}>
               {renderedText}
+              {showTypewriterCursor ? (
+                <span style={{ opacity: 0.9, marginLeft: '2px' }}>▌</span>
+              ) : null}
             </span>
           ) : null}
         </div>

@@ -618,6 +618,115 @@ export class CreativeBrainService {
   }
 
   /**
+   * Optional bounded Phase 4 DeepSeek V4 Pro motion enricher:
+   * Only runs when a plan's scenes are underspecified (missing camera motion path or animation timingBeats).
+   * Enforces deepseek-v4-pro strictly with zero Flash downgrade fallback.
+   */
+  static async enrichMotionDirectivesIfUnderspecified(
+    plan: CreativeProductionPlan
+  ): Promise<{ plan: CreativeProductionPlan; enrichedSceneIds: string[] }> {
+    const underspecified = (plan.scenes || []).filter(
+      (sc) =>
+        !sc.cameraMovement?.motionPathDescription?.trim() ||
+        !Array.isArray(sc.animationInstructions?.timingBeats) ||
+        sc.animationInstructions.timingBeats.length === 0
+    );
+
+    if (underspecified.length === 0) {
+      return { plan, enrichedSceneIds: [] };
+    }
+
+    const apiKey = process.env.DEEPSEEK_API_KEY || '';
+    if (!apiKey || apiKey === 'dummy' || !apiKey.startsWith('sk-')) {
+      throw new CreativeBrainError(
+        'PROVIDER_NOT_CONFIGURED',
+        'DEEPSEEK_API_KEY is missing or invalid in server configuration. Real AI model inference is required.'
+      );
+    }
+
+    const requestedModel = resolveCreativeBrainModel();
+    const provider = LLMProviderFactory.getProvider();
+    if (!provider) {
+      throw new CreativeBrainError(
+        'PROVIDER_NOT_CONFIGURED',
+        `DeepSeek provider is not configured for Phase 4 motion enrichment (${requestedModel}).`
+      );
+    }
+
+    const updatedPlan = structuredClone(plan);
+    const enrichedSceneIds: string[] = [];
+    const acc: UsageAccumulator = {
+      promptTokens: 0,
+      completionTokens: 0,
+      reasoningTokens: 0,
+      totalTokens: 0,
+      latencyMs: 0,
+      attempts: 0,
+      provider: 'deepseek',
+      requestedModel,
+      returnedModel: '',
+    };
+
+    const targetIds = new Set(underspecified.map((s) => s.sceneId));
+    const enrichmentRes = await invokeValidatedJsonStep<{
+      scenes: Array<{
+        sceneId: string;
+        cameraMovement: CreativeScenePlan['cameraMovement'];
+        animationInstructions: CreativeScenePlan['animationInstructions'];
+      }>;
+    }>({
+      provider,
+      requestedModel,
+      baseMessages: [
+        {
+          role: 'system',
+          content:
+            'You are a senior motion graphics director. Return strict JSON `{ "scenes": [{ "sceneId", "cameraMovement": { "movementType", "framing", "motionPathDescription", "speedCurve", "intensity" }, "animationInstructions": { "choreographyConcept", "timingBeats": [{ "offsetSec", "durationSec", "target", "action", "easingFeel" }], "continuousMotionNotes" } }] }` tailored to each scene narrative.',
+        },
+        {
+          role: 'user',
+          content: JSON.stringify({
+            title: plan.title,
+            targetScenes: underspecified.map((s) => ({
+              sceneId: s.sceneId,
+              sceneNumber: s.sceneNumber,
+              durationSec: s.durationSec,
+              narrativeRole: s.narrativeRole,
+              visualConcept: s.visualConcept,
+              headline: s.textAndTypography?.headline?.text,
+            })),
+          }),
+        },
+      ],
+      maxAttempts: 2,
+      temperature: 0.45,
+      timeoutMs: 60000,
+      acc,
+      validateFn: (parsed) =>
+        Array.isArray(parsed?.scenes)
+          ? []
+          : [{ path: 'scenes', message: 'scenes array is required for motion enrichment.' }],
+      stepLabel: 'Phase4MotionEnrich',
+    });
+
+    for (const item of enrichmentRes.scenes || []) {
+      if (!targetIds.has(item.sceneId)) continue;
+      const targetScene = updatedPlan.scenes.find((s) => s.sceneId === item.sceneId);
+      if (targetScene) {
+        if (item.cameraMovement?.motionPathDescription) {
+          targetScene.cameraMovement = item.cameraMovement;
+        }
+        if (item.animationInstructions?.timingBeats?.length) {
+          targetScene.animationInstructions = item.animationInstructions;
+        }
+        enrichedSceneIds.push(item.sceneId);
+      }
+    }
+
+    return { plan: updatedPlan, enrichedSceneIds };
+  }
+
+  /**
    * Compiles an existing validated CreativeProductionPlan into editable Remotion-ready
    * MotionGraphicsDocuments without performing additional LLM calls.
    */
