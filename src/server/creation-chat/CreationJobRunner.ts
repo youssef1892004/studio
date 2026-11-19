@@ -484,6 +484,7 @@ export class CreationJobRunner {
 
     const completedJob = await updateCreationJobProgress(job.id, {
       status: 'completed',
+      currentStepKey: steps[steps.length - 1]?.key || null,
       steps,
       progressPercent: 100,
       completedAt,
@@ -675,6 +676,7 @@ export class CreationJobRunner {
 
     const completedJob = await updateCreationJobProgress(job.id, {
       status: 'completed',
+      currentStepKey: steps[steps.length - 1]?.key || null,
       steps,
       progressPercent: 100,
       completedAt: ts,

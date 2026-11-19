@@ -53,34 +53,57 @@ async function runSql(sql: string, readOnly = false): Promise<{ columns: string[
     throw new Error('HASURA_ADMIN_SECRET is missing on server; PostgreSQL job persistence unavailable.');
   }
 
-  const res = await fetch(queryUrl, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-hasura-admin-secret': adminSecret,
-    },
-    body: JSON.stringify({
-      type: 'run_sql',
-      args: {
-        source: 'default',
-        sql,
-        read_only: readOnly,
-      },
-    }),
-  });
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch(queryUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-hasura-admin-secret': adminSecret,
+        },
+        body: JSON.stringify({
+          type: 'run_sql',
+          args: {
+            source: 'default',
+            sql,
+            read_only: readOnly,
+          },
+        }),
+      });
 
-  const text = await res.text();
-  if (!res.ok) {
-    throw new Error(`Hasura SQL failed (${res.status}): ${text.slice(0, 400)}`);
-  }
+      const text = await res.text();
+      if (!res.ok) {
+        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 3) {
+          await new Promise((r) => setTimeout(r, 350 * attempt));
+          continue;
+        }
+        throw new Error(`Hasura SQL failed (${res.status}): ${text.slice(0, 400)}`);
+      }
 
-  const parsed = JSON.parse(text);
-  const result = parsed?.result;
-  if (!Array.isArray(result) || result.length === 0) {
-    return { columns: [], rows: [] };
+      const parsed = JSON.parse(text);
+      const result = parsed?.result;
+      if (!Array.isArray(result) || result.length === 0) {
+        return { columns: [], rows: [] };
+      }
+      const [columns, ...rows] = result;
+      return { columns: columns as string[], rows };
+    } catch (err: any) {
+      lastErr = err;
+      const msg = String(err?.cause?.code || err?.message || err);
+      const isTransient =
+        msg.includes('ECONNRESET') ||
+        msg.includes('ETIMEDOUT') ||
+        msg.includes('ENOTFOUND') ||
+        msg.includes('fetch failed');
+      if (isTransient && attempt < 3) {
+        await new Promise((r) => setTimeout(r, 400 * attempt));
+        continue;
+      }
+      throw err;
+    }
   }
-  const [columns, ...rows] = result;
-  return { columns: columns as string[], rows };
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
 function parseJsonSafe(raw: any): any {
