@@ -34,6 +34,7 @@ export interface HydratedCreationProject {
   compiledCreativeProject: CompiledCreativeProject | null;
   assetAnalyses: Record<string, AssetVisionAnalysis>;
   existingProjectAssets: CreationChatAttachment[];
+  excludedAssetIds: string[];
 }
 
 function parseRawBlocksObject(raw: any): Record<string, any> {
@@ -159,6 +160,71 @@ function normalizeHasuraAssetRows(
   return items;
 }
 
+function getAttachmentMatchKeys(att: Pick<CreationChatAttachment, 'id' | 'assetId' | 'url'>): string[] {
+  const keys: string[] = [];
+  if (att.id) keys.push(att.id);
+  if (att.assetId) keys.push(att.assetId);
+  if (att.url && !att.url.startsWith('blob:')) keys.push(att.url);
+  return keys;
+}
+
+/**
+ * Reconciles composer-tray attachments across Hasura `Voice_Studio_Asset` rows and persisted `creationChat`:
+ * - Any attachment explicitly deleted pre-send (`excludedAssetIds`) never comes back.
+ * - Any attachment already submitted inside `messages[].attachments` remains inside message history and is omitted from the composer tray.
+ * - Pre-existing Studio assets (not deleted or sent) remain available in the composer tray alongside active draft uploads.
+ */
+export function reconcileHydratedCreationAttachments(params: {
+  savedChat?: CreationChatState | null;
+  existingProjectAssets: CreationChatAttachment[];
+  excludedAssetIds?: string[];
+  assetAnalyses: Record<string, AssetVisionAnalysis>;
+}): CreationChatAttachment[] {
+  const { savedChat, existingProjectAssets, excludedAssetIds, assetAnalyses } = params;
+  const excludedSet = new Set((excludedAssetIds || []).filter(Boolean));
+  const alreadySentSet = new Set<string>();
+
+  for (const msg of savedChat?.messages || []) {
+    for (const sentAtt of msg.attachments || []) {
+      for (const k of getAttachmentMatchKeys(sentAtt)) {
+        alreadySentSet.add(k);
+      }
+    }
+  }
+
+  const isOmitted = (att: Pick<CreationChatAttachment, 'id' | 'assetId' | 'url'>): boolean =>
+    getAttachmentMatchKeys(att).some((k) => excludedSet.has(k) || alreadySentSet.has(k));
+
+  const savedAttachments = Array.isArray(savedChat?.attachments) ? savedChat.attachments : [];
+  const mergedByKey = new Map<string, CreationChatAttachment>();
+
+  for (const dbAsset of existingProjectAssets) {
+    if (!dbAsset.url || isOmitted(dbAsset)) continue;
+    mergedByKey.set(dbAsset.url, dbAsset);
+  }
+
+  for (const chatAtt of savedAttachments) {
+    if (!chatAtt.url || isOmitted(chatAtt)) continue;
+    const canonicalId = chatAtt.assetId || chatAtt.id;
+    const hydratedAnalysis = chatAtt.analysis || assetAnalyses[canonicalId];
+    const settledStatus =
+      chatAtt.status === 'uploading' || chatAtt.status === 'analyzing'
+        ? chatAtt.url.startsWith('blob:')
+          ? 'error'
+          : 'ready'
+        : chatAtt.status;
+    mergedByKey.set(chatAtt.url, {
+      ...chatAtt,
+      previewUrl: resolveChatMediaDisplayUrl(chatAtt.url),
+      analysis: hydratedAnalysis,
+      status: settledStatus,
+      analysisStage: settledStatus === 'error' ? 'error' : 'ready',
+    });
+  }
+
+  return Array.from(mergedByKey.values());
+}
+
 export async function hydrateProjectCreationContext(
   projectId: string
 ): Promise<HydratedCreationProject> {
@@ -194,34 +260,6 @@ export async function hydrateProjectCreationContext(
     console.warn('[CreationChatSync] Non-fatal error loading Voice_Studio_Asset rows:', err);
   }
 
-  const savedChat = aiMeta.creationChat;
-  const savedAttachments = Array.isArray(savedChat?.attachments) ? savedChat.attachments : [];
-
-  // Merge stored chat attachments (including reference files + role overrides) with Voice_Studio_Asset rows
-  const mergedByKey = new Map<string, CreationChatAttachment>();
-  for (const dbAsset of existingProjectAssets) {
-    mergedByKey.set(dbAsset.url, dbAsset);
-  }
-  for (const chatAtt of savedAttachments) {
-    if (chatAtt.url) {
-      const canonicalId = chatAtt.assetId || chatAtt.id;
-      const hydratedAnalysis = chatAtt.analysis || assetAnalyses[canonicalId];
-      const settledStatus =
-        chatAtt.status === 'uploading' || chatAtt.status === 'analyzing'
-          ? chatAtt.url.startsWith('blob:')
-            ? 'error'
-            : 'ready'
-          : chatAtt.status;
-      mergedByKey.set(chatAtt.url, {
-        ...chatAtt,
-        previewUrl: resolveChatMediaDisplayUrl(chatAtt.url),
-        analysis: hydratedAnalysis,
-        status: settledStatus,
-        analysisStage: settledStatus === 'error' ? 'error' : 'ready',
-      });
-    }
-  }
-
   const normalizeMessageAttachments = (msgList: CreationChatState['messages']) =>
     (msgList || []).map((msg) => ({
       ...msg,
@@ -231,15 +269,24 @@ export async function hydrateProjectCreationContext(
       })),
     }));
 
+  const savedChat = aiMeta.creationChat;
+  const excludedAssetIds = Array.isArray(aiMeta.excludedAssetIds) ? aiMeta.excludedAssetIds : [];
+  const trayAttachments = reconcileHydratedCreationAttachments({
+    savedChat,
+    existingProjectAssets,
+    excludedAssetIds,
+    assetAnalyses,
+  });
+
   const creationChat: CreationChatState = savedChat
     ? {
         ...savedChat,
-        attachments: Array.from(mergedByKey.values()),
+        attachments: trayAttachments,
         messages: normalizeMessageAttachments(savedChat.messages),
       }
     : {
         ...buildDefaultCreationChatState(),
-        attachments: Array.from(mergedByKey.values()),
+        attachments: trayAttachments,
         stage: aiMeta.compiledCreativeProject
           ? 'ready'
           : aiMeta.creativeProductionPlan
@@ -256,6 +303,7 @@ export async function hydrateProjectCreationContext(
     compiledCreativeProject: aiMeta.compiledCreativeProject || null,
     assetAnalyses,
     existingProjectAssets,
+    excludedAssetIds,
   };
 }
 
@@ -268,6 +316,7 @@ export async function persistCreationChatProjectState(params: {
   creativeProductionPlan?: CreativeProductionPlan | null;
   compiledCreativeProject?: CompiledCreativeProject | null;
   assetAnalyses?: Record<string, AssetVisionAnalysis>;
+  excludedAssetIds?: string[];
   generationPrompt?: string;
 }): Promise<Record<string, any>> {
   const {
@@ -279,6 +328,7 @@ export async function persistCreationChatProjectState(params: {
     creativeProductionPlan,
     compiledCreativeProject,
     assetAnalyses,
+    excludedAssetIds,
     generationPrompt,
   } = params;
 
@@ -315,6 +365,7 @@ export async function persistCreationChatProjectState(params: {
       ? { compiledCreativeProject: compiledCreativeProject || undefined }
       : {}),
     ...(assetAnalyses ? { assetAnalyses } : {}),
+    ...(excludedAssetIds !== undefined ? { excludedAssetIds } : {}),
   };
 
   const mergedPayload = buildMergedProjectBlocksPayload({

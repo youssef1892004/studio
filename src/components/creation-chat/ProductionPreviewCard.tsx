@@ -47,7 +47,7 @@ export const ProductionPreviewCard: React.FC<ProductionPreviewCardProps> = ({
   }, [compiledProject, selectedTarget]);
 
   const stats = useMemo(() => {
-    const allBindings = compiledProject.scenes.flatMap((s) => s.assetBindings || []);
+    const allBindings = (compiledProject.scenes || []).flatMap((s) => s.assetBindings || []);
     const boundVisuals = allBindings.filter((b) => Boolean(b.resolvedUrl)).length;
     const voiceTracks = (compiledProject.masterTimelineItems || []).filter((i) => i.type === 'voice').length;
     const sfxTracks = (compiledProject.masterTimelineItems || []).filter((i) => i.type === 'sfx').length;

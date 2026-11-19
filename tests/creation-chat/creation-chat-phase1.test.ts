@@ -29,7 +29,10 @@ import {
   mapAttachmentRoleFromVision,
   prepareAssetsForCreativeBrain,
 } from '@/lib/creation-chat/chat-helpers';
-import { buildMergedProjectBlocksPayload } from '@/lib/creation-chat/project-sync';
+import {
+  buildMergedProjectBlocksPayload,
+  reconcileHydratedCreationAttachments,
+} from '@/lib/creation-chat/project-sync';
 import { parseTimelineFromBlocksJson } from '@/components/studio/studio-page/utils/projectLoading';
 import { SceneCompiler } from '@/lib/creative-brain/compiler/SceneCompiler';
 import { MotionGraphicsToRemotionAdapter } from '@/remotion/adapters/MotionGraphicsToRemotionAdapter';
@@ -380,6 +383,49 @@ async function runSuite() {
   assert.strictEqual(rehydrated.aiMetadata?.creationChat?.messages.length, 2);
   assert.strictEqual(rehydrated.aiMetadata?.creativeProductionPlan?.planId, savedPlan.planId);
   assert.strictEqual(rehydrated.aiMetadata?.compiledCreativeProject?.scenes.length, savedPlan.scenes.length);
+
+  // Verify composer tray attachment reconciliation never resurrects deleted or already-sent DB assets
+  const trayBeforeChat = reconcileHydratedCreationAttachments({
+    savedChat: null,
+    existingProjectAssets: baseAttachments,
+    excludedAssetIds: ['asset-aud-1'],
+    assetAnalyses: prepFull.assetAnalysesMap,
+  });
+  assert.strictEqual(
+    trayBeforeChat.length,
+    baseAttachments.length - 1,
+    'Excluded Studio asset must not appear in composer tray before chat begins'
+  );
+  assert.ok(!trayBeforeChat.some((a) => a.assetId === 'asset-aud-1'));
+
+  const trayAfterChatSent = reconcileHydratedCreationAttachments({
+    savedChat: {
+      ...chatState,
+      attachments: [],
+    },
+    existingProjectAssets: [
+      ...baseAttachments,
+      {
+        id: 'att-fresh-unsent',
+        assetId: 'asset-fresh-unsent',
+        name: 'fresh-studio-asset.png',
+        mimeType: 'image/png',
+        url: 'https://s3.example.com/fresh-studio-asset.png',
+        mediaType: 'image',
+        role: 'supporting_visual',
+        status: 'ready',
+      },
+    ],
+    excludedAssetIds: ['asset-aud-1'],
+    assetAnalyses: prepFull.assetAnalysesMap,
+  });
+  assert.strictEqual(
+    trayAfterChatSent.length,
+    1,
+    'Previously sent message attachments and deleted items must stay out of bottom composer tray'
+  );
+  assert.strictEqual(trayAfterChatSent[0].id, 'att-fresh-unsent');
+
   console.log('  [PASS] Zero data loss & zero duplication verified across Studio + Creation Chat persistence.\n');
 
   console.log('======================================================================');

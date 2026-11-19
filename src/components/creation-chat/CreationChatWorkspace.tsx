@@ -161,9 +161,11 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
   const rawBlocksRef = useRef<Record<string, any>>({});
   const parsedTimelineRef = useRef<LoadedTimeline | null>(null);
   const analysesRef = useRef<Record<string, AssetVisionAnalysis>>({});
+  const excludedAssetIdsRef = useRef<string[]>([]);
   const fileObjectsRef = useRef<Map<string, File>>(new Map());
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef<boolean>(true);
+  const hasInitialScrolledRef = useRef<boolean>(false);
   const lastPasteSignatureRef = useRef<{ sig: string; at: number } | null>(null);
 
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
@@ -252,6 +254,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
         rawBlocksRef.current = ctx.rawBlocksJson;
         parsedTimelineRef.current = ctx.parsedTimeline;
         analysesRef.current = ctx.assetAnalyses;
+        excludedAssetIdsRef.current = Array.isArray(ctx.excludedAssetIds) ? ctx.excludedAssetIds : [];
         setPlan(ctx.creativeProductionPlan);
         setCompiledProject(ctx.compiledCreativeProject);
 
@@ -450,10 +453,18 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
   }, []);
 
   useEffect(() => {
+    if (isAuthLoading || isLoadingProject) return;
+    if (!hasInitialScrolledRef.current && scrollContainerRef.current) {
+      hasInitialScrolledRef.current = true;
+      const raf = requestAnimationFrame(() => scrollToBottom('auto'));
+      return () => cancelAnimationFrame(raf);
+    }
     if (isNearBottomRef.current) {
       scrollToBottom('smooth');
     }
   }, [
+    isAuthLoading,
+    isLoadingProject,
     chatState.messages.length,
     primaryActiveJob?.progressPercent,
     primaryActiveJob?.status,
@@ -481,6 +492,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
           creativeProductionPlan: nextPlan,
           compiledCreativeProject: nextCompiled,
           assetAnalyses: analysesRef.current,
+          excludedAssetIds: excludedAssetIdsRef.current,
           generationPrompt: promptStr,
         });
         rawBlocksRef.current = mergedBlocks;
@@ -531,6 +543,19 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
 
       // Persist finished attachments cleanly into DB so other tabs/devices immediately see them
       if (finalAtt.status === 'ready') {
+        if (excludedAssetIdsRef.current.includes(tempId)) {
+          const lateExcluded = [finalAtt.id, finalAtt.assetId, finalAtt.url].filter(
+            (x): x is string => Boolean(x && !x.startsWith('blob:'))
+          );
+          excludedAssetIdsRef.current = Array.from(
+            new Set([...excludedAssetIdsRef.current, ...lateExcluded])
+          );
+          setChatState((prev) => {
+            void persistState(prev, undefined, undefined);
+            return prev;
+          });
+          return;
+        }
         setChatState((prev) => {
           const updatedAtts = prev.attachments.map((a) => (a.id === tempId ? finalAtt : a));
           const updatedState = { ...prev, attachments: updatedAtts };
@@ -617,6 +642,14 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
           try {
             URL.revokeObjectURL(target.previewUrl);
           } catch {}
+        }
+        const removedKeys = [attachmentId, target?.assetId, target?.url].filter(
+          (x): x is string => Boolean(x && !x.startsWith('blob:'))
+        );
+        if (removedKeys.length > 0) {
+          excludedAssetIdsRef.current = Array.from(
+            new Set([...excludedAssetIdsRef.current, ...removedKeys])
+          );
         }
         const nextState = {
           ...prev,
