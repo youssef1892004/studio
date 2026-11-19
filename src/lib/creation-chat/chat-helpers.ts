@@ -35,11 +35,17 @@ export function inferAttachmentCategoryAndRole(
   const ext = (fileName.split('.').pop() || '').toLowerCase();
 
   let mediaType: CreationChatAttachment['mediaType'] = 'reference';
-  if (mime.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) {
+  if (mime.startsWith('image/')) {
     mediaType = 'image';
-  } else if (mime.startsWith('video/') || ['mp4', 'mov', 'webm', 'mkv'].includes(ext)) {
+  } else if (mime.startsWith('video/')) {
     mediaType = 'video';
-  } else if (mime.startsWith('audio/') || ['mp3', 'wav', 'm4a', 'ogg', 'aac'].includes(ext)) {
+  } else if (mime.startsWith('audio/')) {
+    mediaType = 'audio';
+  } else if (['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) {
+    mediaType = 'image';
+  } else if (['mp4', 'mov', 'webm', 'mkv'].includes(ext)) {
+    mediaType = 'video';
+  } else if (['mp3', 'wav', 'm4a', 'ogg', 'aac'].includes(ext)) {
     mediaType = 'audio';
   }
 
