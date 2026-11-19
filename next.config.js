@@ -4,7 +4,10 @@ const path = require('path');
 const CopyPlugin = require('copy-webpack-plugin');
 const ffmpegStaticPath = require('ffmpeg-static');
 
+const distDir = process.env.NEXT_DIST_DIR || '.next';
+
 const nextConfig = {
+  distDir,
   output: 'standalone',
   reactStrictMode: true,
   // Ensure client chunks resolve from the correct origin/port in dev
@@ -59,7 +62,12 @@ const nextConfig = {
       // i18n router rewrites /ar/studio/:path* and /en/studio/:path* to the same page,
       // so both source patterns MUST carry identical COOP/COEP headers or VideoEncoder
       // and SharedArrayBuffer will be blocked by the browser security model.
-      ...['/studio/:path*', '/:locale(ar|en)/studio/:path*'].map((source) => ({
+      ...[
+        '/studio/:path*',
+        '/:locale(ar|en)/studio/:path*',
+        '/projects/:id/create',
+        '/:locale(ar|en)/projects/:id/create',
+      ].map((source) => ({
         source,
         headers: [
           {
@@ -103,7 +111,7 @@ const nextConfig = {
           patterns: [
             {
               from: ffmpegStaticPath,
-              to: path.join(__dirname, '.next/server/vendor-chunks/'),
+              to: path.join(__dirname, distDir, 'server/vendor-chunks/'),
             },
           ],
         })

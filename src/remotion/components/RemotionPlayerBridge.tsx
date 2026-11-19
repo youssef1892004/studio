@@ -25,6 +25,7 @@ export interface RemotionPlayerBridgeProps {
   autoPlay?: boolean;
   className?: string;
   showCustomControls?: boolean;
+  uiLocale?: 'ar' | 'en';
   onFrameUpdate?: (frame: number, timeSec: number) => void;
 }
 
@@ -34,8 +35,10 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
   autoPlay = false,
   className = '',
   showCustomControls = true,
+  uiLocale = 'ar',
   onFrameUpdate,
 }) => {
+  const isAr = uiLocale === 'ar';
   const playerRef = useRef<PlayerRef>(null);
 
   // Adapt canonical document deterministically
@@ -185,18 +188,28 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
   return (
     <div className={`flex flex-col bg-[#070D18] rounded-xl border border-slate-800 overflow-hidden shadow-2xl ${className}`}>
       {/* Header / Engine Status */}
-      <div className="flex items-center justify-between px-4 py-2.5 bg-slate-900/90 border-b border-slate-800 text-xs text-slate-300">
+      <div
+        dir={isAr ? 'rtl' : 'ltr'}
+        className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-slate-900/90 border-b border-slate-800 text-xs text-slate-300"
+      >
         <div className="flex items-center gap-2">
           <Monitor className="w-4 h-4 text-cyan-400" />
-          <span className="font-semibold text-white">Official @remotion/player</span>
-          <span className="bg-cyan-950/60 text-cyan-300 px-2 py-0.5 rounded border border-cyan-800/50 font-mono text-[11px]">
+          <span className="font-semibold text-white">
+            {isAr ? 'مشغّل Remotion الرسمي' : 'Official Remotion Player'}
+          </span>
+          <span
+            dir="ltr"
+            className="bg-cyan-950/60 text-cyan-300 px-2 py-0.5 rounded border border-cyan-800/50 font-mono text-[11px]"
+          >
             {width}x{height} @ {fps}fps
           </span>
         </div>
         <div className="flex items-center gap-3">
           <span className="flex items-center gap-1 text-emerald-400 font-medium">
             <CheckCircle className="w-3.5 h-3.5" />
-            Deterministic Adapter: {adapterResult.elementCount} Elements
+            {isAr
+              ? `معاينة ذكية: ${adapterResult.elementCount} عنصر`
+              : `Deterministic Adapter: ${adapterResult.elementCount} Elements`}
           </span>
           {adapterResult.unsupportedFeatures.length > 0 && (
             <span
@@ -204,7 +217,9 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
               title={adapterResult.unsupportedFeatures.join('\n')}
             >
               <AlertCircle className="w-3.5 h-3.5" />
-              {adapterResult.unsupportedFeatures.length} Notices
+              {isAr
+                ? `${adapterResult.unsupportedFeatures.length} تنبيهات`
+                : `${adapterResult.unsupportedFeatures.length} Notices`}
             </span>
           )}
         </div>
@@ -281,7 +296,7 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
           </div>
 
           {/* Action Buttons */}
-          <div className="flex items-center justify-between pt-1">
+          <div dir={isAr ? 'rtl' : 'ltr'} className="flex items-center justify-between pt-1">
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -289,7 +304,7 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
                 className="p-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold transition-colors flex items-center gap-1 text-xs px-3 shadow-md shadow-cyan-500/20 cursor-pointer"
               >
                 {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                <span>{isPlaying ? 'إيقاف' : 'تشغيل'}</span>
+                <span>{isPlaying ? (isAr ? 'إيقاف' : 'Pause') : isAr ? 'تشغيل' : 'Play'}</span>
               </button>
               <button
                 type="button"
@@ -297,12 +312,12 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
                 className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors text-xs flex items-center gap-1 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>إعادة البدء</span>
+                <span>{isAr ? 'إعادة البدء' : 'Restart'}</span>
               </button>
             </div>
 
-            <div className="text-xs font-mono text-slate-400 flex items-center gap-2">
-              <span>Frame:</span>
+            <div dir="ltr" className="text-xs font-mono text-slate-400 flex items-center gap-2">
+              <span>{isAr ? 'إطار:' : 'Frame:'}</span>
               <span className="text-white font-semibold bg-slate-800 px-2 py-0.5 rounded border border-slate-700">
                 {currentFrame}
               </span>

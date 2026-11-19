@@ -110,12 +110,18 @@ export function usePersistence(state: StudioState) {
       const hasAnalyzedAssets =
         Boolean(aiMetadataRef.current?.assetAnalyses) &&
         Object.keys(aiMetadataRef.current?.assetAnalyses || {}).length > 0;
+      const hasCreativeBrainOrChat = Boolean(
+        aiMetadataRef.current?.creativeProductionPlan ||
+          aiMetadataRef.current?.compiledCreativeProject ||
+          aiMetadataRef.current?.creationChat
+      );
       if (
         !force &&
         !itemsToSave.length &&
         layersStateRef.current.length === 0 &&
         (!scenesRef.current || scenesRef.current.length === 0) &&
-        !hasAnalyzedAssets
+        !hasAnalyzedAssets &&
+        !hasCreativeBrainOrChat
       ) {
         console.warn(
           "[Timeline Save] Skipped empty timeline save (Safety Guard)",

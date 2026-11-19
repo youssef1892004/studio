@@ -24,6 +24,7 @@ export default function ClientLayout({ children }: ClientLayoutProps) {
   const normalizedPath = pathname?.replace(/^\/(ar|en)/, '') || '/';
 
   const isStudio = normalizedPath.startsWith("/studio");
+  const isCreationChat = /^\/projects\/[^/]+\/create(?:\/|$)/.test(normalizedPath);
   const isAuthPage = normalizedPath === "/login" || normalizedPath === "/register";
   const isHome = normalizedPath === "/projects";
 
@@ -40,14 +41,20 @@ export default function ClientLayout({ children }: ClientLayoutProps) {
         <Suspense fallback={null}>
           <PostHogPageview />
         </Suspense>
-        {!isAuthPage && !isHome && !isStudio && <Navbar />}
-        <main className="flex-1 flex flex-col w-full">
+        {!isAuthPage && !isHome && !isStudio && !isCreationChat && <Navbar />}
+        <main
+          className={
+            isCreationChat
+              ? "flex-1 flex flex-col w-full h-[100dvh] min-h-0 overflow-hidden"
+              : "flex-1 flex flex-col w-full"
+          }
+        >
           {children}
         </main>
-        {!isAuthPage && !isStudio && !isHome && <Footer />}
+        {!isAuthPage && !isStudio && !isHome && !isCreationChat && <Footer />}
 
-        <CookieConsent />
-        <ScrollToTop />
+        {!isCreationChat && <CookieConsent />}
+        {!isCreationChat && <ScrollToTop />}
 
         <Toaster
           position="top-center"

@@ -62,16 +62,19 @@ export const StoryboardApprovalCard: React.FC<StoryboardApprovalCardProps> = ({
               <Sparkles className="w-3.5 h-3.5" />
               <span>{isAr ? 'مقترح لوحة القصة والإنتاج' : 'Creative Storyboard Proposal'}</span>
             </div>
-            <h3 className="text-base sm:text-lg font-bold text-white leading-snug">
+            <h3 dir="auto" className="text-base sm:text-lg font-bold text-white leading-snug">
               {storyboard.title}
             </h3>
-            <p className="text-xs sm:text-sm text-gray-300 leading-relaxed">{storyboard.logline}</p>
+            <p dir="auto" className="text-xs sm:text-sm text-gray-300 leading-relaxed">{storyboard.logline}</p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs">
             <span className="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-gray-200 flex items-center gap-1">
               <Clock className="w-3.5 h-3.5 text-cyan-400" />
-              <span>{storyboard.totalDurationSec}s</span>
+              <span>
+                {storyboard.totalDurationSec}
+                {isAr ? ' ث' : 's'}
+              </span>
             </span>
             <span className="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-gray-200">
               {storyboard.aspectRatio}
@@ -131,28 +134,33 @@ export const StoryboardApprovalCard: React.FC<StoryboardApprovalCardProps> = ({
                   <span className="w-6 h-6 rounded-lg bg-cyan-500/20 text-cyan-300 text-xs font-bold flex items-center justify-center shrink-0">
                     {scene.sceneNumber}
                   </span>
-                  <span className="text-xs sm:text-sm font-bold text-white truncate">
+                  <span dir="auto" className="text-xs sm:text-sm font-bold text-white truncate">
                     {scene.headline}
                   </span>
                 </div>
                 <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-white/5 text-gray-300 shrink-0">
-                  {scene.durationSec}s
+                  {scene.durationSec}
+                  {isAr ? ' ث' : 's'}
                 </span>
               </div>
 
-              <p className="text-xs text-gray-300 leading-relaxed">{scene.visualStory}</p>
+              <p dir="auto" className="text-xs text-gray-300 leading-relaxed">
+                {scene.visualStory}
+              </p>
 
               {scene.narrationText && (
                 <div className="p-2 rounded-lg bg-white/[0.03] border border-white/5 text-[11px] text-cyan-100/90 leading-relaxed">
                   <span className="text-cyan-400 font-semibold me-1">
                     {isAr ? 'التعليق الصوتي:' : 'Voiceover:'}
                   </span>
-                  <span>“{scene.narrationText}”</span>
+                  <span dir="auto">“{scene.narrationText}”</span>
                 </div>
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-gray-400 pt-0.5">
-                <span className="truncate">{scene.cameraAndMood}</span>
+                <span dir="auto" className="truncate">
+                  {scene.cameraAndMood}
+                </span>
                 {scene.assetCount > 0 && (
                   <span className="px-1.5 py-0.5 rounded bg-white/5 text-gray-300 shrink-0">
                     {isAr ? `${scene.assetCount} عنصر بصري` : `${scene.assetCount} visual(s)`}

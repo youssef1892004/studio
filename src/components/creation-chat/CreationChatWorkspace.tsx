@@ -4,22 +4,25 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
   Brain,
   CheckCircle2,
   ExternalLink,
+  FileText,
+  Film,
   Loader2,
   MessageSquarePlus,
-  Paperclip,
   Send,
+  Server,
   Sparkles,
   UploadCloud,
+  X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { validateCreativeProductionPlan } from '@/lib/creative-brain/validator';
 import type { CreativeAspectRatio, CreativeLanguage, CreativeProductionPlan } from '@/lib/creative-brain/types';
 import type { CompiledCreativeProject } from '@/lib/creative-brain/compiler/types';
 import type {
@@ -28,16 +31,16 @@ import type {
   CreationChatAttachmentRole,
   CreationChatMessage,
   CreationChatState,
+  CreationProductionJobRecord,
   Project,
 } from '@/lib/types';
-import { isSupportedRasterImageUrl } from '@/lib/director/asset-intelligence-manager';
 import {
   buildCreativeBriefFromChat,
   inferAttachmentCategoryAndRole,
-  mapAttachmentRoleFromVision,
   prepareAssetsForCreativeBrain,
-  readTextSnippetFromFile,
+  resolveChatMediaDisplayUrl,
 } from '@/lib/creation-chat/chat-helpers';
+import { processAndAnalyzeChatFile } from '@/lib/creation-chat/media-analyzer';
 import {
   hydrateProjectCreationContext,
   persistCreationChatProjectState,
@@ -46,6 +49,7 @@ import type { LoadedTimeline } from '@/components/studio/studio-page/utils/proje
 import { AssetAttachmentTray } from './AssetAttachmentTray';
 import { StoryboardApprovalCard } from './StoryboardApprovalCard';
 import { ProductionPreviewCard } from './ProductionPreviewCard';
+import { ProductionProgressCard } from './ProductionProgressCard';
 
 export interface CreationChatWorkspaceProps {
   projectId: string;
@@ -82,8 +86,64 @@ const EXAMPLE_PROMPTS = [
   },
 ];
 
+const TERMINAL_JOB_STATUSES = new Set(['completed', 'failed', 'cancelled']);
+
 function makeId(prefix: string): string {
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function getFileExtensionFromMime(mime: string): string {
+  if (mime === 'image/png') return 'png';
+  if (mime === 'image/jpeg' || mime === 'image/jpg') return 'jpg';
+  if (mime === 'image/webp') return 'webp';
+  if (mime === 'image/gif') return 'gif';
+  if (mime === 'video/mp4') return 'mp4';
+  if (mime === 'video/webm') return 'webm';
+  if (mime === 'video/quicktime') return 'mov';
+  if (mime === 'audio/mpeg') return 'mp3';
+  if (mime === 'audio/wav') return 'wav';
+  if (mime === 'audio/webm') return 'webm';
+  return 'bin';
+}
+
+function SafeMessageImage({
+  att,
+  onClick,
+}: {
+  att: CreationChatAttachment;
+  onClick?: () => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  const src = resolveChatMediaDisplayUrl(att.url, att.previewUrl);
+
+  if (!src || failed) {
+    return (
+      <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-black/25 border border-white/15 text-[11px] text-gray-200">
+        <FileText className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+        <span className="truncate max-w-[160px]" dir="auto">
+          {att.name}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="group relative rounded-xl overflow-hidden border border-white/15 bg-black/40 hover:border-cyan-400/50 transition-colors"
+    >
+      <img
+        src={src}
+        alt={att.name}
+        onError={() => setFailed(true)}
+        className="w-24 h-20 sm:w-28 sm:h-24 object-contain bg-[#060C18]"
+      />
+      <div className="px-1.5 py-0.5 text-[10px] text-gray-200 bg-black/75 truncate max-w-[112px]" dir="auto">
+        {att.name}
+      </div>
+    </button>
+  );
 }
 
 export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ projectId }) => {
@@ -101,7 +161,14 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
   const rawBlocksRef = useRef<Record<string, any>>({});
   const parsedTimelineRef = useRef<LoadedTimeline | null>(null);
   const analysesRef = useRef<Record<string, AssetVisionAnalysis>>({});
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const fileObjectsRef = useRef<Map<string, File>>(new Map());
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef<boolean>(true);
+  const lastPasteSignatureRef = useRef<{ sig: string; at: number } | null>(null);
+
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [viewportHeightPx, setViewportHeightPx] = useState<number | null>(null);
+  const [previewModalAtt, setPreviewModalAtt] = useState<CreationChatAttachment | null>(null);
 
   const [chatState, setChatState] = useState<CreationChatState>({
     version: '1.0',
@@ -111,17 +178,50 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
   });
   const [plan, setPlan] = useState<CreativeProductionPlan | null>(null);
   const [compiledProject, setCompiledProject] = useState<CompiledCreativeProject | null>(null);
+  const [jobsById, setJobsById] = useState<Record<string, CreationProductionJobRecord>>({});
 
   const [composerText, setComposerText] = useState('');
   const [durationSec, setDurationSec] = useState<number>(30);
   const [aspectRatio, setAspectRatio] = useState<CreativeAspectRatio>('16:9');
   const [contentLang, setContentLang] = useState<CreativeLanguage>(isAr ? 'ar' : 'en');
-
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [analysisStepIndex, setAnalysisStepIndex] = useState(0);
-  const [isProducing, setIsProducing] = useState(false);
-  const [productionStepIndex, setProductionStepIndex] = useState(0);
+  const [isSubmittingJob, setIsSubmittingJob] = useState(false);
+  const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
+  const [cancellingJobId, setCancellingJobId] = useState<string | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+
+  const getAuthToken = useCallback(() => {
+    if (token) return token;
+    if (typeof window !== 'undefined') return localStorage.getItem('token');
+    return null;
+  }, [token]);
+
+  // Mobile soft-keyboard & visualViewport responsive adjustment so sticky composer never disappears
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    const syncViewport = () => {
+      // Only constrain explicit height when virtual keyboard materially shrinks viewport
+      if (vv.height < window.innerHeight - 80) {
+        setViewportHeightPx(Math.round(vv.height));
+      } else {
+        setViewportHeightPx(null);
+      }
+    };
+    vv.addEventListener('resize', syncViewport);
+    vv.addEventListener('scroll', syncViewport);
+    return () => {
+      vv.removeEventListener('resize', syncViewport);
+      vv.removeEventListener('scroll', syncViewport);
+    };
+  }, []);
+
+  // Cleanup active object URLs cleanly only on workspace unmount
+  useEffect(() => {
+    const mapSnapshot = fileObjectsRef.current;
+    return () => {
+      mapSnapshot.clear();
+    };
+  }, []);
 
   // Redirect cleanly if unauthenticated
   useEffect(() => {
@@ -130,49 +230,237 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
     }
   }, [isAuthLoading, user, router, uiLocale]);
 
-  // Hydrate persistent project state + conversation history + existing assets
-  useEffect(() => {
-    if (!projectId || !user || (!token && typeof window !== 'undefined' && !localStorage.getItem('token'))) {
-      return;
-    }
+  const fetchProjectAndJobs = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!projectId) return;
+      if (!opts?.silent) {
+        setIsLoadingProject(true);
+        setLoadError(null);
+      }
+      try {
+        const authTok = getAuthToken();
+        const [ctx, jobsRes] = await Promise.all([
+          hydrateProjectCreationContext(projectId),
+          fetch(`/api/creation-chat/jobs?projectId=${encodeURIComponent(projectId)}`, {
+            headers: authTok ? { Authorization: `Bearer ${authTok}` } : undefined,
+          })
+            .then((r) => (r.ok ? r.json() : { jobs: [] }))
+            .catch(() => ({ jobs: [] })),
+        ]);
 
-    let cancelled = false;
-    setIsLoadingProject(true);
-    setLoadError(null);
-
-    hydrateProjectCreationContext(projectId)
-      .then((ctx) => {
-        if (cancelled) return;
         setProject(ctx.project);
         rawBlocksRef.current = ctx.rawBlocksJson;
         parsedTimelineRef.current = ctx.parsedTimeline;
         analysesRef.current = ctx.assetAnalyses;
         setPlan(ctx.creativeProductionPlan);
         setCompiledProject(ctx.compiledCreativeProject);
-        setChatState(ctx.creationChat);
 
-        if (ctx.creationChat.activeBrief) {
+        // Preserve any in-flight local uploads/analyzing cards in composer tray during silent background resync
+        setChatState((prev) => {
+          if (!opts?.silent) return ctx.creationChat;
+          const busyLocalAtts = prev.attachments.filter(
+            (a) => a.status === 'uploading' || a.status === 'analyzing'
+          );
+          const mergedAttMap = new Map<string, CreationChatAttachment>();
+          for (const a of ctx.creationChat.attachments) mergedAttMap.set(a.id, a);
+          for (const a of busyLocalAtts) mergedAttMap.set(a.id, a);
+          return {
+            ...ctx.creationChat,
+            attachments: Array.from(mergedAttMap.values()),
+          };
+        });
+
+        if (!opts?.silent && ctx.creationChat.activeBrief) {
           setDurationSec(ctx.creationChat.activeBrief.durationSec || 30);
           setAspectRatio(ctx.creationChat.activeBrief.aspectRatio || '16:9');
           setContentLang(ctx.creationChat.activeBrief.language || (isAr ? 'ar' : 'en'));
         }
-      })
-      .catch((err: any) => {
-        if (cancelled) return;
-        setLoadError(err?.message || (isAr ? 'تعذّر تحميل المشروع' : 'Failed to load project'));
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoadingProject(false);
+
+        const fetchedJobs: CreationProductionJobRecord[] = Array.isArray(jobsRes?.jobs)
+          ? jobsRes.jobs
+          : [];
+        if (fetchedJobs.length > 0) {
+          setJobsById((prev) => {
+            const next = { ...prev };
+            for (const j of fetchedJobs) next[j.id] = j;
+            return next;
+          });
+        }
+      } catch (err: any) {
+        if (!opts?.silent) {
+          const msg =
+            err?.message === 'PROJECT_NOT_FOUND'
+              ? isAr
+                ? 'لم يتم العثور على المشروع أو ليس لديك صلاحية الوصول إليه.'
+                : 'Project not found or you do not have access to it.'
+              : err?.message || (isAr ? 'تعذّر تحميل بيانات المشروع.' : 'Failed to load project context.');
+          setLoadError(msg);
+        }
+      } finally {
+        if (!opts?.silent) setIsLoadingProject(false);
+      }
+    },
+    [projectId, getAuthToken, isAr]
+  );
+
+  // Initial authoritative DB hydration
+  useEffect(() => {
+    if (!projectId || !user || !getAuthToken()) return;
+    void fetchProjectAndJobs({ silent: false });
+  }, [projectId, user, getAuthToken, fetchProjectAndJobs]);
+
+  // Automatic cross-tab / cross-device sync when returning to tab or focusing window
+  useEffect(() => {
+    if (!projectId || !user) return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchProjectAndJobs({ silent: true });
+      }
+    };
+    window.addEventListener('focus', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('focus', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [projectId, user, fetchProjectAndJobs]);
+
+  const activeJobsList = useMemo(
+    () => Object.values(jobsById).filter((j) => !TERMINAL_JOB_STATUSES.has(j.status)),
+    [jobsById]
+  );
+
+  const activeJobIdsKey = useMemo(
+    () => activeJobsList.map((j) => j.id).sort().join(','),
+    [activeJobsList]
+  );
+
+  const primaryActiveJob = useMemo(() => {
+    if (chatState.activeJobId && jobsById[chatState.activeJobId]) {
+      return jobsById[chatState.activeJobId];
+    }
+    return activeJobsList[0] || null;
+  }, [chatState.activeJobId, jobsById, activeJobsList]);
+
+  // Subscribe via SSE (`text/event-stream`) + Polling fallback for any active server job
+  useEffect(() => {
+    const jobIds = activeJobIdsKey ? activeJobIdsKey.split(',').filter(Boolean) : [];
+    if (jobIds.length === 0) return;
+
+    const cleanups: Array<() => void> = [];
+
+    for (const jobId of jobIds) {
+      let closed = false;
+      let fallbackTimer: ReturnType<typeof setInterval> | null = null;
+      let es: EventSource | null = null;
+
+      const handleJobSnapshot = (job: CreationProductionJobRecord) => {
+        setJobsById((prev) => ({ ...prev, [job.id]: job }));
+        if (TERMINAL_JOB_STATUSES.has(job.status)) {
+          void fetchProjectAndJobs({ silent: true });
+        }
+      };
+
+      const startPollingFallback = () => {
+        if (fallbackTimer || closed) return;
+        fallbackTimer = setInterval(async () => {
+          if (closed) return;
+          try {
+            const authTok = getAuthToken();
+            const res = await fetch(`/api/creation-chat/jobs/${encodeURIComponent(jobId)}`, {
+              headers: authTok ? { Authorization: `Bearer ${authTok}` } : undefined,
+            });
+            if (res.ok) {
+              const data = await res.json();
+              if (data?.job) {
+                handleJobSnapshot(data.job);
+                if (TERMINAL_JOB_STATUSES.has(data.job.status) && fallbackTimer) {
+                  clearInterval(fallbackTimer);
+                  fallbackTimer = null;
+                }
+              }
+            }
+          } catch {
+            // Keep polling until connectivity returns
+          }
+        }, 2500);
+      };
+
+      if (typeof EventSource !== 'undefined') {
+        try {
+          es = new EventSource(`/api/creation-chat/jobs/${encodeURIComponent(jobId)}/events`);
+          const onMsg = (ev: MessageEvent) => {
+            try {
+              const data = JSON.parse(ev.data);
+              if (data?.job) handleJobSnapshot(data.job);
+            } catch {}
+          };
+          es.addEventListener('snapshot', onMsg as EventListener);
+          es.addEventListener('job', onMsg as EventListener);
+          es.addEventListener('done', () => {
+            if (es) es.close();
+            if (fallbackTimer) {
+              clearInterval(fallbackTimer);
+              fallbackTimer = null;
+            }
+            void fetchProjectAndJobs({ silent: true });
+          });
+          es.onerror = () => {
+            if (es) {
+              es.close();
+              es = null;
+            }
+            startPollingFallback();
+          };
+        } catch {
+          startPollingFallback();
+        }
+      } else {
+        startPollingFallback();
+      }
+
+      cleanups.push(() => {
+        closed = true;
+        if (es) es.close();
+        if (fallbackTimer) clearInterval(fallbackTimer);
       });
+    }
 
     return () => {
-      cancelled = true;
+      for (const fn of cleanups) fn();
     };
-  }, [projectId, user, token, isAr]);
+  }, [activeJobIdsKey, getAuthToken, fetchProjectAndJobs]);
+
+  // Smart ChatGPT-style auto-scroll (only scrolls if user is already at the bottom!)
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior });
+    isNearBottomRef.current = true;
+    setShowScrollToBottom(false);
+  }, []);
+
+  const handleContainerScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distFromBottom < 120;
+    isNearBottomRef.current = nearBottom;
+    setShowScrollToBottom(!nearBottom);
+  }, []);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [chatState.messages.length, isAnalyzing, isProducing]);
+    if (isNearBottomRef.current) {
+      scrollToBottom('smooth');
+    }
+  }, [
+    chatState.messages.length,
+    primaryActiveJob?.progressPercent,
+    primaryActiveJob?.status,
+    plan?.planId,
+    compiledProject?.compiledAt,
+    scrollToBottom,
+  ]);
 
   const persistState = useCallback(
     async (
@@ -186,7 +474,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
       try {
         const mergedBlocks = await persistCreationChatProjectState({
           projectId,
-          token,
+          token: getAuthToken(),
           existingRawBlocksJson: rawBlocksRef.current,
           parsedTimeline: parsedTimelineRef.current,
           creationChat: nextChat,
@@ -209,16 +497,56 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
         toast.error(err?.message || (isAr ? 'تعذّر حفظ التقدم داخل المشروع' : 'Failed to save progress'));
       }
     },
-    [projectId, token, isAr]
+    [projectId, getAuthToken, isAr]
   );
 
-  // Upload & Vision Analyze attached files
+  // Run upload + genuine stepped media analysis
+  const runFileAnalysisPipeline = useCallback(
+    async (file: File, tempId: string, placeholder: CreationChatAttachment, preferredRole?: CreationChatAttachmentRole) => {
+      const authTok = getAuthToken();
+      fileObjectsRef.current.set(tempId, file);
+
+      let latestAtt = placeholder;
+      const finalAtt = await processAndAnalyzeChatFile({
+        file,
+        attachmentId: tempId,
+        projectId,
+        token: authTok,
+        preferredRole,
+        initialAttachment: placeholder,
+        onUpdate: (patch) => {
+          setChatState((prev) => ({
+            ...prev,
+            attachments: prev.attachments.map((a) => {
+              if (a.id !== tempId) return a;
+              latestAtt = { ...a, ...patch };
+              return latestAtt;
+            }),
+          }));
+        },
+        onAnalysisPersisted: (assetId, analysis) => {
+          analysesRef.current[assetId] = analysis;
+        },
+      });
+
+      // Persist finished attachments cleanly into DB so other tabs/devices immediately see them
+      if (finalAtt.status === 'ready') {
+        setChatState((prev) => {
+          const updatedAtts = prev.attachments.map((a) => (a.id === tempId ? finalAtt : a));
+          const updatedState = { ...prev, attachments: updatedAtts };
+          void persistState(updatedState, undefined, undefined);
+          return updatedState;
+        });
+      }
+    },
+    [getAuthToken, projectId, persistState]
+  );
+
   const handleSelectFiles = useCallback(
     async (fileInput: FileList | File[], preferredRole?: CreationChatAttachmentRole) => {
       const files = Array.from(fileInput);
       if (files.length === 0) return;
 
-      const authTok = token || (typeof window !== 'undefined' ? localStorage.getItem('token') : null);
       const createdPlaceholders: CreationChatAttachment[] = [];
 
       for (const file of files) {
@@ -228,7 +556,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
           preferredRole
         );
         const tempId = makeId('att');
-        const previewUrl =
+        const localObjUrl =
           mediaType === 'image' || mediaType === 'video' || mediaType === 'audio'
             ? URL.createObjectURL(file)
             : '';
@@ -236,12 +564,14 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
         createdPlaceholders.push({
           id: tempId,
           name: file.name,
-          url: previewUrl,
+          url: localObjUrl,
+          previewUrl: localObjUrl,
           mimeType: file.type || 'application/octet-stream',
           mediaType,
           role: defaultRole,
           sizeBytes: file.size,
           status: 'uploading',
+          analysisStage: 'received',
           createdAt: new Date().toISOString(),
         });
       }
@@ -251,123 +581,49 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
         attachments: [...prev.attachments, ...createdPlaceholders],
       }));
 
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        const placeholder = createdPlaceholders[i];
-        const textSnippet =
-          placeholder.mediaType === 'reference' ? await readTextSnippetFromFile(file) : undefined;
-
-        try {
-          const form = new FormData();
-          form.append('file', file);
-          form.append('project_id', projectId);
-
-          const uploadRes = await fetch('/api/upload', {
-            method: 'POST',
-            headers: authTok ? { Authorization: `Bearer ${authTok}` } : undefined,
-            body: form,
-          });
-          const uploadData = await uploadRes.json();
-          if (!uploadRes.ok || !uploadData.url) {
-            throw new Error(uploadData.error || `Upload HTTP ${uploadRes.status}`);
-          }
-
-          if (placeholder.url && placeholder.url.startsWith('blob:')) {
-            URL.revokeObjectURL(placeholder.url);
-          }
-
-          const persistedId = String(uploadData.id || placeholder.id);
-          let finalAtt: CreationChatAttachment = {
-            ...placeholder,
-            id: persistedId,
-            assetId: persistedId,
-            url: uploadData.url,
-            mimeType: uploadData.type || placeholder.mimeType,
-            extractedTextSnippet: textSnippet,
-            status:
-              placeholder.mediaType === 'image' && isSupportedRasterImageUrl(uploadData.url, file.name)
-                ? 'analyzing'
-                : 'ready',
-          };
-
-          setChatState((prev) => ({
-            ...prev,
-            attachments: prev.attachments.map((a) => (a.id === placeholder.id ? finalAtt : a)),
-          }));
-
-          // Run existing Vision Intelligence automatically on uploaded raster images/logos
-          if (finalAtt.status === 'analyzing') {
-            try {
-              const analyzeRes = await fetch('/api/ai/director/analyze-asset', {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  ...(authTok ? { Authorization: `Bearer ${authTok}` } : {}),
-                },
-                body: JSON.stringify({
-                  assetId: persistedId,
-                  assetUrl: uploadData.url,
-                  assetName: file.name,
-                  userRole: finalAtt.role,
-                  aspectRatio,
-                }),
-              });
-              const analyzeJson = await analyzeRes.json();
-              if (analyzeRes.ok && analyzeJson.assetVisionAnalysis) {
-                const vision: AssetVisionAnalysis = analyzeJson.assetVisionAnalysis;
-                analysesRef.current = {
-                  ...analysesRef.current,
-                  [persistedId]: vision,
-                };
-                finalAtt = {
-                  ...finalAtt,
-                  analysis: vision,
-                  role: mapAttachmentRoleFromVision(vision, finalAtt.role),
-                  status: 'ready',
-                };
-              } else {
-                finalAtt = { ...finalAtt, status: 'ready' };
-              }
-            } catch {
-              finalAtt = { ...finalAtt, status: 'ready' };
-            }
-          }
-
-          setChatState((prev) => {
-            const updated: CreationChatState = {
-              ...prev,
-              attachments: prev.attachments.map((a) =>
-                a.id === placeholder.id || a.id === persistedId ? finalAtt : a
-              ),
-            };
-            void persistState(updated, undefined, undefined);
-            return updated;
-          });
-        } catch (err: any) {
-          setChatState((prev) => ({
-            ...prev,
-            attachments: prev.attachments.map((a) =>
-              a.id === placeholder.id
-                ? { ...a, status: 'error', errorMessage: err?.message || 'Upload error' }
-                : a
-            ),
-          }));
-          toast.error(err?.message || (isAr ? `فشل رفع ${file.name}` : `Failed uploading ${file.name}`));
-        }
-      }
+      // Process attached files concurrently in clean bounded promises
+      await Promise.all(
+        files.map((file, idx) =>
+          runFileAnalysisPipeline(file, createdPlaceholders[idx].id, createdPlaceholders[idx], preferredRole)
+        )
+      );
     },
-    [token, projectId, aspectRatio, persistState, isAr]
+    [runFileAnalysisPipeline]
+  );
+
+  const handleRetryAttachment = useCallback(
+    async (attachmentId: string) => {
+      const file = fileObjectsRef.current.get(attachmentId);
+      const current = chatState.attachments.find((a) => a.id === attachmentId);
+      if (!file || !current) {
+        toast.error(
+          isAr
+            ? 'يرجى إرفاق الملف مجدداً لإعادة التحليل.'
+            : 'Please re-attach the file to retry analysis.'
+        );
+        return;
+      }
+      await runFileAnalysisPipeline(file, attachmentId, { ...current, status: 'uploading', errorMessage: undefined });
+    },
+    [chatState.attachments, runFileAnalysisPipeline, isAr]
   );
 
   const handleRemoveAttachment = useCallback(
     (attachmentId: string) => {
+      fileObjectsRef.current.delete(attachmentId);
       setChatState((prev) => {
-        const nextChat: CreationChatState = {
+        const target = prev.attachments.find((a) => a.id === attachmentId);
+        if (target?.previewUrl?.startsWith('blob:')) {
+          try {
+            URL.revokeObjectURL(target.previewUrl);
+          } catch {}
+        }
+        const nextState = {
           ...prev,
           attachments: prev.attachments.filter((a) => a.id !== attachmentId),
         };
-        void persistState(nextChat, undefined, undefined);
-        return nextChat;
+        void persistState(nextState, undefined, undefined);
+        return nextState;
       });
     },
     [persistState]
@@ -376,73 +632,200 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
   const handleChangeAttachmentRole = useCallback(
     (attachmentId: string, role: CreationChatAttachmentRole) => {
       setChatState((prev) => {
-        const nextChat: CreationChatState = {
+        const nextState = {
           ...prev,
           attachments: prev.attachments.map((a) => (a.id === attachmentId ? { ...a, role } : a)),
         };
-        void persistState(nextChat, undefined, undefined);
-        return nextChat;
+        void persistState(nextState, undefined, undefined);
+        return nextState;
       });
     },
     [persistState]
   );
 
-  // Send brief or revision request -> DeepSeek V4 Pro CreativeBrainService
-  const runCreativeAnalysis = useCallback(
-    async (rawText: string, isRevision = false) => {
-      const trimmed = rawText.trim();
-      if (trimmed.length < 5) {
+  // ChatGPT-style Ctrl+V Clipboard Paste (handles images & files cleanly while preserving native text paste)
+  const handlePastedFilesWithDedupe = useCallback(
+    (rawFiles: File[]) => {
+      if (rawFiles.length === 0) return;
+
+      const normalized = rawFiles.map((f, idx) => {
+        if (f.name && f.name !== 'image.png' && f.name.includes('.')) {
+          return f;
+        }
+        const ext = getFileExtensionFromMime(f.type);
+        const generatedName = `pasted-media-${Date.now()}-${idx + 1}.${ext}`;
+        return new File([f], f.name && f.name.includes('.') ? f.name : generatedName, {
+          type: f.type || 'image/png',
+          lastModified: f.lastModified || Date.now(),
+        });
+      });
+
+      const sig = normalized.map((f) => `${f.type}:${f.size}`).sort().join('|');
+      const now = Date.now();
+      if (
+        lastPasteSignatureRef.current &&
+        lastPasteSignatureRef.current.sig === sig &&
+        now - lastPasteSignatureRef.current.at < 350
+      ) {
+        return; // Prevent duplicate attachment from double browser paste dispatches
+      }
+      lastPasteSignatureRef.current = { sig, at: now };
+
+      toast.success(
+        isAr
+          ? `تم إرفاق ${normalized.length} ملف من الحافظة`
+          : `Attached ${normalized.length} file(s) from clipboard`
+      );
+      void handleSelectFiles(normalized);
+    },
+    [handleSelectFiles, isAr]
+  );
+
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const cd = e.clipboardData;
+      if (!cd) return;
+
+      const filesFromItems: File[] = [];
+      if (cd.items) {
+        for (let i = 0; i < cd.items.length; i++) {
+          const item = cd.items[i];
+          if (item.kind === 'file') {
+            const f = item.getAsFile();
+            if (f) filesFromItems.push(f);
+          }
+        }
+      }
+
+      const fallbackFiles =
+        filesFromItems.length === 0 && cd.files && cd.files.length > 0
+          ? Array.from(cd.files)
+          : filesFromItems;
+
+      if (fallbackFiles.length === 0) {
+        // Pure text clipboard: preserve default native Ctrl+V inside inputs/textareas cleanly
+        return;
+      }
+
+      e.preventDefault();
+      handlePastedFilesWithDedupe(fallbackFiles);
+    };
+
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [handlePastedFilesWithDedupe]);
+
+  const handleClipboardButtonClick = useCallback(async () => {
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.read) {
+      toast.error(
+        isAr
+          ? 'قراءة الحافظة المباشرة غير مدعومة هنا — اضغط Ctrl+V للصق الصور مباشرة.'
+          : 'Clipboard read button unavailable here — press Ctrl+V directly to paste images.'
+      );
+      return;
+    }
+
+    try {
+      const clipItems = await navigator.clipboard.read();
+      const extractedFiles: File[] = [];
+      for (const item of clipItems) {
+        const mediaMime = item.types.find(
+          (t) => t.startsWith('image/') || t.startsWith('video/') || t.startsWith('audio/')
+        );
+        if (mediaMime) {
+          const blob = await item.getType(mediaMime);
+          const ext = getFileExtensionFromMime(mediaMime);
+          extractedFiles.push(
+            new File([blob], `pasted-media-${Date.now()}-${extractedFiles.length + 1}.${ext}`, {
+              type: mediaMime,
+            })
+          );
+        }
+      }
+
+      if (extractedFiles.length === 0) {
         toast.error(
           isAr
-            ? 'يرجى كتابة وصف أو تعديل واضح (5 أحرف على الأقل).'
-            : 'Please enter a brief or feedback (at least 5 characters).'
+            ? 'لا توجد صورة أو ملف وسائط في الحافظة حالياً.'
+            : 'No image or media file detected in clipboard right now.'
         );
         return;
       }
 
-      const authTok = token || (typeof window !== 'undefined' ? localStorage.getItem('token') : null);
-      const baseBriefText =
-        isRevision && chatState.activeBrief?.brief ? chatState.activeBrief.brief : trimmed;
+      handlePastedFilesWithDedupe(extractedFiles);
+    } catch {
+      toast.error(
+        isAr
+          ? 'تم رفض إذن الحافظة من المتصفح — يمكنك استخدام Ctrl+V أو سحب الملف مباشرة.'
+          : 'Clipboard permission denied — press Ctrl+V directly or drag files into the chat.'
+      );
+    }
+  }, [handlePastedFilesWithDedupe, isAr]);
 
-      const userMsg: CreationChatMessage = {
-        id: makeId('msg_u'),
-        role: 'user',
-        kind: 'brief_submission',
-        content: trimmed,
-        createdAt: new Date().toISOString(),
-        attachments: chatState.attachments.filter((a) => a.status === 'ready'),
-        revisionNote: isRevision ? trimmed : undefined,
-      };
+  // Aggregate ready attachments across tray + conversation messages so prior uploads stay bound cleanly
+  const gatherAllConversationAttachments = useCallback(
+    (currentTray: CreationChatAttachment[], messages: CreationChatMessage[]): CreationChatAttachment[] => {
+      const byUrl = new Map<string, CreationChatAttachment>();
+      for (const m of messages) {
+        for (const a of m.attachments || []) {
+          if (a.url && a.status === 'ready') byUrl.set(a.url, a);
+        }
+      }
+      for (const a of currentTray) {
+        if (a.url && a.status === 'ready') byUrl.set(a.url, a);
+      }
+      return Array.from(byUrl.values());
+    },
+    []
+  );
 
-      const analyzingChat: CreationChatState = {
-        ...chatState,
-        stage: 'analyzing',
-        activeBrief: {
-          brief: baseBriefText,
-          durationSec,
-          aspectRatio,
-          language: contentLang,
-          brandName: project?.name,
-        },
-        messages: [...chatState.messages, userMsg],
-      };
+  // Enqueue persistent Creative Analysis Job (Brief OR Storyboard Revision) on Server Worker
+  const runCreativeAnalysisJob = useCallback(
+    async (briefText: string, isRevision = false) => {
+      const trimmed = briefText.trim();
+      if (trimmed.length < 5) {
+        toast.error(
+          isAr
+            ? 'اكتب وصفاً أو توجيهاً لا يقل عن 5 أحرف.'
+            : 'Please enter a description or feedback of at least 5 characters.'
+        );
+        return;
+      }
 
-      setChatState(analyzingChat);
-      if (!isRevision) setComposerText('');
-      setIsAnalyzing(true);
-      setAnalysisStepIndex(1);
+      const pendingUploads = chatState.attachments.some(
+        (a) => a.status === 'uploading' || a.status === 'analyzing'
+      );
+      if (pendingUploads) {
+        toast.error(
+          isAr
+            ? 'يرجى الانتظار بضع ثوانٍ حتى يكتمل رفع وتحليل الملفات المرفقة.'
+            : 'Please wait until attached file uploads & analysis complete.'
+        );
+        return;
+      }
 
-      const stepTimer1 = setTimeout(() => setAnalysisStepIndex(2), 1800);
-      const stepTimer2 = setTimeout(() => setAnalysisStepIndex(3), 5000);
+      if (chatState.attachments.some((a) => a.status === 'error')) {
+        toast.error(
+          isAr
+            ? 'أزل الملفات التي فشل تحليلها أو أعد المحاولة قبل الإرسال.'
+            : 'Remove or retry failed attachments before sending.'
+        );
+        return;
+      }
+
+      setIsSubmittingJob(true);
+      isNearBottomRef.current = true;
 
       try {
-        await persistState(analyzingChat, undefined, undefined, baseBriefText);
+        const trayAtts = chatState.attachments.filter((a) => a.status === 'ready');
+        const allAvailableAtts = gatherAllConversationAttachments(trayAtts, chatState.messages);
 
+        const baseBrief = isRevision && chatState.activeBrief?.brief ? chatState.activeBrief.brief : trimmed;
         const { input } = buildCreativeBriefFromChat({
           projectId,
           projectTitle: project?.name,
-          briefText: baseBriefText,
-          attachments: chatState.attachments,
+          briefText: baseBrief,
+          attachments: allAvailableAtts,
           durationSec,
           aspectRatio,
           language: contentLang,
@@ -450,221 +833,232 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
           revisionFeedback: isRevision ? trimmed : undefined,
         });
 
-        const res = await fetch('/api/ai/creative-brain/plan', {
+        const userMsg: CreationChatMessage = {
+          id: makeId('msg_u'),
+          role: 'user',
+          kind: 'brief_submission',
+          content: trimmed,
+          createdAt: new Date().toISOString(),
+          attachments: trayAtts.length > 0 ? trayAtts : undefined,
+          revisionNote: isRevision ? trimmed : undefined,
+        };
+
+        const activeBrief = {
+          brief: baseBrief,
+          durationSec,
+          aspectRatio,
+          language: contentLang,
+        };
+
+        const authTok = getAuthToken();
+        const res = await fetch('/api/creation-chat/jobs', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             ...(authTok ? { Authorization: `Bearer ${authTok}` } : {}),
           },
-          body: JSON.stringify(input),
+          body: JSON.stringify({
+            projectId,
+            projectTitle: project?.name,
+            jobType: 'creative_analysis',
+            idempotencyKey: makeId('idem_plan'),
+            briefInput: input,
+            attachments: allAvailableAtts,
+            activeBrief,
+            userMessage: userMsg,
+            assetAnalyses: analysesRef.current,
+            uiLocale,
+          }),
         });
 
         const data = await res.json();
-        if (!res.ok || !data.success || !data.plan) {
-          throw new Error(
-            data.error ||
-              (isAr
-                ? 'تعذّر تحليل الفكرة وإعداد خطة الإنتاج.'
-                : 'Failed to analyze brief and generate creative plan.')
-          );
+        if (!res.ok || !data?.job) {
+          throw new Error(data?.error || `Job creation failed (${res.status})`);
         }
 
-        const nextPlan: CreativeProductionPlan = data.plan;
-        const validation = validateCreativeProductionPlan(nextPlan);
-        if (!validation.valid) {
-          throw new Error(validation.errors.map((e) => e.message).join('; '));
-        }
+        const job = data.job as CreationProductionJobRecord;
+        if (!isRevision) setComposerText('');
 
-        const assistantMsg: CreationChatMessage = {
-          id: makeId('msg_a'),
-          role: 'assistant',
-          kind: 'creative_analysis',
-          content: isAr
-            ? `تم تحليل طلبك${chatState.attachments.length ? ' والأصول المرفقة' : ''} وإعداد خطة قصة مكونة من ${nextPlan.scenes.length} مشاهد (${nextPlan.totalDurationSec} ثانية). راجع لوحة القصة أدناه للموافقة أو طلب أي تعديلات.`
-            : `I analyzed your brief${chatState.attachments.length ? ' and attached assets' : ''} and designed a ${nextPlan.scenes.length}-scene storyboard (${nextPlan.totalDurationSec}s). Review the proposal below to approve or request changes.`,
-          createdAt: new Date().toISOString(),
-          planId: nextPlan.planId,
-        };
-
-        const readyForApprovalChat: CreationChatState = {
-          ...analyzingChat,
-          stage: 'awaiting_approval',
-          messages: [...analyzingChat.messages, assistantMsg],
-        };
-
-        setPlan(nextPlan);
-        setCompiledProject(null);
-        setChatState(readyForApprovalChat);
-        await persistState(readyForApprovalChat, nextPlan, null, baseBriefText);
+        setJobsById((prev) => ({ ...prev, [job.id]: job }));
+        setChatState((prev) => ({
+          ...prev,
+          stage: 'analyzing',
+          activeJobId: job.id,
+          lastJobId: job.id,
+          activeBrief,
+          attachments: [],
+          messages: [...prev.messages, { ...userMsg, jobId: job.id }],
+        }));
       } catch (err: any) {
-        const errText =
-          err?.message || (isAr ? 'حدث خطأ أثناء التحليل الإبداعي.' : 'Creative analysis error.');
-        const errMsg: CreationChatMessage = {
-          id: makeId('msg_e'),
-          role: 'assistant',
-          kind: 'error',
-          content: errText,
-          createdAt: new Date().toISOString(),
-        };
-        const recovered: CreationChatState = {
-          ...analyzingChat,
-          stage: plan ? 'awaiting_approval' : 'collecting_brief',
-          messages: [...analyzingChat.messages, errMsg],
-        };
-        setChatState(recovered);
-        await persistState(recovered, undefined, undefined);
+        toast.error(err?.message || (isAr ? 'تعذّر بدء التحليل على الخادم' : 'Failed to enqueue analysis job'));
       } finally {
-        clearTimeout(stepTimer1);
-        clearTimeout(stepTimer2);
-        setIsAnalyzing(false);
-        setAnalysisStepIndex(0);
+        setIsSubmittingJob(false);
       }
     },
     [
-      chatState,
+      chatState.attachments,
+      chatState.messages,
+      chatState.activeBrief,
+      gatherAllConversationAttachments,
+      projectId,
+      project?.name,
       durationSec,
       aspectRatio,
       contentLang,
-      project,
-      projectId,
-      token,
       plan,
-      persistState,
+      getAuthToken,
+      uiLocale,
       isAr,
     ]
   );
 
-  // Approve plan -> Reuse AssetIntelligence + SceneCompiler + AIMotionDirectorEngine
+  // Enqueue persistent Server Video Production Job (Pixabay / SFX / ElevenLabs / Wasabi / SceneCompiler)
   const handleApproveAndProduce = useCallback(async () => {
-    if (!plan || isProducing) return;
-    const authTok = token || (typeof window !== 'undefined' ? localStorage.getItem('token') : null);
-
-    const approvalMsg: CreationChatMessage = {
-      id: makeId('msg_appr'),
-      role: 'user',
-      kind: 'approval_action',
-      content: isAr
-        ? 'تمت الموافقة على الخطة. ابدأ إنتاج الفيديو وتجهيز الوسائط والصوت.'
-        : 'Approved the storyboard. Start producing visuals, audio, and video.',
-      createdAt: new Date().toISOString(),
-      planId: plan.planId,
-    };
-
-    const producingChat: CreationChatState = {
-      ...chatState,
-      stage: 'producing',
-      approvedPlanId: plan.planId,
-      approvedAt: new Date().toISOString(),
-      messages: [...chatState.messages, approvalMsg],
-    };
-
-    setChatState(producingChat);
-    setIsProducing(true);
-    setProductionStepIndex(1);
-    const pTimer1 = setTimeout(() => setProductionStepIndex(2), 2500);
-    const pTimer2 = setTimeout(() => setProductionStepIndex(3), 6500);
+    if (!plan) return;
+    setIsSubmittingJob(true);
+    isNearBottomRef.current = true;
 
     try {
-      await persistState(producingChat, plan, undefined);
+      const allReadyAtts = gatherAllConversationAttachments(chatState.attachments, chatState.messages);
+      const { existingResolvedAssets } = prepareAssetsForCreativeBrain(allReadyAtts);
 
-      const { existingResolvedAssets } = prepareAssetsForCreativeBrain(chatState.attachments);
-      const res = await fetch('/api/ai/creative-brain/resolve-assets', {
+      const approvalMsg: CreationChatMessage = {
+        id: makeId('msg_u_approve'),
+        role: 'user',
+        kind: 'approval_action',
+        content: isAr
+          ? 'أوافق على لوحة القصة، ابدأ تجهيز الوسائط والصوت وبناء الفيديو'
+          : 'Approve storyboard and start server video production',
+        createdAt: new Date().toISOString(),
+        planId: plan.planId,
+      };
+
+      const authTok = getAuthToken();
+      const res = await fetch('/api/creation-chat/jobs', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           ...(authTok ? { Authorization: `Bearer ${authTok}` } : {}),
         },
         body: JSON.stringify({
-          plan,
           projectId,
+          projectTitle: project?.name,
+          jobType: 'video_production',
+          idempotencyKey: makeId('idem_prod'),
+          plan,
+          attachments: allReadyAtts,
+          existingResolvedAssets,
           includeStockMedia: true,
           includeSfx: true,
           generateVoiceover: true,
-          adjustDurationToVoiceover: true,
-          existingResolvedAssets,
+          userMessage: approvalMsg,
+          assetAnalyses: analysesRef.current,
+          uiLocale,
         }),
       });
 
       const data = await res.json();
-      if (!res.ok || !data.success || !data.compiledProject) {
-        throw new Error(
-          data.error ||
-            (isAr ? 'تعذّر تنفيذ مرحلة الإنتاج وتجميع الفيديو.' : 'Failed to produce compiled video.')
-        );
+      if (!res.ok || !data?.job) {
+        throw new Error(data?.error || `Production job failed (${res.status})`);
       }
 
-      const nextCompiled: CompiledCreativeProject = data.compiledProject;
-      const sum = data.resolutionReport?.summary;
-      const summaryText = sum
-        ? `${sum.realVisualsBound} media • ${sum.voiceoversGenerated} voice • ${sum.sfxBound} SFX`
-        : `${nextCompiled.scenes.length} scenes compiled`;
-
-      const resultMsg: CreationChatMessage = {
-        id: makeId('msg_res'),
-        role: 'assistant',
-        kind: 'production_result',
-        content: isAr
-          ? 'تم إنتاج مشروعك بنجاح! يمكنك معاينة الفيديو أدناه، تصديره بصيغة MP4 مباشرة، أو فتحه في الاستوديو الاحترافي.'
-          : 'Your video production is ready! Preview the sequence below, export it directly to MP4, or open the same project in the professional Studio.',
-        createdAt: new Date().toISOString(),
-        planId: plan.planId,
-      };
-
-      const doneChat: CreationChatState = {
-        ...producingChat,
-        stage: 'ready',
-        lastProductionCompletedAt: new Date().toISOString(),
-        lastProductionSummary: summaryText,
-        messages: [...producingChat.messages, resultMsg],
-      };
-
-      setCompiledProject(nextCompiled);
-      setChatState(doneChat);
-      await persistState(doneChat, plan, nextCompiled);
-      toast.success(isAr ? 'اكتمل إنتاج الفيديو!' : 'Video production completed!', { icon: '🎬' });
+      const job = data.job as CreationProductionJobRecord;
+      setJobsById((prev) => ({ ...prev, [job.id]: job }));
+      setChatState((prev) => ({
+        ...prev,
+        stage: 'producing',
+        activeJobId: job.id,
+        lastJobId: job.id,
+        approvedPlanId: plan.planId,
+        approvedAt: prev.approvedAt || new Date().toISOString(),
+        messages: [...prev.messages, { ...approvalMsg, jobId: job.id }],
+      }));
     } catch (err: any) {
-      const errMsg: CreationChatMessage = {
-        id: makeId('msg_pe'),
-        role: 'assistant',
-        kind: 'error',
-        content:
-          err?.message || (isAr ? 'حدث خطأ أثناء تجهيز الإنتاج.' : 'Production pipeline error.'),
-        createdAt: new Date().toISOString(),
-      };
-      const recovered: CreationChatState = {
-        ...producingChat,
-        stage: 'awaiting_approval',
-        messages: [...producingChat.messages, errMsg],
-      };
-      setChatState(recovered);
-      await persistState(recovered, plan, undefined);
+      toast.error(err?.message || (isAr ? 'تعذّر بدء عملية الإنتاج' : 'Failed to start production job'));
     } finally {
-      clearTimeout(pTimer1);
-      clearTimeout(pTimer2);
-      setIsProducing(false);
-      setProductionStepIndex(0);
+      setIsSubmittingJob(false);
     }
-  }, [plan, isProducing, token, chatState, persistState, projectId, isAr]);
+  }, [plan, chatState.attachments, chatState.messages, gatherAllConversationAttachments, projectId, project?.name, getAuthToken, uiLocale, isAr]);
+
+  const handleRetryJob = useCallback(
+    async (jobId: string) => {
+      setRetryingJobId(jobId);
+      try {
+        const authTok = getAuthToken();
+        const res = await fetch(`/api/creation-chat/jobs/${encodeURIComponent(jobId)}/retry`, {
+          method: 'POST',
+          headers: authTok ? { Authorization: `Bearer ${authTok}` } : undefined,
+        });
+        const data = await res.json();
+        if (!res.ok || !data?.job) {
+          throw new Error(data?.error || (isAr ? 'فشل إعادة المحاولة' : 'Retry failed'));
+        }
+        setJobsById((prev) => ({ ...prev, [data.job.id]: data.job }));
+      } catch (err: any) {
+        toast.error(err?.message || (isAr ? 'تعذّرت إعادة تشغيل المهمة' : 'Could not retry job'));
+      } finally {
+        setRetryingJobId(null);
+      }
+    },
+    [getAuthToken, isAr]
+  );
+
+  const handleCancelJob = useCallback(
+    async (jobId: string) => {
+      setCancellingJobId(jobId);
+      try {
+        const authTok = getAuthToken();
+        const res = await fetch(`/api/creation-chat/jobs/${encodeURIComponent(jobId)}/cancel`, {
+          method: 'POST',
+          headers: authTok ? { Authorization: `Bearer ${authTok}` } : undefined,
+        });
+        const data = await res.json();
+        if (res.ok && data?.job) {
+          setJobsById((prev) => ({ ...prev, [data.job.id]: data.job }));
+        }
+      } catch (err: any) {
+        toast.error(err?.message || (isAr ? 'تعذّر إيقاف المهمة' : 'Failed to stop job'));
+      } finally {
+        setCancellingJobId(null);
+      }
+    },
+    [getAuthToken, isAr]
+  );
 
   const latestPlanMessageId = useMemo(() => {
-    const rev = [...chatState.messages].reverse();
-    return rev.find((m) => m.kind === 'creative_analysis')?.id || null;
+    for (let i = chatState.messages.length - 1; i >= 0; i--) {
+      if (chatState.messages[i].kind === 'creative_analysis') return chatState.messages[i].id;
+    }
+    return null;
   }, [chatState.messages]);
 
   const latestProductionMessageId = useMemo(() => {
-    const rev = [...chatState.messages].reverse();
-    return rev.find((m) => m.kind === 'production_result')?.id || null;
+    for (let i = chatState.messages.length - 1; i >= 0; i--) {
+      if (chatState.messages[i].kind === 'production_result') return chatState.messages[i].id;
+    }
+    return null;
   }, [chatState.messages]);
+
+  // Associate orphaned latest jobId neatly even if message stream hasn't attached it
+  const matchedJobIdsInMessages = useMemo(
+    () => new Set(chatState.messages.map((m) => m.jobId).filter(Boolean) as string[]),
+    [chatState.messages]
+  );
+
+  const hasBusyJob = activeJobsList.length > 0 || isSubmittingJob;
+  const hasBusyUpload = chatState.attachments.some(
+    (a) => a.status === 'uploading' || a.status === 'analyzing'
+  );
 
   if (isAuthLoading || isLoadingProject) {
     return (
       <div
         dir={isAr ? 'rtl' : 'ltr'}
-        className="min-h-screen bg-[#060A13] text-white flex flex-col items-center justify-center gap-3 p-6"
+        className="h-[100dvh] w-full bg-[#060A13] text-white flex flex-col items-center justify-center gap-3"
       >
-        <Loader2 className="w-8 h-8 text-cyan-400 animate-spin" />
+        <Loader2 className="w-8 h-8 animate-spin text-cyan-400" />
         <p className="text-sm text-gray-300">
-          {isAr ? 'جاري فتح مساحة الإنشاء بالذكاء الاصطناعي...' : 'Loading AI Creation Workspace...'}
+          {isAr ? 'جاري تحميل محادثة الإنشاء والبيانات المحفوظة...' : 'Loading persistent project chat...'}
         </p>
       </div>
     );
@@ -674,18 +1068,31 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
     return (
       <div
         dir={isAr ? 'rtl' : 'ltr'}
-        className="min-h-screen bg-[#060A13] text-white flex flex-col items-center justify-center gap-4 p-6 text-center"
+        className="h-[100dvh] w-full bg-[#060A13] text-white flex flex-col items-center justify-center gap-4 p-6 text-center"
       >
-        <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 max-w-md space-y-2">
-          <div className="font-bold text-rose-200">{isAr ? 'تعذّر تحميل المشروع' : 'Could Not Load Project'}</div>
-          <p className="text-xs text-rose-300/90">{loadError}</p>
+        <div className="max-w-md p-6 rounded-2xl bg-rose-950/30 border border-rose-500/30 space-y-3">
+          <h2 className="text-base font-bold text-rose-200">
+            {isAr ? 'تعذّر فتح محادثة المشروع' : 'Unable to open project chat'}
+          </h2>
+          <p className="text-xs text-rose-100/80" dir="auto">
+            {loadError}
+          </p>
+          <div className="flex items-center justify-center gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => void fetchProjectAndJobs({ silent: false })}
+              className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold"
+            >
+              {isAr ? 'إعادة المحاولة' : 'Retry'}
+            </button>
+            <Link
+              href={`/${uiLocale}/projects`}
+              className="px-4 py-2 rounded-xl bg-cyan-500 text-slate-950 text-xs font-bold"
+            >
+              {isAr ? 'العودة للمشاريع' : 'Back to Projects'}
+            </Link>
+          </div>
         </div>
-        <Link
-          href={`/${uiLocale}/projects`}
-          className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-white"
-        >
-          {isAr ? 'العودة إلى المشاريع' : 'Back to Projects'}
-        </Link>
       </div>
     );
   }
@@ -693,15 +1100,19 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
   return (
     <div
       dir={isAr ? 'rtl' : 'ltr'}
-      className="min-h-screen bg-[#060A13] text-slate-100 flex flex-col font-sans"
+      style={viewportHeightPx ? { height: `${viewportHeightPx}px` } : undefined}
+      className="h-[100dvh] w-full bg-[#060A13] text-slate-100 flex flex-col overflow-hidden"
     >
-      {/* Top Workspace Header */}
-      <header className="sticky top-0 z-30 bg-[#080F1D]/95 backdrop-blur-md border-b border-white/10 px-4 sm:px-6 py-3">
-        <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+      {/* Compact Slim Fixed Top Bar */}
+      <header
+        data-testid="creation-chat-header"
+        className="shrink-0 z-20 bg-[#080F1D]/95 backdrop-blur-md border-b border-white/10 px-3 sm:px-5 py-2.5"
+      >
+        <div className="max-w-4xl mx-auto flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
             <Link
               href={`/${uiLocale}/projects`}
-              className="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white transition-colors shrink-0"
+              className="p-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white transition-colors shrink-0"
               title={isAr ? 'العودة للمشاريع' : 'Back to Projects'}
             >
               {isAr ? <ArrowRight className="w-4 h-4" /> : <ArrowLeft className="w-4 h-4" />}
@@ -710,222 +1121,284 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <Brain className="w-4 h-4 text-cyan-400 shrink-0" />
-                <h1 className="text-sm sm:text-base font-bold text-white truncate">
+                <h1 className="text-xs sm:text-sm font-bold text-white truncate" dir="auto">
                   {project?.name || (isAr ? 'مشروع جديد' : 'Untitled Project')}
                 </h1>
-                <span className="hidden sm:inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-400/25">
-                  {isAr ? 'الإنشاء بالمحادثة' : 'AI Creation Chat'}
+                <span className="hidden md:inline-flex text-[10px] font-semibold px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-400/25 shrink-0">
+                  {isAr ? 'محادثة الإنشاء' : 'AI Creation Chat'}
                 </span>
               </div>
-              <div className="text-[11px] text-gray-400 flex items-center gap-2">
-                {saveStatus === 'saving' && (
-                  <span className="text-cyan-300">{isAr ? 'جاري الحفظ...' : 'Saving...'}</span>
-                )}
-                {saveStatus === 'saved' && (
-                  <span className="text-emerald-300 inline-flex items-center gap-1">
-                    <CheckCircle2 className="w-3 h-3" />
-                    {isAr ? 'محفوظ داخل المشروع' : 'Saved to project'}
+
+              <div className="text-[10px] text-gray-400 flex items-center gap-2">
+                {primaryActiveJob && !TERMINAL_JOB_STATUSES.has(primaryActiveJob.status) ? (
+                  <span className="text-cyan-300 inline-flex items-center gap-1">
+                    <Server className="w-3 h-3 animate-pulse" />
+                    {isAr
+                      ? `يعمل على الخادم (${Math.round(primaryActiveJob.progressPercent)}%)`
+                      : `Server working (${Math.round(primaryActiveJob.progressPercent)}%)`}
                   </span>
-                )}
-                {saveStatus === 'error' && (
-                  <span className="text-rose-300">{isAr ? 'خطأ في الحفظ' : 'Save warning'}</span>
+                ) : saveStatus === 'saving' ? (
+                  <span className="text-cyan-300">{isAr ? 'جاري الحفظ...' : 'Saving...'}</span>
+                ) : saveStatus === 'error' ? (
+                  <span className="text-rose-300">{isAr ? 'تحذير حفظ' : 'Save warning'}</span>
+                ) : (
+                  <span className="text-emerald-300/90 inline-flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3" />
+                    {isAr ? 'متزامن مع المشروع' : 'Synced to cloud'}
+                  </span>
                 )}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <Link
               href={`/${uiLocale === 'ar' ? 'en' : 'ar'}/projects/${projectId}/create`}
-              className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-300"
+              className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-gray-200"
             >
               {isAr ? 'EN' : 'عربي'}
             </Link>
+
             <Link
               href={`/${uiLocale}/studio/${projectId}?tool=ai_director&mode=creative_brain`}
               data-testid="header-open-studio-link"
-              className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white flex items-center gap-1.5 transition-colors"
+              className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white flex items-center gap-1.5 transition-colors"
             >
-              <ExternalLink className="w-3.5 h-3.5 text-cyan-400" />
-              <span>{isAr ? 'فتح في الاستوديو' : 'Open in Studio'}</span>
+              <ExternalLink className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <span className="hidden sm:inline">{isAr ? 'فتح في الاستوديو' : 'Open in Studio'}</span>
+              <span className="sm:hidden">{isAr ? 'الاستوديو' : 'Studio'}</span>
             </Link>
           </div>
         </div>
       </header>
 
-      {/* Main Conversational Stream */}
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-6 pb-8">
-        {/* Welcome Banner */}
-        <section className="p-5 sm:p-6 rounded-2xl bg-gradient-to-br from-[#0F1E36] via-[#0A1324] to-[#081A24] border border-cyan-400/20 space-y-4">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-cyan-500/20 border border-cyan-400/30 flex items-center justify-center shrink-0">
-              <Sparkles className="w-5 h-5 text-cyan-300" />
+      {/* Single Primary Chat Scroll Container (NO nested scrollbars!) */}
+      <main
+        ref={scrollContainerRef}
+        onScroll={handleContainerScroll}
+        data-testid="creation-chat-scroll-pane"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain relative"
+      >
+        <div className="max-w-3xl mx-auto px-3 sm:px-6 py-5 sm:py-7 space-y-5">
+          {/* Natural Conversational Welcome + Starter Prompts */}
+          <section className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-[#0F1E36]/90 via-[#0A1324]/90 to-[#081A24]/90 border border-cyan-400/20 space-y-3.5">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-400/30 flex items-center justify-center shrink-0">
+                <Sparkles className="w-4 h-4 text-cyan-300" />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <h2 className="text-sm sm:text-base font-bold text-white leading-snug">
+                  {isAr
+                    ? 'أهلاً بك! صِف فكرة الفيديو وأرفق ملفاتك أو الصق صورة بـ Ctrl+V.'
+                    : 'Tell me about your video, attach brand files, or press Ctrl+V to paste images directly.'}
+                </h2>
+                <p className="text-xs text-gray-300 leading-relaxed">
+                  {isAr
+                    ? 'يحلّل الذكاء الاصطناعي الشعار والصور والفيديو تلقائياً، ويصمم خطة مشاهد واضحة، ثم ينتج الفيديو على الخادم حتى إذا غادرت التبويب.'
+                    : 'AI automatically inspects your logos, photos, and videos, builds an editable storyboard, and runs background production safely on the server even if you leave.'}
+                </p>
+              </div>
             </div>
-            <div className="space-y-1.5">
-              <h2 className="text-base sm:text-lg font-bold text-white">
-                {isAr
-                  ? 'مرحباً! صِف الفيديو الذي تريد إنشاءه وسيتولى الاستوديو الذكي التخطيط والإنتاج.'
-                  : 'Tell me about the video you want to create, attach your brand assets, and I will plan and produce it for you.'}
-              </h2>
-              <p className="text-xs sm:text-sm text-gray-300 leading-relaxed">
-                {isAr
-                  ? 'يمكنك إرفاق الشعار، الصور، مقاطع الفيديو، الصوتيات، أو ملفات مرجعية. سنحلّل كل شيء ونعرض لك لوحة القصة للموافقة قبل إنتاج الفيديو ومعاينته.'
-                  : 'Attach logos, product shots, videos, voice recordings, or reference docs. I will analyze everything, propose a visual storyboard for your approval, and build the final video ready for preview and Studio refinement.'}
-              </p>
-            </div>
-          </div>
 
-          {/* Starter Example Prompts (shown cleanly when chat is fresh or anytime user wants inspiration) */}
-          {chatState.messages.length === 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-              {EXAMPLE_PROMPTS.map((ex) => (
-                <button
-                  key={ex.id}
-                  type="button"
-                  onClick={() => setComposerText(isAr ? ex.ar : ex.en)}
-                  className="text-start p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-cyan-400/35 transition-all space-y-1"
-                >
-                  <div className="text-xs font-bold text-cyan-300 flex items-center gap-1.5">
-                    <MessageSquarePlus className="w-3.5 h-3.5" />
-                    <span>{isAr ? ex.labelAr : ex.labelEn}</span>
-                  </div>
-                  <p className="text-[11px] text-gray-300 line-clamp-2 leading-relaxed">
-                    {isAr ? ex.ar : ex.en}
-                  </p>
-                </button>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* Conversation History */}
-        <div className="space-y-4">
-          {chatState.messages.map((msg) => {
-            const isUser = msg.role === 'user';
-            return (
-              <div key={msg.id} className="space-y-3">
-                <div className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
-                  <div
-                    className={`max-w-3xl rounded-2xl px-4 py-3 text-xs sm:text-sm leading-relaxed space-y-2 ${
-                      msg.kind === 'error'
-                        ? 'bg-rose-950/60 border border-rose-500/40 text-rose-200'
-                        : isUser
-                          ? 'bg-gradient-to-br from-[#0077B6] to-[#023E8A] text-white border border-cyan-300/20 shadow-md'
-                          : 'bg-[#0D1829] text-gray-100 border border-white/10'
-                    }`}
+            {chatState.messages.length === 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                {EXAMPLE_PROMPTS.map((ex) => (
+                  <button
+                    key={ex.id}
+                    type="button"
+                    onClick={() => setComposerText(isAr ? ex.ar : ex.en)}
+                    className="text-start p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-cyan-400/35 transition-all space-y-1"
                   >
-                    <p className="whitespace-pre-wrap">{msg.content}</p>
-                    {msg.attachments && msg.attachments.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {msg.attachments.map((att) => (
-                          <span
-                            key={att.id}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/25 border border-white/15 text-[10px] text-gray-200"
-                          >
-                            <Paperclip className="w-2.5 h-2.5" />
-                            <span>{att.name}</span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                    <div className="text-xs font-bold text-cyan-300 flex items-center gap-1.5">
+                      <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isAr ? ex.labelAr : ex.labelEn}</span>
+                    </div>
+                    <p className="text-[11px] text-gray-300 line-clamp-2 leading-relaxed">
+                      {isAr ? ex.ar : ex.en}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Conversational Message Stream */}
+          <div className="space-y-4">
+            {chatState.messages.map((msg) => {
+              const isUser = msg.role === 'user';
+              const linkedJob = msg.jobId ? jobsById[msg.jobId] : undefined;
+
+              return (
+                <div key={msg.id} className="space-y-3">
+                  <div className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
+                    <div
+                      className={`max-w-[92%] sm:max-w-[85%] rounded-2xl px-4 py-3 text-xs sm:text-sm leading-relaxed space-y-2.5 ${
+                        msg.kind === 'error'
+                          ? 'bg-rose-950/60 border border-rose-500/40 text-rose-200'
+                          : isUser
+                            ? 'bg-gradient-to-br from-[#0077B6] to-[#023E8A] text-white border border-cyan-300/20 shadow-md'
+                            : 'bg-[#0D1829] text-gray-100 border border-white/10'
+                      }`}
+                    >
+                      <p dir="auto" className="whitespace-pre-wrap break-words">
+                        {msg.content}
+                      </p>
+
+                      {msg.attachments && msg.attachments.length > 0 && (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {msg.attachments.map((att) => {
+                            const safeMediaUrl = resolveChatMediaDisplayUrl(att.url, att.previewUrl);
+                            if (att.mediaType === 'image') {
+                              return (
+                                <SafeMessageImage
+                                  key={att.id}
+                                  att={att}
+                                  onClick={() => setPreviewModalAtt(att)}
+                                />
+                              );
+                            }
+                            if (att.mediaType === 'video' && safeMediaUrl) {
+                              return (
+                                <div
+                                  key={att.id}
+                                  className="rounded-xl overflow-hidden border border-white/15 bg-black/50 w-44"
+                                >
+                                  <video
+                                    src={safeMediaUrl}
+                                    poster={att.mediaMetadata?.thumbnailDataUrl}
+                                    controls
+                                    playsInline
+                                    preload="metadata"
+                                    className="w-full h-24 object-cover"
+                                  />
+                                  <div className="px-2 py-1 text-[10px] text-gray-200 truncate flex items-center gap-1" dir="auto">
+                                    <Film className="w-3 h-3 text-emerald-300 shrink-0" />
+                                    <span>{att.name}</span>
+                                  </div>
+                                </div>
+                              );
+                            }
+                            if (att.mediaType === 'audio' && safeMediaUrl) {
+                              return (
+                                <div
+                                  key={att.id}
+                                  className="rounded-xl border border-white/15 bg-black/30 p-2 w-56 space-y-1"
+                                >
+                                  <div className="text-[10px] text-gray-200 truncate" dir="auto">
+                                    {att.name}
+                                  </div>
+                                  <audio controls src={safeMediaUrl} className="w-full h-7" />
+                                </div>
+                              );
+                            }
+                            return (
+                              <span
+                                key={att.id}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-black/25 border border-white/15 text-[11px] text-gray-200"
+                              >
+                                <FileText className="w-3 h-3 text-sky-300 shrink-0" />
+                                <span dir="auto">{att.name}</span>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
 
-                {/* Inline Storyboard Proposal Card aligned with the latest creative_analysis message */}
-                {msg.id === latestPlanMessageId && plan && (
-                  <StoryboardApprovalCard
-                    uiLocale={uiLocale}
-                    plan={plan}
-                    isApproved={Boolean(compiledProject && compiledProject.sourcePlanId === plan.planId)}
-                    isProducing={isProducing}
-                    isRevising={isAnalyzing}
-                    onApproveAndProduce={handleApproveAndProduce}
-                    onRequestChanges={(fb) => runCreativeAnalysis(fb, true)}
-                  />
-                )}
+                  {/* Live Expandable Server Job Progress Card right inside Conversation */}
+                  {linkedJob &&
+                    (!TERMINAL_JOB_STATUSES.has(linkedJob.status) ||
+                      linkedJob.status === 'failed' ||
+                      linkedJob.id === primaryActiveJob?.id ||
+                      linkedJob.id === chatState.lastJobId) && (
+                      <ProductionProgressCard
+                        uiLocale={uiLocale}
+                        job={linkedJob}
+                        isRetrying={retryingJobId === linkedJob.id}
+                        isCancelling={cancellingJobId === linkedJob.id}
+                        onRetry={handleRetryJob}
+                        onCancel={handleCancelJob}
+                      />
+                    )}
 
-                {/* Inline Remotion Preview + Export + Open in Studio Card */}
-                {msg.id === latestProductionMessageId && compiledProject && (
-                  <ProductionPreviewCard
-                    uiLocale={uiLocale}
-                    projectId={projectId}
-                    compiledProject={compiledProject}
-                  />
-                )}
-              </div>
-            );
-          })}
+                  {/* Inline Friendly Storyboard Proposal Card */}
+                  {msg.id === latestPlanMessageId && plan && (
+                    <StoryboardApprovalCard
+                      uiLocale={uiLocale}
+                      plan={plan}
+                      isApproved={Boolean(compiledProject && compiledProject.sourcePlanId === plan.planId)}
+                      isProducing={hasBusyJob && chatState.stage === 'producing'}
+                      isRevising={hasBusyJob && chatState.stage === 'analyzing'}
+                      onApproveAndProduce={handleApproveAndProduce}
+                      onRequestChanges={(fb) => runCreativeAnalysisJob(fb, true)}
+                    />
+                  )}
 
-          {/* Fallback display if hydrated project had plan/compiledProject created directly in Studio without chat message */}
-          {!latestPlanMessageId && plan && (
-            <StoryboardApprovalCard
-              uiLocale={uiLocale}
-              plan={plan}
-              isApproved={Boolean(compiledProject && compiledProject.sourcePlanId === plan.planId)}
-              isProducing={isProducing}
-              isRevising={isAnalyzing}
-              onApproveAndProduce={handleApproveAndProduce}
-              onRequestChanges={(fb) => runCreativeAnalysis(fb, true)}
-            />
-          )}
-          {!latestProductionMessageId && compiledProject && (
-            <ProductionPreviewCard
-              uiLocale={uiLocale}
-              projectId={projectId}
-              compiledProject={compiledProject}
-            />
-          )}
+                  {/* Inline Remotion Preview + Client Export + Open in Studio Card */}
+                  {msg.id === latestProductionMessageId && compiledProject && (
+                    <ProductionPreviewCard
+                      uiLocale={uiLocale}
+                      projectId={projectId}
+                      compiledProject={compiledProject}
+                    />
+                  )}
+                </div>
+              );
+            })}
 
-          {/* Visible Analysis Progress Card */}
-          {isAnalyzing && (
-            <div className="p-4 rounded-2xl bg-[#0D1829] border border-cyan-400/30 space-y-2.5 max-w-xl">
-              <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-cyan-200">
-                <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
-                <span>
-                  {isAr ? 'يعمل المخرج الإبداعي على تحليل مشروعك...' : 'AI Creative Brain is designing your storyboard...'}
-                </span>
-              </div>
-              <div className="space-y-1 text-xs text-gray-300">
-                <div className={analysisStepIndex >= 1 ? 'text-cyan-300 font-medium' : 'text-gray-500'}>
-                  1. {isAr ? 'قراءة الفكرة وتحليل أصول العلامة التجارية' : 'Analyzing brief and attached brand visuals'}
-                </div>
-                <div className={analysisStepIndex >= 2 ? 'text-cyan-300 font-medium' : 'text-gray-500'}>
-                  2. {isAr ? 'ابتكار الرؤية البصرية وتوزيع المشاهد (DeepSeek V4 Pro)' : 'Devising narrative arc & visual direction (DeepSeek V4 Pro)'}
-                </div>
-                <div className={analysisStepIndex >= 3 ? 'text-cyan-300 font-medium' : 'text-gray-500'}>
-                  3. {isAr ? 'تجهيز لوحة القصة وتحديد الوسائط المطلوبة' : 'Assembling scenes, narration, and asset plan'}
-                </div>
-              </div>
-            </div>
-          )}
+            {/* Show unlinked active/recent server job (e.g., after reopening from another device mid-run) */}
+            {primaryActiveJob && !matchedJobIdsInMessages.has(primaryActiveJob.id) && (
+              <ProductionProgressCard
+                uiLocale={uiLocale}
+                job={primaryActiveJob}
+                isRetrying={retryingJobId === primaryActiveJob.id}
+                isCancelling={cancellingJobId === primaryActiveJob.id}
+                onRetry={handleRetryJob}
+                onCancel={handleCancelJob}
+              />
+            )}
 
-          {/* Visible Production Progress Card */}
-          {isProducing && (
-            <div className="p-4 rounded-2xl bg-[#0B1726] border border-emerald-400/30 space-y-2.5 max-w-xl">
-              <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-emerald-200">
-                <Loader2 className="w-4 h-4 animate-spin text-emerald-400" />
-                <span>{isAr ? 'جارٍ إنتاج الفيديو وتجهيز المعاينة...' : 'Producing media, voiceover, and motion sequence...'}</span>
-              </div>
-              <div className="space-y-1 text-xs text-gray-300">
-                <div className={productionStepIndex >= 1 ? 'text-emerald-300 font-medium' : 'text-gray-500'}>
-                  1. {isAr ? 'مطابقة أصولك واختيار أفضل اللقطات البصرية' : 'Binding your uploads & selecting top visual media'}
-                </div>
-                <div className={productionStepIndex >= 2 ? 'text-emerald-300 font-medium' : 'text-gray-500'}>
-                  2. {isAr ? 'توليد التعليق الصوتي وتنسيق المؤثرات الصوتية' : 'Synthesizing narration & aligning sound effects'}
-                </div>
-                <div className={productionStepIndex >= 3 ? 'text-emerald-300 font-medium' : 'text-gray-500'}>
-                  3. {isAr ? 'ترجمة الحركة الإخراجية وبناء معاينة Remotion' : 'Compiling cinematic motion & Remotion video preview'}
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div ref={chatEndRef} />
+            {/* Fallback display if hydrated project had plan/compiledProject without linked chat messages */}
+            {!latestPlanMessageId && plan && (
+              <StoryboardApprovalCard
+                uiLocale={uiLocale}
+                plan={plan}
+                isApproved={Boolean(compiledProject && compiledProject.sourcePlanId === plan.planId)}
+                isProducing={hasBusyJob && chatState.stage === 'producing'}
+                isRevising={hasBusyJob && chatState.stage === 'analyzing'}
+                onApproveAndProduce={handleApproveAndProduce}
+                onRequestChanges={(fb) => runCreativeAnalysisJob(fb, true)}
+              />
+            )}
+            {!latestProductionMessageId && compiledProject && (
+              <ProductionPreviewCard
+                uiLocale={uiLocale}
+                projectId={projectId}
+                compiledProject={compiledProject}
+              />
+            )}
+          </div>
         </div>
       </main>
 
-      {/* Sticky Bottom Composer + Attachment Tray */}
-      <footer className="sticky bottom-0 z-20 bg-[#070E1A]/95 backdrop-blur-md border-t border-white/10 px-4 sm:px-6 py-3.5">
+      {/* Jump to Latest Floating Pill (shown ONLY when scrolled up reading older messages) */}
+      {showScrollToBottom && (
+        <div className="relative z-20 flex justify-center h-0 pointer-events-none">
+          <button
+            type="button"
+            data-testid="jump-to-latest-btn"
+            onClick={() => scrollToBottom('smooth')}
+            className="pointer-events-auto -translate-y-11 px-3.5 py-1.5 rounded-full bg-[#0F1E36]/95 hover:bg-[#172B4B] border border-cyan-400/40 text-xs font-semibold text-cyan-200 shadow-lg shadow-black/60 flex items-center gap-1.5 transition-all"
+          >
+            <ArrowDown className="w-3.5 h-3.5" />
+            <span>{isAr ? 'العودة لأحدث رسالة' : 'Jump to latest'}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Fixed Responsive Composer Bar (Safe Area & Mobile Keyboard Friendly) */}
+      <footer className="shrink-0 z-20 bg-[#070E1A]/95 backdrop-blur-md border-t border-white/10 px-3 sm:px-5 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -939,7 +1412,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
               void handleSelectFiles(e.dataTransfer.files);
             }
           }}
-          className={`max-w-5xl mx-auto rounded-2xl p-3 sm:p-4 border transition-colors space-y-3 ${
+          className={`max-w-3xl mx-auto rounded-2xl p-2.5 sm:p-3.5 border transition-colors space-y-2.5 ${
             isDraggingOver
               ? 'bg-cyan-500/10 border-cyan-400'
               : 'bg-[#0C1628] border-white/10'
@@ -948,44 +1421,48 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
           {isDraggingOver && (
             <div className="text-xs font-semibold text-cyan-300 flex items-center gap-2">
               <UploadCloud className="w-4 h-4" />
-              <span>{isAr ? 'أفلت الملفات هنا لإرفاقها بالمشروع' : 'Drop files here to attach to project'}</span>
+              <span>{isAr ? 'أفلت الملفات هنا لإرفاقها بالمشروع' : 'Drop files here to attach to chat'}</span>
             </div>
           )}
 
-          {/* Attachments Row */}
+          {/* Attachments Row BEFORE Sending */}
           <AssetAttachmentTray
             uiLocale={uiLocale}
             attachments={chatState.attachments}
-            disabled={isAnalyzing || isProducing}
+            disabled={hasBusyJob}
             onSelectFiles={handleSelectFiles}
             onRemoveAttachment={handleRemoveAttachment}
             onChangeRole={handleChangeAttachmentRole}
+            onRetryAttachment={handleRetryAttachment}
+            onClipboardPasteClick={handleClipboardButtonClick}
+            onPreviewMedia={(att) => setPreviewModalAtt(att)}
           />
 
-          {/* Compact Preferences + Brief Textarea */}
-          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          {/* Compact Preferences Row (text-base on touch prevents iOS Safari input zoom) */}
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs">
             <select
               value={aspectRatio}
               onChange={(e) => setAspectRatio(e.target.value as CreativeAspectRatio)}
-              disabled={isAnalyzing || isProducing}
+              disabled={hasBusyJob}
               aria-label={isAr ? 'نسبة العرض' : 'Aspect Ratio'}
-              className="rounded-lg bg-[#070E1A] border border-white/10 px-2.5 py-1 text-gray-200 outline-none focus:border-cyan-400"
+              className="rounded-lg bg-[#070E1A] border border-white/10 px-2.5 py-1 text-base sm:text-xs text-gray-200 outline-none focus:border-cyan-400"
             >
-              <option value="16:9">16:9 {isAr ? 'عريض' : 'Landscape'}</option>
-              <option value="9:16">9:16 {isAr ? 'طولي ريلز' : 'Vertical'}</option>
-              <option value="1:1">1:1 {isAr ? 'مربع' : 'Square'}</option>
+              <option value="16:9">{isAr ? '16:9 يوتيوب' : '16:9 Landscape'}</option>
+              <option value="9:16">{isAr ? '9:16 ريلز' : '9:16 Vertical'}</option>
+              <option value="1:1">{isAr ? '1:1 مربع' : '1:1 Square'}</option>
             </select>
 
             <select
               value={durationSec}
               onChange={(e) => setDurationSec(Number(e.target.value))}
-              disabled={isAnalyzing || isProducing}
+              disabled={hasBusyJob}
               aria-label={isAr ? 'المدة' : 'Duration'}
-              className="rounded-lg bg-[#070E1A] border border-white/10 px-2.5 py-1 text-gray-200 outline-none focus:border-cyan-400"
+              className="rounded-lg bg-[#070E1A] border border-white/10 px-2.5 py-1 text-base sm:text-xs text-gray-200 outline-none focus:border-cyan-400"
             >
               {[15, 30, 45, 60].map((d) => (
                 <option key={d} value={d}>
-                  {d}s
+                  {d}
+                  {isAr ? ' ث' : 's'}
                 </option>
               ))}
             </select>
@@ -993,9 +1470,9 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
             <select
               value={contentLang}
               onChange={(e) => setContentLang(e.target.value as CreativeLanguage)}
-              disabled={isAnalyzing || isProducing}
+              disabled={hasBusyJob}
               aria-label={isAr ? 'لغة الفيديو' : 'Video Language'}
-              className="rounded-lg bg-[#070E1A] border border-white/10 px-2.5 py-1 text-gray-200 outline-none focus:border-cyan-400"
+              className="rounded-lg bg-[#070E1A] border border-white/10 px-2.5 py-1 text-base sm:text-xs text-gray-200 outline-none focus:border-cyan-400"
             >
               <option value="ar">{isAr ? 'محتوى عربي' : 'Arabic Video'}</option>
               <option value="en">{isAr ? 'محتوى إنجليزي' : 'English Video'}</option>
@@ -1004,10 +1481,11 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
             </select>
           </div>
 
+          {/* Prompt Composer Input */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void runCreativeAnalysis(
+              void runCreativeAnalysisJob(
                 composerText,
                 Boolean(plan && chatState.stage === 'awaiting_approval')
               );
@@ -1018,12 +1496,12 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
               data-testid="creation-chat-input"
               rows={2}
               value={composerText}
-              disabled={isAnalyzing || isProducing}
+              disabled={hasBusyJob}
               onChange={(e) => setComposerText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
-                  void runCreativeAnalysis(
+                  void runCreativeAnalysisJob(
                     composerText,
                     Boolean(plan && chatState.stage === 'awaiting_approval')
                   );
@@ -1031,23 +1509,91 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
               }}
               placeholder={
                 isAr
-                  ? 'صِف فكرة الفيديو، الجمهور المستهدف، والرسالة الرئيسية...'
-                  : 'Describe your video idea, target audience, and key message...'
+                  ? 'صِف فكرة الفيديو، أو الصق صورة بـ Ctrl+V، أو اكتب تعديلاتك...'
+                  : 'Describe your video idea, press Ctrl+V to paste screenshots, or ask for revisions...'
               }
-              className="flex-1 rounded-xl bg-[#070E1A] border border-white/15 focus:border-cyan-400 px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder-gray-500 outline-none resize-none"
+              className="flex-1 rounded-xl bg-[#070E1A] border border-white/15 focus:border-cyan-400 px-3.5 py-2 text-base sm:text-sm text-white placeholder-gray-500 outline-none resize-none leading-relaxed"
             />
             <button
               type="submit"
               data-testid="creation-chat-submit"
-              disabled={!composerText.trim() || isAnalyzing || isProducing}
-              className="px-4 py-3 rounded-xl bg-gradient-to-r from-[#00B4D8] to-blue-600 hover:from-[#00C4EB] hover:to-blue-500 text-white text-xs sm:text-sm font-bold flex items-center gap-2 shrink-0 shadow-lg shadow-cyan-950/50 transition-all disabled:opacity-40"
+              disabled={!composerText.trim() || hasBusyJob || hasBusyUpload}
+              className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#00B4D8] to-blue-600 hover:from-[#00C4EB] hover:to-blue-500 text-white text-xs sm:text-sm font-bold flex items-center gap-2 shrink-0 shadow-lg shadow-cyan-950/50 transition-all disabled:opacity-40"
             >
-              {isAnalyzing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-              <span className="hidden sm:inline">{isAr ? 'تحليل وتخطيط' : 'Plan Video'}</span>
+              {hasBusyJob ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              <span className="hidden sm:inline">
+                {plan && chatState.stage === 'awaiting_approval'
+                  ? isAr
+                    ? 'تحديث الخطة'
+                    : 'Revise'
+                  : isAr
+                    ? 'إرسال'
+                    : 'Send'}
+              </span>
             </button>
           </form>
         </div>
       </footer>
+
+      {/* Lightbox Media Preview Modal */}
+      {previewModalAtt && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setPreviewModalAtt(null)}
+        >
+          <div
+            className="relative max-w-2xl w-full rounded-2xl bg-[#0A1324] border border-white/15 p-4 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="text-sm font-bold text-white truncate" dir="auto">
+                {previewModalAtt.name}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewModalAtt(null)}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="rounded-xl overflow-hidden bg-black flex items-center justify-center max-h-[65vh]">
+              {previewModalAtt.mediaType === 'image' ? (
+                <img
+                  src={resolveChatMediaDisplayUrl(previewModalAtt.url, previewModalAtt.previewUrl)}
+                  alt={previewModalAtt.name}
+                  className="max-h-[62vh] object-contain"
+                />
+              ) : previewModalAtt.mediaType === 'video' ? (
+                <video
+                  src={resolveChatMediaDisplayUrl(previewModalAtt.url, previewModalAtt.previewUrl)}
+                  poster={previewModalAtt.mediaMetadata?.thumbnailDataUrl}
+                  controls
+                  autoPlay
+                  className="max-h-[62vh] w-full object-contain"
+                />
+              ) : previewModalAtt.mediaType === 'audio' ? (
+                <div className="p-8 w-full">
+                  <audio
+                    controls
+                    src={resolveChatMediaDisplayUrl(previewModalAtt.url, previewModalAtt.previewUrl)}
+                    className="w-full"
+                  />
+                </div>
+              ) : (
+                <div className="p-6 text-xs text-gray-200 whitespace-pre-wrap max-h-[60vh] overflow-y-auto" dir="auto">
+                  {previewModalAtt.extractedTextSnippet || previewModalAtt.name}
+                </div>
+              )}
+            </div>
+            {(isAr ? previewModalAtt.analysisSummaryAr : previewModalAtt.analysisSummaryEn) && (
+              <div className="text-xs text-cyan-200 bg-cyan-500/10 border border-cyan-400/20 rounded-xl p-2.5" dir="auto">
+                {isAr ? previewModalAtt.analysisSummaryAr : previewModalAtt.analysisSummaryEn}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

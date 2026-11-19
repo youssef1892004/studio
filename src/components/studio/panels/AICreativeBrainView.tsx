@@ -204,14 +204,21 @@ export function AICreativeBrainView({
       };
       const filtered = existingHistory.filter((item) => item.planId !== nextPlan.planId);
 
-      studio.setAiMetadata({
-        ...(studio.aiMetadata || {}),
-        generationPrompt: sharedBrief.trim(),
-        creativeDirection: nextPlan.creativeDirection.overallCreativeConcept,
-        generatedAt: nextPlan.createdAt,
-        creativeProductionPlan: nextPlan,
-        compiledCreativeProject: nextCompiled || undefined,
-        creativePlanHistory: [historyEntry, ...filtered].slice(0, 10),
+      studio.setAiMetadata((prev) => {
+        const prevHist = prev?.creativePlanHistory || existingHistory;
+        const nextHist = [
+          historyEntry,
+          ...prevHist.filter((item) => item.planId !== nextPlan.planId),
+        ].slice(0, 10);
+        return {
+          ...(prev || {}),
+          generationPrompt: sharedBrief.trim(),
+          creativeDirection: nextPlan.creativeDirection.overallCreativeConcept,
+          generatedAt: nextPlan.createdAt,
+          creativeProductionPlan: nextPlan,
+          compiledCreativeProject: nextCompiled || undefined,
+          creativePlanHistory: nextHist,
+        };
       });
 
       if (showToast) {

@@ -53,6 +53,7 @@ export interface RemotionWebExportCardProps {
   timelineItems?: TimelineItem[];
   title?: string;
   className?: string;
+  uiLocale?: 'ar' | 'en';
 }
 
 export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
@@ -60,7 +61,9 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
   timelineItems = EMPTY_TIMELINE_ITEMS,
   title = 'Muejam Browser Render',
   className = '',
+  uiLocale = 'ar',
 }) => {
+  const isAr = uiLocale === 'ar';
   const [browserCompat, setBrowserCompat] = useState<{
     canRender: boolean;
     issues: Array<{ message: string; severity: string }>;
@@ -310,21 +313,25 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
 
   return (
     <div
-      className={`p-6 rounded-2xl bg-slate-900/90 border border-slate-800 shadow-xl flex flex-col gap-6 text-white ${className}`}
-      dir="rtl"
+      className={`p-5 rounded-2xl bg-slate-900/90 border border-slate-800 shadow-xl flex flex-col gap-5 text-white ${className}`}
+      dir={isAr ? 'rtl' : 'ltr'}
     >
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
         <div>
-          <div className="flex items-center gap-2 text-cyan-400 font-semibold text-sm mb-1">
+          <div className="flex items-center gap-2 text-cyan-400 font-semibold text-xs mb-1">
             <Sparkles className="w-4 h-4" />
-            <span>Remotion Phase 2: Client-Side MP4 Export</span>
+            <span>{isAr ? 'تصدير MP4 داخل المتصفح' : 'Browser-Runtime MP4 Export'}</span>
           </div>
-          <h2 className="text-xl font-bold text-white flex items-center gap-2">
-            رندرة وتصدير الفيديو مباشرة داخل المتصفح (@remotion/web-renderer)
+          <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+            {isAr
+              ? 'رندرة وتصدير الفيديو مباشرة داخل المتصفح'
+              : 'Render & Export MP4 Locally in Browser (@remotion/web-renderer)'}
           </h2>
-          <p className="text-xs text-slate-400 mt-1">
-            تصدير الفيديو بصيغة MP4 (H.264 / AAC) محلياً عبر WebCodecs دون الحاجة إلى خادم رندرة سحابي.
+          <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+            {isAr
+              ? 'مرحلة تصدير MP4 تعمل محلياً عبر متصفحك (WebCodecs) وتحتاج بقاء هذه الصفحة مفتوحة أثناء الترميز؛ بينما إنتاج القصة والوسائط والصوت محفوظ على الخادم.'
+              : 'Browser runtime encoding via WebCodecs (H.264 / AAC). Keep this tab open during encoding; your planned storyboard and cloud media assets remain safely saved on the server.'}
           </p>
         </div>
 
@@ -333,21 +340,26 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
           {checkingCompat ? (
             <span className="flex items-center gap-1.5 px-3 py-1 bg-slate-800 text-slate-300 text-xs rounded-full">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
-              جاري فحص التوافق...
+              {isAr ? 'جاري فحص التوافق...' : 'Checking compatibility...'}
             </span>
           ) : browserCompat?.canRender ? (
             <span className="flex items-center gap-1.5 px-3 py-1 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs rounded-full font-medium">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              WebCodecs متاح ({browserCompat.videoCodec?.toUpperCase()} / {browserCompat.audioCodec?.toUpperCase()})
+              {isAr
+                ? `WebCodecs متاح (${browserCompat.videoCodec?.toUpperCase()} / ${browserCompat.audioCodec?.toUpperCase()})`
+                : `WebCodecs Ready (${browserCompat.videoCodec?.toUpperCase()} / ${browserCompat.audioCodec?.toUpperCase()})`}
             </span>
           ) : (
             <span className="flex items-center gap-1.5 px-3 py-1 bg-red-500/10 text-red-400 border border-red-500/20 text-xs rounded-full font-medium">
               <AlertTriangle className="w-3.5 h-3.5" />
-              WebCodecs غير مدعوم
+              {isAr ? 'WebCodecs غير مدعوم في هذا المتصفح' : 'WebCodecs Unavailable'}
             </span>
           )}
 
-          <span className="px-3 py-1 bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 text-xs rounded-full font-mono">
+          <span
+            dir="ltr"
+            className="px-3 py-1 bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 text-xs rounded-full font-mono"
+          >
             {width}x{height} @ {fps}fps
           </span>
         </div>
@@ -357,41 +369,54 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
       {projectCompat && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
           <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800/60 flex items-center gap-2.5">
-            <Video className="w-4 h-4 text-cyan-400" />
+            <Video className="w-4 h-4 text-cyan-400 shrink-0" />
             <div>
-              <div className="text-slate-400 font-medium">المسارات المرئية</div>
+              <div className="text-slate-400 font-medium">{isAr ? 'المسارات المرئية' : 'Visual Tracks'}</div>
               <div className="text-white font-semibold mt-0.5">
-                {projectCompat.stats.videoClips + projectCompat.stats.imageClips + projectCompat.stats.textClips} مقاطع
+                {projectCompat.stats.videoClips + projectCompat.stats.imageClips + projectCompat.stats.textClips}{' '}
+                {isAr ? 'مقاطع' : 'clips'}
               </div>
             </div>
           </div>
 
           <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800/60 flex items-center gap-2.5">
-            <Mic className="w-4 h-4 text-emerald-400" />
+            <Mic className="w-4 h-4 text-emerald-400 shrink-0" />
             <div>
-              <div className="text-slate-400 font-medium">التعليق الصوتي</div>
+              <div className="text-slate-400 font-medium">{isAr ? 'التعليق الصوتي' : 'Voiceover'}</div>
               <div className="text-white font-semibold mt-0.5">
-                {projectCompat.stats.hasVoiceover ? 'متزامن (ElevenLabs)' : 'لا يوجد صوت'}
+                {projectCompat.stats.hasVoiceover
+                  ? isAr
+                    ? 'متزامن (ElevenLabs)'
+                    : 'Synced (ElevenLabs)'
+                  : isAr
+                    ? 'بدون تعليق'
+                    : 'None'}
               </div>
             </div>
           </div>
 
           <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800/60 flex items-center gap-2.5">
-            <Music className="w-4 h-4 text-purple-400" />
+            <Music className="w-4 h-4 text-purple-400 shrink-0" />
             <div>
-              <div className="text-slate-400 font-medium">الموسيقى والمؤثرات</div>
+              <div className="text-slate-400 font-medium">{isAr ? 'الصوت والمؤثرات' : 'Audio & SFX'}</div>
               <div className="text-white font-semibold mt-0.5">
-                {projectCompat.stats.hasBackgroundMusic ? 'موسيقى خلفية' : 'مؤثرات فقط'}
+                {projectCompat.stats.hasBackgroundMusic
+                  ? isAr
+                    ? 'موسيقى خلفية'
+                    : 'Music + SFX'
+                  : isAr
+                    ? 'مؤثرات متزامنة'
+                    : 'Synced SFX'}
               </div>
             </div>
           </div>
 
           <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800/60 flex items-center gap-2.5">
-            <FileCheck className="w-4 h-4 text-amber-400" />
+            <FileCheck className="w-4 h-4 text-amber-400 shrink-0" />
             <div>
-              <div className="text-slate-400 font-medium">مدة المشروع</div>
+              <div className="text-slate-400 font-medium">{isAr ? 'مدة الفيديو' : 'Duration'}</div>
               <div className="text-white font-semibold mt-0.5">
-                {projectCompat.stats.estimatedDurationSec.toFixed(1)} ثانية
+                {projectCompat.stats.estimatedDurationSec.toFixed(1)}{isAr ? ' ثانية' : 's'}
               </div>
             </div>
           </div>
@@ -404,10 +429,11 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
           <div className="font-semibold text-slate-300 flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-cyan-400">
               <FileCheck className="w-3.5 h-3.5" />
-              فحص وصول أصول الوسائط وسياسة CORS (Wasabi & Storage):
+              {isAr ? 'جاهزية وسائط التخزين السحابي:' : 'Cloud Asset Readiness (Proxy & CORS):'}
             </span>
             <span className="text-[11px] text-slate-400">
-              {probedAssets.filter((a) => a.accessible).length}/{probedAssets.length} وسائط مؤكدة
+              {probedAssets.filter((a) => a.accessible).length}/{probedAssets.length}{' '}
+              {isAr ? 'وسائط جاهزة' : 'verified'}
             </span>
           </div>
           <div className="flex flex-col gap-1.5">
@@ -453,7 +479,7 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
         <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col gap-2.5 text-xs">
           <div className="font-semibold text-slate-300 flex items-center gap-2">
             <Info className="w-4 h-4 text-cyan-400" />
-            <span>تقرير توافق المستند والعناصر البصرية (Compatibility Analyzer):</span>
+            <span>{isAr ? 'تقرير توافق التصدير داخل المتصفح:' : 'Browser Export Compatibility Report:'}</span>
           </div>
           <div className="flex flex-col gap-1.5 max-h-36 overflow-y-auto pl-1">
             {projectCompat.issues.map((issue) => (
@@ -476,9 +502,12 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
                 )}
                 <div>
                   <span className="font-semibold">{issue.feature}: </span>
-                  <span>{issue.messageAr}</span>
+                  <span>{isAr ? issue.messageAr : issue.messageEn}</span>
                   {issue.recommendedAction && (
-                    <span className="block text-[11px] opacity-80 mt-0.5">إجراء: {issue.recommendedAction}</span>
+                    <span className="block text-[11px] opacity-80 mt-0.5">
+                      {isAr ? 'إجراء: ' : 'Action: '}
+                      {issue.recommendedAction}
+                    </span>
                   )}
                 </div>
               </div>
@@ -494,14 +523,22 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
             <span className="font-semibold text-cyan-300 flex items-center gap-2">
               <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
               <span>
-                المرحلة:{' '}
+                {isAr ? 'المرحلة: ' : 'Phase: '}
                 {!progress || progress.phase === 'preparing'
-                  ? 'جاري تجهيز المشروع والمحرك...'
+                  ? isAr
+                    ? 'جاري تجهيز المشروع والمحرك...'
+                    : 'Preparing composition & encoder...'
                   : progress.phase === 'checking_compat'
-                  ? 'فحص توافق الوسائط والمؤثرات...'
+                  ? isAr
+                    ? 'فحص توافق الوسائط والمؤثرات...'
+                    : 'Verifying media & codec compatibility...'
                   : progress.phase === 'rendering'
-                  ? 'جاري رسم وتشفير الإطارات'
-                  : 'جاري إنهاء وتجميع ملف MP4...'}
+                  ? isAr
+                    ? 'جاري رسم وتشفير الإطارات'
+                    : 'Rendering & encoding frames'
+                  : isAr
+                    ? 'جاري إنهاء وتجميع ملف MP4...'
+                    : 'Finalizing MP4 container...'}
               </span>
             </span>
             <span className="font-mono text-cyan-400 font-bold text-sm">{percent}%</span>
@@ -517,17 +554,26 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
 
           <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono">
             <span>
-              الإطارات المشفرة: {progress?.encodedFrames ?? 0} / {progress?.totalFrames ?? Math.round((duration || 10) * (fps || 30))}
+              {isAr ? 'الإطارات المشفرة: ' : 'Encoded frames: '}
+              {progress?.encodedFrames ?? 0} / {progress?.totalFrames ?? Math.round((duration || 10) * (fps || 30))}
             </span>
             {progress && progress.renderEstimatedTime > 0 && (
-              <span>الوقت المتبقي التقريبي: {Math.round(progress.renderEstimatedTime)} ثانية</span>
+              <span>
+                {isAr
+                  ? `الوقت المتبقي التقريبي: ${Math.round(progress.renderEstimatedTime)} ثانية`
+                  : `Est. remaining: ${Math.round(progress.renderEstimatedTime)}s`}
+              </span>
             )}
           </div>
 
           {/* Background tab warning */}
           <div className="p-2.5 rounded-lg bg-cyan-950/30 border border-cyan-800/30 text-[11px] text-cyan-200 flex items-center gap-2">
             <Info className="w-4 h-4 text-cyan-400 shrink-0" />
-            <span>نصيحة: إبقاء هذا التبويب نشطاً وفي الواجهة يضمن أقصى سرعة لرندرة WebCodecs داخل المتصفح.</span>
+            <span>
+              {isAr
+                ? 'تنبيه: تصدير MP4 يعمل محلياً داخل هذا التبويب (Browser Runtime). أبقِ التبويب مفتوحاً حتى يكتمل التحميل.'
+                : 'Notice: MP4 encoding runs locally inside this active browser tab. Keep this tab open until encoding completes.'}
+            </span>
           </div>
         </div>
       )}
@@ -546,9 +592,13 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
           <div className="flex items-center gap-3">
             <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0" />
             <div>
-              <div className="font-bold text-sm text-white">اكتمل التصدير بنجاح داخل المتصفح!</div>
+              <div className="font-bold text-sm text-white">
+                {isAr ? 'اكتمل التصدير بنجاح داخل المتصفح!' : 'Browser MP4 Export Complete!'}
+              </div>
               <div className="text-xs text-emerald-300 mt-0.5">
-                الحجم: {(exportResult.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB | الإطارات: {exportResult.totalFrames} | استغرق: {(exportResult.durationMs / 1000).toFixed(1)} ثانية
+                {isAr
+                  ? `الحجم: ${(exportResult.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB | الإطارات: ${exportResult.totalFrames} | استغرق: ${(exportResult.durationMs / 1000).toFixed(1)} ثانية`
+                  : `Size: ${(exportResult.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB | Frames: ${exportResult.totalFrames} | Took: ${(exportResult.durationMs / 1000).toFixed(1)}s`}
               </div>
             </div>
           </div>
@@ -558,15 +608,16 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
             className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-2 shadow-lg shadow-emerald-950/50"
           >
             <Download className="w-4 h-4" />
-            تحميل ملف MP4
+            {isAr ? 'تحميل ملف MP4' : 'Download MP4'}
           </button>
         </div>
       )}
 
       {/* Action Buttons */}
-      <div className="flex items-center justify-between gap-4 pt-2">
+      <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
         <div className="text-xs text-slate-400">
-          محرك التصدير: <span className="text-slate-200 font-mono">renderMediaOnWeb()</span> (WebCodecs + Mediabunny)
+          {isAr ? 'محرك التصدير بالمتصفح: ' : 'Browser Export Engine: '}
+          <span className="text-slate-200 font-mono">renderMediaOnWeb()</span> (WebCodecs)
         </div>
 
         <div className="flex items-center gap-3">
@@ -580,12 +631,20 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
                 <Loader2 className="w-4 h-4 animate-spin text-cyan-400 shrink-0" />
                 <span>
                   {!progress || progress.phase === 'preparing' || progress.phase === 'checking_compat'
-                    ? 'جاري تجهيز التصدير...'
+                    ? isAr
+                      ? 'جاري تجهيز التصدير...'
+                      : 'Preparing export...'
                     : progress.phase === 'rendering'
-                    ? `جاري رندرة وتشفير الإطارات (${percent}%)`
+                    ? isAr
+                      ? `جاري رندرة وتشفير الإطارات (${percent}%)`
+                      : `Encoding frames (${percent}%)`
                     : progress.phase === 'finalizing'
-                    ? 'جاري إنهاء وتجميع ملف MP4...'
-                    : 'جاري التصدير...'}
+                    ? isAr
+                      ? 'جاري إنهاء وتجميع ملف MP4...'
+                      : 'Finalizing MP4...'
+                    : isAr
+                      ? 'جاري التصدير...'
+                      : 'Exporting...'}
                 </span>
               </button>
               <button
@@ -594,7 +653,7 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
                 className="px-4 py-2.5 bg-red-950/80 hover:bg-red-900 text-red-200 border border-red-800/50 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer shadow-md"
               >
                 <XCircle className="w-4 h-4 text-red-400 shrink-0" />
-                <span>إلغاء التصدير</span>
+                <span>{isAr ? 'إلغاء التصدير' : 'Cancel Export'}</span>
               </button>
             </>
           ) : (
@@ -613,12 +672,12 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
               {checkingCompat ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin text-cyan-400 shrink-0" />
-                  <span>جاري فحص التوافق...</span>
+                  <span>{isAr ? 'جاري فحص التوافق...' : 'Checking compatibility...'}</span>
                 </>
               ) : (
                 <>
                   <Play className="w-4 h-4 fill-current shrink-0" />
-                  <span>تصدير MP4 في المتصفح (Render with Remotion)</span>
+                  <span>{isAr ? 'تصدير MP4 في المتصفح' : 'Export MP4 in Browser'}</span>
                 </>
               )}
             </button>

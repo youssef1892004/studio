@@ -72,7 +72,8 @@ export const ProductionPreviewCard: React.FC<ProductionPreviewCardProps> = ({
             <div className="text-[11px] text-gray-400 flex flex-wrap items-center gap-2 mt-0.5">
               <span className="inline-flex items-center gap-1">
                 <Film className="w-3 h-3 text-cyan-400" />
-                {compiledProject.scenes.length} {isAr ? 'مشاهد' : 'scenes'} ({compiledProject.totalDurationSec}s)
+                {compiledProject.scenes.length} {isAr ? 'مشاهد' : 'scenes'} ({compiledProject.totalDurationSec}
+                {isAr ? ' ث' : 's'})
               </span>
               {stats.boundVisuals > 0 && (
                 <span className="inline-flex items-center gap-1">
@@ -123,7 +124,8 @@ export const ProductionPreviewCard: React.FC<ProductionPreviewCardProps> = ({
                 : 'bg-white/5 text-gray-300 border-white/10 hover:bg-white/10'
             }`}
           >
-            #{sc.sceneNumber} ({sc.durationSec}s)
+            #{sc.sceneNumber} ({sc.durationSec}
+            {isAr ? ' ث' : 's'})
           </button>
         ))}
       </div>
@@ -134,6 +136,7 @@ export const ProductionPreviewCard: React.FC<ProductionPreviewCardProps> = ({
           key={`chat_preview_${activeDoc.id}_${activeTimelineItems.length}`}
           document={activeDoc}
           timelineItems={activeTimelineItems}
+          uiLocale={uiLocale}
           showCustomControls
         />
       </div>
@@ -153,8 +156,8 @@ export const ProductionPreviewCard: React.FC<ProductionPreviewCardProps> = ({
                 ? 'إخفاء نافذة التصدير'
                 : 'Hide Export Panel'
               : isAr
-                ? 'تصدير MP4 مباشر'
-                : 'Export MP4'}
+                ? 'تصدير MP4 داخل المتصفح'
+                : 'Export MP4 in Browser'}
           </span>
         </button>
 
@@ -176,6 +179,7 @@ export const ProductionPreviewCard: React.FC<ProductionPreviewCardProps> = ({
             document={activeDoc}
             timelineItems={activeTimelineItems}
             title={activeDoc.name}
+            uiLocale={uiLocale}
           />
         </div>
       )}
