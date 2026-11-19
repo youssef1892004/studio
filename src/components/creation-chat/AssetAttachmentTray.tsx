@@ -150,11 +150,11 @@ export const AssetAttachmentTray: React.FC<AssetAttachmentTrayProps> = ({
         data-testid="creation-chat-file-input"
       />
 
-      {/* Attached Files Preview Strip inside Composer BEFORE sending */}
+      {/* Attached Files Preview Strip inside Composer BEFORE sending (sleek horizontal strip, no vertical nested scroll) */}
       {attachments.length > 0 && (
         <div
           data-testid="attachment-preview-tray"
-          className="flex flex-wrap gap-2 max-h-40 overflow-y-auto pe-1 pb-1"
+          className="flex flex-nowrap gap-2 overflow-x-auto pb-1"
         >
           {attachments.map((att) => {
             const isBusy = att.status === 'uploading' || att.status === 'analyzing';
@@ -166,7 +166,7 @@ export const AssetAttachmentTray: React.FC<AssetAttachmentTrayProps> = ({
               <div
                 key={att.id}
                 data-testid={`attachment-item-${att.name}`}
-                className="group relative flex items-start gap-2.5 p-2 pe-8 rounded-xl bg-[#091322] border border-white/10 w-full sm:w-auto sm:min-w-[235px] sm:max-w-[310px]"
+                className="group relative flex items-start gap-2 p-2 pe-7 rounded-xl bg-[#091322] border border-white/10 shrink-0 w-56 sm:w-64"
               >
                 <AttachmentThumb
                   att={att}
