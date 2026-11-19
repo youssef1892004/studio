@@ -9,6 +9,7 @@ export interface LLMCompletionOptions {
   timeoutMs?: number;
   model?: string;
   deferJsonValidation?: boolean;
+  signal?: AbortSignal;
 }
 
 export interface LLMCompletionResult {

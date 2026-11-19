@@ -48,7 +48,12 @@ export class DeepSeekProvider implements ILLMProvider {
           temperature,
           ...(typeof options?.maxTokens === 'number' ? { max_tokens: options.maxTokens } : {}),
         },
-        options?.timeoutMs ? { timeout: options.timeoutMs } : undefined
+        options?.timeoutMs || options?.signal
+          ? {
+              ...(options?.timeoutMs ? { timeout: options.timeoutMs } : {}),
+              ...(options?.signal ? { signal: options.signal } : {}),
+            }
+          : undefined
       );
 
       return {
@@ -74,6 +79,9 @@ export class DeepSeekProvider implements ILLMProvider {
       }
       return result;
     } catch (error) {
+      if (options?.signal?.aborted) {
+        throw error;
+      }
       console.error("[DeepSeekProvider] First attempt failed:", error);
       console.log("[DeepSeekProvider] Retrying once...");
 

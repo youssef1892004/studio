@@ -52,9 +52,29 @@ export async function POST(request: NextRequest) {
             try { existingBlocks = JSON.parse(existingBlocks); } catch {}
         }
 
-        const mergedBlocks = (typeof existingBlocks === 'object' && !Array.isArray(existingBlocks))
+        const isPlainObj = (val: unknown): val is Record<string, any> =>
+            Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+
+        let mergedBlocks: any = isPlainObj(existingBlocks) && isPlainObj(blocksJson)
             ? { ...existingBlocks, ...blocksJson }
             : blocksJson;
+
+        // Preserve nested aiMetadata & assetAnalyses keys safely across concurrent writers
+        if (isPlainObj(existingBlocks) && isPlainObj(blocksJson) && (isPlainObj(existingBlocks.aiMetadata) || isPlainObj(blocksJson.aiMetadata))) {
+            const existingMeta = isPlainObj(existingBlocks.aiMetadata) ? existingBlocks.aiMetadata : {};
+            const incomingMeta = isPlainObj(blocksJson.aiMetadata) ? blocksJson.aiMetadata : {};
+            mergedBlocks = {
+                ...mergedBlocks,
+                aiMetadata: {
+                    ...existingMeta,
+                    ...incomingMeta,
+                    assetAnalyses: {
+                        ...(isPlainObj(existingMeta.assetAnalyses) ? existingMeta.assetAnalyses : {}),
+                        ...(isPlainObj(incomingMeta.assetAnalyses) ? incomingMeta.assetAnalyses : {}),
+                    },
+                },
+            };
+        }
 
         const response = await executeGraphQL<any>({
             query: UPDATE_PROJECT_BLOCKS,

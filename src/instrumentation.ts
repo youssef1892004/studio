@@ -14,5 +14,14 @@ export async function register() {
       distinctId: 'system',
       event: 'backend_started'
     });
+
+    if (process.env.NEXT_PHASE !== 'phase-production-build') {
+      try {
+        const { CreationJobRunner } = await import('@/server/creation-chat/CreationJobRunner');
+        CreationJobRunner.ensureStarted();
+      } catch (err) {
+        console.warn('[Instrumentation] Failed to bootstrap CreationJobRunner:', err);
+      }
+    }
   }
 }

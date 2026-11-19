@@ -8,6 +8,7 @@ export interface VoiceGenerationOptions {
   text: string;
   voiceId: string;
   modelId?: string;
+  signal?: AbortSignal;
 }
 
 export interface IVoiceProvider {

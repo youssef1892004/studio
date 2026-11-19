@@ -546,16 +546,101 @@ export type CreationChatAttachmentRole =
   | 'music'
   | 'reference';
 
+export type CreationAttachmentAnalysisStage =
+  | 'received'
+  | 'uploading'
+  | 'analyzing_image'
+  | 'extracting_identity'
+  | 'analyzing_video'
+  | 'ready'
+  | 'error';
+
+export type CreationJobStepKey =
+  | 'understanding_brief'
+  | 'analyzing_attachments'
+  | 'building_creative_vision'
+  | 'designing_storyboard'
+  | 'searching_visual_assets'
+  | 'preparing_scenes'
+  | 'motion_and_camera'
+  | 'generating_voiceover'
+  | 'generating_sfx'
+  | 'syncing_audio'
+  | 'assembling_video'
+  | 'preparing_preview';
+
+export type CreationJobStepStatus = 'pending' | 'running' | 'completed' | 'failed';
+
+export interface CreationJobStep {
+  key: CreationJobStepKey;
+  labelAr: string;
+  labelEn: string;
+  status: CreationJobStepStatus;
+  progressPercent?: number;
+  detailAr?: string;
+  detailEn?: string;
+  startedAt?: string;
+  endedAt?: string;
+  errorMessage?: string;
+}
+
+export type CreationProductionJobType = 'creative_analysis' | 'video_production';
+
+export type CreationProductionJobStatus =
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancel_requested'
+  | 'cancelled';
+
+export interface CreationProductionJobRecord {
+  id: string;
+  projectId: string;
+  userId: string;
+  jobType: CreationProductionJobType;
+  status: CreationProductionJobStatus;
+  executionMode: 'server_worker';
+  idempotencyKey?: string;
+  currentStepKey?: CreationJobStepKey | null;
+  progressPercent: number;
+  steps: CreationJobStep[];
+  inputPayload: Record<string, any>;
+  checkpoint?: Record<string, any> | null;
+  resultSummary?: Record<string, any> | null;
+  errorCode?: string | null;
+  errorMessage?: string | null;
+  workerId?: string | null;
+  workerLease?: string | null;
+  retryCount: number;
+  createdAt: string;
+  startedAt?: string | null;
+  updatedAt: string;
+  completedAt?: string | null;
+}
+
 export interface CreationChatAttachment {
   id: string;
   assetId?: string;
   name: string;
   url: string;
+  previewUrl?: string;
   mimeType: string;
   mediaType: 'image' | 'video' | 'audio' | 'reference';
   role: CreationChatAttachmentRole;
   sizeBytes?: number;
   status: 'uploading' | 'analyzing' | 'ready' | 'error';
+  analysisStage?: CreationAttachmentAnalysisStage;
+  analysisSummaryAr?: string;
+  analysisSummaryEn?: string;
+  mediaMetadata?: {
+    width?: number;
+    height?: number;
+    durationSec?: number;
+    aspectRatio?: string;
+    thumbnailDataUrl?: string;
+    videoStyleProfile?: Record<string, any>;
+  };
   errorMessage?: string;
   extractedTextSnippet?: string;
   analysis?: AssetVisionAnalysis;
@@ -577,12 +662,15 @@ export interface CreationChatMessage {
   createdAt: string;
   attachments?: CreationChatAttachment[];
   planId?: string;
+  jobId?: string;
   revisionNote?: string;
 }
 
 export interface CreationChatState {
   version: '1.0';
   stage: CreationChatStage;
+  activeJobId?: string;
+  lastJobId?: string;
   activeBrief?: {
     brief: string;
     targetAudience?: string;

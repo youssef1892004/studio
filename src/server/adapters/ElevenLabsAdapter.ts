@@ -34,10 +34,11 @@ export class ElevenLabsAdapter implements IVoiceProvider {
   }
 
   async generateSpeech(options: VoiceGenerationOptions): Promise<Buffer> {
-    const { text, voiceId, modelId = "eleven_multilingual_v2" } = options;
+    const { text, voiceId, modelId = "eleven_multilingual_v2", signal } = options;
 
     const res = await fetch(`${this.baseUrl}/text-to-speech/${voiceId}`, {
       method: "POST",
+      signal,
       headers: {
         "xi-api-key": this.apiKey,
         "Content-Type": "application/json",

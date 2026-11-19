@@ -42,7 +42,26 @@ export type CreativeBrainErrorCode =
   | 'PROVIDER_NOT_CONFIGURED'
   | 'MODEL_MISMATCH'
   | 'LLM_REQUEST_FAILED'
-  | 'SCHEMA_VALIDATION_FAILED';
+  | 'SCHEMA_VALIDATION_FAILED'
+  | 'CANCELLED';
+
+export interface CreativeBrainPlanCheckpoint {
+  macro: Stage1MacroOutput;
+  timedBeats: Array<Stage1SceneBeatSeed & { startTimeSec: number; endTimeSec: number }>;
+  timeCursor: number;
+  expandedScenes: CreativeScenePlan[];
+  acc: UsageAccumulator;
+}
+
+export interface CreativeBrainProgressEvent {
+  stage: 'vision_started' | 'vision_completed' | 'storyboard_started' | 'storyboard_progress' | 'storyboard_completed';
+  completedScenes: number;
+  totalScenes: number;
+  progressPercent?: number;
+  detailAr: string;
+  detailEn: string;
+  checkpoint?: CreativeBrainPlanCheckpoint;
+}
 
 export const CREATIVE_BRAIN_TARGET_MODEL = 'deepseek-v4-pro';
 
@@ -259,15 +278,19 @@ async function invokeValidatedJsonStep<T>(params: {
   maxAttempts: number;
   temperature: number;
   timeoutMs: number;
+  signal?: AbortSignal;
   acc: UsageAccumulator;
   validateFn: (parsed: any) => CreativePlanValidationError[];
   stepLabel: string;
 }): Promise<T> {
-  const { provider, requestedModel, baseMessages, maxAttempts, temperature, timeoutMs, acc, validateFn, stepLabel } = params;
+  const { provider, requestedModel, baseMessages, maxAttempts, temperature, timeoutMs, signal, acc, validateFn, stepLabel } = params;
   let currentMessages = baseMessages;
   let lastErrors: CreativePlanValidationError[] = [];
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (signal?.aborted) {
+      throw new CreativeBrainError('CANCELLED', `[${stepLabel}] Job cancelled before LLM attempt ${attempt}.`);
+    }
     acc.attempts++;
     let llmResult: LLMCompletionResult;
     try {
@@ -277,6 +300,7 @@ async function invokeValidatedJsonStep<T>(params: {
           temperature: attempt === 1 ? temperature : 0.35,
           maxTokens: 16384,
           timeoutMs,
+          signal,
           deferJsonValidation: true,
         });
       } else {
@@ -286,11 +310,15 @@ async function invokeValidatedJsonStep<T>(params: {
           temperature: attempt === 1 ? temperature : 0.35,
           maxTokens: 16384,
           timeoutMs,
+          signal,
           deferJsonValidation: true,
         });
         llmResult = { content, latencyMs: Date.now() - startedAt };
       }
     } catch (err: any) {
+      if (signal?.aborted || err?.name === 'AbortError') {
+        throw new CreativeBrainError('CANCELLED', `[${stepLabel}] Job cancelled during LLM call.`);
+      }
       lastErrors = [{ path: stepLabel, message: err?.message || String(err) }];
       if (attempt === maxAttempts) {
         throw new CreativeBrainError(
@@ -389,6 +417,9 @@ export class CreativeBrainService {
       timeoutMs?: number;
       requestedModel?: string;
       provider?: ILLMProvider;
+      signal?: AbortSignal;
+      onEvent?: (ev: CreativeBrainProgressEvent) => Promise<void> | void;
+      resumeCheckpoint?: CreativeBrainPlanCheckpoint | null;
     }
   ): Promise<GenerateProductionPlanResult> {
     const brief = (rawInput.brief || '').trim();
@@ -397,6 +428,10 @@ export class CreativeBrainService {
         'INVALID_INPUT',
         'A descriptive video brief (at least 5 characters) is required.'
       );
+    }
+
+    if (options?.signal?.aborted) {
+      throw new CreativeBrainError('CANCELLED', 'Creative plan generation cancelled.');
     }
 
     const apiKey = process.env.DEEPSEEK_API_KEY || '';
@@ -424,36 +459,57 @@ export class CreativeBrainService {
     const temperature = typeof options?.temperature === 'number' ? options.temperature : 0.65;
     const timeoutMs = typeof options?.timeoutMs === 'number' ? options.timeoutMs : 180000;
 
-    const acc: UsageAccumulator = {
-      promptTokens: 0,
-      completionTokens: 0,
-      reasoningTokens: 0,
-      totalTokens: 0,
-      latencyMs: 0,
-      attempts: 0,
-      provider: 'deepseek',
-      requestedModel,
-      returnedModel: '',
-    };
+    const resume = options?.resumeCheckpoint || null;
+    const acc: UsageAccumulator = resume?.acc
+      ? { ...resume.acc, requestedModel }
+      : {
+          promptTokens: 0,
+          completionTokens: 0,
+          reasoningTokens: 0,
+          totalTokens: 0,
+          latencyMs: 0,
+          attempts: 0,
+          provider: 'deepseek',
+          requestedModel,
+          returnedModel: '',
+        };
 
-    // Stage 1: Macro Creative Direction + Dynamic Storyboard Beats + Global Audio Direction
-    const macroMessages = CreativeBrainPromptBuilder.buildMacroPlanningMessages(input);
-    const macro = await invokeValidatedJsonStep<Stage1MacroOutput>({
-      provider,
-      requestedModel,
-      baseMessages: macroMessages,
-      maxAttempts,
-      temperature,
-      timeoutMs,
-      acc,
-      validateFn: validateStage1Macro,
-      stepLabel: 'Stage1_MacroDirection',
-    });
+    let macro: Stage1MacroOutput;
+    let timeCursor: number;
+    let timedBeats: Array<Stage1SceneBeatSeed & { startTimeSec: number; endTimeSec: number }>;
+    const expandedScenes: CreativeScenePlan[] = resume?.expandedScenes ? [...resume.expandedScenes] : [];
 
-    // Compute exact continuous timing windows from AI's chosen beat durations
-    let timeCursor = 0;
-    const timedBeats: Array<Stage1SceneBeatSeed & { startTimeSec: number; endTimeSec: number }> =
-      macro.sceneBeatSeeds.map((beat, idx) => {
+    if (resume?.macro && Array.isArray(resume.timedBeats) && resume.timedBeats.length > 0) {
+      macro = resume.macro;
+      timedBeats = resume.timedBeats;
+      timeCursor = resume.timeCursor || timedBeats[timedBeats.length - 1]?.endTimeSec || 0;
+    } else {
+      await options?.onEvent?.({
+        stage: 'vision_started',
+        completedScenes: 0,
+        totalScenes: 0,
+        detailAr: 'بناء الرؤية الإبداعية وتوزيع المشاهد...',
+        detailEn: 'Crafting overall creative direction and beat architecture...',
+      });
+
+      // Stage 1: Macro Creative Direction + Dynamic Storyboard Beats + Global Audio Direction
+      const macroMessages = CreativeBrainPromptBuilder.buildMacroPlanningMessages(input);
+      macro = await invokeValidatedJsonStep<Stage1MacroOutput>({
+        provider,
+        requestedModel,
+        baseMessages: macroMessages,
+        maxAttempts,
+        temperature,
+        timeoutMs,
+        signal: options?.signal,
+        acc,
+        validateFn: validateStage1Macro,
+        stepLabel: 'Stage1_MacroDirection',
+      });
+
+      // Compute exact continuous timing windows from AI's chosen beat durations
+      timeCursor = 0;
+      timedBeats = macro.sceneBeatSeeds.map((beat, idx) => {
         const dur =
           typeof beat?.durationSec === 'number' && Number.isFinite(beat.durationSec) && beat.durationSec > 0
             ? Math.round(beat.durationSec * 100) / 100
@@ -470,9 +526,37 @@ export class CreativeBrainService {
         };
       });
 
-    // Stage 2: Expand beats in safe <= 3-scene batches so token ceilings are never hit
-    const expandedScenes: CreativeScenePlan[] = [];
-    for (let i = 0; i < timedBeats.length; i += SCENE_BATCH_SIZE) {
+      await options?.onEvent?.({
+        stage: 'vision_completed',
+        completedScenes: 0,
+        totalScenes: timedBeats.length,
+        progressPercent: 100,
+        detailAr: `تم تحديد الرؤية الإبداعية (${timedBeats.length} مشاهد)`,
+        detailEn: `Creative vision established (${timedBeats.length} scenes)`,
+        checkpoint: {
+          macro,
+          timedBeats,
+          timeCursor,
+          expandedScenes: [],
+          acc: { ...acc },
+        },
+      });
+    }
+
+    await options?.onEvent?.({
+      stage: 'storyboard_started',
+      completedScenes: expandedScenes.length,
+      totalScenes: timedBeats.length,
+      progressPercent: Math.round((expandedScenes.length / Math.max(1, timedBeats.length)) * 100),
+      detailAr: `تصميم تفاصيل المشاهد (${expandedScenes.length}/${timedBeats.length})...`,
+      detailEn: `Designing storyboard scenes (${expandedScenes.length}/${timedBeats.length})...`,
+    });
+
+    // Stage 2: Expand remaining beats in safe batches so token ceilings are never hit
+    for (let i = expandedScenes.length; i < timedBeats.length; i += SCENE_BATCH_SIZE) {
+      if (options?.signal?.aborted) {
+        throw new CreativeBrainError('CANCELLED', 'Creative plan generation cancelled between batches.');
+      }
       const batch = timedBeats.slice(i, i + SCENE_BATCH_SIZE);
       const batchMessages = CreativeBrainPromptBuilder.buildSceneBatchMessages({
         input,
@@ -487,6 +571,7 @@ export class CreativeBrainService {
         maxAttempts,
         temperature: Math.min(0.65, temperature),
         timeoutMs,
+        signal: options?.signal,
         acc,
         stepLabel: `Stage2_Scenes_${i + 1}_to_${i + batch.length}`,
         validateFn: (parsed) => {
@@ -537,7 +622,32 @@ export class CreativeBrainService {
           endTimeSec: refBeat.endTimeSec,
         });
       });
+
+      await options?.onEvent?.({
+        stage: 'storyboard_progress',
+        completedScenes: expandedScenes.length,
+        totalScenes: timedBeats.length,
+        progressPercent: Math.round((expandedScenes.length / Math.max(1, timedBeats.length)) * 100),
+        detailAr: `تصميم تفاصيل المشاهد (${expandedScenes.length}/${timedBeats.length})`,
+        detailEn: `Designed ${expandedScenes.length} of ${timedBeats.length} storyboard scenes`,
+        checkpoint: {
+          macro,
+          timedBeats,
+          timeCursor,
+          expandedScenes: [...expandedScenes],
+          acc: { ...acc },
+        },
+      });
     }
+
+    await options?.onEvent?.({
+      stage: 'storyboard_completed',
+      completedScenes: expandedScenes.length,
+      totalScenes: timedBeats.length,
+      progressPercent: 100,
+      detailAr: `اكتمل تصميم ${expandedScenes.length} مشاهد بنجاح`,
+      detailEn: `Completed storyboard for ${expandedScenes.length} scenes`,
+    });
 
     const { language, textDirection } = resolveLanguageAndDirection(input.brief, input.language);
     const resolution = resolveCanvasGeometry(input.aspectRatio);

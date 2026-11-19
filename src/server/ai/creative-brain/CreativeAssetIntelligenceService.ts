@@ -33,6 +33,34 @@ import type { SfxCandidate } from '@/server/providers/sfx/ISfxProvider';
 import { SfxRankingEngine } from '@/server/ai/editing/search/SfxRankingEngine';
 import { ElevenLabsAdapter } from '@/server/adapters/ElevenLabsAdapter';
 
+export interface AssetIntelligenceProgressEvent {
+  phase:
+    | 'visuals'
+    | 'sfx'
+    | 'voiceover'
+    | 'compiling_motion'
+    | 'audio_sync'
+    | 'assembled';
+  completedCount: number;
+  totalCount: number;
+  progressPercent: number;
+  sceneNumber?: number;
+  detailAr: string;
+  detailEn: string;
+  checkpoint?: {
+    resolvedAssets: Record<string, ResolvedExternalAsset>;
+    resolvedSceneBackdrops: Record<string, ResolvedExternalAsset>;
+    resolvedVoiceovers: Record<string, ResolvedVoiceoverTrack>;
+    resolvedSfx: Record<string, ResolvedSfxTrack>;
+    processedSceneNumbers: number[];
+    visualDecisions: VisualAssetProvenance[];
+    sfxResolutions: SfxProvenance[];
+    voiceoverResolutions: VoiceoverProvenance[];
+    usedStockIds: string[];
+    usedSfxIds: string[];
+  };
+}
+
 export interface ResolveCreativeAssetsOptions {
   /** Optional subset of 1-based scene numbers to execute (e.g. [1, 3, 5]) */
   readonly sceneNumbers?: number[];
@@ -43,6 +71,9 @@ export interface ResolveCreativeAssetsOptions {
   readonly adjustDurationToVoiceover?: boolean;
   readonly voiceId?: string;
   readonly existingResolvedAssets?: Record<string, ResolvedExternalAsset>;
+  readonly signal?: AbortSignal;
+  readonly onProgress?: (ev: AssetIntelligenceProgressEvent) => Promise<void> | void;
+  readonly resumeCheckpoint?: AssetIntelligenceProgressEvent['checkpoint'] | null;
 }
 
 export interface VisualAssetProvenance {
@@ -416,20 +447,36 @@ export class CreativeAssetIntelligenceService {
     const orientation: 'horizontal' | 'vertical' | 'all' =
       targetAspect === '9:16' ? 'vertical' : targetAspect === '16:9' ? 'horizontal' : 'all';
 
+    const resume = options.resumeCheckpoint || null;
     const resolvedAssets: Record<string, ResolvedExternalAsset> = {
+      ...(resume?.resolvedAssets || {}),
       ...(options.existingResolvedAssets || {}),
     };
-    const resolvedSceneBackdrops: Record<string, ResolvedExternalAsset> = {};
-    const resolvedVoiceovers: Record<string, ResolvedVoiceoverTrack> = {};
-    const resolvedSfx: Record<string, ResolvedSfxTrack> = {};
+    const resolvedSceneBackdrops: Record<string, ResolvedExternalAsset> = {
+      ...(resume?.resolvedSceneBackdrops || {}),
+    };
+    const resolvedVoiceovers: Record<string, ResolvedVoiceoverTrack> = {
+      ...(resume?.resolvedVoiceovers || {}),
+    };
+    const resolvedSfx: Record<string, ResolvedSfxTrack> = {
+      ...(resume?.resolvedSfx || {}),
+    };
+    const alreadyDoneScenes = new Set<number>(resume?.processedSceneNumbers || []);
 
-    const usedStockIds: string[] = [];
-    const usedSfxIds: string[] = [];
+    const usedStockIds: string[] = [...(resume?.usedStockIds || [])];
+    const usedSfxIds: string[] = [...(resume?.usedSfxIds || [])];
 
-    const visualDecisions: VisualAssetProvenance[] = [];
-    const sfxResolutions: SfxProvenance[] = [];
-    const voiceoverResolutions: VoiceoverProvenance[] = [];
+    const visualDecisions: VisualAssetProvenance[] = [...(resume?.visualDecisions || [])];
+    const sfxResolutions: SfxProvenance[] = [...(resume?.sfxResolutions || [])];
+    const voiceoverResolutions: VoiceoverProvenance[] = [...(resume?.voiceoverResolutions || [])];
     const warnings: string[] = [];
+
+    const assertNotAborted = () => {
+      if (options.signal?.aborted) {
+        throw new Error('JOB_CANCELLED');
+      }
+    };
+    assertNotAborted();
 
     if (!hasPixabay && options.includeStockMedia !== false) {
       warnings.push('PIXABAY_API_KEY is not configured; visual B-roll resolution skipped.');
@@ -444,7 +491,24 @@ export class CreativeAssetIntelligenceService {
     );
     const voiceId = options.voiceId || recommendedVoice.voiceId;
 
-    for (const scene of targetScenes) {
+    for (let sIdx = 0; sIdx < targetScenes.length; sIdx++) {
+      const scene = targetScenes[sIdx];
+      assertNotAborted();
+
+      if (alreadyDoneScenes.has(scene.sceneNumber)) {
+        continue;
+      }
+
+      await options.onProgress?.({
+        phase: 'visuals',
+        completedCount: sIdx,
+        totalCount: targetScenes.length,
+        progressPercent: Math.round((sIdx / Math.max(1, targetScenes.length)) * 100),
+        sceneNumber: scene.sceneNumber,
+        detailAr: `البحث عن الأصول البصرية للمشهد ${scene.sceneNumber} من ${targetScenes.length}`,
+        detailEn: `Searching visual assets for scene ${scene.sceneNumber} of ${targetScenes.length}`,
+      });
+
       // -----------------------------------------------------------------------
       // A. Visual Assets Resolution (Respecting SVG vs Real Media Roles)
       // -----------------------------------------------------------------------
@@ -634,6 +698,18 @@ export class CreativeAssetIntelligenceService {
       // -----------------------------------------------------------------------
       // B. Sound Effects Resolution (SFXMint + SfxRankingEngine -> Wasabi S3)
       // -----------------------------------------------------------------------
+      assertNotAborted();
+      if (options.includeSfx !== false && (scene.audioInstructions?.soundEffects?.length || 0) > 0) {
+        await options.onProgress?.({
+          phase: 'sfx',
+          completedCount: sIdx,
+          totalCount: targetScenes.length,
+          progressPercent: Math.round(((sIdx + 0.35) / Math.max(1, targetScenes.length)) * 100),
+          sceneNumber: scene.sceneNumber,
+          detailAr: `مؤثرات المشهد ${scene.sceneNumber} من ${targetScenes.length}`,
+          detailEn: `Matching SFX for scene ${scene.sceneNumber} of ${targetScenes.length}`,
+        });
+      }
       if (options.includeSfx !== false) {
         const sfxCues = (scene.audioInstructions?.soundEffects || []).slice(0, MAX_SFX_PER_SCENE);
         let sceneSfxCountInCacheMode = 0;
@@ -760,6 +836,7 @@ export class CreativeAssetIntelligenceService {
       // -----------------------------------------------------------------------
       // C. ElevenLabs Voiceover Synthesis (Only when plan requires narration)
       // -----------------------------------------------------------------------
+      assertNotAborted();
       const narration = scene.audioInstructions?.narration;
       if (narration?.hasVoiceover && narration.spokenScript?.trim()) {
         if (!elevenLabs) {
@@ -772,6 +849,15 @@ export class CreativeAssetIntelligenceService {
             error: options.generateVoiceover === false ? 'Voiceover skipped by request option' : 'ELEVENLABS_API_KEY not configured',
           });
         } else {
+          await options.onProgress?.({
+            phase: 'voiceover',
+            completedCount: sIdx,
+            totalCount: targetScenes.length,
+            progressPercent: Math.round(((sIdx + 0.65) / Math.max(1, targetScenes.length)) * 100),
+            sceneNumber: scene.sceneNumber,
+            detailAr: `توليد التعليق الصوتي للمشهد ${scene.sceneNumber} من ${targetScenes.length}`,
+            detailEn: `Synthesizing voiceover for scene ${scene.sceneNumber} of ${targetScenes.length}`,
+          });
           try {
             const vo = await this.synthesizeOrReuseVoiceover({
               elevenLabs,
@@ -780,6 +866,7 @@ export class CreativeAssetIntelligenceService {
               sceneId: scene.sceneId,
               safeProjectId,
               hasWasabi,
+              signal: options.signal,
             });
 
             resolvedVoiceovers[scene.sceneId] = {
@@ -816,7 +903,40 @@ export class CreativeAssetIntelligenceService {
           }
         }
       }
+
+      alreadyDoneScenes.add(scene.sceneNumber);
+      await options.onProgress?.({
+        phase: 'visuals',
+        completedCount: sIdx + 1,
+        totalCount: targetScenes.length,
+        progressPercent: Math.round(((sIdx + 1) / Math.max(1, targetScenes.length)) * 100),
+        sceneNumber: scene.sceneNumber,
+        detailAr: `اكتمل تجهيز وسائط المشهد ${scene.sceneNumber} من ${targetScenes.length}`,
+        detailEn: `Completed assets for scene ${scene.sceneNumber} of ${targetScenes.length}`,
+        checkpoint: {
+          resolvedAssets: { ...resolvedAssets },
+          resolvedSceneBackdrops: { ...resolvedSceneBackdrops },
+          resolvedVoiceovers: { ...resolvedVoiceovers },
+          resolvedSfx: { ...resolvedSfx },
+          processedSceneNumbers: Array.from(alreadyDoneScenes),
+          visualDecisions: [...visualDecisions],
+          sfxResolutions: [...sfxResolutions],
+          voiceoverResolutions: [...voiceoverResolutions],
+          usedStockIds: [...usedStockIds],
+          usedSfxIds: [...usedSfxIds],
+        },
+      });
     }
+
+    assertNotAborted();
+    await options.onProgress?.({
+      phase: 'compiling_motion',
+      completedCount: targetScenes.length,
+      totalCount: targetScenes.length,
+      progressPercent: 100,
+      detailAr: 'تنفيذ الأنيميشن وحركة الكاميرا ومزامنة الصوت...',
+      detailEn: 'Executing motion choreography, camera curves, and audio sync...',
+    });
 
     // -------------------------------------------------------------------------
     // D. Recompile Plan with Bound Real Media, SVG Overlays & Synchronized Audio
@@ -830,6 +950,15 @@ export class CreativeAssetIntelligenceService {
     };
 
     const compiledProject = SceneCompiler.compileProductionPlan(plan, compileOpts);
+
+    await options.onProgress?.({
+      phase: 'assembled',
+      completedCount: targetScenes.length,
+      totalCount: targetScenes.length,
+      progressPercent: 100,
+      detailAr: `تم تجميع ${compiledProject.scenes.length} مشاهد وبناء المعاينة`,
+      detailEn: `Assembled ${compiledProject.scenes.length} scenes and preview timeline`,
+    });
 
     const resolutionReport: CreativeAssetResolutionReport = {
       planId: plan.planId,
@@ -1154,8 +1283,9 @@ export class CreativeAssetIntelligenceService {
     sceneId: string;
     safeProjectId: string;
     hasWasabi: boolean;
+    signal?: AbortSignal;
   }): Promise<{ url: string; durationSec: number; reused: boolean; hash: string }> {
-    const { elevenLabs, text, voiceId, sceneId, safeProjectId, hasWasabi } = params;
+    const { elevenLabs, text, voiceId, sceneId, safeProjectId, hasWasabi, signal } = params;
     const hash = crypto
       .createHash('sha1')
       .update(`${voiceId}|${text}`)
@@ -1189,6 +1319,7 @@ export class CreativeAssetIntelligenceService {
         text,
         voiceId,
         modelId: 'eleven_multilingual_v2',
+        signal,
       }),
       new Promise<never>((_, reject) =>
         setTimeout(() => reject(new Error(`ElevenLabs timed out after ${VOICEOVER_TIMEOUT_MS}ms`)), VOICEOVER_TIMEOUT_MS)
