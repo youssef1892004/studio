@@ -4,7 +4,7 @@ import { S3Client, GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s
 // Environment variables
 const AWS_ACCESS_KEY_ID = process.env.AWS_ACCESS_KEY_ID;
 const AWS_SECRET_ACCESS_KEY = process.env.AWS_SECRET_ACCESS_KEY;
-const S3_BUCKET_NAME = process.env.AWS_S3_BUCKET_NAME;
+const S3_BUCKET_NAME = process.env.AWS_S3_BUCKET_NAME || process.env.S3_BUCKET_NAME;
 const AWS_REGION = process.env.AWS_REGION;
 const WASABI_ENDPOINT = "https://s3.eu-south-1.wasabisys.com";
 
@@ -16,11 +16,21 @@ function guessMime(u: string) {
     if (p.endsWith('.m4a')) return 'audio/mp4';
     if (p.endsWith('.mp3')) return 'audio/mpeg';
     if (p.endsWith('.wav')) return 'audio/wav';
+    if (p.endsWith('.ogg')) return 'audio/ogg';
+    if (p.endsWith('.aac')) return 'audio/aac';
     if (p.endsWith('.png')) return 'image/png';
     if (p.endsWith('.jpg') || p.endsWith('.jpeg')) return 'image/jpeg';
     if (p.endsWith('.webp')) return 'image/webp';
     if (p.endsWith('.gif')) return 'image/gif';
+    if (p.endsWith('.svg')) return 'image/svg+xml';
     return 'application/octet-stream';
+}
+
+function resolveProxyContentType(s3ContentType: string | undefined, fileUrl: string): string {
+    if (s3ContentType && s3ContentType.trim() && s3ContentType !== 'application/octet-stream') {
+        return s3ContentType;
+    }
+    return guessMime(fileUrl);
 }
 
 export const dynamic = 'force-dynamic';
@@ -168,7 +178,8 @@ const s3Client = new S3Client({
     credentials: {
         accessKeyId: AWS_ACCESS_KEY_ID || '',
         secretAccessKey: AWS_SECRET_ACCESS_KEY || '',
-    } 
+    },
+    forcePathStyle: true,
 });
 
 export async function GET(request: NextRequest) {
@@ -343,7 +354,7 @@ export async function GET(request: NextRequest) {
             'Cross-Origin-Resource-Policy': 'cross-origin', // Required for require-corp COEP
             'Cross-Origin-Embedder-Policy': 'require-corp',
             'Cross-Origin-Opener-Policy': 'same-origin',
-            'Content-Type': response.ContentType || guessMime(fileUrl),
+            'Content-Type': resolveProxyContentType(response.ContentType, fileUrl),
             'Cache-Control': 'public, max-age=31536000, immutable',
         };
 
@@ -450,7 +461,8 @@ export async function HEAD(request: NextRequest) {
 
         const headers: Record<string, string> = {
             'Access-Control-Allow-Origin': '*',
-            'Content-Type': response.ContentType || guessMime(fileUrl),
+            'Cross-Origin-Resource-Policy': 'cross-origin',
+            'Content-Type': resolveProxyContentType(response.ContentType, fileUrl),
             'Content-Length': response.ContentLength ? response.ContentLength.toString() : '0',
             'Accept-Ranges': 'bytes',
             'Cache-Control': 'public, max-age=31536000, immutable',

@@ -14,6 +14,7 @@ import {
   LoadedTimeline,
   parseTimelineFromBlocksJson,
 } from '@/components/studio/studio-page/utils/projectLoading';
+import { resolveChatMediaDisplayUrl } from '@/lib/creation-chat/chat-helpers';
 import type {
   AssetVisionAnalysis,
   CreationChatAttachment,
@@ -134,6 +135,7 @@ function normalizeHasuraAssetRows(
           assetId: row.id,
           name: analysis?.assetName || filename,
           url: u,
+          previewUrl: resolveChatMediaDisplayUrl(u),
           mimeType:
             mediaType === 'image'
               ? 'image/png'
@@ -143,6 +145,7 @@ function normalizeHasuraAssetRows(
           mediaType,
           role,
           status: 'ready',
+          analysisStage: 'ready',
           analysis,
         });
       }
@@ -161,7 +164,8 @@ export async function hydrateProjectCreationContext(
 ): Promise<HydratedCreationProject> {
   const project = await getProjectById(projectId);
   if (!project) {
-    throw new Error('Project not found or unavailable.');
+    const err = new Error('PROJECT_NOT_FOUND');
+    throw err;
   }
 
   const rawBlocksJson = parseRawBlocksObject(project.blocks_json);
@@ -200,17 +204,38 @@ export async function hydrateProjectCreationContext(
   }
   for (const chatAtt of savedAttachments) {
     if (chatAtt.url) {
+      const canonicalId = chatAtt.assetId || chatAtt.id;
+      const hydratedAnalysis = chatAtt.analysis || assetAnalyses[canonicalId];
+      const settledStatus =
+        chatAtt.status === 'uploading' || chatAtt.status === 'analyzing'
+          ? chatAtt.url.startsWith('blob:')
+            ? 'error'
+            : 'ready'
+          : chatAtt.status;
       mergedByKey.set(chatAtt.url, {
         ...chatAtt,
-        status: chatAtt.status === 'uploading' ? 'ready' : chatAtt.status,
+        previewUrl: resolveChatMediaDisplayUrl(chatAtt.url),
+        analysis: hydratedAnalysis,
+        status: settledStatus,
+        analysisStage: settledStatus === 'error' ? 'error' : 'ready',
       });
     }
   }
+
+  const normalizeMessageAttachments = (msgList: CreationChatState['messages']) =>
+    (msgList || []).map((msg) => ({
+      ...msg,
+      attachments: msg.attachments?.map((a) => ({
+        ...a,
+        previewUrl: resolveChatMediaDisplayUrl(a.url),
+      })),
+    }));
 
   const creationChat: CreationChatState = savedChat
     ? {
         ...savedChat,
         attachments: Array.from(mergedByKey.values()),
+        messages: normalizeMessageAttachments(savedChat.messages),
       }
     : {
         ...buildDefaultCreationChatState(),

@@ -44,7 +44,26 @@ export async function POST(req: NextRequest) {
 
     // 3. Parse request payload
     const body = await req.json();
-    const { contactSheetDataUri, durationSeconds, aspectRatio, filename } = body || {};
+    const {
+      contactSheetDataUri,
+      durationSeconds,
+      videoDuration,
+      aspectRatio,
+      videoAspectRatio,
+      filename,
+    } = body || {};
+    const resolvedDuration =
+      typeof durationSeconds === 'number'
+        ? durationSeconds
+        : typeof videoDuration === 'number'
+          ? videoDuration
+          : undefined;
+    const resolvedAspectRatio =
+      typeof aspectRatio === 'string' && aspectRatio.trim()
+        ? aspectRatio.trim()
+        : typeof videoAspectRatio === 'string' && videoAspectRatio.trim()
+          ? videoAspectRatio.trim()
+          : '16:9';
 
     if (!contactSheetDataUri || typeof contactSheetDataUri !== 'string') {
       return NextResponse.json(
@@ -69,8 +88,8 @@ export async function POST(req: NextRequest) {
     const provider = new DeepInfraVisionProvider();
     const profile = await provider.analyzeReferenceVideoStyle({
       contactSheetDataUri,
-      durationSeconds: typeof durationSeconds === 'number' ? durationSeconds : undefined,
-      aspectRatio: typeof aspectRatio === 'string' ? aspectRatio : '16:9',
+      durationSeconds: resolvedDuration,
+      aspectRatio: resolvedAspectRatio,
       filename: typeof filename === 'string' ? filename : undefined,
     });
 

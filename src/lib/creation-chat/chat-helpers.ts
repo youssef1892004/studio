@@ -23,6 +23,49 @@ import type {
 export const ALLOWED_CHAT_FILE_ACCEPT =
   'image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime,audio/*,.pdf,.txt,.md,.csv,.json,.docx,.pptx';
 
+const DIRECT_LOCAL_IMAGE_PREFIXES = ['/images/', '/assets/', '/icons/', '/_next/'];
+
+/**
+ * Resolves any user-uploaded S3/Wasabi/CDN or local blob URL into a browser-safe
+ * display URL using `/api/asset-proxy` or `/api/audio` so private S3 buckets
+ * never trigger 403 Broken Image icons in desktop or mobile browsers.
+ */
+export function resolveChatMediaDisplayUrl(
+  rawUrl: string | undefined | null,
+  preferredLocalUrl?: string | null
+): string {
+  const local = (preferredLocalUrl || '').trim();
+  if (local.startsWith('blob:') || local.startsWith('data:')) {
+    return local;
+  }
+
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return local || '';
+
+  if (
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('/api/asset-proxy') ||
+    trimmed.startsWith('/api/audio')
+  ) {
+    return trimmed;
+  }
+
+  if (DIRECT_LOCAL_IMAGE_PREFIXES.some((prefix) => trimmed.startsWith(prefix))) {
+    return trimmed;
+  }
+
+  if (trimmed.startsWith('studio-uploads/')) {
+    return `/api/asset-proxy?url=${encodeURIComponent(`https://s3.eu-south-1.wasabisys.com/voicestudio/${trimmed}`)}`;
+  }
+
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return `/api/asset-proxy?url=${encodeURIComponent(trimmed)}`;
+  }
+
+  return trimmed;
+}
+
 export function inferAttachmentCategoryAndRole(
   fileName: string,
   mimeType: string,
@@ -145,9 +188,19 @@ export function prepareAssetsForCreativeBrain(
         inferredLogoUrl = att.url;
       }
 
-      const description =
+      const aspectNote =
+        att.role === 'logo'
+          ? ` [Brand logo${att.mediaMetadata?.width && att.mediaMetadata?.height ? ` ${att.mediaMetadata.width}x${att.mediaMetadata.height}` : ''}: preserve original proportions with objectFit contain, do not crop or distort]`
+          : att.mediaType === 'video' && att.mediaMetadata?.durationSec
+            ? ` [Video ${att.mediaMetadata.durationSec.toFixed(1)}s${att.mediaMetadata.width && att.mediaMetadata.height ? ` ${att.mediaMetadata.width}x${att.mediaMetadata.height}` : ''}]`
+            : '';
+
+      const baseDescription =
         att.analysis?.description ||
+        att.analysisSummaryEn ||
         `${att.mediaType === 'video' ? 'Uploaded video footage' : 'Uploaded image'} (${att.name}, role: ${mappedRole})`;
+
+      const description = `${baseDescription}${aspectNote}`;
 
       availableAssets.push({
         id: canonicalId,
@@ -170,6 +223,12 @@ export function prepareAssetsForCreativeBrain(
       existingResolvedAssets[canonicalId] = resolvedObj;
       if (att.id !== canonicalId) {
         existingResolvedAssets[att.id] = resolvedObj;
+      }
+      if (att.mediaType === 'video' && att.mediaMetadata?.videoStyleProfile) {
+        const prof = att.mediaMetadata.videoStyleProfile as any;
+        referenceChunks.push(
+          `Uploaded video "${att.name}" style analysis: styleFamily=${prof?.visualStyle?.styleFamily || 'general'}, pacing=${prof?.visualStyle?.motionLanguage?.character || 'balanced'}, duration=${att.mediaMetadata.durationSec || 0}s.`
+        );
       }
     } else if (att.mediaType === 'audio') {
       referenceChunks.push(
@@ -293,6 +352,23 @@ export interface FriendlyStoryboardView {
   scenes: FriendlySceneSummary[];
 }
 
+function formatLocalizedPacing(rawPacing: string | undefined, uiLocale: 'ar' | 'en'): string {
+  const val = (rawPacing || '').trim();
+  if (!val) return uiLocale === 'ar' ? 'متوازن' : 'Balanced';
+  if (uiLocale === 'en') return val;
+  const low = val.toLowerCase();
+  if (low.includes('fast') || low.includes('snappy') || low.includes('dynamic') || low.includes('energetic')) {
+    return 'إيقاع سريع وحيوي';
+  }
+  if (low.includes('slow') || low.includes('calm') || low.includes('cinematic') || low.includes('reflective')) {
+    return 'إيقاع سينمائي هادئ';
+  }
+  if (low.includes('moderate') || low.includes('balanced') || low.includes('steady') || low.includes('progressive')) {
+    return 'إيقاع متوازن متدرج';
+  }
+  return val;
+}
+
 export function buildFriendlyStoryboardView(
   plan: CreativeProductionPlan,
   uiLocale: 'ar' | 'en'
@@ -322,7 +398,7 @@ export function buildFriendlyStoryboardView(
     aspectRatio: plan.aspectRatio,
     languageLabel,
     paletteSwatches: swatches,
-    pacingProfile: plan.creativeDirection.editingRhythm.pacingProfile,
+    pacingProfile: formatLocalizedPacing(plan.creativeDirection.editingRhythm.pacingProfile, uiLocale),
     scenes: (plan.scenes || []).map((sc) => ({
       sceneNumber: sc.sceneNumber,
       sceneId: sc.sceneId,

@@ -121,11 +121,32 @@ export async function POST(req: Request) {
             : `temp/${userId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
         const objectKey = `studio-uploads/${safePathPrefix}/${uniqueId}.${extension}`;
 
+        const inferMimeByExtension = (ext: string): string => {
+            if (ext === 'png') return 'image/png';
+            if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+            if (ext === 'webp') return 'image/webp';
+            if (ext === 'gif') return 'image/gif';
+            if (ext === 'mp4') return 'video/mp4';
+            if (ext === 'webm') return 'video/webm';
+            if (ext === 'mov') return 'video/quicktime';
+            if (ext === 'mp3') return 'audio/mpeg';
+            if (ext === 'wav') return 'audio/wav';
+            if (ext === 'm4a') return 'audio/mp4';
+            if (ext === 'ogg') return 'audio/ogg';
+            if (ext === 'txt') return 'text/plain';
+            if (ext === 'md' || ext === 'markdown') return 'text/markdown';
+            if (ext === 'csv') return 'text/csv';
+            if (ext === 'json') return 'application/json';
+            if (ext === 'pdf') return 'application/pdf';
+            return 'application/octet-stream';
+        };
+        const resolvedMimeType = fileObj.type || inferMimeByExtension(extension);
+
         const uploadParams = {
             Bucket: S3_BUCKET_NAME,
             Key: objectKey,
             Body: buffer,
-            ContentType: fileObj.type || 'application/octet-stream',
+            ContentType: resolvedMimeType,
             ACL: 'public-read' as any,
         };
 
@@ -207,24 +228,35 @@ export async function POST(req: Request) {
                     });
                 }
             } else {
-                console.warn("[Upload API] No suitable column found for type:", fileObj.type);
+                console.log("[Upload API] Stored reference file in S3 (no Voice_Studio_Asset insert needed):", fileObj.name);
             }
         } else {
             console.warn("[Upload API] No project_id provided, skipping DB insert.");
         }
 
+        const isAudioUpload = resolvedMimeType.startsWith('audio/');
+        const isVideoUpload = resolvedMimeType.startsWith('video/');
+        const isImageUpload = resolvedMimeType.startsWith('image/');
+        const canonicalUrl = isAudioUpload ? `/api/audio?key=${objectKey}` : s3Url;
+        const previewUrl = isAudioUpload
+            ? canonicalUrl
+            : isImageUpload || isVideoUpload
+                ? `/api/asset-proxy?url=${encodeURIComponent(s3Url)}`
+                : canonicalUrl;
+
         return NextResponse.json({
             id: dbAssetId, // The DB ID (UUID)
-            url: fileObj.type.startsWith('audio/') ? `/api/audio?key=${objectKey}` : s3Url,
+            url: canonicalUrl,
+            previewUrl,
             key: objectKey,
             bucket: S3_BUCKET_NAME,
             name: fileObj.name,
-            type: fileObj.type || (isRefDoc ? 'application/octet-stream' : ''),
-            mediaCategory: fileObj.type.startsWith('video/')
+            type: resolvedMimeType,
+            mediaCategory: isVideoUpload
                 ? 'video'
-                : fileObj.type.startsWith('image/')
+                : isImageUpload
                     ? 'image'
-                    : fileObj.type.startsWith('audio/')
+                    : isAudioUpload
                         ? 'audio'
                         : 'reference',
             size: fileObj.size,

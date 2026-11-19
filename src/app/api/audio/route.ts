@@ -7,7 +7,7 @@ export const runtime = 'nodejs'; // Required for streaming
 
 const AWS_ACCESS_KEY_ID = process.env.AWS_ACCESS_KEY_ID;
 const AWS_SECRET_ACCESS_KEY = process.env.AWS_SECRET_ACCESS_KEY;
-const S3_BUCKET_NAME = process.env.S3_BUCKET_NAME || process.env.AWS_S3_BUCKET_NAME;
+const S3_BUCKET_NAME = process.env.AWS_S3_BUCKET_NAME || process.env.S3_BUCKET_NAME;
 const AWS_REGION = process.env.AWS_REGION;
 const WASABI_ENDPOINT = "https://s3.eu-south-1.wasabisys.com";
 
@@ -55,12 +55,19 @@ export async function GET(request: NextRequest) {
                     controller.enqueue(value);
                 }
             },
+            cancel() {
+                if (typeof nodeStream.destroy === 'function') {
+                    nodeStream.destroy();
+                }
+            },
         });
 
         const headers: Record<string, string> = {
             'Content-Type': s3Response.ContentType || 'audio/mpeg',
             'Cache-Control': 'public, max-age=31536000, immutable',
             'Accept-Ranges': 'bytes',
+            'Cross-Origin-Resource-Policy': 'cross-origin',
+            'Access-Control-Allow-Origin': '*',
         };
 
         if (s3Response.ContentLength) {

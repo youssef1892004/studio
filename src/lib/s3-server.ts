@@ -55,7 +55,7 @@ export function parseS3Reference(inputUrl: string): { bucket: string; key: strin
     if (trimmed.includes('/api/asset-proxy') || trimmed.includes('/api/audio')) {
         try {
             const u = new URL(trimmed, 'http://localhost');
-            const fileParam = u.searchParams.get('file') || u.searchParams.get('key');
+            const fileParam = u.searchParams.get('url') || u.searchParams.get('file') || u.searchParams.get('key');
             if (fileParam) {
                 return parseS3Reference(fileParam);
             }
