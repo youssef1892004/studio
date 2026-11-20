@@ -167,6 +167,8 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
   const isNearBottomRef = useRef<boolean>(true);
   const hasInitialScrolledRef = useRef<boolean>(false);
   const lastPasteSignatureRef = useRef<{ sig: string; at: number } | null>(null);
+  const analysisSubmitRef = useRef<boolean>(false);
+  const produceSubmitRef = useRef<boolean>(false);
 
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [viewportHeightPx, setViewportHeightPx] = useState<number | null>(null);
@@ -815,6 +817,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
   // Enqueue persistent Creative Analysis Job (Brief OR Storyboard Revision) on Server Worker
   const runCreativeAnalysisJob = useCallback(
     async (briefText: string, isRevision = false) => {
+      if (analysisSubmitRef.current || isSubmittingJob) return;
       const trimmed = briefText.trim();
       if (trimmed.length < 5) {
         toast.error(
@@ -846,6 +849,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
         return;
       }
 
+      analysisSubmitRef.current = true;
       setIsSubmittingJob(true);
       isNearBottomRef.current = true;
 
@@ -883,6 +887,16 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
           language: contentLang,
         };
 
+        const { computeStableChatIdempotencyKey } = await import('@/lib/creation-chat/chat-helpers');
+        const stableIdemKey = computeStableChatIdempotencyKey({
+          scope: 'plan',
+          projectId,
+          primaryText: trimmed,
+          attachmentKeys: allAvailableAtts.map((a) => a.assetId || a.url || a.id),
+          settingsKey: `${durationSec}|${aspectRatio}|${contentLang}|${isRevision ? plan?.planId || 'rev' : 'init'}`,
+          revisionNonce: chatState.messages.filter((m) => m.role === 'user').length,
+        });
+
         const authTok = getAuthToken();
         const res = await fetch('/api/creation-chat/jobs', {
           method: 'POST',
@@ -894,8 +908,11 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
             projectId,
             projectTitle: project?.name,
             jobType: 'creative_analysis',
-            idempotencyKey: makeId('idem_plan'),
+            idempotencyKey: stableIdemKey,
             briefInput: input,
+            isRevision,
+            previousPlan: isRevision ? plan : undefined,
+            revisionFeedback: isRevision ? trimmed : undefined,
             attachments: allAvailableAtts,
             activeBrief,
             userMessage: userMsg,
@@ -925,6 +942,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
       } catch (err: any) {
         toast.error(err?.message || (isAr ? 'تعذّر بدء التحليل على الخادم' : 'Failed to enqueue analysis job'));
       } finally {
+        analysisSubmitRef.current = false;
         setIsSubmittingJob(false);
       }
     },
@@ -945,15 +963,24 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
     ]
   );
 
-  // Enqueue persistent Server Video Production Job (Pixabay / SFX / ElevenLabs / Wasabi / SceneCompiler)
+  // Enqueue persistent Server Video Production Job
   const handleApproveAndProduce = useCallback(async () => {
-    if (!plan) return;
+    if (!plan || produceSubmitRef.current || isSubmittingJob) return;
+    produceSubmitRef.current = true;
     setIsSubmittingJob(true);
     isNearBottomRef.current = true;
 
     try {
       const allReadyAtts = gatherAllConversationAttachments(chatState.attachments, chatState.messages);
       const { existingResolvedAssets } = prepareAssetsForCreativeBrain(allReadyAtts);
+      const { computeStableChatIdempotencyKey } = await import('@/lib/creation-chat/chat-helpers');
+      const prodIdemKey = computeStableChatIdempotencyKey({
+        scope: 'prod',
+        projectId,
+        primaryText: plan.planId,
+        attachmentKeys: allReadyAtts.map((a) => a.assetId || a.url || a.id),
+        settingsKey: `${plan.aspectRatio}|${plan.totalDurationSec}`,
+      });
 
       const approvalMsg: CreationChatMessage = {
         id: makeId('msg_u_approve'),
@@ -961,7 +988,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
         kind: 'approval_action',
         content: isAr
           ? 'أوافق على لوحة القصة، ابدأ تجهيز الوسائط والصوت وبناء الفيديو'
-          : 'Approve storyboard and start server video production',
+          : 'Approve storyboard and start video production',
         createdAt: new Date().toISOString(),
         planId: plan.planId,
       };
@@ -977,7 +1004,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
           projectId,
           projectTitle: project?.name,
           jobType: 'video_production',
-          idempotencyKey: makeId('idem_prod'),
+          idempotencyKey: prodIdemKey,
           plan,
           attachments: allReadyAtts,
           existingResolvedAssets,
@@ -1009,6 +1036,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
     } catch (err: any) {
       toast.error(err?.message || (isAr ? 'تعذّر بدء عملية الإنتاج' : 'Failed to start production job'));
     } finally {
+      produceSubmitRef.current = false;
       setIsSubmittingJob(false);
     }
   }, [plan, chatState.attachments, chatState.messages, gatherAllConversationAttachments, projectId, project?.name, getAuthToken, uiLocale, isAr]);
@@ -1167,8 +1195,8 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
                   <span className="text-cyan-300 inline-flex items-center gap-1">
                     <Server className="w-3 h-3 animate-pulse" />
                     {isAr
-                      ? `يعمل على الخادم (${Math.round(primaryActiveJob.progressPercent)}%)`
-                      : `Server working (${Math.round(primaryActiveJob.progressPercent)}%)`}
+                      ? `جاري العمل (${Math.round(primaryActiveJob.progressPercent)}%)`
+                      : `Working (${Math.round(primaryActiveJob.progressPercent)}%)`}
                   </span>
                 ) : saveStatus === 'saving' ? (
                   <span className="text-cyan-300">{isAr ? 'جاري الحفظ...' : 'Saving...'}</span>
@@ -1177,7 +1205,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
                 ) : (
                   <span className="text-emerald-300/90 inline-flex items-center gap-1">
                     <CheckCircle2 className="w-3 h-3" />
-                    {isAr ? 'متزامن مع المشروع' : 'Synced to cloud'}
+                    {isAr ? 'محفوظ في المشروع' : 'Saved'}
                   </span>
                 )}
               </div>
@@ -1191,16 +1219,6 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
             >
               {isAr ? 'EN' : 'عربي'}
             </Link>
-
-            <Link
-              href={`/${uiLocale}/studio/${projectId}?tool=ai_director&mode=creative_brain`}
-              data-testid="header-open-studio-link"
-              className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white flex items-center gap-1.5 transition-colors"
-            >
-              <ExternalLink className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-              <span className="hidden sm:inline">{isAr ? 'فتح في الاستوديو' : 'Open in Studio'}</span>
-              <span className="sm:hidden">{isAr ? 'الاستوديو' : 'Studio'}</span>
-            </Link>
           </div>
         </div>
       </header>
@@ -1213,7 +1231,8 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
         className="flex-1 min-h-0 overflow-y-auto overscroll-contain relative"
       >
         <div className="max-w-3xl mx-auto px-3 sm:px-6 py-5 sm:py-7 space-y-5">
-          {/* Natural Conversational Welcome + Starter Prompts */}
+          {/* Natural Conversational Welcome + Starter Prompts (hidden once conversation starts) */}
+          {chatState.messages.length === 0 && !plan && !compiledProject && (
           <section className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-[#0F1E36]/90 via-[#0A1324]/90 to-[#081A24]/90 border border-cyan-400/20 space-y-3.5">
             <div className="flex items-start gap-3">
               <div className="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-400/30 flex items-center justify-center shrink-0">
@@ -1227,8 +1246,8 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
                 </h2>
                 <p className="text-xs text-gray-300 leading-relaxed">
                   {isAr
-                    ? 'يحلّل الذكاء الاصطناعي الشعار والصور والفيديو تلقائياً، ويصمم خطة مشاهد واضحة، ثم ينتج الفيديو على الخادم حتى إذا غادرت التبويب.'
-                    : 'AI automatically inspects your logos, photos, and videos, builds an editable storyboard, and runs background production safely on the server even if you leave.'}
+                    ? 'يحلّل مساعد معجم الشعار والصور والفيديو تلقائياً، ويصمم خطة مشاهد واضحة، ثم ينتج الفيديو في الخلفية حتى إذا غادرت الصفحة.'
+                    : 'Muejam AI automatically inspects your logos, photos, and videos, builds an editable storyboard, and continues production in the background even if you leave.'}
                 </p>
               </div>
             </div>
@@ -1254,6 +1273,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
               </div>
             )}
           </section>
+          )}
 
           {/* Conversational Message Stream */}
           <div className="space-y-4">
@@ -1534,6 +1554,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
+                  if (hasBusyJob || hasBusyUpload || isSubmittingJob || analysisSubmitRef.current) return;
                   void runCreativeAnalysisJob(
                     composerText,
                     Boolean(plan && chatState.stage === 'awaiting_approval')

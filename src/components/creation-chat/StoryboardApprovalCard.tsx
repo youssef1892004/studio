@@ -183,9 +183,9 @@ export const StoryboardApprovalCard: React.FC<StoryboardApprovalCardProps> = ({
           </summary>
           <div className="mt-2 p-3 rounded-xl bg-black/30 border border-white/10 text-[11px] text-gray-300 space-y-1.5">
             <div>
-              {isAr ? 'النموذج المستخدم:' : 'Creative model:'}{' '}
-              <span className="font-mono text-violet-300">
-                {plan.modelAttribution?.returnedModel || plan.modelAttribution?.model}
+              {isAr ? 'محرك الإخراج الإبداعي:' : 'Creative direction:'}{' '}
+              <span className="text-violet-300 font-medium">
+                {isAr ? 'مساعد معجم الإبداعي' : 'Muejam AI Creative Studio'}
               </span>
             </div>
             <div>

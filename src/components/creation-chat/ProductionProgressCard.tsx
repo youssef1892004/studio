@@ -171,8 +171,8 @@ export const ProductionProgressCard: React.FC<ProductionProgressCardProps> = ({
         : 'Queued'
       : job.status === 'running'
         ? isAr
-          ? 'يعمل على الخادم'
-          : 'Running on Server'
+          ? 'قيد التنفيذ'
+          : 'In progress'
         : job.status === 'cancel_requested'
           ? isAr
             ? 'جاري الإيقاف...'
@@ -227,17 +227,14 @@ export const ProductionProgressCard: React.FC<ProductionProgressCardProps> = ({
                     : activeStep.labelEn
                   : job.status === 'completed'
                     ? isAr
-                      ? 'جميع خطوات الخادم اكتملت بنجاح'
-                      : 'All server production steps completed'
+                      ? 'تم إنشاء الفيديو بنجاح'
+                      : 'Your video is ready'
                     : statusBadge}
               </div>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-white/5 border border-white/10 text-gray-300">
-              #{job.id.slice(0, 8)}
-            </span>
             <span
               className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
                 isActive
@@ -266,18 +263,18 @@ export const ProductionProgressCard: React.FC<ProductionProgressCardProps> = ({
           />
         </div>
 
-        {/* Server Persistence Assurance + Controls */}
+        {/* Persistence Assurance + Controls */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <div className="flex items-center gap-1.5 text-cyan-200/80">
             <Server className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
             <span>
               {isActive
                 ? isAr
-                  ? 'تعمل المهمة في الخلفية على الخادم وتستمر حتى لو غادرت الصفحة أو فتحتها من جهاز آخر.'
-                  : 'Running persistently on the server — safe if you close this tab or switch devices.'
+                  ? 'يستمر التنفيذ في الخلفية تلقائياً حتى إذا أغلقت هذه الصفحة أو فتحت المشروع من جهاز آخر.'
+                  : 'Continues automatically in the background even if you close this tab or switch devices.'
                 : isAr
-                  ? 'مهمة خادم محفوظة في قاعدة البيانات'
-                  : 'Server task synced cleanly in project history'}
+                  ? 'تم حفظ النتائج في مشروعك بنجاح'
+                  : 'Results saved to your project'}
             </span>
           </div>
 

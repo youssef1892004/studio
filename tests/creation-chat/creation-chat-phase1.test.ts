@@ -193,7 +193,10 @@ async function runSuite() {
   assert.strictEqual(briefRes.input.platform, 'youtube');
   assert.ok(briefRes.input.brief.includes('Revision request for existing concept'));
   assert.ok(briefRes.input.brief.includes('Make Scene 1 punchier'));
-  assert.ok(briefRes.input.visualPreferences?.referenceNotes?.includes('Make Scene 1 punchier'));
+  assert.ok(
+    !briefRes.input.visualPreferences?.referenceNotes?.includes('Make Scene 1 punchier'),
+    'revisionFeedback must not be duplicated into referenceNotes (cost/token efficiency)'
+  );
   console.log('  [PASS] Multimodal asset prep, removal & conversational revision brief verified.\n');
 
   // 3. Friendly Storyboard Formatting (AR/EN) using real DeepSeek V4 Pro fixture

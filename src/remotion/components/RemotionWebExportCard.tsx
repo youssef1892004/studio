@@ -321,17 +321,17 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
         <div>
           <div className="flex items-center gap-2 text-cyan-400 font-semibold text-xs mb-1">
             <Sparkles className="w-4 h-4" />
-            <span>{isAr ? 'تصدير MP4 داخل المتصفح' : 'Browser-Runtime MP4 Export'}</span>
+            <span>{isAr ? 'تصدير MP4 داخل المتصفح' : 'Browser MP4 Export'}</span>
           </div>
           <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
             {isAr
-              ? 'رندرة وتصدير الفيديو مباشرة داخل المتصفح'
-              : 'Render & Export MP4 Locally in Browser (@remotion/web-renderer)'}
+              ? 'تصدير وحفظ الفيديو مباشرة من المتصفح'
+              : 'Render & Export MP4 Directly in Browser'}
           </h2>
           <p className="text-xs text-slate-400 mt-1 leading-relaxed">
             {isAr
-              ? 'مرحلة تصدير MP4 تعمل محلياً عبر متصفحك (WebCodecs) وتحتاج بقاء هذه الصفحة مفتوحة أثناء الترميز؛ بينما إنتاج القصة والوسائط والصوت محفوظ على الخادم.'
-              : 'Browser runtime encoding via WebCodecs (H.264 / AAC). Keep this tab open during encoding; your planned storyboard and cloud media assets remain safely saved on the server.'}
+              ? 'تعمل مرحلة تصدير ملف MP4 داخل متصفحك وتحتاج بقاء هذه الصفحة مفتوحة أثناء الحفظ؛ بينما جميع مشاهدك والوسائط والصوت محفوظة تلقائياً في مشروعك.'
+              : 'MP4 file export runs directly inside your browser — please keep this tab open during encoding. Your scenes, visuals, and audio remain safely saved in your project.'}
           </p>
         </div>
 
@@ -340,19 +340,19 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
           {checkingCompat ? (
             <span className="flex items-center gap-1.5 px-3 py-1 bg-slate-800 text-slate-300 text-xs rounded-full">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
-              {isAr ? 'جاري فحص التوافق...' : 'Checking compatibility...'}
+              {isAr ? 'جاري فحص الجاهزية...' : 'Checking readiness...'}
             </span>
           ) : browserCompat?.canRender ? (
             <span className="flex items-center gap-1.5 px-3 py-1 bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs rounded-full font-medium">
               <CheckCircle2 className="w-3.5 h-3.5" />
               {isAr
-                ? `WebCodecs متاح (${browserCompat.videoCodec?.toUpperCase()} / ${browserCompat.audioCodec?.toUpperCase()})`
-                : `WebCodecs Ready (${browserCompat.videoCodec?.toUpperCase()} / ${browserCompat.audioCodec?.toUpperCase()})`}
+                ? `جاهز للتصدير (MP4 HD)`
+                : `Ready to Export (MP4 HD)`}
             </span>
           ) : (
             <span className="flex items-center gap-1.5 px-3 py-1 bg-red-500/10 text-red-400 border border-red-500/20 text-xs rounded-full font-medium">
               <AlertTriangle className="w-3.5 h-3.5" />
-              {isAr ? 'WebCodecs غير مدعوم في هذا المتصفح' : 'WebCodecs Unavailable'}
+              {isAr ? 'التصدير المباشر غير مدعوم في هذا المتصفح' : 'Direct browser export unavailable'}
             </span>
           )}
 
@@ -386,8 +386,8 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
               <div className="text-white font-semibold mt-0.5">
                 {projectCompat.stats.hasVoiceover
                   ? isAr
-                    ? 'متزامن (ElevenLabs)'
-                    : 'Synced (ElevenLabs)'
+                    ? 'تعليق صوتي متزامن'
+                    : 'Synced Voiceover'
                   : isAr
                     ? 'بدون تعليق'
                     : 'None'}
@@ -429,7 +429,7 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
           <div className="font-semibold text-slate-300 flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-cyan-400">
               <FileCheck className="w-3.5 h-3.5" />
-              {isAr ? 'جاهزية وسائط التخزين السحابي:' : 'Cloud Asset Readiness (Proxy & CORS):'}
+              {isAr ? 'جاهزية وسائط المشروع:' : 'Project Media Readiness:'}
             </span>
             <span className="text-[11px] text-slate-400">
               {probedAssets.filter((a) => a.accessible).length}/{probedAssets.length}{' '}
@@ -440,7 +440,7 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
             {probedAssets.map((p, idx) => (
               <div
                 key={idx}
-                className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-900/80 border border-slate-800/80 text-[11px] font-mono"
+                className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-900/80 border border-slate-800/80 text-[11px]"
               >
                 <div className="flex items-center gap-2 truncate max-w-[65%]">
                   {p.accessible ? (
@@ -448,24 +448,18 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
                   ) : (
                     <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                   )}
-                  <span className="truncate text-slate-300" title={p.url}>
-                    {p.url.split('?')[0].split('/').slice(-2).join('/') || p.url}
+                  <span className="truncate text-slate-300">
+                    {isAr ? `ملف وسائط #${idx + 1}` : `Media asset #${idx + 1}`}
                   </span>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  {p.isProxied && (
-                    <span className="px-1.5 py-0.5 rounded bg-cyan-950 text-cyan-400 border border-cyan-800/50 text-[10px]">
-                      Proxied (Safe)
-                    </span>
-                  )}
                   <span
-                    className={`px-1.5 py-0.5 rounded text-[10px] ${
-                      p.accessible
-                        ? 'bg-emerald-950 text-emerald-400 border border-emerald-800/50'
-                        : 'bg-red-950 text-red-400 border border-red-800/50'
-                    }`}
+                    className={`px-1.5 py-0.5 rounded text-[10px] ${p.accessible
+                      ? 'bg-emerald-950 text-emerald-400 border border-emerald-800/50'
+                      : 'bg-red-950 text-red-400 border border-red-800/50'
+                      }`}
                   >
-                    {p.accessible ? (p.supportsRange ? 'CORS / Range 206 OK' : 'CORS 200 OK') : 'Blocked / Offline'}
+                    {p.accessible ? (isAr ? 'جاهز' : 'Ready') : isAr ? 'غير متاح' : 'Unavailable'}
                   </span>
                 </div>
               </div>
@@ -485,13 +479,12 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
             {projectCompat.issues.map((issue) => (
               <div
                 key={issue.id}
-                className={`p-2 rounded-lg flex items-start gap-2 ${
-                  issue.severity === 'fatal'
-                    ? 'bg-red-950/40 border border-red-800/40 text-red-200'
-                    : issue.severity === 'warning'
+                className={`p-2 rounded-lg flex items-start gap-2 ${issue.severity === 'fatal'
+                  ? 'bg-red-950/40 border border-red-800/40 text-red-200'
+                  : issue.severity === 'warning'
                     ? 'bg-amber-950/30 border border-amber-800/40 text-amber-200'
                     : 'bg-slate-900 border border-slate-800 text-slate-300'
-                }`}
+                  }`}
               >
                 {issue.severity === 'fatal' ? (
                   <ShieldAlert className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
@@ -529,16 +522,16 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
                     ? 'جاري تجهيز المشروع والمحرك...'
                     : 'Preparing composition & encoder...'
                   : progress.phase === 'checking_compat'
-                  ? isAr
-                    ? 'فحص توافق الوسائط والمؤثرات...'
-                    : 'Verifying media & codec compatibility...'
-                  : progress.phase === 'rendering'
-                  ? isAr
-                    ? 'جاري رسم وتشفير الإطارات'
-                    : 'Rendering & encoding frames'
-                  : isAr
-                    ? 'جاري إنهاء وتجميع ملف MP4...'
-                    : 'Finalizing MP4 container...'}
+                    ? isAr
+                      ? 'فحص توافق الوسائط والمؤثرات...'
+                      : 'Verifying media & codec compatibility...'
+                    : progress.phase === 'rendering'
+                      ? isAr
+                        ? 'جاري رسم وتشفير الإطارات'
+                        : 'Rendering & encoding frames'
+                      : isAr
+                        ? 'جاري إنهاء وتجميع ملف MP4...'
+                        : 'Finalizing MP4 container...'}
               </span>
             </span>
             <span className="font-mono text-cyan-400 font-bold text-sm">{percent}%</span>
@@ -616,8 +609,8 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
       {/* Action Buttons */}
       <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
         <div className="text-xs text-slate-400">
-          {isAr ? 'محرك التصدير بالمتصفح: ' : 'Browser Export Engine: '}
-          <span className="text-slate-200 font-mono">renderMediaOnWeb()</span> (WebCodecs)
+          {isAr ? 'مصدّر الفيديو المباشر:' : 'Direct Video Exporter:'}{' '}
+          <span className="text-slate-200 font-medium">Muejam Studio HD MP4</span>
         </div>
 
         <div className="flex items-center gap-3">
@@ -635,16 +628,16 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
                       ? 'جاري تجهيز التصدير...'
                       : 'Preparing export...'
                     : progress.phase === 'rendering'
-                    ? isAr
-                      ? `جاري رندرة وتشفير الإطارات (${percent}%)`
-                      : `Encoding frames (${percent}%)`
-                    : progress.phase === 'finalizing'
-                    ? isAr
-                      ? 'جاري إنهاء وتجميع ملف MP4...'
-                      : 'Finalizing MP4...'
-                    : isAr
-                      ? 'جاري التصدير...'
-                      : 'Exporting...'}
+                      ? isAr
+                        ? `جاري رندرة وتشفير الإطارات (${percent}%)`
+                        : `Encoding frames (${percent}%)`
+                      : progress.phase === 'finalizing'
+                        ? isAr
+                          ? 'جاري إنهاء وتجميع ملف MP4...'
+                          : 'Finalizing MP4...'
+                        : isAr
+                          ? 'جاري التصدير...'
+                          : 'Exporting...'}
                 </span>
               </button>
               <button
@@ -661,13 +654,12 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
               type="button"
               onClick={handleStartExport}
               disabled={!canRender || checkingCompat}
-              className={`px-6 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shadow-lg ${
-                checkingCompat
-                  ? 'bg-slate-800 text-slate-400 cursor-wait border border-slate-700'
-                  : canRender
+              className={`px-6 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shadow-lg ${checkingCompat
+                ? 'bg-slate-800 text-slate-400 cursor-wait border border-slate-700'
+                : canRender
                   ? 'bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white shadow-cyan-950/50 cursor-pointer active:scale-95'
                   : 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700'
-              }`}
+                }`}
             >
               {checkingCompat ? (
                 <>

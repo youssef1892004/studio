@@ -195,7 +195,7 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
         <div className="flex items-center gap-2">
           <Monitor className="w-4 h-4 text-cyan-400" />
           <span className="font-semibold text-white">
-            {isAr ? 'مشغّل Remotion الرسمي' : 'Official Remotion Player'}
+            {isAr ? 'معاينة الفيديو' : 'Video Preview'}
           </span>
           <span
             dir="ltr"
@@ -208,8 +208,8 @@ export const RemotionPlayerBridge: React.FC<RemotionPlayerBridgeProps> = ({
           <span className="flex items-center gap-1 text-emerald-400 font-medium">
             <CheckCircle className="w-3.5 h-3.5" />
             {isAr
-              ? `معاينة ذكية: ${adapterResult.elementCount} عنصر`
-              : `Deterministic Adapter: ${adapterResult.elementCount} Elements`}
+              ? `معاينة تفاعلية: ${adapterResult.elementCount} عنصر`
+              : `Interactive Preview: ${adapterResult.elementCount} Elements`}
           </span>
           {adapterResult.unsupportedFeatures.length > 0 && (
             <span
