@@ -96,9 +96,22 @@ export interface GenerateProductionPlanResult {
   plan: CreativeProductionPlan;
   validation: CreativePlanValidationResult;
   attempts: number;
+  telemetry?: {
+    promptTokens: number;
+    completionTokens: number;
+    reasoningTokens: number;
+    promptCacheHitTokens: number;
+    promptCacheMissTokens: number;
+    totalTokens: number;
+    providerCalls: number;
+    retryCount: number;
+    latencyMs: number;
+    requestedModel: string;
+    returnedModel: string;
+  };
 }
 
-const SCENE_BATCH_SIZE = 2;
+const SCENE_BATCH_SIZE = 3;
 
 function stripJsonMarkdownFences(raw: string): string {
   const trimmed = raw.trim();
@@ -263,9 +276,12 @@ interface UsageAccumulator {
   promptTokens: number;
   completionTokens: number;
   reasoningTokens: number;
+  promptCacheHitTokens: number;
+  promptCacheMissTokens: number;
   totalTokens: number;
   latencyMs: number;
   attempts: number;
+  providerCalls: number;
   provider: string;
   requestedModel: string;
   returnedModel: string;
@@ -350,11 +366,22 @@ async function invokeValidatedJsonStep<T>(params: {
       );
     }
 
-    acc.promptTokens += llmResult.usage?.prompt_tokens || 0;
+    const stepPrompt = llmResult.usage?.prompt_tokens || 0;
+    const stepCacheHit = Math.min(
+      stepPrompt,
+      Number((llmResult.usage as any)?.prompt_cache_hit_tokens ?? (llmResult.usage as any)?.prompt_tokens_details?.cached_tokens ?? 0) || 0
+    );
+    const stepCacheMiss =
+      Number((llmResult.usage as any)?.prompt_cache_miss_tokens ?? Math.max(0, stepPrompt - stepCacheHit)) || 0;
+
+    acc.promptTokens += stepPrompt;
     acc.completionTokens += llmResult.usage?.completion_tokens || 0;
     acc.reasoningTokens += stepReasoningTokens;
+    acc.promptCacheHitTokens = (acc.promptCacheHitTokens || 0) + stepCacheHit;
+    acc.promptCacheMissTokens = (acc.promptCacheMissTokens || 0) + stepCacheMiss;
     acc.totalTokens += llmResult.usage?.total_tokens || 0;
     acc.latencyMs += llmResult.latencyMs || 0;
+    acc.providerCalls = (acc.providerCalls || 0) + 1;
     acc.returnedModel = returnedModel;
     if (llmResult.provider) acc.provider = llmResult.provider;
 
@@ -461,14 +488,23 @@ export class CreativeBrainService {
 
     const resume = options?.resumeCheckpoint || null;
     const acc: UsageAccumulator = resume?.acc
-      ? { ...resume.acc, requestedModel }
+      ? {
+          ...resume.acc,
+          promptCacheHitTokens: resume.acc.promptCacheHitTokens || 0,
+          promptCacheMissTokens: resume.acc.promptCacheMissTokens || 0,
+          providerCalls: resume.acc.providerCalls || resume.acc.attempts || 0,
+          requestedModel,
+        }
       : {
           promptTokens: 0,
           completionTokens: 0,
           reasoningTokens: 0,
+          promptCacheHitTokens: 0,
+          promptCacheMissTokens: 0,
           totalTokens: 0,
           latencyMs: 0,
           attempts: 0,
+          providerCalls: 0,
           provider: 'deepseek',
           requestedModel,
           returnedModel: '',
@@ -720,10 +756,172 @@ export class CreativeBrainService {
       );
     }
 
+    const plannedCalls = 1 + Math.ceil(Math.max(1, expandedScenes.length) / SCENE_BATCH_SIZE);
     return {
       plan: finalPlan,
       validation,
       attempts: acc.attempts,
+      telemetry: {
+        promptTokens: acc.promptTokens,
+        completionTokens: acc.completionTokens,
+        reasoningTokens: acc.reasoningTokens,
+        promptCacheHitTokens: acc.promptCacheHitTokens || 0,
+        promptCacheMissTokens: acc.promptCacheMissTokens || 0,
+        totalTokens: acc.totalTokens,
+        providerCalls: acc.providerCalls || acc.attempts,
+        retryCount: Math.max(0, (acc.providerCalls || acc.attempts) - plannedCalls),
+        latencyMs: acc.latencyMs,
+        requestedModel: acc.requestedModel,
+        returnedModel: acc.returnedModel,
+      },
+    };
+  }
+
+  /**
+   * Scene-Level Revision (Cost Optimization):
+   * Re-evaluates ONLY the requested scene number using DeepSeek V4 Pro while preserving
+   * Stage 1 macro direction and all unaffected scenes intact.
+   */
+  static async reviseSingleScene(params: {
+    existingPlan: CreativeProductionPlan;
+    input: CreativeBriefInput;
+    sceneNumber: number;
+    revisionInstruction: string;
+    signal?: AbortSignal;
+    provider?: ILLMProvider;
+  }): Promise<GenerateProductionPlanResult> {
+    const { existingPlan, input, sceneNumber, revisionInstruction, signal } = params;
+    const targetIdx = existingPlan.scenes.findIndex((s) => s.sceneNumber === sceneNumber);
+    if (targetIdx < 0) {
+      throw new CreativeBrainError('INVALID_INPUT', `Scene #${sceneNumber} does not exist in the current plan.`);
+    }
+
+    const provider = params.provider || LLMProviderFactory.getProvider();
+    const requestedModel = resolveCreativeBrainModel();
+    const targetScene = existingPlan.scenes[targetIdx];
+    const acc: UsageAccumulator = {
+      promptTokens: 0,
+      completionTokens: 0,
+      reasoningTokens: 0,
+      promptCacheHitTokens: 0,
+      promptCacheMissTokens: 0,
+      totalTokens: 0,
+      latencyMs: 0,
+      attempts: 0,
+      providerCalls: 0,
+      provider: 'deepseek',
+      requestedModel,
+      returnedModel: '',
+    };
+
+    const macro: Stage1MacroOutput = {
+      title: existingPlan.title,
+      logline: existingPlan.logline,
+      briefSummary: existingPlan.briefSummary,
+      language: existingPlan.language,
+      textDirection: existingPlan.textDirection,
+      platform: existingPlan.platform,
+      totalDurationSec: existingPlan.totalDurationSec,
+      creativeDirection: existingPlan.creativeDirection,
+      storyboard: existingPlan.storyboard,
+      audioDirection: existingPlan.audioDirection,
+      sceneBeatSeeds: [
+        {
+          sceneNumber: targetScene.sceneNumber,
+          title: targetScene.title,
+          narrativeRole: targetScene.narrativeRole,
+          objective: `${targetScene.objective} — USER REVISION: ${revisionInstruction.trim()}`,
+          durationSec: targetScene.durationSec,
+          visualSeed: `${targetScene.visualConcept} (Apply revision: ${revisionInstruction.trim()})`,
+        },
+      ],
+    };
+
+    const batchMessages = CreativeBrainPromptBuilder.buildSceneBatchMessages({
+      input,
+      macro,
+      beatBatch: [
+        {
+          ...macro.sceneBeatSeeds[0],
+          startTimeSec: targetScene.startTimeSec,
+          endTimeSec: targetScene.endTimeSec,
+        },
+      ],
+    });
+
+    const batchResult = await invokeValidatedJsonStep<{ scenes: CreativeScenePlan[] }>({
+      provider,
+      requestedModel,
+      baseMessages: batchMessages,
+      maxAttempts: 2,
+      temperature: 0.55,
+      timeoutMs: 120000,
+      signal,
+      acc,
+      validateFn: (parsed) => {
+        if (!parsed || !Array.isArray(parsed.scenes) || parsed.scenes.length !== 1) {
+          return [{ path: 'scenes', message: 'Expected exactly 1 revised scene object.' }];
+        }
+        const sc = parsed.scenes[0];
+        const errs: CreativePlanValidationError[] = [];
+        if (!sc?.visualConcept) errs.push({ path: 'scenes[0].visualConcept', message: 'visualConcept missing' });
+        if (!sc?.layoutDecisions?.compositionApproach)
+          errs.push({ path: 'scenes[0].layoutDecisions.compositionApproach', message: 'compositionApproach missing' });
+        if (!Array.isArray(sc?.layoutDecisions?.spatialZones) || sc.layoutDecisions.spatialZones.length === 0)
+          errs.push({ path: 'scenes[0].layoutDecisions.spatialZones', message: 'spatialZones required' });
+        return errs;
+      },
+      stepLabel: `SingleSceneRevision_Scene_${sceneNumber}`,
+    });
+
+    const revisedScene: CreativeScenePlan = {
+      ...batchResult.scenes[0],
+      sceneId: targetScene.sceneId,
+      sceneNumber: targetScene.sceneNumber,
+      durationSec: targetScene.durationSec,
+      startTimeSec: targetScene.startTimeSec,
+      endTimeSec: targetScene.endTimeSec,
+    };
+
+    const updatedScenes = existingPlan.scenes.map((sc, idx) => (idx === targetIdx ? revisedScene : sc));
+    const updatedPlan: CreativeProductionPlan = {
+      ...existingPlan,
+      planId: `cp_v1_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`,
+      createdAt: new Date().toISOString(),
+      scenes: updatedScenes,
+      modelAttribution: {
+        provider: acc.provider,
+        model: acc.returnedModel,
+        requestedModel: acc.requestedModel,
+        returnedModel: acc.returnedModel,
+        promptTokens: acc.promptTokens || undefined,
+        completionTokens: acc.completionTokens || undefined,
+        reasoningTokens: acc.reasoningTokens || undefined,
+        totalTokens: acc.totalTokens || undefined,
+        latencyMs: acc.latencyMs,
+        attempts: acc.attempts,
+      },
+    };
+    updatedPlan.downstreamIntegrationPath.assetRequirementsCount = extractAssetRequirements(updatedPlan).length;
+
+    const validation = validateCreativeProductionPlan(updatedPlan);
+    return {
+      plan: updatedPlan,
+      validation,
+      attempts: acc.attempts,
+      telemetry: {
+        promptTokens: acc.promptTokens,
+        completionTokens: acc.completionTokens,
+        reasoningTokens: acc.reasoningTokens,
+        promptCacheHitTokens: acc.promptCacheHitTokens,
+        promptCacheMissTokens: acc.promptCacheMissTokens,
+        totalTokens: acc.totalTokens,
+        providerCalls: acc.providerCalls,
+        retryCount: Math.max(0, acc.providerCalls - 1),
+        latencyMs: acc.latencyMs,
+        requestedModel: acc.requestedModel,
+        returnedModel: acc.returnedModel,
+      },
     };
   }
 
@@ -769,9 +967,12 @@ export class CreativeBrainService {
       promptTokens: 0,
       completionTokens: 0,
       reasoningTokens: 0,
+      promptCacheHitTokens: 0,
+      promptCacheMissTokens: 0,
       totalTokens: 0,
       latencyMs: 0,
       attempts: 0,
+      providerCalls: 0,
       provider: 'deepseek',
       requestedModel,
       returnedModel: '',

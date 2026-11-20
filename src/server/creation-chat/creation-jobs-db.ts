@@ -188,6 +188,24 @@ export async function createOrGetIdempotentCreationJob(params: {
     }
   }
 
+  // Prevent concurrent duplicate jobs of the same jobType for the same project (e.g. double-click / rapid Enter)
+  const activeSameTypeSql = `
+    SELECT ${JOB_SELECT_COLUMNS}
+    FROM "Voice_Studio"."creation_production_jobs"
+    WHERE project_id = ${projUuid}
+      AND job_type = ${sqlTextExpr(params.jobType)}
+      AND status IN ('queued', 'running')
+    ORDER BY created_at DESC
+    LIMIT 1;
+  `;
+  const activeSameType = await runSql(activeSameTypeSql, true);
+  if (activeSameType.rows.length > 0) {
+    return {
+      job: mapRowToJobRecord(activeSameType.columns, activeSameType.rows[0]),
+      deduplicated: true,
+    };
+  }
+
   const insertSql = `
     INSERT INTO "Voice_Studio"."creation_production_jobs" (
       project_id, user_id, job_type, status, execution_mode, idempotency_key,
@@ -207,16 +225,19 @@ export async function createOrGetIdempotentCreationJob(params: {
     )
     ON CONFLICT (project_id, idempotency_key) WHERE idempotency_key IS NOT NULL
     DO UPDATE SET updated_at = "Voice_Studio"."creation_production_jobs".updated_at
-    RETURNING ${JOB_SELECT_COLUMNS};
+    RETURNING ${JOB_SELECT_COLUMNS}, (xmax <> 0) AS was_conflict;
   `;
 
   const res = await runSql(insertSql, false);
   if (res.rows.length === 0) {
     throw new Error('Failed to create creation production job row.');
   }
+  const conflictIdx = res.columns.indexOf('was_conflict');
+  const wasConflict =
+    conflictIdx >= 0 && (res.rows[0][conflictIdx] === 't' || res.rows[0][conflictIdx] === 'true');
   return {
     job: mapRowToJobRecord(res.columns, res.rows[0]),
-    deduplicated: false,
+    deduplicated: wasConflict,
   };
 }
 

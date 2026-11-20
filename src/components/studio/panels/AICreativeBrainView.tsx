@@ -116,6 +116,9 @@ export function AICreativeBrainView({
 
   const [showAdvancedBrief, setShowAdvancedBrief] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+  const planInFlightRef = React.useRef(false);
+  const assetsInFlightRef = React.useRef(false);
+  const planRevisionNonceRef = React.useRef(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [plan, setPlan] = useState<CreativeProductionPlan | null>(
     () => studio.aiMetadata?.creativeProductionPlan || null
@@ -250,15 +253,21 @@ export function AICreativeBrainView({
     [buildResolvedAssetsMap, persistPlanToProject]
   );
 
-  const handleGenerateCreativePlan = async () => {
+  const handleGenerateCreativePlan = async (forceRegenerate = false) => {
+    if (planInFlightRef.current || isGenerating) return;
     const trimmedBrief = sharedBrief.trim();
     if (trimmedBrief.length < 5) {
       setErrorMsg(t('يرجى إدخال وصف أو فكرة واضحة للفيديو (5 أحرف على الأقل)', 'Please enter a video brief (at least 5 characters)'));
       return;
     }
 
+    planInFlightRef.current = true;
     setIsGenerating(true);
     setErrorMsg(null);
+
+    if (forceRegenerate) {
+      planRevisionNonceRef.current += 1;
+    }
 
     try {
       const payload: CreativeBriefInput = {
@@ -287,13 +296,29 @@ export function AICreativeBrainView({
         projectId: studio.projectId || undefined,
       };
 
+      const { computeStableChatIdempotencyKey } = await import('@/lib/creation-chat/chat-helpers');
+      const idempotencyKey = computeStableChatIdempotencyKey({
+        scope: 'studio_plan',
+        projectId: studio.projectId || 'studio',
+        primaryText: trimmedBrief,
+        attachmentKeys: availableAssets.map((a) => `${a.id}:${a.url || ''}`),
+        settingsKey: `${sharedDuration}|${sharedAspectRatio}|${languageMode}|${videoPurpose}|${platform}`,
+        revisionNonce: planRevisionNonceRef.current,
+      });
+
       const res = await fetch('/api/ai/creative-brain/plan', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'x-idempotency-key': idempotencyKey,
           ...(studio.token ? { Authorization: `Bearer ${studio.token}` } : {}),
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          ...payload,
+          idempotencyKey,
+          forceRegenerate,
+          revisionNonce: planRevisionNonceRef.current,
+        }),
       });
 
       const data = await res.json();
@@ -333,6 +358,7 @@ export function AICreativeBrainView({
       console.error('[AICreativeBrainView] Error:', err);
       setErrorMsg(err?.message || t('حدث خطأ أثناء الاتصال بنموذج الذكاء الاصطناعي', 'Error calling AI model'));
     } finally {
+      planInFlightRef.current = false;
       setIsGenerating(false);
     }
   };
@@ -374,7 +400,8 @@ export function AICreativeBrainView({
     : [];
 
   const handleResolveRealAssets = async () => {
-    if (!plan || isResolvingAssets) return;
+    if (!plan || assetsInFlightRef.current || isResolvingAssets) return;
+    assetsInFlightRef.current = true;
     setIsResolvingAssets(true);
     setResolutionSummary(null);
     try {
@@ -419,6 +446,7 @@ export function AICreativeBrainView({
     } catch (err: any) {
       toast.error(err?.message || t('حدث خطأ أثناء تنفيذ الأصول', 'Failed to resolve media & audio assets'));
     } finally {
+      assetsInFlightRef.current = false;
       setIsResolvingAssets(false);
     }
   };
@@ -711,7 +739,7 @@ export function AICreativeBrainView({
         <button
           type="button"
           disabled={isGenerating || sharedBrief.trim().length < 5}
-          onClick={handleGenerateCreativePlan}
+          onClick={() => void handleGenerateCreativePlan(Boolean(plan))}
           className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-violet-500 to-cyan-500 hover:from-violet-400 hover:to-cyan-400 disabled:opacity-50 text-slate-950 font-extrabold text-xs shadow-lg shadow-violet-500/20 flex items-center justify-center gap-2 transition-all cursor-pointer"
         >
           {isGenerating ? (

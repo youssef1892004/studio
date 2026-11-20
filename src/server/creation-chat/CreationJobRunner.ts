@@ -31,6 +31,13 @@ import {
   resolveCreativeBrainModel,
 } from '@/server/ai/creative-brain/CreativeBrainService';
 import {
+  acquireOrJoinPlanRequest,
+  computeCreativePlanFingerprint,
+  findCachedCompletedPlan,
+  markPlanRequestCompleted,
+} from '@/server/ai/creative-brain/creative-plan-idempotency';
+import { calculateDeepSeekCost, recordAIUsage } from '@/server/ai/usage';
+import {
   CreativeAssetIntelligenceService,
 } from '@/server/ai/creative-brain/CreativeAssetIntelligenceService';
 import {
@@ -391,9 +398,52 @@ export class CreationJobRunner {
 
     // Reuse completed plan from checkpoint if failure happened solely while persisting project state
     let generatedPlan: CreativeProductionPlan | null = job.checkpoint?.completedPlan || null;
+    let usedPlanCache = false;
+    let singleSceneNumber: number | null = null;
+    const isRevision = Boolean(payload.isRevision && payload.previousPlan && payload.revisionFeedback);
+    const forceRegenerate = Boolean(payload.forceRegenerate);
+
+    if (isRevision && typeof payload.revisionFeedback === 'string') {
+      const match = payload.revisionFeedback.match(/(?:scene|المشهد|مشهد)\s*#?\s*(\d+)/i);
+      if (match) {
+        const parsedNum = Number(match[1]);
+        const prevScenes = Array.isArray(payload.previousPlan?.scenes) ? payload.previousPlan.scenes : [];
+        if (Number.isInteger(parsedNum) && prevScenes.some((s: any) => s.sceneNumber === parsedNum)) {
+          singleSceneNumber = parsedNum;
+        }
+      }
+    }
+
+    const planFingerprint = computeCreativePlanFingerprint({
+      userId: job.userId,
+      projectId: job.projectId,
+      input: briefInput,
+    });
+
+    // Plan Cache: reuse identical completed plan when inputs unchanged and user didn't force regeneration
+    if (!generatedPlan && !isRevision && !forceRegenerate) {
+      const cached = await findCachedCompletedPlan({
+        userId: job.userId,
+        projectId: job.projectId,
+        fingerprint: planFingerprint,
+      }).catch(() => null);
+      if (cached?.plan) {
+        generatedPlan = cached.plan;
+        usedPlanCache = true;
+      }
+    }
+
     if (!generatedPlan) {
       const requestedModel = resolveCreativeBrainModel();
-      const result = await CreativeBrainService.generateProductionPlan(briefInput, {
+      const result = singleSceneNumber && payload.previousPlan
+        ? await CreativeBrainService.reviseSingleScene({
+            existingPlan: payload.previousPlan,
+            input: briefInput,
+            sceneNumber: singleSceneNumber,
+            revisionInstruction: String(payload.revisionFeedback || ''),
+            signal,
+          })
+        : await CreativeBrainService.generateProductionPlan(briefInput, {
         requestedModel,
         signal,
         resumeCheckpoint: job.checkpoint?.creativeBrainCheckpoint || null,
@@ -455,6 +505,58 @@ export class CreationJobRunner {
         },
       });
       generatedPlan = result.plan;
+
+      // Record accurate DeepSeek V4 Pro usage (with prompt_cache_hit_tokens) + populate Plan Cache
+      const usagePayload = {
+        prompt_tokens: result.telemetry?.promptTokens ?? generatedPlan.modelAttribution?.promptTokens ?? 0,
+        completion_tokens: result.telemetry?.completionTokens ?? generatedPlan.modelAttribution?.completionTokens ?? 0,
+        total_tokens: result.telemetry?.totalTokens ?? generatedPlan.modelAttribution?.totalTokens ?? 0,
+        prompt_cache_hit_tokens: result.telemetry?.promptCacheHitTokens ?? 0,
+        prompt_cache_miss_tokens:
+          result.telemetry?.promptCacheMissTokens ?? (generatedPlan.modelAttribution?.promptTokens ?? 0),
+      };
+      const costBreakdown = calculateDeepSeekCost(usagePayload);
+      void recordAIUsage({
+        userId: job.userId,
+        projectId: job.projectId,
+        operation: singleSceneNumber ? 'creative_brain_scene_revision' : 'creative_brain_plan',
+        model: generatedPlan.modelAttribution?.returnedModel || requestedModel,
+        usage: usagePayload,
+      });
+
+      const cacheIdemKey = `job_plan_${job.id}`;
+      await acquireOrJoinPlanRequest({
+        idempotencyKey: cacheIdemKey,
+        requestFingerprint: planFingerprint,
+        userId: job.userId,
+        projectId: job.projectId,
+        isExplicitRegeneration: forceRegenerate || isRevision,
+      })
+        .then(() =>
+          markPlanRequestCompleted({
+            idempotencyKey: cacheIdemKey,
+            plan: generatedPlan!,
+            validation: result.validation,
+            telemetry: {
+              requestedModel,
+              returnedModel: generatedPlan!.modelAttribution?.returnedModel || requestedModel,
+              promptTokens: usagePayload.prompt_tokens,
+              completionTokens: usagePayload.completion_tokens,
+              reasoningTokens: result.telemetry?.reasoningTokens ?? generatedPlan!.modelAttribution?.reasoningTokens ?? 0,
+              promptCacheHitTokens: usagePayload.prompt_cache_hit_tokens,
+              promptCacheMissTokens: usagePayload.prompt_cache_miss_tokens,
+              totalTokens: usagePayload.total_tokens,
+              retryCount: result.telemetry?.retryCount ?? Math.max(0, result.attempts - 1),
+              providerCalls: result.telemetry?.providerCalls ?? result.attempts,
+              cacheHit: false,
+              deduplicated: false,
+              costUsd: costBreakdown.totalCost,
+              latencyMs: result.telemetry?.latencyMs ?? generatedPlan!.modelAttribution?.latencyMs ?? 0,
+            },
+          })
+        )
+        .catch(() => {});
+
       await commitProgress({
         checkpoint: {
           ...(job.checkpoint || {}),

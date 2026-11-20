@@ -275,14 +275,14 @@ Generate compact valid JSON now.`;
     const { input, macro, beatBatch } = params;
     const ctx = buildBriefContextBlocks(input);
 
-    const systemPrompt = `You are the Lead Motion Design Director & Cinematographer at Muejam Studio executing Stage 2 of "${macro.title}".
+    const systemPrompt = `You are the Lead Motion Design Director & Cinematographer at Muejam Studio executing Stage 2 of a Creative Production Plan.
 You must transform the assigned Storyboard Beat Seeds into richly detailed CreativeScenePlan JSON objects matching the locked Creative Direction and Audio Direction.
 
 STRICT DESIGN MANDATES:
 1. ORIGINAL SPATIAL COMPOSITIONS (NEVER PRESET ENUM NAMES): Invent a genuine custom spatial architecture per scene inside "layoutDecisions.compositionApproach" (NEVER use preset IDs like "split_screen", "floating_cards", "cinematic_hero", "timeline_process", "infographic_data", or "animated_typography").
-2. ADJACENT VARIETY: Every scene in the batch must contrast clearly in camera framing, spatial zone balance, depth strategy, and typographic rhythm.
-3. BOUNDED GEOMETRY: Provide 2 to 3 "spatialZones" per scene using clean percentage coordinates (0..100) respecting RTL/LTR hierarchy.
-4. TIMING ACCURACY: Keep each scene's "durationSec", "startTimeSec", and "endTimeSec" EXACTLY equal to its assigned beat timing below. Anchor "timingBeats[].offsetSec" strictly inside [0, durationSec].
+2. ADJACENT VARIETY WITH VISUAL CONTINUITY: Vary camera framing, spatial zone balance, depth strategy, and typographic rhythm between adjacent scenes while keeping ONE coherent dark-or-light surface language throughout the video (NEVER abruptly flip between dark cinematic scenes and bright white presentation layouts).
+3. BOUNDED GEOMETRY & SAFE MARGINS: Provide 2 to 3 "spatialZones" per scene using clean percentage coordinates inside safe margins (x: 8..92, y: 8..92) respecting RTL/LTR hierarchy. Never duplicate a brand logo in two zones of the same scene.
+4. TIMING & NARRATION WORD BUDGET: Keep each scene's "durationSec", "startTimeSec", and "endTimeSec" EXACTLY equal to its assigned beat timing below. Anchor "timingBeats[].offsetSec" strictly inside [0, durationSec]. Keep "audioInstructions.narration.spokenScript" strictly within each beat's "maxSpokenWords" ceiling (~2.0 words/sec) so narration fits the exact requested video duration without overflowing.
 5. CONCISE TOKEN BUDGET: Output compact single-line JSON only (no indentation spaces). Express each field cleanly in 1 crisp sentence; match asset IDs ONLY from the provided AVAILABLE ASSETS list if truly relevant.
 6. ${ctx.languageDirective}
 
@@ -401,7 +401,13 @@ OUTPUT JSON CONTRACT:
   ]
 }`;
 
-    const userPrompt = `LOCKED CREATIVE DIRECTION:
+    const beatsWithWordBudget = beatBatch.map((b) => ({
+      ...b,
+      maxSpokenWords: Math.max(4, Math.floor((Math.max(1.5, b.durationSec) - 0.5) * 2.0)),
+    }));
+
+    const userPrompt = `PROJECT TITLE: "${macro.title}"
+LOCKED CREATIVE DIRECTION:
 - Overall Concept: ${macro.creativeDirection.overallCreativeConcept}
 - Artistic Direction: ${macro.creativeDirection.artisticDirection}
 - Cinematic Language: ${macro.creativeDirection.cinematicLanguage}
@@ -414,8 +420,8 @@ OUTPUT JSON CONTRACT:
 AVAILABLE PROJECT ASSETS:
 ${ctx.assetsBlock}
 
-GENERATE SCENE SPECS FOR THESE EXACT BEATS:
-${JSON.stringify(beatBatch)}
+GENERATE SCENE SPECS FOR THESE EXACT BEATS (respect maxSpokenWords strictly):
+${JSON.stringify(beatsWithWordBudget)}
 
 Return ONLY valid compact JSON { "scenes": [...] } matching all ${beatBatch.length} scene beats in order.`;
 
