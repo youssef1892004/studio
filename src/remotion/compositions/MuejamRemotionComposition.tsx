@@ -35,31 +35,42 @@ interface VoiceInterval {
 }
 
 /**
- * Individual Audio Sequence Component with automated volume curve (Fades & Dynamic Auto-Ducking)
+ * Pure deterministic volume curve calculator for Remotion audio clips.
+ * Converts global composition `frame` to clip-local `localFrame = globalFrame - item.startFrame`
+ * so fade-in and fade-out work accurately on every scene (not just Scene 1),
+ * and uses `globalFrame` directly for voiceover auto-ducking.
  */
-const RemotionAudioSequenceItem: React.FC<{
-  item: RemotionAudioItem;
+export function computeAudioEffectiveVolume(params: {
+  item: Pick<
+    RemotionAudioItem,
+    'type' | 'startFrame' | 'durationInFrames' | 'baseVolume' | 'fadeInFrames' | 'fadeOutFrames' | 'isMuted'
+  >;
+  globalFrame: number;
   voiceIntervals?: VoiceInterval[];
   fps: number;
-}> = ({ item, voiceIntervals = [], fps }) => {
-  const frame = useCurrentFrame();
+}): number {
+  const { item, globalFrame, voiceIntervals = [], fps } = params;
+  if (item.isMuted) return 0;
 
-  if (item.isMuted) return null;
+  const localFrame = globalFrame - item.startFrame;
+  if (localFrame < 0 || localFrame >= item.durationInFrames) {
+    return 0;
+  }
 
   let effectiveVolume = item.baseVolume;
 
-  // 1. Apply Fade In
-  if (item.fadeInFrames > 0 && frame < item.fadeInFrames) {
-    effectiveVolume = interpolate(frame, [0, item.fadeInFrames], [0, item.baseVolume], {
+  // 1. Apply Fade In (clip-local frame)
+  if (item.fadeInFrames > 0 && localFrame < item.fadeInFrames) {
+    effectiveVolume = interpolate(localFrame, [0, item.fadeInFrames], [0, item.baseVolume], {
       extrapolateLeft: 'clamp',
       extrapolateRight: 'clamp',
     });
   }
 
-  // 2. Apply Fade Out
-  if (item.fadeOutFrames > 0 && frame > item.durationInFrames - item.fadeOutFrames) {
+  // 2. Apply Fade Out (clip-local frame)
+  if (item.fadeOutFrames > 0 && localFrame > item.durationInFrames - item.fadeOutFrames) {
     effectiveVolume = interpolate(
-      frame,
+      localFrame,
       [item.durationInFrames - item.fadeOutFrames, item.durationInFrames],
       [effectiveVolume, 0],
       {
@@ -69,19 +80,16 @@ const RemotionAudioSequenceItem: React.FC<{
     );
   }
 
-  // 3. Dynamic Auto-Ducking for Background Music during Voiceover
+  // 3. Dynamic Auto-Ducking for Background Music during Voiceover (global composition frame)
   if (item.type === 'music' && voiceIntervals.length > 0) {
-    const globalFrame = item.startFrame + frame;
     const rampFrames = Math.max(1, Math.round(0.3 * fps)); // 300ms smooth transition ramp
     let duckFactor = 1.0;
 
     for (const v of voiceIntervals) {
       if (globalFrame >= v.startFrame && globalFrame <= v.endFrame) {
-        // Deep inside voiceover: duck to 25% volume
         duckFactor = 0.25;
         break;
       } else if (globalFrame >= v.startFrame - rampFrames && globalFrame < v.startFrame) {
-        // Ramping down into speech
         const factor = interpolate(
           globalFrame,
           [v.startFrame - rampFrames, v.startFrame],
@@ -90,7 +98,6 @@ const RemotionAudioSequenceItem: React.FC<{
         );
         duckFactor = Math.min(duckFactor, factor);
       } else if (globalFrame > v.endFrame && globalFrame <= v.endFrame + rampFrames) {
-        // Ramping back up after speech
         const factor = interpolate(
           globalFrame,
           [v.endFrame, v.endFrame + rampFrames],
@@ -104,6 +111,28 @@ const RemotionAudioSequenceItem: React.FC<{
     effectiveVolume *= duckFactor;
   }
 
+  return Math.max(0, Math.min(2, effectiveVolume));
+}
+
+/**
+ * Individual Audio Sequence Component with automated volume curve (Fades & Dynamic Auto-Ducking)
+ */
+const RemotionAudioSequenceItem: React.FC<{
+  item: RemotionAudioItem;
+  voiceIntervals?: VoiceInterval[];
+  fps: number;
+}> = ({ item, voiceIntervals = [], fps }) => {
+  const globalFrame = useCurrentFrame();
+
+  if (item.isMuted) return null;
+
+  const effectiveVolume = computeAudioEffectiveVolume({
+    item,
+    globalFrame,
+    voiceIntervals,
+    fps,
+  });
+
   return (
     <Sequence
       from={item.startFrame}
@@ -112,7 +141,7 @@ const RemotionAudioSequenceItem: React.FC<{
     >
       <Audio
         src={item.src}
-        trimBefore={item.startFromSec || 0}
+        trimBefore={item.startFromFrame || 0}
         playbackRate={item.playbackRate || 1.0}
         volume={effectiveVolume}
         disallowFallbackToHtml5Audio
@@ -162,7 +191,7 @@ const RemotionVisualSequenceItem: React.FC<{ item: RemotionVisualItem }> = ({ it
         {item.type === 'video' && item.src && (
           <Video
             src={item.src}
-            trimBefore={item.startFromSec || 0}
+            trimBefore={item.startFromFrame || 0}
             playbackRate={item.playbackRate || 1.0}
             style={{
               maxWidth: '100vw',

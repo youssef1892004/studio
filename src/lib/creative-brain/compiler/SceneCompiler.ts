@@ -25,6 +25,7 @@ import {
 } from '@/lib/motion-graphics/types';
 import type { TimelineItem } from '@/lib/types';
 import { extractAssetRequirements } from '../handoff';
+import { validateCompiledComposition } from './CompositionValidator';
 import {
   CreativeAspectRatio,
   CreativeColorPaletteSpec,
@@ -162,16 +163,29 @@ function resolveNonOverlappingY(
   canvasH: number,
   marginBottom: number
 ): number {
+  const minY = Math.max(48, Math.round(canvasH * 0.06));
+  const maxY = Math.max(minY, canvasH - marginBottom - candidate.h);
   let y = candidate.y;
   let guard = 0;
   while (guard < 8) {
     const probe = { ...candidate, y };
     const blocker = occupied.find((o) => rectsOverlap(probe, o));
     if (!blocker) break;
-    y = blocker.y + blocker.h + 18;
+    const pushedDown = blocker.y + blocker.h + 18;
+    if (pushedDown <= maxY) {
+      y = pushedDown;
+    } else {
+      const pushedUp = blocker.y - candidate.h - 18;
+      if (pushedUp >= minY) {
+        y = pushedUp;
+      } else {
+        y = maxY;
+        break;
+      }
+    }
     guard++;
   }
-  return Math.max(48, Math.min(canvasH - marginBottom - candidate.h, y));
+  return Math.max(minY, Math.min(maxY, y));
 }
 
 function matchAssetsToZone(
@@ -328,9 +342,12 @@ export class SceneCompiler {
     const baseSceneDur = Math.max(1.2, Number(scene.durationSec) || 5);
     const voMinDur =
       options.adjustDurationToVoiceover && resolvedVo?.durationSec
-        ? Number((resolvedVo.durationSec + 0.35).toFixed(3))
+        ? Number((resolvedVo.durationSec + 0.25).toFixed(3))
         : baseSceneDur;
-    const rawDurationSec = Math.max(baseSceneDur, voMinDur);
+    const rawDurationSec =
+      typeof options.sceneDurationOverrideSec === 'number' && options.sceneDurationOverrideSec >= 1.0
+        ? options.sceneDurationOverrideSec
+        : Math.max(baseSceneDur, voMinDur);
     const trimEps = Math.max(0, Math.min(0.25, options.trimEndEpsilonSec ?? 0));
     const effectiveDurationSec = Math.max(0.8, Number((rawDurationSec - trimEps).toFixed(3)));
     const timeOffset = Math.max(0, options.masterTimeOffsetSec ?? 0);
@@ -340,6 +357,7 @@ export class SceneCompiler {
     const timelineItems: TimelineItem[] = [];
     const assetBindings: CompiledAssetBinding[] = [];
     const boundAssetIds = new Set<string>();
+    const placedExternalAssetUrls = new Set<string>();
     const occupiedTextBoxes: RectBox[] = [];
 
     const cameraPanZoom = buildCameraPanZoom(scene.cameraMovement);
@@ -545,25 +563,51 @@ export class SceneCompiler {
 
       if (resolved.external?.url && resolved.external.mediaType !== 'audio') {
         const mediaUrl = toBrowserMediaUrl(resolved.external);
+        const canonicalAssetKey = resolved.external.url.trim();
         const isVideo = resolved.external.mediaType === 'video';
+        const isLogoAsset =
+          resolved.matchedReq?.assetKind === 'brand_logo' ||
+          resolved.external.fit === 'contain' ||
+          /logo|شعار|brand\s*mark|brand_logo/i.test(
+            `${zone.role} ${zone.contentDescription} ${resolved.external.name || ''}`
+          );
+
+        // Prevent duplicate logo or duplicate external visual from rendering twice in the same scene
+        if (canonicalAssetKey && placedExternalAssetUrls.has(canonicalAssetKey)) {
+          return;
+        }
+        if (canonicalAssetKey) {
+          placedExternalAssetUrls.add(canonicalAssetKey);
+        }
+
         const isTextureOverlay =
-          resolved.matchedReq?.assetKind === 'texture_overlay' ||
-          resolved.external.layerRole === 'atmospheric_backdrop' ||
-          (zone.layerDepth === 'midground' && /heatmap|overlay|gradient/i.test(zone.role + zone.contentDescription));
+          !isLogoAsset &&
+          (resolved.matchedReq?.assetKind === 'texture_overlay' ||
+            resolved.external.layerRole === 'atmospheric_backdrop' ||
+            (zone.layerDepth === 'midground' && /heatmap|overlay|gradient/i.test(zone.role + zone.contentDescription)));
         const targetOpacity =
           resolved.external.opacity ??
-          (isTextureOverlay ? 0.34 : parseLayerOpacity(scene.layeringAndDepth.layers || [], 0.96));
+          (isLogoAsset ? 1.0 : isTextureOverlay ? 0.38 : parseLayerOpacity(scene.layeringAndDepth.layers || [], 0.96));
+
+        // Ensure logo stays inside safe margins and registers in collision avoidance so text never overlaps it
+        const safePadX = Math.round(canvasW * 0.06);
+        const safePadY = Math.round(canvasH * 0.06);
+        const finalX = isLogoAsset ? Math.max(safePadX, Math.min(canvasW - safePadX - zW, zX)) : zX;
+        const finalY = isLogoAsset ? Math.max(safePadY, Math.min(canvasH - safePadY - zH, zY)) : zY;
+        if (isLogoAsset) {
+          occupiedTextBoxes.push({ x: finalX, y: finalY, w: zW, h: zH });
+        }
 
         elements.push({
           id: elementId,
           type: isVideo ? 'video' : 'image',
-          name: `${zone.role} (${resolved.external.provider || 'Asset'})`,
+          name: isLogoAsset ? `${zone.role} (Brand Logo)` : `${zone.role} (${resolved.external.provider || 'Asset'})`,
           slotId: resolved.matchedReq?.assetRequirementId || zone.zoneId,
           src: mediaUrl,
           mediaUrl,
-          mediaFit: resolved.external.fit || 'cover',
-          x: zX,
-          y: zY,
+          mediaFit: isLogoAsset ? 'contain' : resolved.external.fit || 'cover',
+          x: finalX,
+          y: finalY,
           width: zW,
           height: zH,
           coordinateSpace: 'px',
@@ -571,11 +615,11 @@ export class SceneCompiler {
           zIndex: isTextureOverlay ? Math.max(1, baseZ - 1) : baseZ,
           startTime: elStart,
           duration: elDuration,
-          borderRadius: 14,
-          borderColor: hexToRgba(palette.primary, 0.35),
-          borderWidth: 1,
-          boxShadow: `0 22px 54px ${hexToRgba('#000000', 0.55)}`,
-          panZoom: !isVideo && zone.layerDepth !== 'overlay' ? cameraPanZoom : undefined,
+          borderRadius: isLogoAsset ? 0 : 14,
+          borderColor: isLogoAsset ? undefined : hexToRgba(palette.primary, 0.35),
+          borderWidth: isLogoAsset ? 0 : 1,
+          boxShadow: isLogoAsset ? undefined : `0 22px 54px ${hexToRgba('#000000', 0.55)}`,
+          panZoom: !isVideo && !isLogoAsset && zone.layerDepth !== 'overlay' ? cameraPanZoom : undefined,
           ...({
             trimBefore: resolved.external.trimBeforeSec ?? 0,
             muted: true,
@@ -1173,18 +1217,23 @@ export class SceneCompiler {
 
     const voBrowserUrl = resolvedVo ? toBrowserMediaUrl(resolvedVo) : undefined;
     if (resolvedVo && voBrowserUrl) {
-      const voLeadSec = 0.15;
-      const voDur = Math.max(
-        0.5,
-        Math.min(effectiveDurationSec - voLeadSec, resolvedVo.durationSec || effectiveDurationSec - 0.3)
-      );
+      const voLeadSec = 0.12;
+      const availableSlotSec = Math.max(0.6, effectiveDurationSec - voLeadSec - 0.05);
+      const rawVoDur = resolvedVo.durationSec || availableSlotSec;
+      // If voiceover slightly exceeds the enforced scene duration slot, apply bounded playbackRate
+      // (up to 1.25x) so narration completes cleanly inside its scene without truncating or overflowing.
+      const neededRate = rawVoDur > availableSlotSec ? rawVoDur / availableSlotSec : 1.0;
+      const voPlaybackRate =
+        neededRate > 1.02 ? Number(Math.min(1.25, neededRate).toFixed(3)) : 1.0;
+      const fittedVoDur = Math.max(0.5, Math.min(availableSlotSec, rawVoDur / voPlaybackRate));
       timelineItems.push({
         id: `${idPrefix}vo_${scene.sceneId}`,
         name: `Voiceover S${scene.sceneNumber}`,
         type: 'voice',
         content: scene.audioInstructions.narration.spokenScript,
         start: Number((timeOffset + voLeadSec).toFixed(3)),
-        duration: Number(voDur.toFixed(3)),
+        duration: Number(fittedVoDur.toFixed(3)),
+        playbackRate: voPlaybackRate,
         layerIndex: 0,
         url: voBrowserUrl,
         audioUrl: voBrowserUrl,
@@ -1319,9 +1368,46 @@ export class SceneCompiler {
       );
     }
 
-    const compiledScenes: CompiledSceneResult[] = (plan.scenes || []).map((sc) =>
+    // Reconcile per-scene durations against the requested plan.totalDurationSec budget
+    // so voiceover lengths never silently inflate a 30s video to 43s+.
+    const scenes = plan.scenes || [];
+    const strictBudget = options.strictDurationBudget !== false;
+    const maxDev = Math.max(0.25, options.maxDurationDeviationSec ?? 1.0);
+    const targetTotalSec = Math.max(5, Number(plan.totalDurationSec) || 30);
+    const maxAllowedTotalSec = targetTotalSec + maxDev;
+
+    const naturalSceneDurations = scenes.map((sc) => {
+      const baseDur = Math.max(1.2, Number(sc.durationSec) || 5);
+      const vo = options.resolvedVoiceovers?.[sc.sceneId];
+      if (options.adjustDurationToVoiceover && vo?.durationSec) {
+        return Math.max(baseDur, Number((vo.durationSec + 0.25).toFixed(3)));
+      }
+      return baseDur;
+    });
+    const naturalSum = naturalSceneDurations.reduce((a, b) => a + b, 0);
+
+    let reconciledDurations = naturalSceneDurations;
+    if (strictBudget && naturalSum > maxAllowedTotalSec && scenes.length > 0) {
+      const scale = targetTotalSec / naturalSum;
+      reconciledDurations = naturalSceneDurations.map((d) =>
+        Math.max(1.5, Number((d * scale).toFixed(3)))
+      );
+      const scaledSum = reconciledDurations.reduce((a, b) => a + b, 0);
+      if (scaledSum > maxAllowedTotalSec) {
+        const tighten = maxAllowedTotalSec / scaledSum;
+        reconciledDurations = reconciledDurations.map((d) =>
+          Math.max(1.2, Number((d * tighten).toFixed(3)))
+        );
+      }
+      warnings.push(
+        `Duration budget enforced: reconciled ${naturalSum.toFixed(2)}s natural voiceover span to ${reconciledDurations.reduce((a, b) => a + b, 0).toFixed(2)}s (target ${targetTotalSec}s ± ${maxDev}s).`
+      );
+    }
+
+    const compiledScenes: CompiledSceneResult[] = scenes.map((sc, idx) =>
       SceneCompiler.compileScene(plan, sc, {
         ...options,
+        sceneDurationOverrideSec: reconciledDurations[idx],
         trimEndEpsilonSec: 0,
         masterTimeOffsetSec: undefined,
       })
@@ -1331,15 +1417,16 @@ export class SceneCompiler {
     const masterTimelineItems: TimelineItem[] = [];
     const masterCameraSegments: CameraRigSegment[] = [];
     const masterCameraPulses: CameraPulseBeat[] = [];
-    const scenes = plan.scenes || [];
     let stitchCursorSec = 0;
 
     scenes.forEach((sc, idx) => {
       const isLast = idx === scenes.length - 1;
       const standalone = compiledScenes[idx];
-      const sceneOffset = options.adjustDurationToVoiceover ? stitchCursorSec : sc.startTimeSec;
+      const sceneOffset =
+        options.adjustDurationToVoiceover || strictBudget ? stitchCursorSec : sc.startTimeSec;
       const stitched = SceneCompiler.compileScene(plan, sc, {
         ...options,
+        sceneDurationOverrideSec: reconciledDurations[idx],
         masterTimeOffsetSec: sceneOffset,
         trimEndEpsilonSec: isLast ? 0 : 0.04,
       });
@@ -1352,12 +1439,37 @@ export class SceneCompiler {
     });
 
     const totalDurationSec = Number(
-      Math.max(
-        plan.totalDurationSec || 10,
-        stitchCursorSec,
-        ...scenes.map((s) => s.endTimeSec || 0)
+      (strictBudget && stitchCursorSec > 0
+        ? stitchCursorSec
+        : Math.max(
+            plan.totalDurationSec || 10,
+            stitchCursorSec,
+            ...scenes.map((s) => s.endTimeSec || 0)
+          )
       ).toFixed(3)
     );
+
+    // Emit background music track spanning the full master composition (auto-ducked under voiceovers)
+    if (options.resolvedMusic?.url) {
+      const musicBrowserUrl = toBrowserMediaUrl(options.resolvedMusic);
+      if (musicBrowserUrl) {
+        masterTimelineItems.push({
+          id: `music_bed_${plan.planId}`,
+          name: options.resolvedMusic.title || 'Background Music',
+          type: 'music',
+          content: plan.audioDirection?.musicDirection?.genreAndStyle || 'Background Score',
+          start: 0,
+          duration: totalDurationSec,
+          layerIndex: 2,
+          url: musicBrowserUrl,
+          audioUrl: musicBrowserUrl,
+          volume: Math.max(0.06, Math.min(0.35, options.resolvedMusic.volume ?? 0.18)),
+          fadeIn: 0.5,
+          fadeOut: 1.0,
+          visible: true,
+        });
+      }
+    }
 
     const masterStyleTokens = buildStyleTokens(palette, fonts);
     const masterBgGradient = `radial-gradient(circle at 50% 40%, ${hexToRgba(palette.primary, 0.14)} 0%, ${palette.surface} 55%, ${palette.background} 100%)`;
@@ -1404,7 +1516,7 @@ export class SceneCompiler {
       errors.push('CreativeProductionPlan contains 0 scenes.');
     }
 
-    return {
+    const resultProject: CompiledCreativeProject = {
       schemaVersion: '1.0.0',
       compiledAt: new Date().toISOString(),
       sourcePlanId: plan.planId,
@@ -1430,6 +1542,18 @@ export class SceneCompiler {
         duckingStrategy: plan.audioDirection?.musicDirection?.duckingStrategy || '',
         sceneAudioSpecs: compiledScenes.map((s) => s.audioSpec),
       },
+      validation: {
+        valid: errors.length === 0,
+        errors,
+        warnings,
+      },
+    };
+
+    const compAudit = validateCompiledComposition(resultProject, plan);
+    for (const err of compAudit.errors) errors.push(`[${err.code}] ${err.message}`);
+    for (const warn of compAudit.warnings) warnings.push(`[${warn.code}] ${warn.message}`);
+    return {
+      ...resultProject,
       validation: {
         valid: errors.length === 0,
         errors,

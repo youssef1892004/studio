@@ -219,6 +219,7 @@ export function prepareAssetsForCreativeBrain(
         title: att.name,
         provider: 'user_upload',
         layerRole: mappedRole === 'main_footage' ? 'atmospheric_backdrop' : 'replace_zone',
+        ...(mappedRole === 'logo' ? { fit: 'contain' as const } : {}),
       };
       existingResolvedAssets[canonicalId] = resolvedObj;
       if (att.id !== canonicalId) {
@@ -295,9 +296,6 @@ export function buildCreativeBriefFromChat(params: BuildChatBriefParams): {
   const combinedBrief = combinedBriefSections.join('\n').trim();
   const refNotesParts: string[] = [];
   if (preparedAssets.referenceNotes) refNotesParts.push(preparedAssets.referenceNotes);
-  if (params.revisionFeedback?.trim()) {
-    refNotesParts.push(`Apply user revision feedback cleanly across relevant scenes: ${params.revisionFeedback.trim()}`);
-  }
 
   const input: CreativeBriefInput = {
     brief: combinedBrief,
@@ -324,6 +322,38 @@ export function buildCreativeBriefFromChat(params: BuildChatBriefParams): {
   };
 
   return { input, preparedAssets };
+}
+
+/**
+ * Deterministic client-side idempotency key builder (browser + Node safe, zero randomness).
+ * Identical logical actions produce the exact same key so double-clicks, rapid retries,
+ * and concurrent submissions coalesce cleanly on the backend, while intentional
+ * regenerations pass a new `revisionNonce`.
+ */
+export function computeStableChatIdempotencyKey(params: {
+  scope: 'plan' | 'prod' | 'studio_plan';
+  projectId: string;
+  primaryText: string;
+  attachmentKeys?: string[];
+  settingsKey?: string;
+  revisionNonce?: number | string;
+}): string {
+  const canonical = JSON.stringify({
+    s: params.scope,
+    p: (params.projectId || '').trim().toLowerCase(),
+    t: (params.primaryText || '').trim().replace(/\s+/g, ' '),
+    a: [...(params.attachmentKeys || [])].sort(),
+    k: params.settingsKey || '',
+    r: params.revisionNonce ?? 0,
+  });
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < canonical.length; i++) {
+    const c = canonical.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+  }
+  return `idem_${params.scope}_${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
 }
 
 export interface FriendlySceneSummary {

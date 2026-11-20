@@ -522,6 +522,7 @@ export class CreativeAssetIntelligenceService {
         for (const req of visualReqs) {
           // 1. Existing user asset already bound cleanly
           if (req.matchedUserAssetId && resolvedAssets[req.matchedUserAssetId]) {
+            sceneHasZoneMediaReplacement = true;
             visualDecisions.push({
               sceneNumber: scene.sceneNumber,
               sceneId: scene.sceneId,
@@ -1027,8 +1028,34 @@ export class CreativeAssetIntelligenceService {
       }
     }
 
+    // Reject semantically unrelated promo/marketing/template stock clips unless the brief explicitly requests them
+    const PROMO_NEGATIVE_TERMS = [
+      'video marketing',
+      'marketing',
+      'subscribe',
+      'youtube',
+      'advertisement',
+      'template',
+      'mockup',
+      'banner',
+      'watermark',
+      'logo reveal',
+      'promo',
+    ];
+    const intentLower = (intentText || '').toLowerCase();
+    const activeNegativeTerms = PROMO_NEGATIVE_TERMS.filter((term) => !intentLower.includes(term));
+
+    const filteredItems = rawItems.filter((item) => {
+      if (usedStockIds.includes(item.id)) return false;
+      const hay = `${item.title || ''} ${(item.tags || []).join(' ')}`.toLowerCase();
+      if (activeNegativeTerms.some((neg) => hay.includes(neg))) {
+        return false;
+      }
+      return true;
+    });
+
     const ranked = AssetRankingEngine.rankCandidates(
-      rawItems,
+      filteredItems,
       {
         intent: intentText,
         searchQueries: queries,
@@ -1039,7 +1066,10 @@ export class CreativeAssetIntelligenceService {
       targetAspect
     );
 
-    const freshWinner = ranked.find((r) => !usedStockIds.includes(r.item.id)) || ranked[0] || null;
+    // Enforce minimum relevance quality gate (never blindly pick an irrelevant or already-used clip)
+    const MIN_STOCK_SCORE = 58;
+    const freshWinner =
+      ranked.find((r) => !usedStockIds.includes(r.item.id) && r.score >= MIN_STOCK_SCORE) || null;
     return {
       winner: freshWinner,
       evaluatedCount: ranked.length,
@@ -1276,6 +1306,11 @@ export class CreativeAssetIntelligenceService {
     };
   }
 
+  private static readonly voiceoverInFlight = new Map<
+    string,
+    Promise<{ url: string; durationSec: number; reused: boolean; hash: string }>
+  >();
+
   private static async synthesizeOrReuseVoiceover(params: {
     elevenLabs: ElevenLabsAdapter;
     text: string;
@@ -1285,80 +1320,104 @@ export class CreativeAssetIntelligenceService {
     hasWasabi: boolean;
     signal?: AbortSignal;
   }): Promise<{ url: string; durationSec: number; reused: boolean; hash: string }> {
-    const { elevenLabs, text, voiceId, sceneId, safeProjectId, hasWasabi, signal } = params;
+    const { elevenLabs, text, voiceId, sceneId, hasWasabi, signal } = params;
+    const normalizedText = text.trim().replace(/\s+/g, ' ');
+    const modelId = 'eleven_multilingual_v2';
     const hash = crypto
       .createHash('sha1')
-      .update(`${voiceId}|${text}`)
+      .update(`${voiceId}|${modelId}|${normalizedText}`)
       .digest('hex')
-      .slice(0, 12);
+      .slice(0, 16);
 
-    const key = `studio-uploads/${safeProjectId}/creative-brain/vo-${sceneId}-${hash}.mp3`;
-    if (hasWasabi) {
-      const bucket = (process.env.AWS_S3_BUCKET_NAME || process.env.S3_BUCKET_NAME)!;
-      const head = await headS3Object(key, bucket);
-      if (head.exists && (head.contentLength ?? 0) > 0) {
-        const s3Obj = await downloadFromS3(key, bucket);
-        let dur = Math.max(1.5, Number(((text.split(/\s+/).length / 140) * 60).toFixed(2)));
-        try {
-          const ms = getMP3Duration(s3Obj.buffer);
-          if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) {
-            dur = Number((ms / 1000).toFixed(2));
+    const existingPromise = this.voiceoverInFlight.get(hash);
+    if (existingPromise) {
+      const res = await existingPromise;
+      return { ...res, reused: true };
+    }
+
+    const run = (async (): Promise<{ url: string; durationSec: number; reused: boolean; hash: string }> => {
+      const key = `studio-cache/voiceovers/vo-${hash}.mp3`;
+      if (hasWasabi) {
+        const bucket = (process.env.AWS_S3_BUCKET_NAME || process.env.S3_BUCKET_NAME)!;
+        const head = await headS3Object(key, bucket);
+        if (head.exists && (head.contentLength ?? 0) > 0) {
+          let dur = Math.max(1.5, Number(((normalizedText.split(/\s+/).length / 140) * 60).toFixed(2)));
+          const metaDur = Number((head as any).metadata?.['duration-sec']);
+          if (Number.isFinite(metaDur) && metaDur > 0.2) {
+            dur = metaDur;
+          } else {
+            const s3Obj = await downloadFromS3(key, bucket);
+            try {
+              const ms = getMP3Duration(s3Obj.buffer);
+              if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) {
+                dur = Number((ms / 1000).toFixed(2));
+              }
+            } catch {}
           }
-        } catch {}
+          return {
+            url: `https://s3.eu-south-1.wasabisys.com/${bucket}/${key}`,
+            durationSec: dur,
+            reused: true,
+            hash,
+          };
+        }
+      }
+
+      const audioBuffer = await Promise.race([
+        elevenLabs.generateSpeech({
+          text: normalizedText,
+          voiceId,
+          modelId,
+          signal,
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error(`ElevenLabs timed out after ${VOICEOVER_TIMEOUT_MS}ms`)), VOICEOVER_TIMEOUT_MS)
+        ),
+      ]);
+
+      let durationSec = Math.max(1.5, Number(((normalizedText.split(/\s+/).length / 140) * 60).toFixed(2)));
+      try {
+        const ms = getMP3Duration(audioBuffer);
+        if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) {
+          durationSec = Number((ms / 1000).toFixed(2));
+        }
+      } catch {}
+
+      if (!hasWasabi) {
         return {
-          url: `https://s3.eu-south-1.wasabisys.com/${bucket}/${key}`,
-          durationSec: dur,
-          reused: true,
+          url: `data:audio/mpeg;base64,${audioBuffer.toString('base64')}`,
+          durationSec,
+          reused: false,
           hash,
         };
       }
-    }
 
-    const audioBuffer = await Promise.race([
-      elevenLabs.generateSpeech({
-        text,
-        voiceId,
-        modelId: 'eleven_multilingual_v2',
-        signal,
-      }),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error(`ElevenLabs timed out after ${VOICEOVER_TIMEOUT_MS}ms`)), VOICEOVER_TIMEOUT_MS)
-      ),
-    ]);
+      const uploaded = await uploadDeterministicToS3({
+        key,
+        buffer: audioBuffer,
+        contentType: 'audio/mpeg',
+        metadata: {
+          provider: 'elevenlabs',
+          'voice-id': voiceId,
+          'model-id': modelId,
+          'scene-id': sceneId,
+          'duration-sec': String(durationSec),
+        },
+      });
 
-    let durationSec = Math.max(1.5, Number(((text.split(/\s+/).length / 140) * 60).toFixed(2)));
-    try {
-      const ms = getMP3Duration(audioBuffer);
-      if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) {
-        durationSec = Number((ms / 1000).toFixed(2));
-      }
-    } catch {}
-
-    if (!hasWasabi) {
       return {
-        url: `data:audio/mpeg;base64,${audioBuffer.toString('base64')}`,
+        url: uploaded.url,
         durationSec,
-        reused: false,
+        reused: uploaded.reused,
         hash,
       };
+    })();
+
+    this.voiceoverInFlight.set(hash, run);
+    try {
+      return await run;
+    } finally {
+      this.voiceoverInFlight.delete(hash);
     }
-
-    const uploaded = await uploadDeterministicToS3({
-      key,
-      buffer: audioBuffer,
-      contentType: 'audio/mpeg',
-      metadata: {
-        provider: 'elevenlabs',
-        'voice-id': voiceId,
-        'scene-id': sceneId,
-      },
-    });
-
-    return {
-      url: uploaded.url,
-      durationSec,
-      reused: uploaded.reused,
-      hash,
-    };
   }
 }

@@ -62,6 +62,15 @@ export interface ResolvedSfxTrack {
   readonly matchReasons?: string[];
 }
 
+export interface ResolvedMusicTrack {
+  readonly url: string;
+  readonly proxyUrl?: string;
+  readonly title?: string;
+  readonly durationSec?: number;
+  readonly volume?: number;
+  readonly provider?: string;
+}
+
 export interface CompileSceneOptions {
   /** Map of assetId / matchedUserAssetId / assetRequirementId -> resolved URL + metadata */
   readonly resolvedAssets?: Record<string, ResolvedExternalAsset>;
@@ -71,8 +80,15 @@ export interface CompileSceneOptions {
   readonly resolvedVoiceovers?: Record<string, ResolvedVoiceoverTrack>;
   /** Resolved SFXMint effects keyed by `${sceneId}_sfx_${cueIndex}` */
   readonly resolvedSfx?: Record<string, ResolvedSfxTrack>;
+  /** Optional background music track spanning the full master composition with auto-ducking */
+  readonly resolvedMusic?: ResolvedMusicTrack;
   /** Extend scene duration slightly when measured narration exceeds planned scene duration */
   readonly adjustDurationToVoiceover?: boolean;
+  /** Enforce requested plan.totalDurationSec within tolerance (default: true, ±1.0s) */
+  readonly strictDurationBudget?: boolean;
+  readonly maxDurationDeviationSec?: number;
+  /** Explicit per-scene duration override computed during master budget reconciliation */
+  readonly sceneDurationOverrideSec?: number;
   readonly fpsOverride?: number;
   /** Trim end by 1 frame in master multi-scene stitching so cuts never overlap on boundary frame */
   readonly trimEndEpsilonSec?: number;
