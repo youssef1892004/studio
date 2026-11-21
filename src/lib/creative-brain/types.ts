@@ -267,6 +267,23 @@ export interface SceneAudioInstructions {
   audioTransitionNote: string;
 }
 
+export interface SceneArtDirection {
+  environmentSetting: string;
+  lightingDesign: string;
+  visualMetaphor: string;
+  colorMoodShift?: string;
+  compositionRole:
+    | 'hero_plate'
+    | 'split_editorial'
+    | 'kinetic_statement'
+    | 'product_showcase'
+    | 'data_story'
+    | 'brand_reveal';
+  focalSubject?: string;
+  negativeSpaceZone: 'left' | 'right' | 'top' | 'bottom' | 'center' | 'lower_third';
+  avoidMotifs?: string[];
+}
+
 /**
  * Section C: Complete Self-Contained Scene Plan
  * Devised freely by AI from content — never bound to fixed template IDs.
@@ -281,6 +298,7 @@ export interface CreativeScenePlan {
   startTimeSec: number;
   endTimeSec: number;
   visualConcept: string;
+  artDirection?: SceneArtDirection;
   layoutDecisions: SceneLayoutDecisions;
   requiredAssets: SceneRequiredAsset[];
   layeringAndDepth: SceneLayeringAndDepth;

@@ -197,7 +197,7 @@ export function computeCreativePlanFingerprint(params: {
     .sort((a, b) => `${a.id}:${a.url}`.localeCompare(`${b.id}:${b.url}`));
 
   const canonical = {
-    v: '1',
+    v: '2',
     userId: (userId || '').trim().toLowerCase(),
     projectId: (projectId || input.projectId || '').trim().toLowerCase(),
     brief: (input.brief || '').trim().replace(/\s+/g, ' '),

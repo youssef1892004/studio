@@ -594,10 +594,19 @@ export class CreativeBrainService {
         throw new CreativeBrainError('CANCELLED', 'Creative plan generation cancelled between batches.');
       }
       const batch = timedBeats.slice(i, i + SCENE_BATCH_SIZE);
+      const priorScenesSummary = expandedScenes.map((sc) => ({
+        sceneNumber: sc.sceneNumber,
+        compositionRole: sc.artDirection?.compositionRole,
+        environmentSetting: sc.artDirection?.environmentSetting || sc.layoutDecisions?.compositionApproach,
+        visualMetaphor: sc.artDirection?.visualMetaphor,
+        negativeSpaceZone: sc.artDirection?.negativeSpaceZone,
+        assetKinds: Array.from(new Set((sc.requiredAssets || []).map((r) => r.assetKind))),
+      }));
       const batchMessages = CreativeBrainPromptBuilder.buildSceneBatchMessages({
         input,
         macro,
         beatBatch: batch,
+        priorScenesSummary,
       });
 
       const batchOut = await invokeValidatedJsonStep<{ scenes: CreativeScenePlan[] }>({

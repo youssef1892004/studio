@@ -54,9 +54,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Enhance prompt with style direction if not already detailed, adding quality and aesthetic guardrails
-    const negativeCues = '--no explosions, fire, smoke, sci-fi cyborg, generic futuristic face, low quality, distorted anatomy';
-    const enhancedPrompt = `${cleanPrompt}, ${stylePreset} visual style, professional clean aesthetic, cinematic lighting, ultra-high resolution, 8k quality, sharp focus, professional color grading ${negativeCues}`;
+    // Enhance prompt with natural-language art direction constraints (FLUX does not parse Midjourney --no flags)
+    const strippedPrompt = cleanPrompt.replace(/--no\b[\s\S]*$/i, '').trim();
+    const enhancedPrompt = `${strippedPrompt}, ${stylePreset} visual style, professional editorial lighting, clean negative space for typography, sharp focus, balanced color grading, zero text, zero watermarks, zero distorted faces`;
 
     // 4. Generate image via DeepInfraImageProvider
     const provider = new DeepInfraImageProvider();

@@ -129,7 +129,8 @@ export const CURATED_ARABIC_VOICE_PROFILES: CuratedVoiceProfile[] = [
  */
 export function getRecommendedVoiceForBrief(
   creativeBrief?: string,
-  stylePreset?: string
+  stylePreset?: string,
+  languageHint?: 'ar' | 'en' | 'bilingual' | 'auto'
 ): CuratedVoiceProfile {
   const briefLower = (creativeBrief || '').toLowerCase();
 
@@ -140,7 +141,9 @@ export function getRecommendedVoiceForBrief(
     briefLower.includes('مذيعة') ||
     briefLower.includes('معلقة')
   ) {
-    return defaultFemaleArabicVoice;
+    return languageHint === 'en' || (!/[\u0600-\u06FF]/.test(creativeBrief || '') && languageHint !== 'ar')
+      ? defaultFemaleArabicVoice
+      : defaultFemaleArabicVoice;
   }
 
   // If male voice is explicitly requested in brief
@@ -153,7 +156,7 @@ export function getRecommendedVoiceForBrief(
     return defaultMaleArabicVoice;
   }
 
-  // For SaaS & Cloud tech advertisements (like Ghaymah Cloud), default to crisp male authoritative voice
+  // For SaaS & Cloud tech advertisements (like Ghaymah Cloud), default to crisp authoritative voice
   if (
     stylePreset === 'cinematic' ||
     stylePreset === 'bold' ||
@@ -165,7 +168,11 @@ export function getRecommendedVoiceForBrief(
     return defaultMaleArabicVoice;
   }
 
-  // Otherwise, default to default Male profile
+  // Conversational style matches Chris cleanly; otherwise authoritative Bill
+  if (stylePreset === 'modern' || briefLower.includes('explainer')) {
+    return alternativeMaleArabicVoice;
+  }
+
   return defaultMaleArabicVoice;
 }
 

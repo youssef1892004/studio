@@ -93,9 +93,10 @@ export class PixabayProvider implements IStockMediaProvider {
       return mockResults;
     }
 
-    // 3. Rate-limit guard
+    // 3. Rate-limit guard — never return deceptive mock clips on API throttling
     if (!this.checkRateLimit()) {
-      return this.generateMockStockResults(params, 'video');
+      console.warn('[PixabayProvider] Local rate-limit reached on video search; returning empty results cleanly.');
+      return [];
     }
 
     // 4. Build official URL
@@ -147,7 +148,8 @@ export class PixabayProvider implements IStockMediaProvider {
     }
 
     if (!this.checkRateLimit()) {
-      return this.generateMockStockResults(params, 'image');
+      console.warn('[PixabayProvider] Local rate-limit reached on image search; returning empty results cleanly.');
+      return [];
     }
 
     const url = new URL(this.baseUrl);

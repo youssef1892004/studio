@@ -328,7 +328,7 @@ export class DeepInfraVisionProvider {
       this.client = new OpenAI({
         baseURL: DEEPINFRA_BASE_URL,
         apiKey: apiKey.trim(),
-        timeout: 30000,
+        timeout: 65000,
       });
     }
 
@@ -958,6 +958,198 @@ ${aspectInfo}`.trim();
     };
 
     return validateAndSanitizeStyleProfile(parsed);
+  }
+
+  /**
+   * Shared structured JSON Vision call over one or more validated Data URIs.
+   */
+  public async runStructuredVisionJson<T>(params: {
+    imageDataUris: string[];
+    prompt: string;
+    maxTokens?: number;
+    temperature?: number;
+  }): Promise<T> {
+    const client = this.getClient();
+    const contentBlocks: Array<
+      | { type: 'text'; text: string }
+      | { type: 'image_url'; image_url: { url: string } }
+    > = [{ type: 'text', text: params.prompt }];
+
+    for (const uri of params.imageDataUris) {
+      if (!uri) continue;
+      contentBlocks.push({
+        type: 'image_url',
+        image_url: { url: uri },
+      });
+    }
+
+    let rawContent = '';
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const response = await client.chat.completions.create({
+          model: this.model,
+          messages: [{ role: 'user', content: contentBlocks }],
+          temperature: params.temperature ?? 0.15,
+          max_tokens: params.maxTokens ?? 1400,
+        });
+        rawContent = response.choices?.[0]?.message?.content || '';
+        break;
+      } catch (apiErr: any) {
+        const msg = apiErr?.message || 'DeepInfra Vision API request failed';
+        const isTransient = /timed?\s*out|timeout|429|502|503|504|ECONNRESET|ETIMEDOUT/i.test(msg);
+        if (attempt === 1 && isTransient) {
+          await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+        const sanitized = msg.replace(/(Bearer\s+)[A-Za-z0-9_-]+/gi, '$1[REDACTED]');
+        throw new Error(`DeepInfra Vision error (${this.model}): ${sanitized}`);
+      }
+    }
+
+    const cleaned = rawContent
+      .trim()
+      .replace(/^```json\s*/i, '')
+      .replace(/^```\s*/i, '')
+      .replace(/\s*```$/, '');
+    const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      throw new Error(`Vision response was not valid JSON: ${cleaned.slice(0, 120)}`);
+    }
+    return JSON.parse(jsonMatch[0]) as T;
+  }
+
+  /**
+   * Inspects a candidate stock/visual image to reject baked-in marketing text,
+   * watermarks, or visually irrelevant subjects before binding to a scene.
+   */
+  public async auditCandidateImageRelevance(params: {
+    imageUrl: string;
+    scenePurpose: string;
+    brandContext?: string;
+    forbiddenTerms?: string[];
+  }): Promise<{
+    relevant: boolean;
+    confidence: number;
+    hasBakedInText: boolean;
+    detectedText: string[];
+    reason: string;
+  }> {
+    const validated = await this.prepareValidatedImage({ imageUrl: params.imageUrl });
+    const forbidden = (params.forbiddenTerms || ['VIDEO MARKETING', 'SUBSCRIBE', 'TEMPLATE', 'MOCKUP', 'SAMPLE'])
+      .slice(0, 10)
+      .join(', ');
+
+    const prompt = `You are a strict Visual Quality Gate for a commercial video production engine.
+Inspect this candidate visual for the following scene:
+- Scene Purpose: ${params.scenePurpose}
+- Brand/Product Context: ${params.brandContext || 'General commercial production'}
+- Forbidden baked-in promo/off-topic labels: ${forbidden}
+
+Evaluate carefully and return ONLY compact JSON:
+{
+  "relevant": boolean (true ONLY if the image cleanly fits the scene purpose and brand context with zero watermarks and zero intrusive baked-in promo headlines),
+  "confidence": number (0.0 to 1.0),
+  "hasBakedInText": boolean (true if noticeable banners, marketing headlines, UI watermarks, or large promo text are baked into the photo/frame),
+  "detectedText": ["up to 5 visible words/phrases"],
+  "reason": "1 concise sentence"
+}`;
+
+    return this.runStructuredVisionJson({
+      imageDataUris: [validated.dataUri],
+      prompt,
+      maxTokens: 500,
+      temperature: 0.1,
+    });
+  }
+
+  /**
+   * Post-render visual storytelling audit over a labeled chronological contact sheet
+   * extracted from the actual rendered MP4 frames using google/gemma-4-31B-it.
+   */
+  public async reviewRenderedStoryboardFrames(params: {
+    contactSheetDataUri: string;
+    scenesSpec: Array<{
+      sceneNumber: number;
+      sceneId: string;
+      visualConcept: string;
+      headlineText?: string;
+      spokenScript?: string;
+      hasBrandLogo?: boolean;
+    }>;
+    brandName?: string;
+    targetDurationSec?: number;
+  }): Promise<{
+    overallPassed: boolean;
+    openingHookStrength: 'weak' | 'adequate' | 'strong';
+    closingRevealStrength: 'weak' | 'adequate' | 'strong';
+    overallVisualContinuity: string;
+    summary: string;
+    sceneReviews: Array<{
+      sceneNumber: number;
+      sceneId: string;
+      passed: boolean;
+      visualQualityScore: number;
+      blackOrEmptyFrame: boolean;
+      clippedOrOverlappingText: boolean;
+      logoIssue: 'none' | 'cropped' | 'distorted' | 'duplicated' | 'missing';
+      irrelevantOrPollutedVisual: boolean;
+      repetitiveMotifWithPreviousScene: boolean;
+      narrativeMismatch: boolean;
+      defectSummary: string;
+      recommendedAction:
+        | 'none'
+        | 'adjust_layout_typography'
+        | 'fix_logo_integration'
+        | 'regenerate_scene_visual'
+        | 'revise_scene_plan';
+    }>;
+  }> {
+    const validated = await this.prepareValidatedImage({ imageData: params.contactSheetDataUri });
+    const sceneTable = params.scenesSpec
+      .map(
+        (s) =>
+          `Scene ${s.sceneNumber} (${s.sceneId}): concept="${s.visualConcept}" | headline="${s.headlineText || ''}" | VO="${(s.spokenScript || '').slice(0, 120)}" | expectsBrandLogo=${Boolean(s.hasBrandLogo)}`
+      )
+      .join('\n');
+
+    const prompt = `You are an uncompromising Post-Render Executive Creative Director inspecting the ACTUAL rendered video contact sheet (ordered left-to-right, top-to-bottom across ${params.scenesSpec.length} scenes, target duration ${params.targetDurationSec ?? 30}s, brand "${params.brandName || 'Brand'}").
+
+EXPECTED SCENES:
+${sceneTable}
+
+Audit EVERY frame thoroughly against the rendered image evidence:
+- Fail any scene showing cropped/cut-off words at the frame edge, overlapping elements, distorted/cropped/duplicated logo, missing expected brand logo on the closing reveal, black/empty frames, irrelevant stock/promo screenshots, repetitive dark wireframe grids/cubes across scenes, or generic dark boilerplate cards dominating the visual.
+- Return ONLY valid JSON:
+{
+  "overallPassed": boolean,
+  "openingHookStrength": "weak" | "adequate" | "strong",
+  "closingRevealStrength": "weak" | "adequate" | "strong",
+  "overallVisualContinuity": "1-2 sentences",
+  "summary": "2-3 sentences factual assessment of strengths and concrete frame defects",
+  "sceneReviews": [
+    {
+      "sceneNumber": number,
+      "sceneId": "string",
+      "passed": boolean,
+      "visualQualityScore": number (1-10 integer),
+      "blackOrEmptyFrame": boolean,
+      "clippedOrOverlappingText": boolean,
+      "logoIssue": "none" | "cropped" | "distorted" | "duplicated" | "missing",
+      "irrelevantOrPollutedVisual": boolean,
+      "repetitiveMotifWithPreviousScene": boolean,
+      "narrativeMismatch": boolean,
+      "defectSummary": "concise evidence-based observation",
+      "recommendedAction": "none" | "adjust_layout_typography" | "fix_logo_integration" | "regenerate_scene_visual" | "revise_scene_plan"
+    }
+  ]
+}`;
+
+    return this.runStructuredVisionJson({
+      imageDataUris: [validated.dataUri],
+      prompt,
+      maxTokens: 1800,
+      temperature: 0.1,
+    });
   }
 }
 

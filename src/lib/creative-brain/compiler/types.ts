@@ -202,4 +202,15 @@ export interface CompiledCreativeProject {
     readonly errors: string[];
     readonly warnings: string[];
   };
+  readonly audioAudit?: {
+    readonly passed: boolean;
+    readonly expectedVoiceovers: number;
+    readonly boundVoiceovers: number;
+    readonly boundSfx: number;
+    readonly hasBackgroundMusic: boolean;
+    readonly voiceoverCoveragePercent: number;
+    readonly durationDeviationSec: number;
+    readonly fatalErrors: string[];
+    readonly warnings: string[];
+  };
 }

@@ -155,10 +155,11 @@ Formulate the MACRO creative architecture (Creative Direction, Storyboard Beats,
 
 NON-NEGOTIABLE RULES:
 1. NOT A TEMPLATE GENERATOR: Do NOT fall back to formulaic arcs ("Hook -> Problem -> Solution -> Closing Logo CTA Card") unless truly justified. Invent an original artistic thesis and narrative progression fit for this exact brief, audience, and medium.
-2. CONTENT-DRIVEN SCENE COUNT: Choose how many scenes this story needs (usually 3 to 8 depending on emotional tempo, platform cadence, and ~${input.durationSec}s budget) and justify that count in storyboard.sceneCountRationale.
-3. Sum of sceneBeatSeeds[].durationSec MUST match ~${input.durationSec}s (within +/-1s).
-4. ${ctx.languageDirective}
-5. Output compact JSON only (no markdown fences, no pretty indentation).
+2. VISUAL DIVERSITY ACROSS BEATS: Every beat in "sceneBeatSeeds[].visualSeed" MUST describe a concrete, visually distinct environment, subject, or visual metaphor (NEVER repeat the same isometric server grid, dark terminal card, or telemetry chart across multiple scenes).
+3. CONTENT-DRIVEN SCENE COUNT: Choose how many scenes this story needs (usually 3 to 8 depending on emotional tempo, platform cadence, and ~${input.durationSec}s budget) and justify that count in storyboard.sceneCountRationale.
+4. Sum of sceneBeatSeeds[].durationSec MUST match ~${input.durationSec}s (within +/-1s).
+5. ${ctx.languageDirective}
+6. Output compact JSON only (no markdown fences, no pretty indentation).
 
 JSON SCHEMA:
 {
@@ -271,20 +272,29 @@ Generate compact valid JSON now.`;
     input: CreativeBriefInput;
     macro: Stage1MacroOutput;
     beatBatch: Array<Stage1SceneBeatSeed & { startTimeSec: number; endTimeSec: number }>;
+    priorScenesSummary?: Array<{
+      sceneNumber: number;
+      compositionRole?: string;
+      environmentSetting?: string;
+      visualMetaphor?: string;
+      negativeSpaceZone?: string;
+      assetKinds: string[];
+    }>;
   }): LLMMessage[] {
-    const { input, macro, beatBatch } = params;
+    const { input, macro, beatBatch, priorScenesSummary = [] } = params;
     const ctx = buildBriefContextBlocks(input);
 
     const systemPrompt = `You are the Lead Motion Design Director & Cinematographer at Muejam Studio executing Stage 2 of a Creative Production Plan.
 You must transform the assigned Storyboard Beat Seeds into richly detailed CreativeScenePlan JSON objects matching the locked Creative Direction and Audio Direction.
 
 STRICT DESIGN MANDATES:
-1. ORIGINAL SPATIAL COMPOSITIONS (NEVER PRESET ENUM NAMES): Invent a genuine custom spatial architecture per scene inside "layoutDecisions.compositionApproach" (NEVER use preset IDs like "split_screen", "floating_cards", "cinematic_hero", "timeline_process", "infographic_data", or "animated_typography").
-2. ADJACENT VARIETY WITH VISUAL CONTINUITY: Vary camera framing, spatial zone balance, depth strategy, and typographic rhythm between adjacent scenes while keeping ONE coherent dark-or-light surface language throughout the video (NEVER abruptly flip between dark cinematic scenes and bright white presentation layouts).
-3. BOUNDED GEOMETRY & SAFE MARGINS: Provide 2 to 3 "spatialZones" per scene using clean percentage coordinates inside safe margins (x: 8..92, y: 8..92) respecting RTL/LTR hierarchy. Never duplicate a brand logo in two zones of the same scene.
-4. TIMING & NARRATION WORD BUDGET: Keep each scene's "durationSec", "startTimeSec", and "endTimeSec" EXACTLY equal to its assigned beat timing below. Anchor "timingBeats[].offsetSec" strictly inside [0, durationSec]. Keep "audioInstructions.narration.spokenScript" strictly within each beat's "maxSpokenWords" ceiling (~2.0 words/sec) so narration fits the exact requested video duration without overflowing.
-5. CONCISE TOKEN BUDGET: Output compact single-line JSON only (no indentation spaces). Express each field cleanly in 1 crisp sentence; match asset IDs ONLY from the provided AVAILABLE ASSETS list if truly relevant.
-6. ${ctx.languageDirective}
+1. ORIGINAL ART DIRECTION PER SCENE (NO GENERIC DASHBOARDS OR REPEATED MOTIFS): Give every scene an individual visual identity via "artDirection" (environmentSetting, lightingDesign, visualMetaphor, compositionRole, focalSubject, negativeSpaceZone). Vary compositionRole and negativeSpaceZone across adjacent scenes, NEVER repeat isometric grids, terminal windows, or dark telemetry cards from earlier scenes, and NEVER emit preset enum names ("split_screen", "floating_cards", "cinematic_hero", "timeline_process", "infographic_data", "animated_typography") in "layoutDecisions.compositionApproach".
+2. TEXT-FREE ORIGINAL HERO VISUALS FOR FLUX IMAGE GENERATION: Unless a scene uses an uploaded product/UI/video asset or is a final logo reveal, author rich English "generationPrompt" descriptions for "still_image" / "custom_illustration" hero plates depicting evocative environments, visual metaphors, tactile lighting, lens depth, and open negative space matching negativeSpaceZone. Strictly forbid baked-in text, letters, logos, UI widgets, or watermarks inside generationPrompt.
+3. ADJACENT VARIETY WITH VISUAL CONTINUITY: Vary camera framing, lighting mood, focal placement, and typographic rhythm across PRIOR_SCENES_SUMMARY while keeping ONE coherent surface polarity throughout the video.
+4. BOUNDED GEOMETRY & SAFE MARGINS: Provide 2 to 3 "spatialZones" per scene using clean percentage coordinates inside safe margins (x: 8..92, y: 8..92) respecting RTL/LTR hierarchy. Never duplicate a brand logo in two zones of the same scene.
+5. TIMING & NARRATION WORD BUDGET: Keep each scene's "durationSec", "startTimeSec", and "endTimeSec" EXACTLY equal to its assigned beat timing below. Anchor "timingBeats[].offsetSec" strictly inside [0, durationSec]. Keep "audioInstructions.narration.spokenScript" strictly within each beat's "maxSpokenWords" ceiling (~2.0 words/sec) so narration fits the exact requested video duration without overflowing.
+6. COMPACT JSON DISCIPLINE: Output compact single-line JSON only (no indentation spaces); match asset IDs ONLY from AVAILABLE PROJECT ASSETS if truly relevant.
+7. ${ctx.languageDirective}
 
 OUTPUT JSON CONTRACT:
 {
@@ -299,6 +309,16 @@ OUTPUT JSON CONTRACT:
       "startTimeSec": number,
       "endTimeSec": number,
       "visualConcept": "string (concrete visual action onscreen)",
+      "artDirection": {
+        "environmentSetting": "string",
+        "lightingDesign": "string (key light, rim glow, contrast, atmosphere)",
+        "visualMetaphor": "string",
+        "colorMoodShift": "string",
+        "compositionRole": "hero_plate" | "split_editorial" | "kinetic_statement" | "product_showcase" | "data_story" | "brand_reveal",
+        "focalSubject": "string",
+        "negativeSpaceZone": "left" | "right" | "top" | "bottom" | "center" | "lower_third",
+        "avoidMotifs": ["string"]
+      },
       "layoutDecisions": {
         "compositionApproach": "string (custom spatial architecture)",
         "focalPoint": "string",
@@ -419,6 +439,9 @@ LOCKED CREATIVE DIRECTION:
 
 AVAILABLE PROJECT ASSETS:
 ${ctx.assetsBlock}
+
+PRIOR EXPANDED SCENES SUMMARY (DO NOT REPEAT THESE COMPOSITIONS OR MOTIFS):
+${priorScenesSummary.length > 0 ? JSON.stringify(priorScenesSummary) : 'None yet (this is the opening batch — establish an unforgettable cinematic hook).'}
 
 GENERATE SCENE SPECS FOR THESE EXACT BEATS (respect maxSpokenWords strictly):
 ${JSON.stringify(beatsWithWordBudget)}

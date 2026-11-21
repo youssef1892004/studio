@@ -130,6 +130,41 @@ export function auditCompiledAudioComposition(params: {
     );
   }
 
+  // Check planned SFX & Music presence plus non-clipping gain staging
+  const plannedSfxCount = plannedScenes.reduce(
+    (sum, s) => sum + (s.audioInstructions?.soundEffects?.length || 0),
+    0
+  );
+  if (plannedSfxCount > 0 && sfxItems.length === 0) {
+    warnings.push(
+      `Plan scheduled ${plannedSfxCount} SFX cues but 0 SFX tracks were bound to the compiled audio timeline.`
+    );
+  }
+  const hasMusicCue = plannedScenes.some((s) => Boolean(s.audioInstructions?.musicCue?.roleInScene)) ||
+    Boolean(plan?.audioDirection?.musicDirection?.genreAndStyle);
+  if (hasMusicCue && musicItems.length === 0) {
+    warnings.push('Plan specifies a background music score, but no music track is bound.');
+  }
+
+  // Verify simultaneous peak gain sum never saturates hard Int16 mixer (> 1.35 simultaneous)
+  for (const v of validVoiceItems) {
+    const vStart = v.start || 0;
+    const vEnd = vStart + (v.duration || 0);
+    const vVol = v.volume ?? 1;
+    const overlappingSfx = sfxItems.filter((s) => {
+      const sStart = s.start || 0;
+      const sEnd = sStart + (s.duration || 0);
+      return sStart < vEnd && sEnd > vStart;
+    });
+    const maxConcurrentSfx = overlappingSfx.reduce((m, s) => Math.max(m, s.volume ?? 0.35), 0);
+    const duckedMusic = musicItems.reduce((m, mu) => Math.max(m, (mu.volume ?? 0.2) * 0.28), 0);
+    if (vVol + maxConcurrentSfx + duckedMusic > 1.38) {
+      warnings.push(
+        `Potential clipping near ${vStart.toFixed(2)}s: VO (${vVol.toFixed(2)}) + SFX (${maxConcurrentSfx.toFixed(2)}) + music (${duckedMusic.toFixed(2)}) > 1.38.`
+      );
+    }
+  }
+
   const voiceoverCoveragePercent =
     totalDurationSec > 0 ? Math.min(100, Math.round((totalVoSec / totalDurationSec) * 100)) : 0;
 

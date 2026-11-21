@@ -108,7 +108,7 @@ export class AssetRankingEngine {
       );
 
       // Composite Weighted Score (0.0 - 1.0)
-      const compositeRatio = (
+      let compositeRatio = (
         weights.semanticMatch * semanticScore +
         weights.treatmentMatch * treatmentScore +
         weights.orientationFit * aspectScore +
@@ -116,6 +116,11 @@ export class AssetRankingEngine {
         weights.quality * qualityScore +
         weights.novelty * noveltyScore
       );
+
+      // Zero semantic overlap must never masquerade as a strong candidate
+      if (semanticScore === 0) {
+        compositeRatio = Math.min(compositeRatio * 0.55, 0.35);
+      }
 
       // Final integer presentation score (0 - 100)
       const displayScore = Math.min(100, Math.max(10, Math.round(compositeRatio * 100)));
@@ -154,14 +159,20 @@ export class AssetRankingEngine {
     options: AssetRankingOptions,
     reasons: string[]
   ): number {
+    const GENERIC_STOCK_STOPWORDS = new Set([
+      'video', 'clip', 'footage', 'background', 'motion', 'modern', 'abstract',
+      'digital', 'technology', 'computer', 'screen', 'media', 'design', 'concept',
+      'visual', 'image', 'photo', 'animation', 'effect', 'style', 'dark', 'light',
+    ]);
+
     const itemWords = new Set<string>();
     item.tags.forEach(t => t.toLowerCase().split(/\s+/).forEach(w => {
       const clean = w.replace(/[^\w\u0600-\u06FF]/g, '');
-      if (clean.length > 2) itemWords.add(clean);
+      if (clean.length > 2 && !GENERIC_STOCK_STOPWORDS.has(clean)) itemWords.add(clean);
     }));
     item.title.toLowerCase().split(/\s+/).forEach(w => {
       const clean = w.replace(/[^\w\u0600-\u06FF]/g, '');
-      if (clean.length > 2) itemWords.add(clean);
+      if (clean.length > 2 && !GENERIC_STOCK_STOPWORDS.has(clean)) itemWords.add(clean);
     });
 
     const queries = (options.searchQueries || []).map(q => q.toLowerCase());
@@ -169,20 +180,26 @@ export class AssetRankingEngine {
       .toLowerCase()
       .split(/\s+/)
       .map(t => t.replace(/[^\w\u0600-\u06FF]/g, ''))
-      .filter(t => t.length > 2);
+      .filter(t => t.length > 2 && !GENERIC_STOCK_STOPWORDS.has(t));
 
     const queryTokens: string[] = [];
     queries.forEach(q => q.split(/\s+/).forEach(token => {
       const clean = token.replace(/[^\w\u0600-\u06FF]/g, '');
-      if (clean.length > 2) queryTokens.push(clean);
+      if (clean.length > 2 && !GENERIC_STOCK_STOPWORDS.has(clean)) queryTokens.push(clean);
     }));
 
     const allReferenceTokens = Array.from(new Set([...intentTokens, ...queryTokens]));
-    if (allReferenceTokens.length === 0) return 0.50;
+    if (allReferenceTokens.length === 0) return 0.30;
 
     let matchedTokens = 0;
+    const itemWordList = Array.from(itemWords);
     allReferenceTokens.forEach(token => {
-      if (itemWords.has(token) || Array.from(itemWords).some(w => w.includes(token) || token.includes(w))) {
+      if (
+        itemWords.has(token) ||
+        itemWordList.some(
+          w => w.length >= 4 && token.length >= 4 && (w.startsWith(token) || token.startsWith(w))
+        )
+      ) {
         matchedTokens++;
       }
     });
@@ -191,20 +208,21 @@ export class AssetRankingEngine {
 
     // Check specific primary intent alignment
     const intentLower = (options.intent || '').toLowerCase();
-    const hasIntentKeyword = Array.from(itemWords).some(w => intentLower.includes(w) && w.length > 3);
+    const hasIntentKeyword = itemWordList.some(w => intentLower.includes(w) && w.length > 3);
 
-    let score = 0.50;
+    let score = 0.0;
     if (matchRatio >= 0.70 || (hasIntentKeyword && matchRatio >= 0.35)) {
       score = 0.96;
       reasons.push(`Strong semantic match with "${queries[0] || options.intent}"`);
     } else if (matchRatio >= 0.35 || hasIntentKeyword) {
-      score = 0.82;
+      score = 0.80;
       reasons.push(`Relevant keyword match with concept`);
     } else if (matchRatio > 0) {
-      score = 0.65;
+      score = 0.55;
       reasons.push(`Partial tag match`);
     } else {
-      score = 0.35;
+      // No zero-match inflation: irrelevant assets score 0 semantic similarity
+      score = 0.0;
     }
 
     return score;
@@ -219,7 +237,7 @@ export class AssetRankingEngine {
     treatment: VisualTreatmentType | undefined,
     reasons: string[]
   ): number {
-    if (!treatment) return 0.80;
+    if (!treatment) return 0.50;
 
     const tags = item.tags.map(t => t.toLowerCase());
     const title = item.title.toLowerCase();
