@@ -152,6 +152,8 @@ export interface GenerateScenePlanRequest {
   readonly referenceStyleProfile?: ReferenceVideoStyleProfile;
   readonly referenceStyleStrength?: ReferenceStyleStrength;
   readonly enableReferenceStyling?: boolean;
+  readonly previousPlan?: GeneratedDirectorPlan;
+  readonly revisionFeedback?: string;
 }
 
 export interface GeneratedDirectorScene {
@@ -262,6 +264,401 @@ export interface GeneratedDirectorPlan {
 }
 
 export class SceneDirectorService {
+  /**
+   * Stage 1 (Creation Chat Classic Engine):
+   * Generates a complete editable storyboard draft WITHOUT executing heavy stock search,
+   * voiceover synthesis, SFX resolution, or image generation so users can review & revise first.
+   */
+  public static async generateStoryboardDraft(
+    request: GenerateScenePlanRequest
+  ): Promise<GeneratedDirectorPlan> {
+    const prompt = (request.prompt || '').trim();
+    if (!prompt) {
+      throw new Error('A script or prompt is required to generate a video project.');
+    }
+
+    const targetDuration = Math.max(10, Math.min(180, Number(request.targetDuration) || 30));
+    const aspectRatio = request.aspectRatio || '16:9';
+    const stylePreset = request.stylePreset || 'cinematic';
+    const isArabic = request.language === 'ar' || (/[\u0600-\u06FF]/.test(prompt) && request.language !== 'en');
+
+    let estimatedSceneCount = Math.max(3, Math.min(10, Math.round(targetDuration / 8.0)));
+    if (targetDuration <= 15) estimatedSceneCount = 3;
+    else if (targetDuration <= 30) estimatedSceneCount = 4;
+    else if (targetDuration <= 45) estimatedSceneCount = 5;
+    else if (targetDuration <= 60) estimatedSceneCount = 6;
+    else if (targetDuration <= 90) estimatedSceneCount = 8;
+    else estimatedSceneCount = 10;
+
+    const selectedLogo = this.selectRelevantBrandLogo(request.brandAssets, prompt)?.asset;
+    const resolvedBrand = BrandIdentityResolver.resolve({
+      creativeBrief: prompt,
+      brandAssets: request.brandAssets,
+      selectedLogoUrl: selectedLogo?.url,
+    });
+
+    let sanitizedReferenceProfile: ReferenceVideoStyleProfile | undefined;
+    if (request.enableReferenceStyling !== false && request.referenceStyleProfile) {
+      try {
+        sanitizedReferenceProfile = validateAndSanitizeStyleProfile(request.referenceStyleProfile);
+      } catch (err) {
+        console.warn('[SceneDirectorService] Reference style profile validation warning:', err);
+      }
+    }
+    const referenceStyleStrength = request.referenceStyleStrength || 'balanced';
+
+    const revisionAddon =
+      request.previousPlan && request.revisionFeedback?.trim()
+        ? `\n\nEXISTING STORYBOARD DRAFT TO REVISE ("${request.previousPlan.title}", ${request.previousPlan.scenes.length} scenes):\n` +
+          request.previousPlan.scenes
+            .map(
+              (s, i) =>
+                `Scene ${i + 1} (${s.duration}s, ${s.narrativeStage}): Headline="${s.headlineText}" | Script="${s.scriptSegment}" | Visual="${s.visualPrompt}"`
+            )
+            .join('\n') +
+          `\nUSER REVISION FEEDBACK: ${request.revisionFeedback.trim()}\nApply these changes thoughtfully while keeping total duration ~${targetDuration}s.`
+        : '';
+
+    const rawPlan = await this.queryLLMForPlan({
+      prompt: `${prompt}${revisionAddon}`,
+      targetDuration,
+      estimatedSceneCount,
+      aspectRatio,
+      stylePreset,
+      language: request.language || (isArabic ? 'ar' : 'en'),
+      brandAssets: request.brandAssets,
+      referenceStyleProfile: sanitizedReferenceProfile,
+      referenceStyleStrength,
+      brandIdentity: resolvedBrand,
+    });
+
+    const { sanitizedScenes, integrityReport } = this.sanitizeAndValidateStoryboard(
+      rawPlan.scenes,
+      prompt,
+      isArabic,
+      resolvedBrand
+    );
+
+    const normalizedScenes = this.enforceSceneScriptBudget(
+      this.normalizeSceneTimings(sanitizedScenes, targetDuration),
+      isArabic
+    );
+
+    const styleTokens = this.resolveStyleTokens(
+      stylePreset,
+      resolvedBrand,
+      sanitizedReferenceProfile,
+      referenceStyleStrength
+    );
+    const planId = `classic_plan_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const validStages: NarrativeStage[] = [
+      'hook', 'setup', 'core_explanation', 'climax', 'payoff', 'cta', 'problem', 'solution', 'proof', 'custom',
+    ];
+
+    const draftScenes: GeneratedDirectorScene[] = normalizedScenes.map((raw, idx) => {
+      const sceneId = `scene_${idx + 1}_${crypto.randomBytes(3).toString('hex')}`;
+      const stage: NarrativeStage = validStages.includes(raw.narrativeStage)
+        ? raw.narrativeStage
+        : idx === 0
+          ? 'hook'
+          : idx === normalizedScenes.length - 1
+            ? 'cta'
+            : 'core_explanation';
+      const dur = Number(raw.duration) || 5;
+      const visualType: 'video' | 'image' | 'motion' =
+        raw.visualAssetType === 'motion' || raw.visualAssetType === 'scene'
+          ? 'motion'
+          : raw.visualAssetType === 'image'
+            ? 'image'
+            : 'video';
+
+      return {
+        sceneId,
+        name: raw.name || (isArabic ? `المشهد ${idx + 1}` : `Scene ${idx + 1}`),
+        order: idx,
+        duration: dur,
+        narrativeStage: stage,
+        scriptSegment: (raw.scriptSegment || '').trim(),
+        voiceoverText: (raw.scriptSegment || '').trim(),
+        headlineText: raw.headlineText || raw.name || '',
+        captionText: raw.captionText,
+        visualPrompt: raw.visualPrompt || '',
+        visualAssetType: visualType,
+        motionKind: raw.motionKind,
+        motionData: raw.motionData,
+        visualDesign: raw.visualDesign,
+        searchKeywords: Array.isArray(raw.searchKeywords) ? raw.searchKeywords : [],
+        audioIntent: {
+          narration: {
+            text: (raw.scriptSegment || '').trim(),
+            voiceId: request.voiceId,
+            voiceName: request.voiceName,
+            targetDuration: dur,
+            status: 'pending',
+          },
+          soundEffects: (Array.isArray(raw.soundEffects) ? raw.soundEffects : []).map((sfx: any, sIdx: number) => ({
+            id: `sfx_${sceneId}_${sIdx + 1}`,
+            description: sfx.description || '',
+            searchKeywords: Array.isArray(sfx.searchKeywords) ? sfx.searchKeywords : ['whoosh'],
+            startOffsetSec: Number(sfx.startOffsetSec) || 0,
+            durationSec: Number(sfx.durationSec) || 1.2,
+            volume: Number(sfx.volume) || 0.22,
+            status: 'pending' as const,
+          })),
+          music: {
+            mood: rawPlan.musicIntent?.mood || 'cinematic',
+            genre: rawPlan.musicIntent?.genre || 'ambient cinematic',
+            tempo: rawPlan.musicIntent?.tempo || 'medium',
+            prompt: rawPlan.musicIntent?.prompt || 'Atmospheric background music matching video pace',
+            coverage: 'full_project',
+            volume: 0.16,
+            ducking: true,
+            status: request.backgroundMusicUrl ? 'assigned' : 'pending',
+            audioUrl: request.backgroundMusicUrl,
+          },
+        },
+        assetSlot: {
+          slotId: `slot_${sceneId}_visual`,
+          label: raw.name || `Scene ${idx + 1}`,
+          description: raw.visualPrompt || '',
+          mediaType: visualType,
+          fit: 'cover',
+          sourceType: 'unresolved',
+          userAssetId: typeof raw.assignedAssetId === 'string' ? raw.assignedAssetId : undefined,
+          status: 'pending',
+        },
+        animation: raw.animationInType
+          ? {
+              in: {
+                type: raw.animationInType,
+                direction: raw.animationInDirection || 'up',
+                duration: 0.55,
+              },
+            }
+          : undefined,
+        transitionToNext:
+          idx < normalizedScenes.length - 1
+            ? {
+                presetId: raw.transitionPresetId || 'cross_dissolve',
+                duration: 0.5,
+              }
+            : undefined,
+      };
+    });
+
+    const totalDuration = draftScenes.reduce((sum, s) => sum + s.duration, 0);
+    const providedMusic =
+      request.brandAssets?.find((a) => a.role === 'background_music' || a.mediaType === 'audio') ||
+      (request.backgroundMusicUrl
+        ? { url: request.backgroundMusicUrl, name: request.backgroundMusicName || 'Background Music' }
+        : undefined);
+
+    return {
+      planId,
+      title: rawPlan.title || (isArabic ? 'مشروع فيديو جديد' : 'New Video Project'),
+      targetDuration,
+      totalDuration: Number(totalDuration.toFixed(2)),
+      aspectRatio,
+      stylePreset,
+      language: isArabic ? 'ar' : 'en',
+      styleTokens,
+      referenceStyleProfile: sanitizedReferenceProfile,
+      referenceStyleStrength,
+      aiMetadata: {
+        generationPrompt: prompt,
+        creativeDirection: rawPlan.creativeDirection || stylePreset,
+        generatedAt: new Date().toISOString(),
+      },
+      brandAssets: request.brandAssets,
+      selectedBrandLogoId: selectedLogo?.id,
+      resolvedBrandIdentity: resolvedBrand,
+      integrityReport,
+      musicPlan: providedMusic?.url
+        ? {
+            mood: rawPlan.musicIntent?.mood || 'cinematic',
+            genre: rawPlan.musicIntent?.genre || 'ambient cinematic',
+            tempo: rawPlan.musicIntent?.tempo || 'medium',
+            prompt: rawPlan.musicIntent?.prompt || 'Atmospheric background music bed',
+            coverage: 'full_project',
+            volume: 0.16,
+            ducking: true,
+            audioUrl: providedMusic.url,
+            status: 'assigned',
+          }
+        : {
+            mood: rawPlan.musicIntent?.mood || 'cinematic',
+            genre: rawPlan.musicIntent?.genre || 'ambient cinematic',
+            tempo: rawPlan.musicIntent?.tempo || 'medium',
+            prompt: rawPlan.musicIntent?.prompt || 'Atmospheric background music bed',
+            coverage: 'full_project',
+            volume: 0.16,
+            ducking: true,
+            status: 'pending',
+          },
+      scenes: draftScenes,
+    };
+  }
+
+  /**
+   * Stage 2 (Creation Chat Classic Engine):
+   * Materializes stock media / AI images / motion graphics, voiceover narration, SFX,
+   * and ambient music for an approved draft GeneratedDirectorPlan.
+   */
+  public static async produceMediaForPlan(params: {
+    draftPlan: GeneratedDirectorPlan;
+    request: GenerateScenePlanRequest;
+    onProgress?: (ev: {
+      phase: 'visuals' | 'audio' | 'assembling';
+      progressPercent: number;
+      detailAr: string;
+      detailEn: string;
+    }) => Promise<void> | void;
+  }): Promise<GeneratedDirectorPlan> {
+    const { draftPlan, request, onProgress } = params;
+    const isArabic =
+      draftPlan.language === 'ar' ||
+      (/[\u0600-\u06FF]/.test(request.prompt || draftPlan.title) && draftPlan.language !== 'en');
+    const brandAssets = request.brandAssets || draftPlan.brandAssets;
+    const selectedLogo = this.selectRelevantBrandLogo(brandAssets, request.prompt || draftPlan.title)?.asset;
+    const resolvedBrand =
+      draftPlan.resolvedBrandIdentity ||
+      BrandIdentityResolver.resolve({
+        creativeBrief: request.prompt || draftPlan.title,
+        brandAssets,
+        selectedLogoUrl: selectedLogo?.url,
+      });
+
+    await onProgress?.({
+      phase: 'visuals',
+      progressPercent: 15,
+      detailAr: 'جاري تجهيز الوسائط والمشاهد للمخرج الكلاسيكي...',
+      detailEn: 'Preparing visuals & audio for Classic AI Director scenes...',
+    });
+
+    const rawSceneInputs = (draftPlan.scenes || []).map((s) => ({
+      name: s.name,
+      narrativeStage: s.narrativeStage,
+      duration: s.duration,
+      assignedAssetId: s.assetSlot?.userAssetId,
+      scriptSegment: s.scriptSegment,
+      headlineText: s.headlineText,
+      captionText: s.captionText,
+      visualPrompt: s.visualPrompt,
+      visualAssetType: s.visualAssetType,
+      motionKind: s.motionKind,
+      motionData: s.motionData,
+      visualDesign: s.visualDesign,
+      searchKeywords: s.searchKeywords,
+      animationInType: s.animation?.in?.type,
+      animationInDirection: s.animation?.in?.direction,
+      transitionPresetId: s.transitionToNext?.presetId,
+      soundEffects: (s.audioIntent?.soundEffects || []).map((sfx) => ({
+        description: sfx.description,
+        searchKeywords: sfx.searchKeywords,
+        startOffsetSec: sfx.startOffsetSec,
+        durationSec: sfx.durationSec,
+        volume: sfx.volume,
+      })),
+    }));
+
+    const { resolvedScenes, assetSelectionDiagnostics } = await this.resolveMediaAndAudioForScenes({
+      scenes: rawSceneInputs,
+      creativeBrief: request.prompt || draftPlan.aiMetadata?.generationPrompt || draftPlan.title,
+      aspectRatio: draftPlan.aspectRatio,
+      includeStock: request.includeStockMedia !== false,
+      voiceId: request.voiceId,
+      voiceName: request.voiceName,
+      generateNarration: request.generateNarrationAudio !== false,
+      projectId: request.projectId,
+      rawMusicIntent: draftPlan.musicPlan,
+      brandAssets,
+      generateVisualFallbacks: request.generateVisualFallbacks !== false,
+      referenceStyleProfile: draftPlan.referenceStyleProfile,
+      referenceStyleStrength: draftPlan.referenceStyleStrength,
+    });
+
+    await onProgress?.({
+      phase: 'audio',
+      progressPercent: 80,
+      detailAr: 'جاري التحقق من الوسائط والصوت وتجميع التايملاين...',
+      detailEn: 'Verifying media fallback coverage & audio sync...',
+    });
+
+    // Guarantee zero black/empty scenes when stock/image APIs rate-limit by compiling MotionGraphics fallback
+    const finalScenes: GeneratedDirectorScene[] = resolvedScenes.map((sc, idx) => {
+      if (sc.assetSlot?.defaultAssetUrl || sc.motionGraphics) {
+        return sc;
+      }
+      try {
+        const motionFallback = this.generateMotionDocumentForScene({
+          scene: rawSceneInputs[idx] || sc,
+          duration: sc.duration,
+          aspectRatio: draftPlan.aspectRatio,
+          isArabic,
+          primaryColor: resolvedBrand.palette?.primary || '#0062A8',
+          brandName: resolvedBrand.brandName,
+          websiteUrl: resolvedBrand.websiteUrl,
+          ctaButtonText: resolvedBrand.ctaHeadlineAr,
+          logoUrl: selectedLogo?.url,
+          visualDesignSpec: sc.visualDesign,
+        });
+        return {
+          ...sc,
+          visualAssetType: 'motion',
+          motionGraphics: motionFallback,
+          assetSlot: {
+            ...sc.assetSlot,
+            mediaType: 'motion',
+            sourceType: 'generated',
+            status: 'resolved',
+          },
+        };
+      } catch {
+        return sc;
+      }
+    });
+
+    const totalDuration = finalScenes.reduce((acc, s) => acc + s.duration, 0);
+    const providedMusic =
+      brandAssets?.find((a) => a.role === 'background_music' || a.mediaType === 'audio') ||
+      (request.backgroundMusicUrl
+        ? { url: request.backgroundMusicUrl, name: request.backgroundMusicName || 'Background Music' }
+        : undefined);
+
+    return {
+      ...draftPlan,
+      totalDuration: Number(totalDuration.toFixed(2)),
+      brandAssets,
+      selectedBrandLogoId: selectedLogo?.id || draftPlan.selectedBrandLogoId,
+      resolvedBrandIdentity: resolvedBrand,
+      assetSelectionDiagnostics,
+      musicPlan: providedMusic?.url
+        ? {
+            mood: draftPlan.musicPlan?.mood || 'cinematic',
+            genre: draftPlan.musicPlan?.genre || 'ambient cinematic',
+            tempo: draftPlan.musicPlan?.tempo || 'medium',
+            prompt: draftPlan.musicPlan?.prompt || 'Atmospheric background music bed',
+            coverage: 'full_project',
+            volume: 0.16,
+            ducking: true,
+            audioUrl: providedMusic.url,
+            status: 'assigned',
+          }
+        : draftPlan.musicPlan,
+      audioSummary: {
+        totalNarrationSegments: finalScenes.filter((s) => Boolean(s.scriptSegment)).length,
+        generatedNarrationCount: finalScenes.filter((s) => s.audioIntent?.narration?.status === 'generated').length,
+        totalSoundEffects: finalScenes.reduce((acc, s) => acc + (s.audioIntent?.soundEffects?.length || 0), 0),
+        resolvedSoundEffectsCount: finalScenes.reduce(
+          (acc, s) => acc + (s.audioIntent?.soundEffects?.filter((e) => e.status === 'resolved').length || 0),
+          0
+        ),
+        musicStatus: providedMusic?.url ? 'assigned' : 'provider_unavailable',
+      },
+      scenes: finalScenes,
+    };
+  }
+
   /**
    * Generates a complete, structured video scene plan from user script/prompt
    * with integrated audio intent (voiceover, SFX, music) and real resolved audio assets.
@@ -1827,21 +2224,17 @@ JSON Schema format:
         const GENERIC_WORDS = ['browse', 'reuse', 'save', 'template', 'templates', 'library', 'workspace', 'tools', 'click', 'quick', 'fast', 'media', 'files'];
         const isGeneric = GENERIC_WORDS.some(w => lq === w || lq.split(' ').every((p: string) => GENERIC_WORDS.includes(p)));
 
-        if (isGeneric || lq.includes('browse') || lq.includes('reuse') || lq.includes('template')) {
-          effectiveQuery = 'video editing software templates interface';
-        } else if (lq.includes('chair') || lq.includes('empty office')) {
-          effectiveQuery = 'creator video editing computer workstation';
-        } else if (sanitizedKeywords.length > 0) {
-          if (!lq.includes('video') && !lq.includes('software') && !lq.includes('screen') && !lq.includes('computer') && !lq.includes('edit')) {
-            effectiveQuery = `${rawQueryCandidate} video editing software`;
-          } else {
-            effectiveQuery = rawQueryCandidate;
-          }
-        }
+        const promptWords = String(raw.visualPrompt || '')
+          .replace(/[^\w\s]/g, ' ')
+          .split(/\s+/)
+          .filter((w: string) => w.length > 3)
+          .slice(0, 5)
+          .join(' ');
 
-        // Pacing & Diversity: If Scene 2, pivot to digital timeline / templates / software interface
-        if (i === 1) {
-          effectiveQuery = 'video editing software timeline monitor';
+        if (isGeneric || !rawQueryCandidate) {
+          effectiveQuery = promptWords || `${creativeBrief || ''}`.split(/\s+/).slice(0, 4).join(' ');
+        } else if (sanitizedKeywords.length > 0) {
+          effectiveQuery = rawQueryCandidate;
         }
 
         const isHitRelevant = (hit: any): boolean => {
@@ -1854,9 +2247,13 @@ JSON Schema format:
             if (allText.includes(forbidden)) return false;
           }
 
-          // Strict rejection of chroma-key, green screen, or isolated lightbulb clips
-          const CHROMA_TERMS = ['green screen', 'greenscreen', 'chroma', 'chromakey', 'chroma key', 'green background', 'isolated on green', 'lightbulb', 'light bulb', 'bulb'];
-          if (CHROMA_TERMS.some(c => allText.includes(c))) return false;
+          // Strict rejection of chroma-key, green screen, baked promo overlays, or unrelated templates
+          const REJECT_TERMS = [
+            'green screen', 'greenscreen', 'chroma', 'chromakey', 'chroma key',
+            'green background', 'isolated on green', 'lightbulb', 'light bulb', 'bulb',
+            'video marketing', 'subscribe button', 'youtube intro', 'social media promo',
+          ];
+          if (REJECT_TERMS.some(c => allText.includes(c))) return false;
 
           // If brief does NOT explicitly request coding/programming, reject code footage
           const briefRequestsCode = /code|coding|programming|developer|برمجة|مطور/i.test(creativeBrief || '');
@@ -1865,53 +2262,30 @@ JSON Schema format:
             if (CODE_TAGS.some(c => allText.includes(c))) return false;
           }
 
-          // Avoid repetitive keyboard footage across opening scenes
+          // Avoid repetitive keyboard footage across scenes
           const isKeyboardHit = allText.includes('keyboard') || allText.includes('typing') || allText.includes('typewriter');
           if (hasUsedKeyboardClip && isKeyboardHit) {
             return false;
           }
 
-          const POSITIVE_TECH_TERMS = [
-            'computer', 'software', 'screen', 'monitor', 'keyboard', 'laptop', 'video',
-            'editing', 'timeline', 'digital', 'technology', 'workflow', 'creator',
-            'media', 'desk', 'workspace', 'typing', 'mouse', 'interface', 'studio', 'production'
-          ];
-          return POSITIVE_TECH_TERMS.some(t => allText.includes(t));
+          const queryTokens = `${effectiveQuery} ${creativeBrief}`.toLowerCase().split(/\s+/).filter(t => t.length >= 4);
+          return queryTokens.length === 0 || queryTokens.some(t => allText.includes(t));
         };
 
         try {
           if (visualType === 'video') {
-            let hits = await pixabay.searchVideos({
+            const hits = await pixabay.searchVideos({
               query: effectiveQuery,
               orientation,
               perPage: 10,
             });
 
-            let validHits = (hits || []).filter(h => isHitRelevant(h));
-
-            if (validHits.length === 0) {
-              const fallbackQuery = i === 1 ? 'video editing timeline computer' : 'digital video editing software interface';
-              const fallbackHits = await pixabay.searchVideos({
-                query: fallbackQuery,
-                orientation,
-                perPage: 6,
-              });
-              validHits = (fallbackHits || []).filter(h => isHitRelevant(h));
-            }
-
-            // Sort to prioritize video editing timeline, software interface, and monitors over hands typing
-            validHits.sort((a, b) => {
-              const textA = `${a.title || ''} ${(a.tags || []).join(' ')}`.toLowerCase();
-              const textB = `${b.title || ''} ${(b.tags || []).join(' ')}`.toLowerCase();
-              const scoreA = (textA.includes('timeline') ? 4 : 0) + (textA.includes('software') ? 3 : 0) + (textA.includes('monitor') ? 2 : 0) + (textA.includes('editing') ? 2 : 0) - (textA.includes('keyboard') ? 3 : 0);
-              const scoreB = (textB.includes('timeline') ? 4 : 0) + (textB.includes('software') ? 3 : 0) + (textB.includes('monitor') ? 2 : 0) + (textB.includes('editing') ? 2 : 0) - (textB.includes('keyboard') ? 3 : 0);
-              return scoreB - scoreA;
-            });
+            const validHits = (hits || []).filter(h => isHitRelevant(h));
 
             if (validHits.length > 0) {
-              const bestHit = validHits.find(h => !usedStockUrls.has(h.downloadUrl || h.previewUrl || '')) || validHits[0];
-              const hitUrl = bestHit.downloadUrl || bestHit.previewUrl;
-              if (hitUrl) {
+              const bestHit = validHits.find(h => !usedStockUrls.has(h.downloadUrl || h.previewUrl || ''));
+              const hitUrl = bestHit ? (bestHit.downloadUrl || bestHit.previewUrl) : undefined;
+              if (hitUrl && bestHit) {
                 defaultVisualUrl = hitUrl;
                 usedStockUrls.add(hitUrl);
                 const hitAllText = `${bestHit.title || ''} ${(bestHit.tags || []).join(' ')}`.toLowerCase();
@@ -1923,25 +2297,17 @@ JSON Schema format:
               }
             }
           } else {
-            let hits = await pixabay.searchImages({
+            const hits = await pixabay.searchImages({
               query: effectiveQuery,
               orientation,
               perPage: 10,
             });
-            let validHits = (hits || []).filter(h => isHitRelevant(h));
-            if (validHits.length === 0) {
-              const fallbackHits = await pixabay.searchImages({
-                query: 'digital video editing software interface',
-                orientation,
-                perPage: 6,
-              });
-              validHits = (fallbackHits || []).filter(h => isHitRelevant(h));
-            }
+            const validHits = (hits || []).filter(h => isHitRelevant(h));
 
             if (validHits.length > 0) {
-              const bestHit = validHits.find(h => !usedStockUrls.has(h.downloadUrl || h.previewUrl || '')) || validHits[0];
-              const hitUrl = bestHit.downloadUrl || bestHit.previewUrl;
-              if (hitUrl) {
+              const bestHit = validHits.find(h => !usedStockUrls.has(h.downloadUrl || h.previewUrl || ''));
+              const hitUrl = bestHit ? (bestHit.downloadUrl || bestHit.previewUrl) : undefined;
+              if (hitUrl && bestHit) {
                 defaultVisualUrl = hitUrl;
                 usedStockUrls.add(hitUrl);
                 slotSourceType = 'stock';

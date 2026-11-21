@@ -12,6 +12,7 @@ import {
 import { CreationJobRunner } from '@/server/creation-chat/CreationJobRunner';
 import { resolveCreativeBrainModel } from '@/server/ai/creative-brain/CreativeBrainService';
 import type {
+  CreationAIEngine,
   CreationChatAttachment,
   CreationChatMessage,
   CreationChatState,
@@ -46,6 +47,8 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const projectId = String(body?.projectId || '').trim();
     const jobType = body?.jobType as CreationProductionJobType;
+    const engine: CreationAIEngine =
+      body?.engine === 'classic_director' ? 'classic_director' : 'creative_brain';
 
     const ownership = await verifyProjectOwnership(req, projectId);
     if (!ownership.authorized || !ownership.userId) {
@@ -67,8 +70,10 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      // Validate strict DeepSeek V4 Pro model policy up front
-      resolveCreativeBrainModel();
+      if (engine === 'creative_brain') {
+        // Validate strict DeepSeek V4 Pro model policy up front for Creative Brain
+        resolveCreativeBrainModel();
+      }
     }
 
     const attachments: CreationChatAttachment[] = Array.isArray(body?.attachments)
@@ -76,34 +81,50 @@ export async function POST(req: NextRequest) {
       : [];
 
     const plan = body?.plan || null;
-    if (jobType === 'video_production' && !plan) {
-      const existingBlocks = await readProjectBlocksRawSql(projectId);
-      if (!existingBlocks?.aiMetadata?.creativeProductionPlan) {
-        return NextResponse.json(
-          { error: 'Missing CreativeProductionPlan to run video production.' },
-          { status: 400 }
-        );
+    const classicPlan = body?.classicPlan || null;
+    if (jobType === 'video_production') {
+      if (engine === 'classic_director' && !classicPlan) {
+        const existingBlocks = await readProjectBlocksRawSql(projectId);
+        if (!existingBlocks?.aiMetadata?.classicDirectorPlan) {
+          return NextResponse.json(
+            { error: 'Missing storyboard draft to run classic director video production.' },
+            { status: 400 }
+          );
+        }
+      } else if (engine === 'creative_brain' && !plan) {
+        const existingBlocks = await readProjectBlocksRawSql(projectId);
+        if (!existingBlocks?.aiMetadata?.creativeProductionPlan) {
+          return NextResponse.json(
+            { error: 'Missing CreativeProductionPlan to run video production.' },
+            { status: 400 }
+          );
+        }
       }
     }
 
     const steps = buildInitialJobSteps(jobType, {
+      engine,
       hasAttachments: attachments.length > 0,
       plan,
+      classicPlan,
       includeStockMedia: body?.includeStockMedia !== false,
       includeSfx: body?.includeSfx !== false,
       generateVoiceover: body?.generateVoiceover !== false,
     });
 
     const inputPayload = {
+      engine,
       projectTitle: body?.projectTitle || undefined,
       uiLocale: body?.uiLocale === 'en' ? 'en' : 'ar',
       briefInput: body?.briefInput || undefined,
       isRevision: Boolean(body?.isRevision),
       forceRegenerate: Boolean(body?.forceRegenerate),
       previousPlan: body?.previousPlan || undefined,
+      previousClassicPlan: body?.previousClassicPlan || undefined,
       revisionFeedback: typeof body?.revisionFeedback === 'string' ? body.revisionFeedback : undefined,
       attachments,
       plan,
+      classicPlan,
       existingResolvedAssets: body?.existingResolvedAssets || undefined,
       includeStockMedia: body?.includeStockMedia !== false,
       includeSfx: body?.includeSfx !== false,
@@ -136,13 +157,16 @@ export async function POST(req: NextRequest) {
       if (incomingUserMsg && !mergedMessages.some((m) => m.id === incomingUserMsg.id)) {
         mergedMessages.push({
           ...incomingUserMsg,
+          engine,
           jobId: job.id,
         });
       }
 
       const nextAttachments = attachments.length > 0 ? attachments : existingChat.attachments;
+      const approvedId = plan?.planId || classicPlan?.planId;
       const updatedChat: CreationChatState = {
         ...existingChat,
+        selectedEngine: engine,
         stage: jobType === 'creative_analysis' ? 'analyzing' : 'producing',
         activeJobId: job.id,
         lastJobId: job.id,
@@ -150,12 +174,13 @@ export async function POST(req: NextRequest) {
         draftBrief: undefined,
         attachments: jobType === 'creative_analysis' ? [] : nextAttachments,
         messages: mergedMessages,
-        ...(jobType === 'video_production' && plan?.planId
-          ? { approvedPlanId: plan.planId, approvedAt: existingChat.approvedAt || new Date().toISOString() }
+        ...(jobType === 'video_production' && approvedId
+          ? { approvedPlanId: approvedId, approvedAt: existingChat.approvedAt || new Date().toISOString() }
           : {}),
       };
 
       await mergeProjectAiMetadataAtomic(projectId, {
+        activeCreationEngine: engine,
         creationChat: updatedChat,
         ...(body?.assetAnalyses ? { assetAnalyses: body.assetAnalyses } : {}),
       });

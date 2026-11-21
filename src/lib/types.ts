@@ -569,6 +569,22 @@ export type CreationJobStepKey =
   | 'assembling_video'
   | 'preparing_preview';
 
+export type CreationAIEngine = 'creative_brain' | 'classic_director';
+
+export interface ClassicDirectorProductionSnapshot {
+  planId: string;
+  title: string;
+  aspectRatio: '16:9' | '9:16' | '1:1';
+  totalDuration: number;
+  scenes: VideoSceneDefinition[];
+  timelineItems: TimelineItem[];
+  layers: TimelineLayer[];
+  assetSlots: Record<string, AssetSlot>;
+  styleTokens?: SharedStyleTokens;
+  activePresetId: string;
+  builtAt: string;
+}
+
 export type CreationJobStepStatus = 'pending' | 'running' | 'completed' | 'failed';
 
 export interface CreationJobStep {
@@ -599,6 +615,7 @@ export interface CreationProductionJobRecord {
   projectId: string;
   userId: string;
   jobType: CreationProductionJobType;
+  engine?: CreationAIEngine;
   status: CreationProductionJobStatus;
   executionMode: 'server_worker';
   idempotencyKey?: string;
@@ -664,11 +681,13 @@ export interface CreationChatMessage {
   planId?: string;
   jobId?: string;
   revisionNote?: string;
+  engine?: CreationAIEngine;
 }
 
 export interface CreationChatState {
   version: '1.0';
   stage: CreationChatStage;
+  selectedEngine?: CreationAIEngine;
   activeJobId?: string;
   lastJobId?: string;
   activeBrief?: {
@@ -703,8 +722,11 @@ export interface ProjectAIMetadata {
   generatedAt?: string;
   assetAnalyses?: Record<string, AssetVisionAnalysis>;
   excludedAssetIds?: string[];
+  activeCreationEngine?: CreationAIEngine;
   creativeProductionPlan?: CreativeProductionPlan;
   compiledCreativeProject?: CompiledCreativeProject;
+  classicDirectorPlan?: Record<string, any>;
+  classicDirectorProduction?: ClassicDirectorProductionSnapshot;
   creativePlanHistory?: Array<{
     planId: string;
     title: string;

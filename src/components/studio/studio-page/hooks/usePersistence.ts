@@ -113,6 +113,8 @@ export function usePersistence(state: StudioState) {
       const hasCreativeBrainOrChat = Boolean(
         aiMetadataRef.current?.creativeProductionPlan ||
           aiMetadataRef.current?.compiledCreativeProject ||
+          aiMetadataRef.current?.classicDirectorPlan ||
+          aiMetadataRef.current?.classicDirectorProduction ||
           aiMetadataRef.current?.creationChat
       );
       if (

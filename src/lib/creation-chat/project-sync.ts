@@ -17,6 +17,8 @@ import {
 import { resolveChatMediaDisplayUrl } from '@/lib/creation-chat/chat-helpers';
 import type {
   AssetVisionAnalysis,
+  ClassicDirectorProductionSnapshot,
+  CreationAIEngine,
   CreationChatAttachment,
   CreationChatState,
   Project,
@@ -30,8 +32,11 @@ export interface HydratedCreationProject {
   rawBlocksJson: Record<string, any>;
   parsedTimeline: LoadedTimeline | null;
   creationChat: CreationChatState;
+  activeCreationEngine: CreationAIEngine;
   creativeProductionPlan: CreativeProductionPlan | null;
   compiledCreativeProject: CompiledCreativeProject | null;
+  classicDirectorPlan: Record<string, any> | null;
+  classicDirectorProduction: ClassicDirectorProductionSnapshot | null;
   assetAnalyses: Record<string, AssetVisionAnalysis>;
   existingProjectAssets: CreationChatAttachment[];
   excludedAssetIds: string[];
@@ -54,6 +59,7 @@ function buildDefaultCreationChatState(): CreationChatState {
   return {
     version: '1.0',
     stage: 'collecting_brief',
+    selectedEngine: 'creative_brain',
     attachments: [],
     messages: [],
   };
@@ -278,20 +284,28 @@ export async function hydrateProjectCreationContext(
     assetAnalyses,
   });
 
+  const activeCreationEngine: CreationAIEngine =
+    savedChat?.selectedEngine === 'classic_director' || aiMeta.activeCreationEngine === 'classic_director'
+      ? savedChat?.selectedEngine || aiMeta.activeCreationEngine || 'classic_director'
+      : savedChat?.selectedEngine || aiMeta.activeCreationEngine || 'creative_brain';
+
   const creationChat: CreationChatState = savedChat
     ? {
         ...savedChat,
+        selectedEngine: savedChat.selectedEngine || activeCreationEngine,
         attachments: trayAttachments,
         messages: normalizeMessageAttachments(savedChat.messages),
       }
     : {
         ...buildDefaultCreationChatState(),
+        selectedEngine: activeCreationEngine,
         attachments: trayAttachments,
-        stage: aiMeta.compiledCreativeProject
-          ? 'ready'
-          : aiMeta.creativeProductionPlan
-            ? 'awaiting_approval'
-            : 'collecting_brief',
+        stage:
+          aiMeta.compiledCreativeProject || aiMeta.classicDirectorProduction
+            ? 'ready'
+            : aiMeta.creativeProductionPlan || aiMeta.classicDirectorPlan
+              ? 'awaiting_approval'
+              : 'collecting_brief',
       };
 
   return {
@@ -299,8 +313,11 @@ export async function hydrateProjectCreationContext(
     rawBlocksJson,
     parsedTimeline,
     creationChat,
+    activeCreationEngine,
     creativeProductionPlan: aiMeta.creativeProductionPlan || null,
     compiledCreativeProject: aiMeta.compiledCreativeProject || null,
+    classicDirectorPlan: aiMeta.classicDirectorPlan || null,
+    classicDirectorProduction: aiMeta.classicDirectorProduction || null,
     assetAnalyses,
     existingProjectAssets,
     excludedAssetIds,
@@ -313,8 +330,11 @@ export async function persistCreationChatProjectState(params: {
   existingRawBlocksJson: Record<string, any>;
   parsedTimeline: LoadedTimeline | null;
   creationChat: CreationChatState;
+  activeCreationEngine?: CreationAIEngine;
   creativeProductionPlan?: CreativeProductionPlan | null;
   compiledCreativeProject?: CompiledCreativeProject | null;
+  classicDirectorPlan?: Record<string, any> | null;
+  classicDirectorProduction?: ClassicDirectorProductionSnapshot | null;
   assetAnalyses?: Record<string, AssetVisionAnalysis>;
   excludedAssetIds?: string[];
   generationPrompt?: string;
@@ -325,8 +345,11 @@ export async function persistCreationChatProjectState(params: {
     existingRawBlocksJson,
     parsedTimeline,
     creationChat,
+    activeCreationEngine,
     creativeProductionPlan,
     compiledCreativeProject,
+    classicDirectorPlan,
+    classicDirectorProduction,
     assetAnalyses,
     excludedAssetIds,
     generationPrompt,
@@ -352,6 +375,9 @@ export async function persistCreationChatProjectState(params: {
 
   const aiMetadataPatch: Partial<ProjectAIMetadata> = {
     creationChat,
+    ...(activeCreationEngine || creationChat.selectedEngine
+      ? { activeCreationEngine: activeCreationEngine || creationChat.selectedEngine }
+      : {}),
     ...(generationPrompt ? { generationPrompt } : {}),
     ...(creativeProductionPlan !== undefined
       ? {
@@ -363,6 +389,12 @@ export async function persistCreationChatProjectState(params: {
       : {}),
     ...(compiledCreativeProject !== undefined
       ? { compiledCreativeProject: compiledCreativeProject || undefined }
+      : {}),
+    ...(classicDirectorPlan !== undefined
+      ? { classicDirectorPlan: classicDirectorPlan || undefined }
+      : {}),
+    ...(classicDirectorProduction !== undefined
+      ? { classicDirectorProduction: classicDirectorProduction || undefined }
       : {}),
     ...(assetAnalyses ? { assetAnalyses } : {}),
     ...(excludedAssetIds !== undefined ? { excludedAssetIds } : {}),

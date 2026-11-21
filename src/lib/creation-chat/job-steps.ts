@@ -6,6 +6,7 @@
  */
 
 import type {
+  CreationAIEngine,
   CreationJobStep,
   CreationJobStepKey,
   CreationProductionJobType,
@@ -79,19 +80,47 @@ export function createPendingStep(key: CreationJobStepKey): CreationJobStep {
 export function buildInitialJobSteps(
   jobType: CreationProductionJobType,
   context: {
+    engine?: CreationAIEngine;
     hasAttachments?: boolean;
     plan?: CreativeProductionPlan | null;
+    classicPlan?: Record<string, any> | null;
     includeStockMedia?: boolean;
     includeSfx?: boolean;
     generateVoiceover?: boolean;
   }
 ): CreationJobStep[] {
+  const isClassic = context.engine === 'classic_director';
+
   if (jobType === 'creative_analysis') {
     const keys: CreationJobStepKey[] = ['understanding_brief'];
     if (context.hasAttachments) {
       keys.push('analyzing_attachments');
     }
     keys.push('building_creative_vision', 'designing_storyboard');
+    return keys.map(createPendingStep);
+  }
+
+  if (isClassic) {
+    const classicScenes: any[] = Array.isArray(context.classicPlan?.scenes) ? context.classicPlan.scenes : [];
+    const needsVoiceover =
+      context.generateVoiceover !== false &&
+      classicScenes.some((s) => Boolean(String(s?.scriptSegment || s?.voiceoverText || '').trim()));
+    const needsSfx =
+      context.includeSfx !== false &&
+      classicScenes.some((s) => (s?.audioIntent?.soundEffects?.length || 0) > 0);
+    const needsVisualSearch = context.includeStockMedia !== false;
+    const hasMotionScene = classicScenes.some(
+      (s) => s?.visualAssetType === 'motion' || s?.visualAssetType === 'scene' || Boolean(s?.motionGraphics)
+    );
+
+    const keys: CreationJobStepKey[] = [];
+    if (needsVisualSearch) keys.push('searching_visual_assets');
+    keys.push('preparing_scenes');
+    if (needsVoiceover) keys.push('generating_voiceover');
+    if (needsSfx) keys.push('generating_sfx');
+    if (hasMotionScene) keys.push('motion_and_camera');
+    if (needsVoiceover || needsSfx) keys.push('syncing_audio');
+    keys.push('assembling_video', 'preparing_preview');
     return keys.map(createPendingStep);
   }
 

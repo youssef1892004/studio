@@ -13,7 +13,8 @@ import {
   Server,
   XCircle,
 } from 'lucide-react';
-import type { CreationJobStep, CreationProductionJobRecord } from '@/lib/types';
+import type { CreationAIEngine, CreationJobStep, CreationProductionJobRecord } from '@/lib/types';
+import { getEngineDisplayLabel } from './AIEngineSelector';
 
 export interface ProductionProgressCardProps {
   uiLocale: 'ar' | 'en';
@@ -151,6 +152,12 @@ export const ProductionProgressCard: React.FC<ProductionProgressCardProps> = ({
   const isAr = uiLocale === 'ar';
   const [expanded, setExpanded] = useState(true);
 
+  const jobEngine: CreationAIEngine =
+    job.engine === 'classic_director' || job.inputPayload?.engine === 'classic_director'
+      ? 'classic_director'
+      : 'creative_brain';
+  const engineLabel = getEngineDisplayLabel(jobEngine, uiLocale);
+
   const isActive =
     job.status === 'queued' || job.status === 'running' || job.status === 'cancel_requested';
   const pct = Math.max(0, Math.min(100, Math.round(job.progressPercent || 0)));
@@ -235,6 +242,16 @@ export const ProductionProgressCard: React.FC<ProductionProgressCardProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <span
+              data-testid="job-engine-badge"
+              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                jobEngine === 'classic_director'
+                  ? 'bg-violet-500/15 text-violet-200 border-violet-400/30'
+                  : 'bg-cyan-500/15 text-cyan-200 border-cyan-400/30'
+              }`}
+            >
+              {engineLabel}
+            </span>
             <span
               className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
                 isActive

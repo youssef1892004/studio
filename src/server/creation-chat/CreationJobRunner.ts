@@ -9,6 +9,8 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type {
+  ClassicDirectorProductionSnapshot,
+  CreationAIEngine,
   CreationChatAttachment,
   CreationChatMessage,
   CreationChatState,
@@ -25,6 +27,13 @@ import {
   buildCreativeBriefFromChat,
   buildFriendlyStoryboardView,
 } from '@/lib/creation-chat/chat-helpers';
+import {
+  buildFriendlyClassicStoryboardView,
+  extractUserMusicAttachment,
+  mapChatAttachmentsToBrandAssets,
+} from '@/lib/creation-chat/classic-director-adapter';
+import { SceneDirectorService, type GeneratedDirectorPlan } from '@/server/ai/director/SceneDirectorService';
+import { DirectorProjectBuilder } from '@/lib/director/director-project-builder';
 import {
   CreativeBrainError,
   CreativeBrainService,
@@ -46,6 +55,7 @@ import {
   getCreationJobById,
   isCreationJobCancellationRequested,
   mergeProjectAiMetadataAtomic,
+  persistClassicDirectorProjectBlocksAtomic,
   prepareRetryCreationJob,
   readProjectBlocksRawSql,
   renewCreationJobLease,
@@ -333,6 +343,10 @@ export class CreationJobRunner {
     const { job, signal, commitProgress } = params;
     let steps = [...params.steps];
     const payload = job.inputPayload || {};
+    const engine: CreationAIEngine =
+      payload.engine === 'classic_director' || job.engine === 'classic_director'
+        ? 'classic_director'
+        : 'creative_brain';
     const briefInput: CreativeBriefInput = payload.briefInput;
     const uiLocale: 'ar' | 'en' = payload.uiLocale === 'en' ? 'en' : 'ar';
 
@@ -395,6 +409,98 @@ export class CreationJobRunner {
       }));
       await commitProgress({ steps });
     }
+
+    // -------------------------------------------------------------------------
+    // Engine Branch A: Classic AI Director Storyboard Draft
+    // -------------------------------------------------------------------------
+    if (engine === 'classic_director') {
+      const attachments: CreationChatAttachment[] = Array.isArray(payload.attachments) ? payload.attachments : [];
+      const mappedBrandAssets = mapChatAttachmentsToBrandAssets(attachments);
+      const userMusic = extractUserMusicAttachment(attachments);
+      const isClassicRevision = Boolean(
+        payload.isRevision && (payload.previousClassicPlan || payload.previousPlan) && payload.revisionFeedback
+      );
+
+      steps = withStepPatch(steps, 'building_creative_vision', (s) => ({
+        ...s,
+        status: 'running',
+        progressPercent: 35,
+        startedAt: s.startedAt || nowIso(),
+        detailAr: 'تحليل هيكلة المشاهد والنبرة في المخرج الذكي الكلاسيكي...',
+        detailEn: 'Structuring scenes and pacing with Classic AI Director...',
+      }));
+      await commitProgress({ steps, currentStepKey: 'building_creative_vision' });
+
+      let draftPlan: GeneratedDirectorPlan | null = job.checkpoint?.completedClassicPlan || null;
+      if (!draftPlan) {
+        const classicAspect: '16:9' | '9:16' | '1:1' =
+          briefInput.aspectRatio === '9:16' || briefInput.aspectRatio === '1:1'
+            ? briefInput.aspectRatio
+            : '16:9';
+        const classicLang: 'ar' | 'en' | 'auto' =
+          briefInput.language === 'ar' || briefInput.language === 'en' ? briefInput.language : 'auto';
+
+        draftPlan = await SceneDirectorService.generateStoryboardDraft({
+          prompt: briefInput.brief,
+          targetDuration: Number(briefInput.durationSec) || 30,
+          aspectRatio: classicAspect,
+          stylePreset: 'cinematic',
+          language: classicLang,
+          projectId: job.projectId,
+          includeStockMedia: true,
+          brandAssets: mappedBrandAssets,
+          generateVisualFallbacks: true,
+          backgroundMusicUrl: userMusic?.url,
+          backgroundMusicName: userMusic?.name,
+          previousPlan: isClassicRevision ? payload.previousClassicPlan : undefined,
+          revisionFeedback: isClassicRevision ? String(payload.revisionFeedback || '') : undefined,
+        });
+
+        await commitProgress({
+          checkpoint: {
+            ...(job.checkpoint || {}),
+            completedClassicPlan: draftPlan,
+          },
+        });
+      }
+
+      const ts = nowIso();
+      steps = steps.map((s) =>
+        s.status === 'completed' ? s : { ...s, status: 'completed', progressPercent: 100, startedAt: s.startedAt || ts, endedAt: ts }
+      );
+
+      const friendlyClassic = buildFriendlyClassicStoryboardView(draftPlan, uiLocale);
+      await CreationJobRunner.persistAnalysisResultToProject({
+        projectId: job.projectId,
+        jobId: job.id,
+        engine: 'classic_director',
+        classicPlan: draftPlan,
+        uiLocale,
+        storyboardTitle: friendlyClassic.title,
+        sceneCount: draftPlan.scenes.length,
+      });
+
+      const completedJob = await updateCreationJobProgress(job.id, {
+        status: 'completed',
+        currentStepKey: steps[steps.length - 1]?.key || null,
+        steps,
+        progressPercent: 100,
+        completedAt: ts,
+        resultSummary: {
+          engine: 'classic_director',
+          planId: draftPlan.planId,
+          title: draftPlan.title,
+          sceneCount: draftPlan.scenes.length,
+          totalDurationSec: draftPlan.totalDuration,
+        },
+      });
+      if (completedJob) broadcastJobUpdate(completedJob);
+      return;
+    }
+
+    // -------------------------------------------------------------------------
+    // Engine Branch B: AI Creative Brain Storyboard Plan
+    // -------------------------------------------------------------------------
 
     // Reuse completed plan from checkpoint if failure happened solely while persisting project state
     let generatedPlan: CreativeProductionPlan | null = job.checkpoint?.completedPlan || null;
@@ -579,9 +685,11 @@ export class CreationJobRunner {
     await CreationJobRunner.persistAnalysisResultToProject({
       projectId: job.projectId,
       jobId: job.id,
+      engine: 'creative_brain',
       plan: generatedPlan,
       uiLocale,
       storyboardTitle: storyboardSummary.title,
+      sceneCount: generatedPlan.scenes.length,
     });
 
     const completedJob = await updateCreationJobProgress(job.id, {
@@ -591,6 +699,7 @@ export class CreationJobRunner {
       progressPercent: 100,
       completedAt,
       resultSummary: {
+        engine: 'creative_brain',
         planId: generatedPlan.planId,
         title: generatedPlan.title,
         sceneCount: generatedPlan.scenes.length,
@@ -615,8 +724,176 @@ export class CreationJobRunner {
     const { job, signal, commitProgress } = params;
     let steps = [...params.steps];
     const payload = job.inputPayload || {};
+    const engine: CreationAIEngine =
+      payload.engine === 'classic_director' || job.engine === 'classic_director'
+        ? 'classic_director'
+        : 'creative_brain';
     const uiLocale: 'ar' | 'en' = payload.uiLocale === 'en' ? 'en' : 'ar';
 
+    // -------------------------------------------------------------------------
+    // Engine Branch A: Classic AI Director Media Production & Timeline Build
+    // -------------------------------------------------------------------------
+    if (engine === 'classic_director') {
+      let draftPlan: GeneratedDirectorPlan | null = payload.classicPlan || null;
+      if (!draftPlan) {
+        const blocks = await readProjectBlocksRawSql(job.projectId);
+        draftPlan = (blocks?.aiMetadata?.classicDirectorPlan as GeneratedDirectorPlan) || null;
+      }
+      if (!draftPlan) {
+        throw new Error('Missing Classic AI Director storyboard draft for video production job.');
+      }
+
+      const attachments: CreationChatAttachment[] = Array.isArray(payload.attachments) ? payload.attachments : [];
+      const mappedBrandAssets = mapChatAttachmentsToBrandAssets(attachments);
+      const userMusic = extractUserMusicAttachment(attachments);
+
+      if (steps.some((s) => s.key === 'searching_visual_assets')) {
+        steps = withStepPatch(steps, 'searching_visual_assets', (s) => ({
+          ...s,
+          status: 'running',
+          progressPercent: 15,
+          startedAt: s.startedAt || nowIso(),
+        }));
+        await commitProgress({ steps, currentStepKey: 'searching_visual_assets' });
+      }
+
+      let builtSnapshot: ClassicDirectorProductionSnapshot | null =
+        job.checkpoint?.completedClassicProduction || null;
+      let summaryCounts = job.checkpoint?.completedClassicCounts || {
+        visualsCount: 0,
+        voCount: 0,
+        sfxCount: 0,
+      };
+      let builtResultForDb: any = job.checkpoint?.completedClassicBuilt || null;
+
+      if (!builtSnapshot || !builtResultForDb) {
+        const producedPlan = await SceneDirectorService.produceMediaForPlan({
+          draftPlan,
+          request: {
+            prompt: draftPlan.aiMetadata?.generationPrompt || draftPlan.title,
+            targetDuration: draftPlan.targetDuration,
+            aspectRatio: draftPlan.aspectRatio,
+            stylePreset: (draftPlan.stylePreset as any) || 'cinematic',
+            language: draftPlan.language || (uiLocale === 'ar' ? 'ar' : 'en'),
+            generateNarrationAudio: payload.generateVoiceover !== false,
+            includeStockMedia: payload.includeStockMedia !== false,
+            generateVisualFallbacks: true,
+            projectId: job.projectId,
+            brandAssets: mappedBrandAssets.length > 0 ? mappedBrandAssets : draftPlan.brandAssets,
+            backgroundMusicUrl: userMusic?.url || draftPlan.musicPlan?.audioUrl,
+            backgroundMusicName: userMusic?.name,
+          },
+          onProgress: async (ev) => {
+            const ts = nowIso();
+            if (ev.phase === 'visuals') {
+              steps = withStepPatch(steps, 'searching_visual_assets', (s) => ({
+                ...s,
+                status: 'running',
+                progressPercent: ev.progressPercent,
+                startedAt: s.startedAt || ts,
+                detailAr: ev.detailAr,
+                detailEn: ev.detailEn,
+              }));
+              await commitProgress({ steps, currentStepKey: 'searching_visual_assets' });
+            } else if (ev.phase === 'audio') {
+              steps = withStepPatch(steps, 'searching_visual_assets', (s) => ({
+                ...s,
+                status: 'completed',
+                progressPercent: 100,
+                endedAt: s.endedAt || ts,
+              }));
+              steps = withStepPatch(steps, 'assembling_video', (s) => ({
+                ...s,
+                status: 'running',
+                progressPercent: ev.progressPercent,
+                startedAt: s.startedAt || ts,
+                detailAr: ev.detailAr,
+                detailEn: ev.detailEn,
+              }));
+              await commitProgress({ steps, currentStepKey: 'assembling_video' });
+            }
+          },
+        });
+
+        builtResultForDb = DirectorProjectBuilder.buildProject({
+          plan: producedPlan,
+          projectId: job.projectId,
+          mode: 'replace',
+        });
+
+        builtSnapshot = {
+          planId: producedPlan.planId,
+          title: producedPlan.title,
+          aspectRatio: producedPlan.aspectRatio,
+          totalDuration: producedPlan.totalDuration,
+          scenes: builtResultForDb.scenes,
+          timelineItems: builtResultForDb.timelineItems,
+          layers: builtResultForDb.layers,
+          assetSlots: builtResultForDb.assetSlots,
+          styleTokens: builtResultForDb.styleTokens,
+          activePresetId: builtResultForDb.activePresetId,
+          builtAt: nowIso(),
+        };
+
+        summaryCounts = {
+          visualsCount: builtResultForDb.timelineItems.filter(
+            (i: any) => i.type === 'image' || i.type === 'video' || i.type === 'scene'
+          ).length,
+          voCount: builtResultForDb.timelineItems.filter((i: any) => i.type === 'voice').length,
+          sfxCount: builtResultForDb.timelineItems.filter((i: any) => i.type === 'sfx').length,
+        };
+
+        await commitProgress({
+          checkpoint: {
+            ...(job.checkpoint || {}),
+            completedClassicProduction: builtSnapshot,
+            completedClassicBuilt: builtResultForDb,
+            completedClassicCounts: summaryCounts,
+          },
+        });
+      }
+
+      const ts = nowIso();
+      steps = steps.map((s) =>
+        s.status === 'completed'
+          ? s
+          : { ...s, status: 'completed', progressPercent: 100, startedAt: s.startedAt || ts, endedAt: ts }
+      );
+
+      await CreationJobRunner.persistProductionResultToProject({
+        projectId: job.projectId,
+        jobId: job.id,
+        engine: 'classic_director',
+        classicPlan: draftPlan,
+        classicProduction: builtSnapshot,
+        classicBuiltResult: builtResultForDb,
+        summaryCounts,
+        uiLocale,
+      });
+
+      const completedJob = await updateCreationJobProgress(job.id, {
+        status: 'completed',
+        currentStepKey: steps[steps.length - 1]?.key || null,
+        steps,
+        progressPercent: 100,
+        completedAt: ts,
+        resultSummary: {
+          engine: 'classic_director',
+          planId: draftPlan.planId,
+          sceneCount: builtSnapshot.scenes.length,
+          totalDurationSec: builtSnapshot.totalDuration,
+          realVisualsBound: summaryCounts.visualsCount,
+          voiceoversGenerated: summaryCounts.voCount,
+          sfxBound: summaryCounts.sfxCount,
+        },
+      });
+      if (completedJob) broadcastJobUpdate(completedJob);
+      return;
+    }
+
+    // -------------------------------------------------------------------------
+    // Engine Branch B: AI Creative Brain Production & Scene Compilation
+    // -------------------------------------------------------------------------
     // Prefer passed plan or latest plan stored in project blocks_json
     let plan: CreativeProductionPlan | null = payload.plan || null;
     if (!plan) {
@@ -626,6 +903,8 @@ export class CreationJobRunner {
     if (!plan) {
       throw new Error('Missing CreativeProductionPlan for video production job.');
     }
+
+    const userMusic = extractUserMusicAttachment(Array.isArray(payload.attachments) ? payload.attachments : []);
 
     // Reuse completed compilation from checkpoint if previous attempt failed during final DB flush
     let resolutionResult: {
@@ -652,6 +931,9 @@ export class CreationJobRunner {
         includeSfx: payload.includeSfx !== false,
         generateVoiceover: payload.generateVoiceover !== false,
         adjustDurationToVoiceover: true,
+        userMusicUrl: userMusic?.url,
+        userMusicTitle: userMusic?.name,
+        userMusicDurationSec: userMusic?.durationSec,
         existingResolvedAssets: payload.existingResolvedAssets || undefined,
         signal,
         resumeCheckpoint: activeAssetCheckpoint,
@@ -770,6 +1052,7 @@ export class CreationJobRunner {
     await CreationJobRunner.persistProductionResultToProject({
       projectId: job.projectId,
       jobId: job.id,
+      engine: 'creative_brain',
       plan,
       compiledProject,
       resolutionReport,
@@ -783,6 +1066,7 @@ export class CreationJobRunner {
       progressPercent: 100,
       completedAt: ts,
       resultSummary: {
+        engine: 'creative_brain',
         planId: plan.planId,
         sceneCount: compiledProject.scenes.length,
         totalDurationSec: compiledProject.totalDurationSec,
@@ -797,65 +1081,97 @@ export class CreationJobRunner {
   private static async persistAnalysisResultToProject(params: {
     projectId: string;
     jobId: string;
-    plan: CreativeProductionPlan;
+    engine: CreationAIEngine;
+    plan?: CreativeProductionPlan;
+    classicPlan?: GeneratedDirectorPlan;
     uiLocale: 'ar' | 'en';
     storyboardTitle: string;
+    sceneCount: number;
   }) {
     const blocks = (await readProjectBlocksRawSql(params.projectId)) || {};
     const existingMeta = blocks.aiMetadata || {};
     const existingChat: CreationChatState = existingMeta.creationChat || {
       version: '1.0',
       stage: 'awaiting_approval',
+      selectedEngine: params.engine,
       attachments: [],
       messages: [],
     };
 
+    const planId = params.engine === 'classic_director' ? params.classicPlan?.planId : params.plan?.planId;
     const msgId = `msg_analysis_${params.jobId}`;
     const alreadyHasMsg = existingChat.messages.some((m) => m.id === msgId);
     const assistantMsg: CreationChatMessage = {
       id: msgId,
       role: 'assistant',
       kind: 'creative_analysis',
+      engine: params.engine,
       content:
         params.uiLocale === 'ar'
-          ? `أنهى المخرج الإبداعي تحليل مشروعك ووضع مقترح "${params.storyboardTitle}" (${params.plan.scenes.length} مشاهد). راجع المشاهد واضغط "الموافقة وإنتاج الفيديو" أو اطلب أي تعديل.`
-          : `I designed a ${params.plan.scenes.length}-scene creative storyboard for "${params.storyboardTitle}". Review the scenes below, request changes if needed, or approve & produce.`,
+          ? `أنهى محرك الإنتاج تحليل مشروعك ووضع مقترح "${params.storyboardTitle}" (${params.sceneCount} مشاهد). راجع المشاهد واضغط "الموافقة وإنتاج الفيديو" أو اطلب أي تعديل.`
+          : `Designed a ${params.sceneCount}-scene storyboard for "${params.storyboardTitle}". Review the scenes below, request changes if needed, or approve & produce.`,
       createdAt: nowIso(),
-      planId: params.plan.planId,
+      planId,
       jobId: params.jobId,
     };
 
-    const prevHistory = Array.isArray(existingMeta.creativePlanHistory) ? existingMeta.creativePlanHistory : [];
-    const nextHistory = [
-      {
-        planId: params.plan.planId,
-        title: params.plan.title,
-        createdAt: params.plan.createdAt,
-        sceneCount: params.plan.scenes.length,
-        schemaVersion: params.plan.schemaVersion,
-      },
-      ...prevHistory.filter((h: any) => h?.planId !== params.plan.planId),
-    ].slice(0, 12);
+    if (params.engine === 'classic_director' && params.classicPlan) {
+      await mergeProjectAiMetadataAtomic(params.projectId, {
+        activeCreationEngine: 'classic_director',
+        classicDirectorPlan: params.classicPlan as any,
+        creationChat: {
+          ...existingChat,
+          selectedEngine: 'classic_director',
+          stage: 'awaiting_approval',
+          activeJobId: undefined,
+          lastJobId: params.jobId,
+          messages: alreadyHasMsg ? existingChat.messages : [...existingChat.messages, assistantMsg],
+        },
+      });
+      return;
+    }
 
-    await mergeProjectAiMetadataAtomic(params.projectId, {
-      creativeProductionPlan: params.plan,
-      creativePlanHistory: nextHistory,
-      creationChat: {
-        ...existingChat,
-        stage: 'awaiting_approval',
-        activeJobId: undefined,
-        lastJobId: params.jobId,
-        messages: alreadyHasMsg ? existingChat.messages : [...existingChat.messages, assistantMsg],
-      },
-    });
+    const creativePlan = params.plan;
+    if (creativePlan) {
+      const prevHistory = Array.isArray(existingMeta.creativePlanHistory) ? existingMeta.creativePlanHistory : [];
+      const nextHistory = [
+        {
+          planId: creativePlan.planId,
+          title: creativePlan.title,
+          createdAt: creativePlan.createdAt,
+          sceneCount: creativePlan.scenes.length,
+          schemaVersion: creativePlan.schemaVersion,
+        },
+        ...prevHistory.filter((h: any) => h?.planId !== creativePlan.planId),
+      ].slice(0, 12);
+
+      await mergeProjectAiMetadataAtomic(params.projectId, {
+        activeCreationEngine: 'creative_brain',
+        creativeProductionPlan: creativePlan,
+        creativePlanHistory: nextHistory,
+        creationChat: {
+          ...existingChat,
+          selectedEngine: 'creative_brain',
+          stage: 'awaiting_approval',
+          activeJobId: undefined,
+          lastJobId: params.jobId,
+          messages: alreadyHasMsg ? existingChat.messages : [...existingChat.messages, assistantMsg],
+        },
+      });
+    }
   }
 
   private static async persistProductionResultToProject(params: {
     projectId: string;
     jobId: string;
-    plan: CreativeProductionPlan;
-    compiledProject: any;
-    resolutionReport: any;
+    engine: CreationAIEngine;
+    plan?: CreativeProductionPlan;
+    compiledProject?: any;
+    resolutionReport?: any;
+    classicPlan?: GeneratedDirectorPlan;
+    classicProduction?: ClassicDirectorProductionSnapshot;
+    classicBuiltResult?: any;
+    summaryCounts?: { visualsCount: number; voCount: number; sfxCount: number };
     uiLocale: 'ar' | 'en';
   }) {
     const blocks = (await readProjectBlocksRawSql(params.projectId)) || {};
@@ -863,49 +1179,102 @@ export class CreationJobRunner {
     const existingChat: CreationChatState = existingMeta.creationChat || {
       version: '1.0',
       stage: 'ready',
+      selectedEngine: params.engine,
       attachments: [],
       messages: [],
     };
 
     const msgId = `msg_production_${params.jobId}`;
     const alreadyHasMsg = existingChat.messages.some((m) => m.id === msgId);
-    const visualsCount = params.resolutionReport?.summary?.realVisualsBound || 0;
-    const voCount = params.resolutionReport?.summary?.voiceoversGenerated || 0;
-    const sfxCount = params.resolutionReport?.summary?.sfxBound || 0;
 
-    const assistantMsg: CreationChatMessage = {
-      id: msgId,
-      role: 'assistant',
-      kind: 'production_result',
-      content:
+    if (params.engine === 'classic_director' && params.classicProduction && params.classicBuiltResult) {
+      const visualsCount = params.summaryCounts?.visualsCount ?? 0;
+      const voCount = params.summaryCounts?.voCount ?? 0;
+      const sfxCount = params.summaryCounts?.sfxCount ?? 0;
+      const assistantMsg: CreationChatMessage = {
+        id: msgId,
+        role: 'assistant',
+        kind: 'production_result',
+        engine: 'classic_director',
+        content:
+          params.uiLocale === 'ar'
+            ? `تم إنشاء الفيديو بنجاح! تم بناء ${params.classicProduction.scenes.length} مشاهد على التايملاين (${visualsCount} وسائط، ${voCount} تعليق صوتي، ${sfxCount} مؤثرات). يمكنك المعاينة الآن أو التصدير أو الفتح في الاستوديو.`
+            : `Video production complete! Built ${params.classicProduction.scenes.length} timeline scenes (${visualsCount} media visuals, ${voCount} voiceovers, ${sfxCount} SFX). Preview, export MP4, or open in Studio.`,
+        createdAt: nowIso(),
+        planId: params.classicProduction.planId,
+        jobId: params.jobId,
+      };
+      const summaryStr =
         params.uiLocale === 'ar'
-          ? `تم إنشاء الفيديو بنجاح! تم تجهيز ${params.compiledProject.scenes.length} مشاهد وربط ${visualsCount} وسائط و${voCount} تعليق صوتي. يمكنك المعاينة الآن أو التصدير أو الفتح في الاستوديو.`
-          : `Video production complete! Compiled ${params.compiledProject.scenes.length} scenes (${visualsCount} bound visuals, ${voCount} voiceovers, ${sfxCount} SFX). Preview, export MP4 in your browser, or open in Studio.`,
-      createdAt: nowIso(),
-      planId: params.plan.planId,
-      jobId: params.jobId,
-    };
+          ? `${visualsCount} وسائط • ${voCount} تعليق صوتي • ${sfxCount} مؤثرات`
+          : `${visualsCount} media • ${voCount} voiceovers • ${sfxCount} SFX`;
 
-    const summaryStr =
-      params.uiLocale === 'ar'
-        ? `${visualsCount} وسائط • ${voCount} تعليق صوتي • ${sfxCount} مؤثرات`
-        : `${visualsCount} media • ${voCount} voiceovers • ${sfxCount} SFX`;
+      await persistClassicDirectorProjectBlocksAtomic({
+        projectId: params.projectId,
+        builtProject: params.classicBuiltResult,
+        aiMetadataPatch: {
+          activeCreationEngine: 'classic_director',
+          classicDirectorPlan: params.classicPlan as any,
+          classicDirectorProduction: params.classicProduction,
+          creationChat: {
+            ...existingChat,
+            selectedEngine: 'classic_director',
+            stage: 'ready',
+            activeJobId: undefined,
+            lastJobId: params.jobId,
+            approvedPlanId: params.classicProduction.planId,
+            approvedAt: existingChat.approvedAt || nowIso(),
+            lastProductionCompletedAt: nowIso(),
+            lastProductionSummary: summaryStr,
+            messages: alreadyHasMsg ? existingChat.messages : [...existingChat.messages, assistantMsg],
+          },
+        },
+      });
+      return;
+    }
 
-    await mergeProjectAiMetadataAtomic(params.projectId, {
-      creativeProductionPlan: params.plan,
-      compiledCreativeProject: params.compiledProject,
-      creationChat: {
-        ...existingChat,
-        stage: 'ready',
-        activeJobId: undefined,
-        lastJobId: params.jobId,
-        approvedPlanId: params.plan.planId,
-        approvedAt: existingChat.approvedAt || nowIso(),
-        lastProductionCompletedAt: nowIso(),
-        lastProductionSummary: summaryStr,
-        messages: alreadyHasMsg ? existingChat.messages : [...existingChat.messages, assistantMsg],
-      },
-    });
+    if (params.plan && params.compiledProject) {
+      const visualsCount = params.resolutionReport?.summary?.realVisualsBound || 0;
+      const voCount = params.resolutionReport?.summary?.voiceoversGenerated || 0;
+      const sfxCount = params.resolutionReport?.summary?.sfxBound || 0;
+
+      const assistantMsg: CreationChatMessage = {
+        id: msgId,
+        role: 'assistant',
+        kind: 'production_result',
+        engine: 'creative_brain',
+        content:
+          params.uiLocale === 'ar'
+            ? `تم إنشاء الفيديو بنجاح! تم تجهيز ${params.compiledProject.scenes.length} مشاهد وربط ${visualsCount} وسائط و${voCount} تعليق صوتي. يمكنك المعاينة الآن أو التصدير أو الفتح في الاستوديو.`
+            : `Video production complete! Compiled ${params.compiledProject.scenes.length} scenes (${visualsCount} bound visuals, ${voCount} voiceovers, ${sfxCount} SFX). Preview, export MP4 in your browser, or open in Studio.`,
+        createdAt: nowIso(),
+        planId: params.plan.planId,
+        jobId: params.jobId,
+      };
+
+      const summaryStr =
+        params.uiLocale === 'ar'
+          ? `${visualsCount} وسائط • ${voCount} تعليق صوتي • ${sfxCount} مؤثرات`
+          : `${visualsCount} media • ${voCount} voiceovers • ${sfxCount} SFX`;
+
+      await mergeProjectAiMetadataAtomic(params.projectId, {
+        activeCreationEngine: 'creative_brain',
+        creativeProductionPlan: params.plan,
+        compiledCreativeProject: params.compiledProject,
+        creationChat: {
+          ...existingChat,
+          selectedEngine: 'creative_brain',
+          stage: 'ready',
+          activeJobId: undefined,
+          lastJobId: params.jobId,
+          approvedPlanId: params.plan.planId,
+          approvedAt: existingChat.approvedAt || nowIso(),
+          lastProductionCompletedAt: nowIso(),
+          lastProductionSummary: summaryStr,
+          messages: alreadyHasMsg ? existingChat.messages : [...existingChat.messages, assistantMsg],
+        },
+      });
+    }
   }
 
   private static async syncChatOnFailureOrCancel(

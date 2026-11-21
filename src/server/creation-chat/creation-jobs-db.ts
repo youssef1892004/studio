@@ -8,6 +8,7 @@
  */
 
 import type {
+  CreationAIEngine,
   CreationJobStep,
   CreationJobStepKey,
   CreationProductionJobRecord,
@@ -15,6 +16,7 @@ import type {
   CreationProductionJobType,
   ProjectAIMetadata,
 } from '@/lib/types';
+import { structureTimelineData } from '@/lib/timeline-adapters';
 
 function getHasuraSqlConfig(): { queryUrl: string; adminSecret: string } {
   const rawUrl =
@@ -126,18 +128,22 @@ function mapRowToJobRecord(columns: string[], row: any[]): CreationProductionJob
   });
 
   const stepsParsed = parseJsonSafe(obj.steps_json);
+  const inputPayload = parseJsonSafe(obj.input_payload) || {};
+  const engine: CreationAIEngine =
+    inputPayload?.engine === 'classic_director' ? 'classic_director' : 'creative_brain';
   return {
     id: String(obj.id),
     projectId: String(obj.project_id),
     userId: String(obj.user_id),
     jobType: obj.job_type as CreationProductionJobType,
+    engine,
     status: obj.status as CreationProductionJobStatus,
     executionMode: 'server_worker',
     idempotencyKey: obj.idempotency_key || undefined,
     currentStepKey: (obj.current_step_key as CreationJobStepKey) || null,
     progressPercent: Number(obj.progress_percent ?? 0),
     steps: Array.isArray(stepsParsed) ? (stepsParsed as CreationJobStep[]) : [],
-    inputPayload: parseJsonSafe(obj.input_payload) || {},
+    inputPayload,
     checkpoint: parseJsonSafe(obj.checkpoint_json),
     resultSummary: parseJsonSafe(obj.result_summary),
     errorCode: obj.error_code || null,
@@ -482,4 +488,49 @@ export async function mergeProjectAiMetadataAtomic(
   `;
   const res = await runSql(sql, false);
   return Boolean(res.rows?.[0]?.[0]);
+}
+
+export async function persistClassicDirectorProjectBlocksAtomic(params: {
+  projectId: string;
+  builtProject: {
+    timelineItems: any[];
+    layers: any[];
+    manualLayerCount: number;
+    scenes: any[];
+    assetSlots: Record<string, any>;
+    styleTokens?: any;
+    activePresetId: string;
+  };
+  aiMetadataPatch: Partial<ProjectAIMetadata>;
+}): Promise<boolean> {
+  const { projectId, builtProject, aiMetadataPatch } = params;
+  const structuredTop = structureTimelineData(
+    builtProject.timelineItems || [],
+    Math.max(1, builtProject.manualLayerCount || builtProject.layers?.length || 2),
+    builtProject.activePresetId || 'youtube',
+    builtProject.layers || [],
+    {
+      scenes: builtProject.scenes,
+      assetSlots: builtProject.assetSlots,
+      styleTokens: builtProject.styleTokens,
+      schemaRevision: '2.1',
+    }
+  ) as Record<string, any>;
+
+  delete structuredTop.aiMetadata;
+
+  const projUuid = sqlUuidExpr(projectId);
+  const sql = `
+    BEGIN;
+    UPDATE "Voice_Studio"."projects"
+       SET blocks_json = COALESCE(blocks_json, '{}'::jsonb) || ${sqlJsonbExpr(structuredTop)}
+     WHERE id = ${projUuid};
+    SELECT "Voice_Studio".merge_project_ai_metadata_atomic(
+      ${projUuid},
+      ${sqlJsonbExpr(aiMetadataPatch)}
+    );
+    COMMIT;
+  `;
+  await runSql(sql, false);
+  return true;
 }

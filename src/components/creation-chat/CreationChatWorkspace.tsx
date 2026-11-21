@@ -27,6 +27,8 @@ import type { CreativeAspectRatio, CreativeLanguage, CreativeProductionPlan } fr
 import type { CompiledCreativeProject } from '@/lib/creative-brain/compiler/types';
 import type {
   AssetVisionAnalysis,
+  ClassicDirectorProductionSnapshot,
+  CreationAIEngine,
   CreationChatAttachment,
   CreationChatAttachmentRole,
   CreationChatMessage,
@@ -47,6 +49,7 @@ import {
 } from '@/lib/creation-chat/project-sync';
 import type { LoadedTimeline } from '@/components/studio/studio-page/utils/projectLoading';
 import { AssetAttachmentTray } from './AssetAttachmentTray';
+import { AIEngineSelector } from './AIEngineSelector';
 import { StoryboardApprovalCard } from './StoryboardApprovalCard';
 import { ProductionPreviewCard } from './ProductionPreviewCard';
 import { ProductionProgressCard } from './ProductionProgressCard';
@@ -178,11 +181,14 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
   const [chatState, setChatState] = useState<CreationChatState>({
     version: '1.0',
     stage: 'collecting_brief',
+    selectedEngine: 'creative_brain',
     attachments: [],
     messages: [],
   });
   const [plan, setPlan] = useState<CreativeProductionPlan | null>(null);
   const [compiledProject, setCompiledProject] = useState<CompiledCreativeProject | null>(null);
+  const [classicPlan, setClassicPlan] = useState<Record<string, any> | null>(null);
+  const [classicProduction, setClassicProduction] = useState<ClassicDirectorProductionSnapshot | null>(null);
   const [jobsById, setJobsById] = useState<Record<string, CreationProductionJobRecord>>({});
 
   const [composerText, setComposerText] = useState('');
@@ -260,6 +266,8 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
         excludedAssetIdsRef.current = Array.isArray(ctx.excludedAssetIds) ? ctx.excludedAssetIds : [];
         setPlan(ctx.creativeProductionPlan);
         setCompiledProject(ctx.compiledCreativeProject);
+        setClassicPlan(ctx.classicDirectorPlan);
+        setClassicProduction(ctx.classicDirectorProduction);
 
         // Preserve any in-flight local uploads/analyzing cards in composer tray during silent background resync
         setChatState((prev) => {
@@ -410,7 +418,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
             try {
               const data = JSON.parse(ev.data);
               if (data?.job) handleJobSnapshot(data.job);
-            } catch {}
+            } catch { }
           };
           es.addEventListener('snapshot', onMsg as EventListener);
           es.addEventListener('job', onMsg as EventListener);
@@ -484,6 +492,8 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
     primaryActiveJob?.status,
     plan?.planId,
     compiledProject?.compiledAt,
+    classicPlan?.planId,
+    classicProduction?.builtAt,
     scrollToBottom,
   ]);
 
@@ -503,6 +513,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
           existingRawBlocksJson: rawBlocksRef.current,
           parsedTimeline: parsedTimelineRef.current,
           creationChat: nextChat,
+          activeCreationEngine: nextChat.selectedEngine || 'creative_brain',
           creativeProductionPlan: nextPlan,
           compiledCreativeProject: nextCompiled,
           assetAnalyses: analysesRef.current,
@@ -655,7 +666,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
         if (target?.previewUrl?.startsWith('blob:')) {
           try {
             URL.revokeObjectURL(target.previewUrl);
-          } catch {}
+          } catch { }
         }
         const removedKeys = [attachmentId, target?.assetId, target?.url].filter(
           (x): x is string => Boolean(x && !x.startsWith('blob:'))
@@ -826,9 +837,27 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
     []
   );
 
+  const selectedEngine: CreationAIEngine =
+    chatState.selectedEngine === 'classic_director' ? 'classic_director' : 'creative_brain';
+
+  const handleSelectEngine = useCallback(
+    (nextEngine: CreationAIEngine) => {
+      if (nextEngine === selectedEngine) return;
+      setChatState((prev) => {
+        const nextState: CreationChatState = {
+          ...prev,
+          selectedEngine: nextEngine,
+        };
+        void persistState(nextState, undefined, undefined);
+        return nextState;
+      });
+    },
+    [selectedEngine, persistState]
+  );
+
   // Enqueue persistent Creative Analysis Job (Brief OR Storyboard Revision) on Server Worker
   const runCreativeAnalysisJob = useCallback(
-    async (briefText: string, isRevision = false) => {
+    async (briefText: string, isRevision = false, overrideEngine?: CreationAIEngine) => {
       if (analysisSubmitRef.current || isSubmittingJob) return;
       const trimmed = briefText.trim();
       if (trimmed.length < 5) {
@@ -866,6 +895,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
       isNearBottomRef.current = true;
 
       try {
+        const activeEngine: CreationAIEngine = overrideEngine || selectedEngine;
         const trayAtts = chatState.attachments.filter((a) => a.status === 'ready');
         const allAvailableAtts = gatherAllConversationAttachments(trayAtts, chatState.messages);
 
@@ -878,7 +908,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
           durationSec,
           aspectRatio,
           language: contentLang,
-          previousPlan: isRevision ? plan : null,
+          previousPlan: isRevision && activeEngine === 'creative_brain' ? plan : null,
           revisionFeedback: isRevision ? trimmed : undefined,
         });
 
@@ -886,6 +916,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
           id: makeId('msg_u'),
           role: 'user',
           kind: 'brief_submission',
+          engine: activeEngine,
           content: trimmed,
           createdAt: new Date().toISOString(),
           attachments: trayAtts.length > 0 ? trayAtts : undefined,
@@ -900,12 +931,14 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
         };
 
         const { computeStableChatIdempotencyKey } = await import('@/lib/creation-chat/chat-helpers');
+        const activeRevPlanId =
+          activeEngine === 'classic_director' ? classicPlan?.planId : plan?.planId;
         const stableIdemKey = computeStableChatIdempotencyKey({
           scope: 'plan',
           projectId,
           primaryText: trimmed,
           attachmentKeys: allAvailableAtts.map((a) => a.assetId || a.url || a.id),
-          settingsKey: `${durationSec}|${aspectRatio}|${contentLang}|${isRevision ? plan?.planId || 'rev' : 'init'}`,
+          settingsKey: `${activeEngine}|${durationSec}|${aspectRatio}|${contentLang}|${isRevision ? activeRevPlanId || 'rev' : 'init'}`,
           revisionNonce: chatState.messages.filter((m) => m.role === 'user').length,
         });
 
@@ -920,10 +953,13 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
             projectId,
             projectTitle: project?.name,
             jobType: 'creative_analysis',
+            engine: activeEngine,
             idempotencyKey: stableIdemKey,
             briefInput: input,
             isRevision,
-            previousPlan: isRevision ? plan : undefined,
+            previousPlan: isRevision && activeEngine === 'creative_brain' ? plan : undefined,
+            previousClassicPlan:
+              isRevision && activeEngine === 'classic_director' ? classicPlan : undefined,
             revisionFeedback: isRevision ? trimmed : undefined,
             attachments: allAvailableAtts,
             activeBrief,
@@ -944,6 +980,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
         setJobsById((prev) => ({ ...prev, [job.id]: job }));
         setChatState((prev) => ({
           ...prev,
+          selectedEngine: activeEngine,
           stage: 'analyzing',
           activeJobId: job.id,
           lastJobId: job.id,
@@ -970,89 +1007,114 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
       aspectRatio,
       contentLang,
       plan,
+      classicPlan,
+      selectedEngine,
+      getAuthToken,
+      uiLocale,
+      isAr,
+      isSubmittingJob,
+    ]
+  );
+
+  // Enqueue persistent Server Video Production Job
+  const handleApproveAndProduce = useCallback(
+    async (overrideEngine?: CreationAIEngine) => {
+      const targetEngine: CreationAIEngine = overrideEngine || selectedEngine;
+      const activePlanObj = targetEngine === 'classic_director' ? classicPlan : plan;
+      if (!activePlanObj || produceSubmitRef.current || isSubmittingJob) return;
+      produceSubmitRef.current = true;
+      setIsSubmittingJob(true);
+      isNearBottomRef.current = true;
+
+      try {
+        const allReadyAtts = gatherAllConversationAttachments(chatState.attachments, chatState.messages);
+        const { existingResolvedAssets } = prepareAssetsForCreativeBrain(allReadyAtts);
+        const { computeStableChatIdempotencyKey } = await import('@/lib/creation-chat/chat-helpers');
+        const prodIdemKey = computeStableChatIdempotencyKey({
+          scope: 'prod',
+          projectId,
+          primaryText: String(activePlanObj.planId || 'plan'),
+          attachmentKeys: allReadyAtts.map((a) => a.assetId || a.url || a.id),
+          settingsKey: `${targetEngine}|${activePlanObj.aspectRatio}|${(activePlanObj as any).totalDurationSec ?? (activePlanObj as any).totalDuration ?? 30}`,
+        });
+
+        const approvalMsg: CreationChatMessage = {
+          id: makeId('msg_u_approve'),
+          role: 'user',
+          kind: 'approval_action',
+          engine: targetEngine,
+          content: isAr
+            ? 'أوافق على لوحة القصة، ابدأ تجهيز الوسائط والصوت وبناء الفيديو'
+            : 'Approve storyboard and start video production',
+          createdAt: new Date().toISOString(),
+          planId: activePlanObj.planId,
+        };
+
+        const authTok = getAuthToken();
+        const res = await fetch('/api/creation-chat/jobs', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(authTok ? { Authorization: `Bearer ${authTok}` } : {}),
+          },
+          body: JSON.stringify({
+            projectId,
+            projectTitle: project?.name,
+            jobType: 'video_production',
+            engine: targetEngine,
+            idempotencyKey: prodIdemKey,
+            plan: targetEngine === 'creative_brain' ? plan : undefined,
+            classicPlan: targetEngine === 'classic_director' ? classicPlan : undefined,
+            attachments: allReadyAtts,
+            existingResolvedAssets,
+            includeStockMedia: true,
+            includeSfx: true,
+            generateVoiceover: true,
+            userMessage: approvalMsg,
+            assetAnalyses: analysesRef.current,
+            uiLocale,
+          }),
+        });
+
+        const data = await res.json();
+        if (!res.ok || !data?.job) {
+          throw new Error(data?.error || `Production job failed (${res.status})`);
+        }
+
+        const job = data.job as CreationProductionJobRecord;
+        setJobsById((prev) => ({ ...prev, [job.id]: job }));
+        setChatState((prev) => ({
+          ...prev,
+          selectedEngine: targetEngine,
+          stage: 'producing',
+          activeJobId: job.id,
+          lastJobId: job.id,
+          approvedPlanId: activePlanObj.planId,
+          approvedAt: prev.approvedAt || new Date().toISOString(),
+          messages: [...prev.messages, { ...approvalMsg, jobId: job.id }],
+        }));
+      } catch (err: any) {
+        toast.error(err?.message || (isAr ? 'تعذّر بدء عملية الإنتاج' : 'Failed to start production job'));
+      } finally {
+        produceSubmitRef.current = false;
+        setIsSubmittingJob(false);
+      }
+    },
+    [
+      selectedEngine,
+      plan,
+      classicPlan,
+      isSubmittingJob,
+      chatState.attachments,
+      chatState.messages,
+      gatherAllConversationAttachments,
+      projectId,
+      project?.name,
       getAuthToken,
       uiLocale,
       isAr,
     ]
   );
-
-  // Enqueue persistent Server Video Production Job
-  const handleApproveAndProduce = useCallback(async () => {
-    if (!plan || produceSubmitRef.current || isSubmittingJob) return;
-    produceSubmitRef.current = true;
-    setIsSubmittingJob(true);
-    isNearBottomRef.current = true;
-
-    try {
-      const allReadyAtts = gatherAllConversationAttachments(chatState.attachments, chatState.messages);
-      const { existingResolvedAssets } = prepareAssetsForCreativeBrain(allReadyAtts);
-      const { computeStableChatIdempotencyKey } = await import('@/lib/creation-chat/chat-helpers');
-      const prodIdemKey = computeStableChatIdempotencyKey({
-        scope: 'prod',
-        projectId,
-        primaryText: plan.planId,
-        attachmentKeys: allReadyAtts.map((a) => a.assetId || a.url || a.id),
-        settingsKey: `${plan.aspectRatio}|${plan.totalDurationSec}`,
-      });
-
-      const approvalMsg: CreationChatMessage = {
-        id: makeId('msg_u_approve'),
-        role: 'user',
-        kind: 'approval_action',
-        content: isAr
-          ? 'أوافق على لوحة القصة، ابدأ تجهيز الوسائط والصوت وبناء الفيديو'
-          : 'Approve storyboard and start video production',
-        createdAt: new Date().toISOString(),
-        planId: plan.planId,
-      };
-
-      const authTok = getAuthToken();
-      const res = await fetch('/api/creation-chat/jobs', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(authTok ? { Authorization: `Bearer ${authTok}` } : {}),
-        },
-        body: JSON.stringify({
-          projectId,
-          projectTitle: project?.name,
-          jobType: 'video_production',
-          idempotencyKey: prodIdemKey,
-          plan,
-          attachments: allReadyAtts,
-          existingResolvedAssets,
-          includeStockMedia: true,
-          includeSfx: true,
-          generateVoiceover: true,
-          userMessage: approvalMsg,
-          assetAnalyses: analysesRef.current,
-          uiLocale,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data?.job) {
-        throw new Error(data?.error || `Production job failed (${res.status})`);
-      }
-
-      const job = data.job as CreationProductionJobRecord;
-      setJobsById((prev) => ({ ...prev, [job.id]: job }));
-      setChatState((prev) => ({
-        ...prev,
-        stage: 'producing',
-        activeJobId: job.id,
-        lastJobId: job.id,
-        approvedPlanId: plan.planId,
-        approvedAt: prev.approvedAt || new Date().toISOString(),
-        messages: [...prev.messages, { ...approvalMsg, jobId: job.id }],
-      }));
-    } catch (err: any) {
-      toast.error(err?.message || (isAr ? 'تعذّر بدء عملية الإنتاج' : 'Failed to start production job'));
-    } finally {
-      produceSubmitRef.current = false;
-      setIsSubmittingJob(false);
-    }
-  }, [plan, chatState.attachments, chatState.messages, gatherAllConversationAttachments, projectId, project?.name, getAuthToken, uiLocale, isAr]);
 
   const handleRetryJob = useCallback(
     async (jobId: string) => {
@@ -1099,16 +1161,34 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
     [getAuthToken, isAr]
   );
 
-  const latestPlanMessageId = useMemo(() => {
+  const latestCreativePlanMsgId = useMemo(() => {
     for (let i = chatState.messages.length - 1; i >= 0; i--) {
-      if (chatState.messages[i].kind === 'creative_analysis') return chatState.messages[i].id;
+      const m = chatState.messages[i];
+      if (m.kind === 'creative_analysis' && m.engine !== 'classic_director') return m.id;
     }
     return null;
   }, [chatState.messages]);
 
-  const latestProductionMessageId = useMemo(() => {
+  const latestClassicPlanMsgId = useMemo(() => {
     for (let i = chatState.messages.length - 1; i >= 0; i--) {
-      if (chatState.messages[i].kind === 'production_result') return chatState.messages[i].id;
+      const m = chatState.messages[i];
+      if (m.kind === 'creative_analysis' && m.engine === 'classic_director') return m.id;
+    }
+    return null;
+  }, [chatState.messages]);
+
+  const latestCreativeProdMsgId = useMemo(() => {
+    for (let i = chatState.messages.length - 1; i >= 0; i--) {
+      const m = chatState.messages[i];
+      if (m.kind === 'production_result' && m.engine !== 'classic_director') return m.id;
+    }
+    return null;
+  }, [chatState.messages]);
+
+  const latestClassicProdMsgId = useMemo(() => {
+    for (let i = chatState.messages.length - 1; i >= 0; i--) {
+      const m = chatState.messages[i];
+      if (m.kind === 'production_result' && m.engine === 'classic_director') return m.id;
     }
     return null;
   }, [chatState.messages]);
@@ -1246,46 +1326,46 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
         <div className="max-w-3xl mx-auto px-3 sm:px-6 py-5 sm:py-7 space-y-5">
           {/* Natural Conversational Welcome + Starter Prompts (hidden once conversation starts) */}
           {chatState.messages.length === 0 && !plan && !compiledProject && (
-          <section className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-[#0F1E36]/90 via-[#0A1324]/90 to-[#081A24]/90 border border-cyan-400/20 space-y-3.5">
-            <div className="flex items-start gap-3">
-              <div className="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-400/30 flex items-center justify-center shrink-0">
-                <Sparkles className="w-4 h-4 text-cyan-300" />
+            <section className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-[#0F1E36]/90 via-[#0A1324]/90 to-[#081A24]/90 border border-cyan-400/20 space-y-3.5">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-400/30 flex items-center justify-center shrink-0">
+                  <Sparkles className="w-4 h-4 text-cyan-300" />
+                </div>
+                <div className="space-y-1 min-w-0">
+                  <h2 className="text-sm sm:text-base font-bold text-white leading-snug">
+                    {isAr
+                      ? 'أهلاً بك! صِف فكرة الفيديو وأرفق ملفاتك أو الصق صورة بـ Ctrl+V.'
+                      : 'Tell me about your video, attach brand files, or press Ctrl+V to paste images directly.'}
+                  </h2>
+                  <p className="text-xs text-gray-300 leading-relaxed">
+                    {isAr
+                      ? 'يحلّل مساعد معجم الشعار والصور والفيديو تلقائياً، ويصمم خطة مشاهد واضحة، ثم ينتج الفيديو في الخلفية حتى إذا غادرت الصفحة.'
+                      : 'Muejam AI automatically inspects your logos, photos, and videos, builds an editable storyboard, and continues production in the background even if you leave.'}
+                  </p>
+                </div>
               </div>
-              <div className="space-y-1 min-w-0">
-                <h2 className="text-sm sm:text-base font-bold text-white leading-snug">
-                  {isAr
-                    ? 'أهلاً بك! صِف فكرة الفيديو وأرفق ملفاتك أو الصق صورة بـ Ctrl+V.'
-                    : 'Tell me about your video, attach brand files, or press Ctrl+V to paste images directly.'}
-                </h2>
-                <p className="text-xs text-gray-300 leading-relaxed">
-                  {isAr
-                    ? 'يحلّل مساعد معجم الشعار والصور والفيديو تلقائياً، ويصمم خطة مشاهد واضحة، ثم ينتج الفيديو في الخلفية حتى إذا غادرت الصفحة.'
-                    : 'Muejam AI automatically inspects your logos, photos, and videos, builds an editable storyboard, and continues production in the background even if you leave.'}
-                </p>
-              </div>
-            </div>
 
-            {chatState.messages.length === 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                {EXAMPLE_PROMPTS.map((ex) => (
-                  <button
-                    key={ex.id}
-                    type="button"
-                    onClick={() => setComposerText(isAr ? ex.ar : ex.en)}
-                    className="text-start p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-cyan-400/35 transition-all space-y-1"
-                  >
-                    <div className="text-xs font-bold text-cyan-300 flex items-center gap-1.5">
-                      <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
-                      <span>{isAr ? ex.labelAr : ex.labelEn}</span>
-                    </div>
-                    <p className="text-[11px] text-gray-300 line-clamp-2 leading-relaxed">
-                      {isAr ? ex.ar : ex.en}
-                    </p>
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
+              {chatState.messages.length === 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                  {EXAMPLE_PROMPTS.map((ex) => (
+                    <button
+                      key={ex.id}
+                      type="button"
+                      onClick={() => setComposerText(isAr ? ex.ar : ex.en)}
+                      className="text-start p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 hover:border-cyan-400/35 transition-all space-y-1"
+                    >
+                      <div className="text-xs font-bold text-cyan-300 flex items-center gap-1.5">
+                        <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isAr ? ex.labelAr : ex.labelEn}</span>
+                      </div>
+                      <p className="text-[11px] text-gray-300 line-clamp-2 leading-relaxed">
+                        {isAr ? ex.ar : ex.en}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
           )}
 
           {/* Conversational Message Stream */}
@@ -1298,13 +1378,12 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
                 <div key={msg.id} className="space-y-3">
                   <div className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
                     <div
-                      className={`max-w-[92%] sm:max-w-[85%] rounded-2xl px-4 py-3 text-xs sm:text-sm leading-relaxed space-y-2.5 ${
-                        msg.kind === 'error'
+                      className={`max-w-[92%] sm:max-w-[85%] rounded-2xl px-4 py-3 text-xs sm:text-sm leading-relaxed space-y-2.5 ${msg.kind === 'error'
                           ? 'bg-rose-950/60 border border-rose-500/40 text-rose-200'
                           : isUser
                             ? 'bg-gradient-to-br from-[#0077B6] to-[#023E8A] text-white border border-cyan-300/20 shadow-md'
                             : 'bg-[#0D1829] text-gray-100 border border-white/10'
-                      }`}
+                        }`}
                     >
                       <p dir="auto" className="whitespace-pre-wrap break-words">
                         {msg.content}
@@ -1388,25 +1467,49 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
                       />
                     )}
 
-                  {/* Inline Friendly Storyboard Proposal Card */}
-                  {msg.id === latestPlanMessageId && plan && (
+                  {/* Inline Friendly Storyboard Proposal Card (Engine-isolated) */}
+                  {msg.id === latestCreativePlanMsgId && plan && (
                     <StoryboardApprovalCard
                       uiLocale={uiLocale}
+                      engine="creative_brain"
                       plan={plan}
                       isApproved={Boolean(compiledProject && compiledProject.sourcePlanId === plan.planId)}
                       isProducing={hasBusyJob && chatState.stage === 'producing'}
                       isRevising={hasBusyJob && chatState.stage === 'analyzing'}
-                      onApproveAndProduce={handleApproveAndProduce}
-                      onRequestChanges={(fb) => runCreativeAnalysisJob(fb, true)}
+                      onApproveAndProduce={() => void handleApproveAndProduce('creative_brain')}
+                      onRequestChanges={(fb) => void runCreativeAnalysisJob(fb, true, 'creative_brain')}
+                    />
+                  )}
+                  {msg.id === latestClassicPlanMsgId && classicPlan && (
+                    <StoryboardApprovalCard
+                      uiLocale={uiLocale}
+                      engine="classic_director"
+                      classicPlan={classicPlan}
+                      isApproved={Boolean(
+                        classicProduction && classicProduction.planId === classicPlan.planId
+                      )}
+                      isProducing={hasBusyJob && chatState.stage === 'producing'}
+                      isRevising={hasBusyJob && chatState.stage === 'analyzing'}
+                      onApproveAndProduce={() => void handleApproveAndProduce('classic_director')}
+                      onRequestChanges={(fb) => void runCreativeAnalysisJob(fb, true, 'classic_director')}
                     />
                   )}
 
                   {/* Inline Remotion Preview + Client Export + Open in Studio Card */}
-                  {msg.id === latestProductionMessageId && compiledProject && (
+                  {msg.id === latestCreativeProdMsgId && compiledProject && (
                     <ProductionPreviewCard
                       uiLocale={uiLocale}
                       projectId={projectId}
+                      engine="creative_brain"
                       compiledProject={compiledProject}
+                    />
+                  )}
+                  {msg.id === latestClassicProdMsgId && classicProduction && (
+                    <ProductionPreviewCard
+                      uiLocale={uiLocale}
+                      projectId={projectId}
+                      engine="classic_director"
+                      classicDirectorProduction={classicProduction}
                     />
                   )}
                 </div>
@@ -1426,22 +1529,46 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
             )}
 
             {/* Fallback display if hydrated project had plan/compiledProject without linked chat messages */}
-            {!latestPlanMessageId && plan && (
+            {!latestCreativePlanMsgId && plan && (
               <StoryboardApprovalCard
                 uiLocale={uiLocale}
+                engine="creative_brain"
                 plan={plan}
                 isApproved={Boolean(compiledProject && compiledProject.sourcePlanId === plan.planId)}
                 isProducing={hasBusyJob && chatState.stage === 'producing'}
                 isRevising={hasBusyJob && chatState.stage === 'analyzing'}
-                onApproveAndProduce={handleApproveAndProduce}
-                onRequestChanges={(fb) => runCreativeAnalysisJob(fb, true)}
+                onApproveAndProduce={() => void handleApproveAndProduce('creative_brain')}
+                onRequestChanges={(fb) => void runCreativeAnalysisJob(fb, true, 'creative_brain')}
               />
             )}
-            {!latestProductionMessageId && compiledProject && (
+            {!latestClassicPlanMsgId && classicPlan && (
+              <StoryboardApprovalCard
+                uiLocale={uiLocale}
+                engine="classic_director"
+                classicPlan={classicPlan}
+                isApproved={Boolean(
+                  classicProduction && classicProduction.planId === classicPlan.planId
+                )}
+                isProducing={hasBusyJob && chatState.stage === 'producing'}
+                isRevising={hasBusyJob && chatState.stage === 'analyzing'}
+                onApproveAndProduce={() => void handleApproveAndProduce('classic_director')}
+                onRequestChanges={(fb) => void runCreativeAnalysisJob(fb, true, 'classic_director')}
+              />
+            )}
+            {!latestCreativeProdMsgId && compiledProject && (
               <ProductionPreviewCard
                 uiLocale={uiLocale}
                 projectId={projectId}
+                engine="creative_brain"
                 compiledProject={compiledProject}
+              />
+            )}
+            {!latestClassicProdMsgId && classicProduction && (
+              <ProductionPreviewCard
+                uiLocale={uiLocale}
+                projectId={projectId}
+                engine="classic_director"
+                classicDirectorProduction={classicProduction}
               />
             )}
           </div>
@@ -1464,7 +1591,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
       )}
 
       {/* Fixed Responsive Composer Bar (Safe Area & Mobile Keyboard Friendly) */}
-      <footer className="shrink-0 z-20 bg-[#070E1A]/95 backdrop-blur-md border-t border-white/10 px-3 sm:px-5 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      <footer className="relative shrink-0 z-50 bg-[#070E1A]/95 backdrop-blur-md border-t border-white/10 px-3 sm:px-5 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -1478,11 +1605,10 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
               void handleSelectFiles(e.dataTransfer.files);
             }
           }}
-          className={`max-w-3xl mx-auto rounded-2xl p-2.5 sm:p-3.5 border transition-colors space-y-2.5 ${
-            isDraggingOver
+          className={`max-w-3xl mx-auto rounded-2xl p-2.5 sm:p-3.5 border transition-colors space-y-2.5 ${isDraggingOver
               ? 'bg-cyan-500/10 border-cyan-400'
               : 'bg-[#0C1628] border-white/10'
-          }`}
+            }`}
         >
           {isDraggingOver && (
             <div className="text-xs font-semibold text-cyan-300 flex items-center gap-2">
@@ -1504,8 +1630,15 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
             onPreviewMedia={(att) => setPreviewModalAtt(att)}
           />
 
-          {/* Compact Preferences Row (text-base on touch prevents iOS Safari input zoom) */}
+          {/* Compact Preferences & AI Engine Row (text-base on touch prevents iOS Safari input zoom) */}
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs">
+            <AIEngineSelector
+              uiLocale={uiLocale}
+              value={selectedEngine}
+              disabled={hasBusyJob}
+              onChange={handleSelectEngine}
+            />
+
             <select
               value={aspectRatio}
               onChange={(e) => setAspectRatio(e.target.value as CreativeAspectRatio)}
@@ -1551,9 +1684,10 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              const activeEnginePlan = selectedEngine === 'classic_director' ? classicPlan : plan;
               void runCreativeAnalysisJob(
                 composerText,
-                Boolean(plan && chatState.stage === 'awaiting_approval')
+                Boolean(activeEnginePlan && chatState.stage === 'awaiting_approval')
               );
             }}
             className="flex items-end gap-2"
@@ -1568,9 +1702,10 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
                   if (hasBusyJob || hasBusyUpload || isSubmittingJob || analysisSubmitRef.current) return;
+                  const activeEnginePlan = selectedEngine === 'classic_director' ? classicPlan : plan;
                   void runCreativeAnalysisJob(
                     composerText,
-                    Boolean(plan && chatState.stage === 'awaiting_approval')
+                    Boolean(activeEnginePlan && chatState.stage === 'awaiting_approval')
                   );
                 }
               }}
@@ -1589,7 +1724,8 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
             >
               {hasBusyJob ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
               <span className="hidden sm:inline">
-                {plan && chatState.stage === 'awaiting_approval'
+                {(selectedEngine === 'classic_director' ? classicPlan : plan) &&
+                  chatState.stage === 'awaiting_approval'
                   ? isAr
                     ? 'تحديث الخطة'
                     : 'Revise'

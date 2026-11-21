@@ -14,11 +14,16 @@ import {
   Video,
 } from 'lucide-react';
 import type { CreativeProductionPlan } from '@/lib/creative-brain/types';
+import type { CreationAIEngine } from '@/lib/types';
 import { buildFriendlyStoryboardView } from '@/lib/creation-chat/chat-helpers';
+import { buildFriendlyClassicStoryboardView } from '@/lib/creation-chat/classic-director-adapter';
+import { getEngineDisplayLabel } from './AIEngineSelector';
 
 export interface StoryboardApprovalCardProps {
   uiLocale: 'ar' | 'en';
-  plan: CreativeProductionPlan;
+  engine?: CreationAIEngine;
+  plan?: CreativeProductionPlan | null;
+  classicPlan?: Record<string, any> | null;
   isApproved: boolean;
   isProducing: boolean;
   isRevising: boolean;
@@ -28,7 +33,9 @@ export interface StoryboardApprovalCardProps {
 
 export const StoryboardApprovalCard: React.FC<StoryboardApprovalCardProps> = ({
   uiLocale,
+  engine = 'creative_brain',
   plan,
+  classicPlan,
   isApproved,
   isProducing,
   isRevising,
@@ -36,9 +43,24 @@ export const StoryboardApprovalCard: React.FC<StoryboardApprovalCardProps> = ({
   onRequestChanges,
 }) => {
   const isAr = uiLocale === 'ar';
-  const storyboard = useMemo(() => buildFriendlyStoryboardView(plan, uiLocale), [plan, uiLocale]);
+  const effectiveEngine: CreationAIEngine =
+    engine === 'classic_director' && classicPlan ? 'classic_director' : 'creative_brain';
+  const storyboard = useMemo(() => {
+    if (effectiveEngine === 'classic_director' && classicPlan) {
+      return buildFriendlyClassicStoryboardView(classicPlan, uiLocale);
+    }
+    if (plan) {
+      return buildFriendlyStoryboardView(plan, uiLocale);
+    }
+    if (classicPlan) {
+      return buildFriendlyClassicStoryboardView(classicPlan, uiLocale);
+    }
+    return buildFriendlyClassicStoryboardView({ scenes: [] }, uiLocale);
+  }, [effectiveEngine, classicPlan, plan, uiLocale]);
   const [showChangeInput, setShowChangeInput] = useState(false);
   const [changeFeedback, setChangeFeedback] = useState('');
+
+  const engineLabel = getEngineDisplayLabel(effectiveEngine, uiLocale);
 
   const handleSubmitChanges = (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,9 +80,21 @@ export const StoryboardApprovalCard: React.FC<StoryboardApprovalCardProps> = ({
       <div className="p-4 sm:p-5 bg-gradient-to-br from-[#00B4D8]/15 via-[#0D1829] to-violet-500/10 border-b border-white/10 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1 min-w-0 flex-1">
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-cyan-300">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{isAr ? 'مقترح لوحة القصة والإنتاج' : 'Creative Storyboard Proposal'}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-cyan-300">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{isAr ? 'مقترح لوحة القصة والإنتاج' : 'Creative Storyboard Proposal'}</span>
+              </div>
+              <span
+                data-testid="storyboard-engine-badge"
+                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                  effectiveEngine === 'classic_director'
+                    ? 'bg-violet-500/15 text-violet-200 border-violet-400/30'
+                    : 'bg-cyan-500/15 text-cyan-200 border-cyan-400/30'
+                }`}
+              >
+                {engineLabel}
+              </span>
             </div>
             <h3 dir="auto" className="text-base sm:text-lg font-bold text-white leading-snug">
               {storyboard.title}
@@ -183,23 +217,25 @@ export const StoryboardApprovalCard: React.FC<StoryboardApprovalCardProps> = ({
           </summary>
           <div className="mt-2 p-3 rounded-xl bg-black/30 border border-white/10 text-[11px] text-gray-300 space-y-1.5">
             <div>
-              {isAr ? 'محرك الإخراج الإبداعي:' : 'Creative direction:'}{' '}
-              <span className="text-violet-300 font-medium">
-                {isAr ? 'مساعد معجم الإبداعي' : 'Muejam AI Creative Studio'}
-              </span>
+              {isAr ? 'وضع الإخراج المختار:' : 'Selected direction mode:'}{' '}
+              <span className="text-violet-300 font-medium">{engineLabel}</span>
             </div>
-            <div>
-              {isAr ? 'إجمالي النبضات الحركية المخططة:' : 'Planned animation beats:'}{' '}
-              <span className="font-mono text-cyan-300">
-                {plan.scenes.reduce((acc, s) => acc + (s.animationInstructions?.timingBeats?.length || 0), 0)}
-              </span>
-            </div>
-            <div>
-              {isAr ? 'المؤثرات الصوتية المطلوبة:' : 'Planned SFX cues:'}{' '}
-              <span className="font-mono text-amber-300">
-                {plan.scenes.reduce((acc, s) => acc + (s.audioInstructions?.soundEffects?.length || 0), 0)}
-              </span>
-            </div>
+            {effectiveEngine === 'creative_brain' && plan && (
+              <>
+                <div>
+                  {isAr ? 'إجمالي النبضات الحركية المخططة:' : 'Planned animation beats:'}{' '}
+                  <span className="font-mono text-cyan-300">
+                    {plan.scenes.reduce((acc, s) => acc + (s.animationInstructions?.timingBeats?.length || 0), 0)}
+                  </span>
+                </div>
+                <div>
+                  {isAr ? 'المؤثرات الصوتية المطلوبة:' : 'Planned SFX cues:'}{' '}
+                  <span className="font-mono text-amber-300">
+                    {plan.scenes.reduce((acc, s) => acc + (s.audioInstructions?.soundEffects?.length || 0), 0)}
+                  </span>
+                </div>
+              </>
+            )}
           </div>
         </details>
 

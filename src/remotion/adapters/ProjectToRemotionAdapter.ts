@@ -111,46 +111,48 @@ export class ProjectToRemotionAdapter {
       if (isVisualMedia) {
         const rawSource = item.url || item.content || '';
         const sourceUrl = this.resolveBrowserAccessibleUrl(rawSource);
-        const fitVal: 'cover' | 'contain' | 'fill' | 'native' =
-          item.fit || (item.transform?.fit as any) || (layerIdx === 0 ? 'cover' : 'contain');
+        if (sourceUrl) {
+          const fitVal: 'cover' | 'contain' | 'fill' | 'native' =
+            item.fit || (item.transform?.fit as any) || (layerIdx === 0 ? 'cover' : 'contain');
 
-        visualItems.push({
-          id: item.id,
-          type: item.type === 'video' ? 'video' : 'image',
-          startFrame,
-          durationInFrames,
-          zIndex,
-          layerIndex: layerIdx,
-          opacity: item.opacity !== undefined ? item.opacity : 1.0,
-          transform: {
-            xPercent: item.transform?.x ?? 50,
-            yPercent: item.transform?.y ?? 50,
-            scale: item.transform?.scale ?? 1.0,
-            rotation: item.transform?.rotation ?? 0,
-            fit: fitVal,
-          },
-          src: sourceUrl,
-          startFromFrame,
-          startFromSec: mediaOffsetSec,
-          playbackRate: item.playbackRate ?? 1.0,
-        });
-
-        // If the video clip has audio and is not muted, also register audio track
-        if (item.type === 'video' && !item.isMuted && sourceUrl) {
-          audioItems.push({
-            id: `${item.id}-audio`,
-            type: 'audio',
-            src: sourceUrl,
+          visualItems.push({
+            id: item.id,
+            type: item.type === 'video' ? 'video' : 'image',
             startFrame,
             durationInFrames,
+            zIndex,
+            layerIndex: layerIdx,
+            opacity: item.opacity !== undefined ? item.opacity : 1.0,
+            transform: {
+              xPercent: item.transform?.x ?? 50,
+              yPercent: item.transform?.y ?? 50,
+              scale: item.transform?.scale ?? 1.0,
+              rotation: item.transform?.rotation ?? 0,
+              fit: fitVal,
+            },
+            src: sourceUrl,
             startFromFrame,
             startFromSec: mediaOffsetSec,
-            baseVolume: item.volume !== undefined ? item.volume : 1.0,
-            fadeInFrames: Math.round((item.fadeIn || 0) * fps),
-            fadeOutFrames: Math.round((item.fadeOut || 0) * fps),
-            isMuted: Boolean(item.isMuted),
             playbackRate: item.playbackRate ?? 1.0,
           });
+
+          // If the video clip has audio and is not muted, also register audio track
+          if (item.type === 'video' && !item.isMuted) {
+            audioItems.push({
+              id: `${item.id}-audio`,
+              type: 'audio',
+              src: sourceUrl,
+              startFrame,
+              durationInFrames,
+              startFromFrame,
+              startFromSec: mediaOffsetSec,
+              baseVolume: item.volume !== undefined ? item.volume : 1.0,
+              fadeInFrames: Math.round((item.fadeIn || 0) * fps),
+              fadeOutFrames: Math.round((item.fadeOut || 0) * fps),
+              isMuted: Boolean(item.isMuted),
+              playbackRate: item.playbackRate ?? 1.0,
+            });
+          }
         }
       }
 
