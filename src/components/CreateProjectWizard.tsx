@@ -1,11 +1,13 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import toast from 'react-hot-toast';
 import { insertProject } from '@/lib/graphql';
+import { persistCreationChatProjectState } from '@/lib/creation-chat/project-sync';
+import { buildInitialDraftChatState } from '@/lib/creation-chat/landing-helpers';
 import {
   X,
   Video,
@@ -119,19 +121,23 @@ export default function CreateProjectWizard({
   onClose: () => void;
   initialType?: string;
 }) {
-  const { user } = useAuth();
+  const { token, user } = useAuth();
   const router = useRouter();
   const { locale } = useLanguage();
   const isRtl = locale === 'ar';
+  const uiLocale = locale === 'en' ? 'en' : 'ar';
 
   const [step, setStep] = useState<1 | 2>(1);
   const [contentType, setContentType] = useState<string>('youtube_vlog');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     if (isOpen) {
+      submittingRef.current = false;
+      setIsLoading(false);
       setStep(1);
       setContentType(resolveInitialType(initialType));
       setTitle('');
@@ -155,11 +161,9 @@ export default function CreateProjectWizard({
     }
   };
 
-  const handleSubmit = async (
-    e?: React.FormEvent,
-    destination: 'studio' | 'create' = 'studio'
-  ) => {
+  const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (submittingRef.current) return;
 
     if (!title.trim() || !description.trim()) {
       toast.error(
@@ -170,31 +174,35 @@ export default function CreateProjectWizard({
       return;
     }
 
+    const cleanDescription = description.trim();
+    submittingRef.current = true;
     setIsLoading(true);
     try {
-      const enrichedDescription = `[Type: ${contentType}] ${description.trim()}`;
+      const enrichedDescription = `[Type: ${contentType}] ${cleanDescription}`;
       const project = await insertProject(title.trim(), enrichedDescription, user.id);
 
+      await persistCreationChatProjectState({
+        projectId: project.id,
+        token,
+        existingRawBlocksJson: {},
+        parsedTimeline: null,
+        creationChat: buildInitialDraftChatState({ draftBrief: cleanDescription }),
+        generationPrompt: cleanDescription,
+      });
+
       toast.success(
-        destination === 'create'
-          ? isRtl
-            ? 'تم إنشاء المشروع بنجاح! جاري فتح محادثة الإنشاء...'
-            : 'Project created! Opening AI Creation Chat...'
-          : isRtl
-            ? 'تم إنشاء المشروع بنجاح! جاري فتح الاستوديو...'
-            : 'Project created successfully! Opening studio...'
+        isRtl
+          ? 'تم إنشاء المشروع بنجاح! جاري فتح محادثة الإنشاء...'
+          : 'Project created! Opening AI Creation Chat...'
       );
       onClose();
-      router.push(
-        destination === 'create'
-          ? `/${locale}/projects/${project.id}/create`
-          : `/${locale}/studio/${project.id}`
-      );
+      router.push(`/${uiLocale}/projects/${project.id}/create`);
     } catch (error: any) {
       toast.error(
         error.message ||
           (isRtl ? 'حدث خطأ أثناء إنشاء المشروع' : 'Failed to create project')
       );
+      submittingRef.current = false;
       setIsLoading(false);
     }
   };
@@ -319,7 +327,7 @@ export default function CreateProjectWizard({
               </div>
             </div>
           ) : (
-            <form onSubmit={(e) => handleSubmit(e, 'studio')} className="space-y-4 animate-in slide-in-from-left-4 duration-300">
+            <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 animate-in slide-in-from-left-4 duration-300">
               <div className="text-center sm:text-start">
                 <h2 className="text-sm sm:text-base font-bold text-slate-100">
                   {isRtl ? 'بيانات المشروع والفكرة' : 'Project Information & Concept'}
@@ -385,33 +393,24 @@ export default function CreateProjectWizard({
                   <span>{isRtl ? 'عودة' : 'Back'}</span>
                 </button>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    data-testid="wizard-start-ai-chat"
-                    disabled={!title.trim() || !description.trim() || isLoading}
-                    onClick={() => void handleSubmit(undefined, 'create')}
-                    className="px-4 py-2.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-cyan-200 font-bold text-xs sm:text-sm transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
-                    <span>{isRtl ? 'البدء بمحادثة AI' : 'Start with AI Chat'}</span>
-                  </button>
-
-                  <button
-                    type="submit"
-                    disabled={!title.trim() || !description.trim() || isLoading}
-                    className="px-7 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs sm:text-sm transition-all shadow-lg shadow-blue-600/30 flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {isLoading ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin text-white" />
-                        <span>{isRtl ? 'جاري إنشاء المشروع...' : 'Creating Project...'}</span>
-                      </>
-                    ) : (
-                      <span>{isRtl ? 'ابدأ المشروع 🚀' : 'Start Project 🚀'}</span>
-                    )}
-                  </button>
-                </div>
+                <button
+                  type="submit"
+                  data-testid="wizard-start-ai-chat"
+                  disabled={!title.trim() || !description.trim() || isLoading}
+                  className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#00A6FB] to-blue-600 hover:from-[#1DB2FF] hover:to-blue-500 text-white font-bold text-xs sm:text-sm transition-all shadow-lg shadow-blue-600/30 flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isLoading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin text-white" />
+                      <span>{isRtl ? 'جاري إنشاء المشروع...' : 'Creating Project...'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-4 h-4" />
+                      <span>{isRtl ? 'المتابعة في محادثة AI' : 'Continue in AI Chat'}</span>
+                    </>
+                  )}
+                </button>
               </div>
             </form>
           )}

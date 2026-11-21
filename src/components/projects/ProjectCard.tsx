@@ -1,6 +1,6 @@
 "use client";
 
-import { MouseEvent } from "react";
+import { MouseEvent, useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -8,6 +8,10 @@ import { Clock, Edit, Sparkles, Trash2 } from "lucide-react";
 import { motion } from "framer-motion";
 import { Project } from "@/lib/types";
 import { useLanguage } from "@/contexts/LanguageContext";
+import {
+  resolveExistingProjectHref,
+  STUDIO_DESKTOP_MIN_WIDTH_PX,
+} from "@/lib/creation-chat/landing-helpers";
 import { ViewMode } from "./types";
 
 export interface ProjectCardProps {
@@ -28,6 +32,21 @@ export function ProjectCard({
   const router = useRouter();
   const { locale } = useLanguage();
   const uiLocale = locale === "en" ? "en" : "ar";
+  const [viewportWidth, setViewportWidth] = useState<number>(STUDIO_DESKTOP_MIN_WIDTH_PX);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncWidth = () => setViewportWidth(window.innerWidth);
+    syncWidth();
+    window.addEventListener("resize", syncWidth);
+    return () => window.removeEventListener("resize", syncWidth);
+  }, []);
+
+  const primaryHref = resolveExistingProjectHref({
+    projectId: project.id,
+    locale: uiLocale,
+    viewportWidthPx: viewportWidth,
+  });
 
   const handleOpenCreationChat = (e: MouseEvent) => {
     e.preventDefault();
@@ -43,12 +62,13 @@ export function ProjectCard({
       transition={{ delay: index * 0.05 }}
     >
       <Link
-        href={`/studio/${project.id}`}
+        href={primaryHref}
+        data-testid={`project-card-link-${project.id}`}
         className={`group relative flex bg-[#2A2B2F] rounded-xl overflow-hidden transition-all duration-300
                     ${
                       viewMode === "grid"
                         ? "flex-col h-full hover:-translate-y-1 hover:shadow-xl"
-                        : "flex-row items-center gap-4 p-2 hover:bg-[#34353a]"
+                        : "flex-row items-center gap-3 sm:gap-4 p-2 hover:bg-[#34353a]"
                     }`}
       >
         {/* Visual Header */}
@@ -57,7 +77,7 @@ export function ProjectCard({
                     ${
                       viewMode === "grid"
                         ? "aspect-video w-full"
-                        : "w-64 h-28 rounded-lg overflow-hidden"
+                        : "w-28 sm:w-64 h-20 sm:h-28 rounded-lg overflow-hidden"
                     }`}
         >
           <Image

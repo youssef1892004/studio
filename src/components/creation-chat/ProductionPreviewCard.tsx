@@ -164,7 +164,7 @@ export const ProductionPreviewCard: React.FC<ProductionPreviewCardProps> = ({
         <Link
           href={`/${uiLocale}/studio/${projectId}?tool=ai_director&mode=creative_brain`}
           data-testid="open-in-studio-link"
-          className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-gray-100 text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors"
+          className="hidden md:flex px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-gray-100 text-xs sm:text-sm font-semibold items-center gap-2 transition-colors"
         >
           <ExternalLink className="w-4 h-4 text-cyan-400" />
           <span>{isAr ? 'فتح في الاستوديو الاحترافي' : 'Open in Studio'}</span>

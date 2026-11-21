@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   LayoutTemplate,
@@ -65,6 +65,8 @@ export function PersonalTemplatesView({ token, onNavigateToProjects }: PersonalT
   const [deleteConfirmTemplate, setDeleteConfirmTemplate] = useState<PersonalTemplateSummary | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isInstantiating, setIsInstantiating] = useState<string | null>(null);
+  const instantiatingRef = useRef(false);
+  const uiLocale = locale === 'en' ? 'en' : 'ar';
 
   // Load templates on mount
   const loadTemplates = async () => {
@@ -106,18 +108,36 @@ export function PersonalTemplatesView({ token, onNavigateToProjects }: PersonalT
     });
   }, [templates, searchQuery, selectedCategory, selectedRatio]);
 
-  // Handler: Use Template -> Create Project
+  // Handler: Use Template -> Create Project -> Open AI Creation Chat
   const handleUseTemplate = async (template: PersonalTemplateSummary) => {
+    if (instantiatingRef.current) return;
+    instantiatingRef.current = true;
     setIsInstantiating(template.id);
-    const toastId = toast.loading(`جاري إنشاء مشروع جديد من قالب "${template.name}"...`);
+    const toastId = toast.loading(
+      uiLocale === 'ar'
+        ? `جاري إنشاء مشروع جديد من قالب "${template.name}"...`
+        : `Creating a new project from "${template.name}"...`
+    );
 
     try {
       const res = await createProjectFromTemplate(template.id, undefined, token);
-      toast.success(`تم إنشاء المشروع "${res.name}" بنجاح!`, { id: toastId });
-      router.push(`/studio/${res.id}`);
+      toast.success(
+        uiLocale === 'ar'
+          ? `تم إنشاء المشروع "${res.name}" بنجاح!`
+          : `Project "${res.name}" created!`,
+        { id: toastId }
+      );
+      router.push(`/${uiLocale}/projects/${res.id}/create`);
     } catch (err: any) {
       console.error('Failed to instantiate project from template:', err);
-      toast.error(err?.message || 'فشل إنشاء المشروع من القالب.', { id: toastId });
+      toast.error(
+        err?.message ||
+          (uiLocale === 'ar'
+            ? 'فشل إنشاء المشروع من القالب.'
+            : 'Failed to create project from template.'),
+        { id: toastId }
+      );
+      instantiatingRef.current = false;
       setIsInstantiating(null);
     }
   };
