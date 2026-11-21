@@ -128,7 +128,13 @@ export function ProjectsSidebar({
 
       {/* Sidebar Component */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-64 border-r border-[#1E293B] transform transition-transform duration-300 lg:translate-x-0 lg:sticky lg:top-0 lg:flex flex-col h-screen overflow-y-auto custom-scrollbar ${isMobileMenuOpen ? "translate-x-0" : "-translate-x-full"}`}
+        className={`fixed inset-y-0 ${locale === "ar" ? "right-0 border-l" : "left-0 border-r"} z-50 w-64 border-[#1E293B] bg-[#0B0F17] lg:bg-transparent transform transition-transform duration-300 lg:translate-x-0 lg:sticky lg:top-0 lg:flex flex-col h-screen overflow-y-auto custom-scrollbar ${
+          isMobileMenuOpen
+            ? "translate-x-0"
+            : locale === "ar"
+              ? "translate-x-full"
+              : "-translate-x-full"
+        }`}
       >
         {/* User Workspace Selector */}
         <div className="p-3 mb-4 border-b border-[#1E293B]">
@@ -143,7 +149,7 @@ export function ProjectsSidebar({
               height={200}
               className="h-14 w-auto object-contain"
             />
-            <span className="px-2 py-0.5 rounded shadow-sm bg-yellow-500/10 text-yellow-500 text-[10px] font-bold border border-yellow-500/20 uppercase tracking-widest mt-0.5 ml-auto mr-4">
+            <span className="px-2 py-0.5 rounded shadow-sm bg-yellow-500/10 text-yellow-500 text-[10px] font-bold border border-yellow-500/20 uppercase tracking-widest mt-0.5 ms-auto me-2">
               Beta
             </span>
           </Link>

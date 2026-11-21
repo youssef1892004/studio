@@ -147,6 +147,7 @@ export async function POST(req: NextRequest) {
         activeJobId: job.id,
         lastJobId: job.id,
         activeBrief: body?.activeBrief || existingChat.activeBrief,
+        draftBrief: undefined,
         attachments: jobType === 'creative_analysis' ? [] : nextAttachments,
         messages: mergedMessages,
         ...(jobType === 'video_production' && plan?.planId

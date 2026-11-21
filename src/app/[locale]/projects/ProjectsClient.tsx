@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence } from "framer-motion";
 import posthog from "posthog-js";
 import toast from "react-hot-toast";
-import { ChevronDown, Folder, Plus, LoaderCircle, LayoutTemplate } from "lucide-react";
+import { ChevronDown, Folder, LoaderCircle, LayoutTemplate } from "lucide-react";
 
 import { useAuth } from "@/contexts/AuthContext";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -20,6 +20,11 @@ import { Project } from "@/lib/types";
 import { OtpVerificationModal } from "@/components/auth/OtpVerificationModal";
 import CreateProjectWizard from "@/components/CreateProjectWizard";
 import { PersonalTemplatesView } from "@/components/projects/templates/PersonalTemplatesView";
+import { persistCreationChatProjectState } from "@/lib/creation-chat/project-sync";
+import {
+  buildInitialDraftChatState,
+  deriveProjectTitleFromBrief,
+} from "@/lib/creation-chat/landing-helpers";
 
 // Extracted Components
 import { ViewMode, UsageStats } from "@/components/projects/types";
@@ -29,7 +34,7 @@ import {
   EmailVerificationBanner,
   UpgradeBanner,
 } from "@/components/projects/Banners";
-import { PopularFeaturesHero } from "@/components/projects/PopularFeaturesHero";
+import { LandingPromptComposer } from "@/components/projects/LandingPromptComposer";
 import { ProjectsToolbar } from "@/components/projects/ProjectsToolbar";
 import { ProjectCard } from "@/components/projects/ProjectCard";
 import {
@@ -83,8 +88,10 @@ export default function ProjectsClient() {
   const [isVerifyModalOpen, setIsVerifyModalOpen] = useState(false);
   const [showUpgradeBanner, setShowUpgradeBanner] = useState(false);
   const [activeMainTab, setActiveMainTab] = useState<"projects" | "templates">("projects");
+  const [composerFocusTrigger, setComposerFocusTrigger] = useState(0);
+  const createModalSubmittingRef = useRef(false);
 
-  // Open the creation wizard automatically when arriving via ?new=true or ?action=create, or open templates tab via ?tab=templates
+  // Focus the landing prompt composer via ?new=true or ?action=create, or open templates tab via ?tab=templates
   useEffect(() => {
     if (typeof window !== "undefined") {
       const searchParams = new URLSearchParams(window.location.search);
@@ -95,8 +102,9 @@ export default function ProjectsClient() {
         searchParams.get("new") === "true" ||
         searchParams.get("action") === "create"
       ) {
-        setIsWizardOpen(true);
-        // Clear param so it doesn't reopen
+        setActiveMainTab("projects");
+        setComposerFocusTrigger((prev) => prev + 1);
+        window.scrollTo({ top: 0, behavior: "smooth" });
         const newUrl = window.location.pathname;
         window.history.replaceState({}, "", newUrl);
       }
@@ -176,24 +184,44 @@ export default function ProjectsClient() {
 
   const handleCreateProject = async (e: FormEvent) => {
     e.preventDefault();
+    if (createModalSubmittingRef.current) return;
     if (!newProjectName.trim() || !authContext.user?.id || !authContext.token)
       return;
+    const uiLocale = locale === "en" ? "en" : "ar";
+    const trimmedName = newProjectName.trim();
+    const trimmedDescription = newProjectDescription.trim();
+    createModalSubmittingRef.current = true;
     setIsSubmitting(true);
     try {
       const newProject = await insertProject(
-        newProjectName,
-        newProjectDescription,
+        trimmedName,
+        trimmedDescription || deriveProjectTitleFromBrief(trimmedName, uiLocale),
         authContext.user.id,
       );
+      if (trimmedDescription) {
+        await persistCreationChatProjectState({
+          projectId: newProject.id,
+          token: authContext.token,
+          existingRawBlocksJson: {},
+          parsedTimeline: null,
+          creationChat: buildInitialDraftChatState({ draftBrief: trimmedDescription }),
+          generationPrompt: trimmedDescription,
+        });
+      }
       posthog.capture("project_created", {
         project_id: newProject.id,
-        project_name: newProjectName,
+        project_name: trimmedName,
       });
-      toast.success(`تم إنشاء مشروع "${newProjectName}" بنجاح!`);
-      router.push(`/studio/${newProject.id}`);
+      toast.success(
+        uiLocale === "ar"
+          ? `تم إنشاء مشروع "${trimmedName}" بنجاح!`
+          : `Project "${trimmedName}" created!`
+      );
+      router.push(`/${uiLocale}/projects/${newProject.id}/create`);
     } catch (error: any) {
       console.error("Failed to create project", error);
-      toast.error(error?.message || "فشل إنشاء المشروع.");
+      toast.error(error?.message || (locale === "ar" ? "فشل إنشاء المشروع." : "Failed to create project."));
+      createModalSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -273,13 +301,15 @@ export default function ProjectsClient() {
     );
   }
 
+  const uiLocale = locale === "en" ? "en" : "ar";
+  const isAr = uiLocale === "ar";
+
   return (
     <div
-      dir="ltr"
-      className="min-h-screen text-[#F8FAFC] flex flex-col font-sans"
-      style={{ zoom: 1.1 }}
+      dir={isAr ? "rtl" : "ltr"}
+      className="min-h-screen w-full overflow-x-hidden text-[#F8FAFC] flex flex-col font-sans"
     >
-      <div className="flex flex-row flex-1">
+      <div className="flex flex-row flex-1 min-w-0">
         <ProjectsSidebar
           t={t}
           user={authContext.user}
@@ -289,7 +319,7 @@ export default function ProjectsClient() {
         />
 
         {/* Main Content */}
-        <main className="flex-1 min-w-0 overflow-y-auto relative">
+        <main className="flex-1 min-w-0 relative">
           <TopHeader
             t={t}
             locale={locale}
@@ -312,35 +342,45 @@ export default function ProjectsClient() {
             />
           )}
 
-          <div className="container mx-auto px-4 sm:px-8 py-12 max-w-[1200px]">
-            <PopularFeaturesHero t={t} onQuickAction={openCreateModal} />
+          <div className="container mx-auto px-3 sm:px-6 lg:px-8 py-6 sm:py-10 max-w-[1200px]">
+            <LandingPromptComposer
+              locale={uiLocale}
+              userId={authContext.user?.id}
+              token={authContext.token}
+              projectsCount={projects.length}
+              maxProjects={3}
+              focusTrigger={composerFocusTrigger}
+              onProjectCreated={(created) =>
+                setProjects((prev) => [created, ...prev.filter((p) => p.id !== created.id)])
+              }
+            />
 
             {/* Main Navigation Tabs: Projects vs Personal Templates */}
-            <div className="mb-6 flex items-center gap-2 p-1.5 rounded-2xl bg-[#091522] border border-[#1E3A5F] w-fit shadow-lg">
+            <div className="mb-6 flex flex-wrap items-center gap-2 p-1.5 rounded-2xl bg-[#091522] border border-[#1E3A5F] w-full sm:w-fit shadow-lg">
               <button
                 onClick={() => setActiveMainTab("projects")}
-                className={`px-5 py-2 rounded-xl font-bold text-xs flex items-center gap-2 transition-all ${
+                className={`px-4 sm:px-5 py-2 rounded-xl font-bold text-xs flex items-center gap-2 transition-all ${
                   activeMainTab === "projects"
                     ? "bg-[#00A6FB] text-white shadow-md shadow-[#00A6FB]/25"
                     : "text-slate-400 hover:text-white hover:bg-white/5"
                 }`}
               >
-                <Folder className="w-4 h-4" />
-                <span>المشاريع ({projects.length})</span>
+                <Folder className="w-4 h-4 shrink-0" />
+                <span>{isAr ? `المشاريع (${projects.length})` : `Projects (${projects.length})`}</span>
               </button>
 
               <button
                 onClick={() => setActiveMainTab("templates")}
-                className={`px-5 py-2 rounded-xl font-bold text-xs flex items-center gap-2 transition-all ${
+                className={`px-4 sm:px-5 py-2 rounded-xl font-bold text-xs flex items-center gap-2 transition-all ${
                   activeMainTab === "templates"
                     ? "bg-gradient-to-r from-[#00A6FB] to-blue-600 text-white shadow-md shadow-[#00A6FB]/25"
                     : "text-slate-400 hover:text-white hover:bg-white/5"
                 }`}
               >
-                <LayoutTemplate className="w-4 h-4" />
-                <span>قوالبي الشخصية (Templates)</span>
+                <LayoutTemplate className="w-4 h-4 shrink-0" />
+                <span>{isAr ? "قوالبي الشخصية" : "Personal Templates"}</span>
                 <span className="px-1.5 py-0.2 rounded-full bg-white/20 text-[10px] font-mono">
-                  جديد
+                  {isAr ? "جديد" : "New"}
                 </span>
               </button>
             </div>
@@ -353,21 +393,25 @@ export default function ProjectsClient() {
             ) : (
               <>
                 {/* Project Quota Status Bar */}
-                <div className="mb-6 flex items-center justify-between p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 text-xs text-slate-300">
+                <div className="mb-6 flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 text-xs text-slate-300">
                   <div className="flex items-center gap-2">
-                    <span className="font-semibold text-slate-200">مشاريعك:</span>
+                    <span className="font-semibold text-slate-200">
+                      {isAr ? "مشاريعك:" : "Your projects:"}
+                    </span>
                     <span className="font-mono px-2 py-0.5 rounded-md bg-blue-500/10 border border-blue-500/30 text-blue-400 font-bold">
                       {projects.length} / 3
                     </span>
-                    <span className="text-slate-400">مشاريع مستخدمة</span>
+                    <span className="text-slate-400">
+                      {isAr ? "مشاريع مستخدمة" : "used"}
+                    </span>
                   </div>
                   {projects.length >= 3 ? (
                     <span className="text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2.5 py-0.5 rounded-full font-medium">
-                      تم استهلاك الحد الأقصى (3 مشاريع)
+                      {isAr ? "تم استهلاك الحد الأقصى (3 مشاريع)" : "Maximum limit reached (3 projects)"}
                     </span>
                   ) : (
                     <span className="text-[11px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-full font-medium">
-                      متاح إنشاء {3 - projects.length} مشروع إضافي
+                      {isAr ? `متاح إنشاء ${3 - projects.length} مشروع إضافي` : `${3 - projects.length} slot(s) available`}
                     </span>
                   )}
                 </div>
@@ -443,14 +487,6 @@ export default function ProjectsClient() {
       </div>
         </main>
       </div>
-
-      {/* Mobile FAB */}
-      <button
-        onClick={openCreateModal}
-        className="md:hidden fixed bottom-6 right-6 z-50 w-14 h-14 bg-[#00A6FB] text-white rounded-full shadow-2xl flex items-center justify-center hover:scale-110 active:scale-90 transition-all"
-      >
-        <Plus className="w-7 h-7" />
-      </button>
 
       <CreateEditProjectModal
         isOpen={showCreateOrEditModal}

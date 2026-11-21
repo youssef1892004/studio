@@ -166,6 +166,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef<boolean>(true);
   const hasInitialScrolledRef = useRef<boolean>(false);
+  const hydratedDraftProjectIdRef = useRef<string | null>(null);
   const lastPasteSignatureRef = useRef<{ sig: string; at: number } | null>(null);
   const analysisSubmitRef = useRef<boolean>(false);
   const produceSubmitRef = useRef<boolean>(false);
@@ -279,6 +280,17 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
           setDurationSec(ctx.creationChat.activeBrief.durationSec || 30);
           setAspectRatio(ctx.creationChat.activeBrief.aspectRatio || '16:9');
           setContentLang(ctx.creationChat.activeBrief.language || (isAr ? 'ar' : 'en'));
+        }
+
+        if (
+          !opts?.silent &&
+          hydratedDraftProjectIdRef.current !== projectId &&
+          ctx.creationChat.draftBrief &&
+          ctx.creationChat.messages.length === 0
+        ) {
+          hydratedDraftProjectIdRef.current = projectId;
+          const initialDraft = ctx.creationChat.draftBrief;
+          setComposerText((curr) => (curr.trim().length > 0 ? curr : initialDraft));
         }
 
         const fetchedJobs: CreationProductionJobRecord[] = Array.isArray(jobsRes?.jobs)
@@ -936,6 +948,7 @@ export const CreationChatWorkspace: React.FC<CreationChatWorkspaceProps> = ({ pr
           activeJobId: job.id,
           lastJobId: job.id,
           activeBrief,
+          draftBrief: undefined,
           attachments: [],
           messages: [...prev.messages, { ...userMsg, jobId: job.id }],
         }));

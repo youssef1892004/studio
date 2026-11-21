@@ -20,9 +20,9 @@ export function TopHeader({
   onSwitchLanguage: () => void;
 }) {
   return (
-    <header className="sticky top-0 z-30 backdrop-blur-md border-b border-t border-[#1E293B] px-6 py-4 flex items-center justify-between">
-      <div className="lg:hidden flex items-center gap-4">
-        <button onClick={onOpenMobileMenu} className="text-slate-200">
+    <header className="sticky top-0 z-30 backdrop-blur-md border-b border-t border-[#1E293B] px-3 sm:px-6 py-3 sm:py-4 flex items-center justify-between gap-2">
+      <div className="lg:hidden flex items-center gap-2 sm:gap-3 min-w-0">
+        <button onClick={onOpenMobileMenu} className="text-slate-200 shrink-0 p-1">
           <svg
             xmlns="http://www.w3.org/2000/svg"
             width="24"
@@ -40,13 +40,13 @@ export function TopHeader({
             <line x1="4" x2="20" y1="18" />
           </svg>
         </button>
-        <span className="font-semibold text-slate-200">Muejam Studio</span>
+        <span className="font-semibold text-sm sm:text-base text-slate-200 truncate">Muejam Studio</span>
       </div>
       <div className="hidden lg:block"></div> {/* Spacer */}
-      <div className="flex items-center gap-2 sm:gap-4">
+      <div className="flex items-center gap-1.5 sm:gap-4 shrink-0">
         <button
           onClick={() => router.push("/pricing")}
-          className="px-3 sm:px-5 py-1.5 bg-gradient-to-r from-[#1F4C6B] to-[#2A658A] text-white text-xs font-bold rounded-full border border-[#38BDF8]/20 hover:opacity-90 transition-opacity flex items-center gap-1.5 shadow-lg shadow-blue-900/20"
+          className="px-2.5 sm:px-5 py-1.5 bg-gradient-to-r from-[#1F4C6B] to-[#2A658A] text-white text-[11px] sm:text-xs font-bold rounded-full border border-[#38BDF8]/20 hover:opacity-90 transition-opacity flex items-center gap-1.5 shadow-lg shadow-blue-900/20 whitespace-nowrap"
         >
           {t.projects.upgrade}{" "}
           <Sparkles className="w-3 h-3 text-yellow-300 hidden sm:block" />

@@ -682,6 +682,7 @@ export interface CreationChatState {
     primaryColor?: string;
     accentColor?: string;
   };
+  draftBrief?: string;
   attachments: CreationChatAttachment[];
   messages: CreationChatMessage[];
   approvedPlanId?: string;

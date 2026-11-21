@@ -27,17 +27,17 @@ export function ProjectsToolbar({
         {t.projects.recentProjects}
       </h2>
       <div className="flex flex-col sm:flex-row gap-4 items-end sm:items-center justify-between">
-        <div className="flex gap-3 w-full sm:w-auto">
+        <div className="flex flex-wrap gap-2 sm:gap-3 w-full sm:w-auto">
           <button
             onClick={onCreateClick}
-            className="px-5 py-2.5 bg-[#1F4C6B] text-white font-semibold rounded-lg hover:bg-[#2A658A] transition-colors flex items-center gap-2 text-sm shadow-lg shadow-blue-900/20"
+            className="px-3.5 sm:px-5 py-2.5 bg-[#1F4C6B] text-white font-semibold rounded-lg hover:bg-[#2A658A] transition-colors flex items-center gap-2 text-xs sm:text-sm shadow-lg shadow-blue-900/20"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-4 h-4 shrink-0" />
             <span>{t.projects.createNew}</span>
           </button>
           <div className="relative inline-block group">
-            <button className="px-5 py-2.5 bg-[#334155] text-slate-200 font-semibold rounded-lg hover:bg-[#475569] transition-colors flex items-center gap-2 text-sm cursor-not-allowed">
-              <Zap className="w-4 h-4 text-purple-400" />
+            <button className="px-3.5 sm:px-5 py-2.5 bg-[#334155] text-slate-200 font-semibold rounded-lg hover:bg-[#475569] transition-colors flex items-center gap-2 text-xs sm:text-sm cursor-not-allowed">
+              <Zap className="w-4 h-4 text-purple-400 shrink-0" />
               <span>{t.projects.voiceCloning}</span>
             </button>
             {/* Tooltip */}
