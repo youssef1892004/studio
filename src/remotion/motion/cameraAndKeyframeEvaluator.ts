@@ -210,9 +210,10 @@ export function getLayerDepthWeight(
   }
   if (zIndex <= 0) return 0;
   if (zIndex <= 2) return 0.45;
-  if (zIndex <= 8) return 0.9;
-  if (zIndex <= 12) return 1.18;
-  return 0.35;
+  if (zIndex <= 8) return 0.85;
+  if (zIndex <= 12) return 1.05;
+  // Screen-space foreground typography/UI cards stay locked in safe areas (never shear behind midground)
+  return 0;
 }
 
 const KEYFRAME_NUMERIC_KEYS: Array<keyof KeyframeEvaluationResult> = [

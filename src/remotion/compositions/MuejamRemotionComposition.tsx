@@ -144,6 +144,8 @@ const RemotionAudioSequenceItem: React.FC<{
         trimBefore={item.startFromFrame || 0}
         playbackRate={item.playbackRate || 1.0}
         volume={effectiveVolume}
+        preservePitch
+        loop={item.type === 'music'}
         disallowFallbackToHtml5Audio
       />
     </Sequence>
@@ -266,7 +268,7 @@ export const MuejamRemotionComposition: React.FC<RemotionProjectCompositionProps
   const voiceIntervals: VoiceInterval[] = useMemo(() => {
     if (!audioDuckingEnabled) return [];
     return audioItems
-      .filter((a) => (a.type === 'voice' || a.type === 'audio') && !a.isMuted)
+      .filter((a) => a.type === 'voice' && !a.isMuted)
       .map((a) => ({
         startFrame: a.startFrame,
         endFrame: a.startFrame + a.durationInFrames,

@@ -573,7 +573,10 @@ export const RemotionWebExportCard: React.FC<RemotionWebExportCardProps> = ({
 
       {/* Errors */}
       {(renderError || preflightError) && (
-        <div className="p-4 rounded-xl bg-red-950/50 border border-red-800/60 text-red-300 text-xs flex items-center gap-2">
+        <div
+          data-testid="web-export-error"
+          className="p-4 rounded-xl bg-red-950/50 border border-red-800/60 text-red-300 text-xs flex items-center gap-2"
+        >
           <XCircle className="w-4 h-4 text-red-400 shrink-0" />
           <span>{renderError || preflightError}</span>
         </div>

@@ -108,7 +108,7 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
   let transform = '';
   let transformOrigin = (rawElement as any).transformOrigin || 'center center';
   let dynamicClipPath: string | undefined = style.clipPath as string | undefined;
-  let typewriterChars: number | null = null;
+  let typewriterOverrideText: string | null = null;
   let showTypewriterCursor = false;
 
   if (kfState.dx || kfState.dy) {
@@ -139,15 +139,27 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
         extrapolateRight: 'clamp',
       });
       const progress = evaluateEasing(anim.entrance.easing || 'linear', rawProgress);
-      const rawTxtLen = (rawElement.content ?? rawElement.text ?? '').length;
-      if ((rawElement.type === 'text' || rawElement.type === 'badge') && rawTxtLen > 0 && rawTxtLen <= 96) {
-        typewriterChars = rawProgress < 1 ? Math.max(0, Math.round(progress * rawTxtLen)) : null;
+      const rawTypewriterText = String(rawElement.content ?? rawElement.text ?? '');
+      const hasArabicChars = /[\u0600-\u06FF]/.test(rawTypewriterText);
+      if ((rawElement.type === 'text' || rawElement.type === 'badge') && rawTypewriterText.length > 0 && rawTypewriterText.length <= 96) {
+        if (rawProgress < 1) {
+          if (hasArabicChars) {
+            const wordTokens = rawTypewriterText.match(/\S+\s*/g) || [rawTypewriterText];
+            const visibleWords = Math.max(0, Math.round(progress * wordTokens.length));
+            typewriterOverrideText = wordTokens.slice(0, visibleWords).join('');
+          } else {
+            const chars = Math.max(0, Math.round(progress * rawTypewriterText.length));
+            typewriterOverrideText = rawTypewriterText.slice(0, chars);
+          }
+        }
         const cursorHoldFrames = Math.round(((anim.entrance as any).cursorHoldSec ?? 0.55) * fps);
         const blinkOn = Math.floor(localFrame / Math.max(2, Math.round(fps / 4))) % 2 === 0;
         showTypewriterCursor = localFrame >= entStartFrame && localFrame <= entEndFrame + cursorHoldFrames && blinkOn;
       } else {
-        const rightPct = (1 - progress) * 100;
-        dynamicClipPath = `inset(0 ${rightPct.toFixed(2)}% 0 0)`;
+        const pct = (1 - progress) * 100;
+        dynamicClipPath = hasArabicChars
+          ? `inset(0 0 0 ${pct.toFixed(2)}%)`
+          : `inset(0 ${pct.toFixed(2)}% 0 0)`;
       }
     } else if (localFrame < entEndFrame) {
       const rawProgress = interpolate(localFrame, [entStartFrame, entEndFrame], [0, 1], {
@@ -213,30 +225,48 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
           transform += ` translateX(${(1 - progress) * Math.max(dist, 72)}px)`;
           break;
         case 'divider_draw':
-        case 'wipe_reveal_left':
         case 'scaleX':
         case 'scalex':
           computedOpacity *= opFactor;
           transformOrigin = 'left center';
           transform += ` scaleX(${Math.max(0.001, progress)})`;
           break;
-        case 'wipe_reveal_right':
-          computedOpacity *= opFactor;
-          transformOrigin = 'right center';
-          transform += ` scaleX(${Math.max(0.001, progress)})`;
+        case 'wipe_reveal_left': {
+          computedOpacity *= Math.max(0.25, opFactor);
+          const clipRight = (1 - Math.max(0, Math.min(1, progress))) * 100;
+          dynamicClipPath = `inset(0 ${clipRight.toFixed(2)}% 0 0)`;
           break;
-        case 'wipe_reveal_down':
+        }
+        case 'wipe_reveal_right': {
+          if (rawElement.type === 'divider') {
+            computedOpacity *= opFactor;
+            transformOrigin = 'right center';
+            transform += ` scaleX(${Math.max(0.001, progress)})`;
+          } else {
+            computedOpacity *= Math.max(0.25, opFactor);
+            const clipLeft = (1 - Math.max(0, Math.min(1, progress))) * 100;
+            dynamicClipPath = `inset(0 0 0 ${clipLeft.toFixed(2)}%)`;
+          }
+          break;
+        }
+        case 'wipe_reveal_down': {
+          computedOpacity *= Math.max(0.25, opFactor);
+          const clipBottom = (1 - Math.max(0, Math.min(1, progress))) * 100;
+          dynamicClipPath = `inset(0 0 ${clipBottom.toFixed(2)}% 0)`;
+          break;
+        }
         case 'scaleY':
         case 'scaley':
           computedOpacity *= opFactor;
           transformOrigin = 'center top';
           transform += ` scaleY(${Math.max(0.001, progress)})`;
           break;
-        case 'wipe_reveal_up':
-          computedOpacity *= opFactor;
-          transformOrigin = 'center bottom';
-          transform += ` scaleY(${Math.max(0.001, progress)})`;
+        case 'wipe_reveal_up': {
+          computedOpacity *= Math.max(0.25, opFactor);
+          const clipTop = (1 - Math.max(0, Math.min(1, progress))) * 100;
+          dynamicClipPath = `inset(${clipTop.toFixed(2)}% 0 0 0)`;
           break;
+        }
       }
     }
   }
@@ -457,7 +487,8 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
             <Sequence from={startFrame} durationInFrames={element.durationInFrames} layout="none">
               <Video
                 src={videoSrc}
-                trimBefore={vidAny.trimBefore ?? vidAny.mediaStartOffset ?? 0}
+                trimBefore={Math.round((vidAny.trimBefore ?? vidAny.mediaStartOffset ?? 0) * fps)}
+                loop
                 playbackRate={vidAny.playbackRate ?? 1.0}
                 muted={vidAny.muted ?? true}
                 volume={vidAny.volume ?? 0}
@@ -543,10 +574,10 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
       const highlightWords = rawElement.highlightWords;
       const highlightBg = rawElement.highlightColor;
       const displayedText =
-        typewriterChars !== null ? rawText.slice(0, typewriterChars) : rawText;
+        typewriterOverrideText !== null ? typewriterOverrideText : rawText;
       let renderedText: React.ReactNode = displayedText;
 
-      if (displayedText && typewriterChars === null && Array.isArray(highlightWords) && highlightWords.length > 0 && highlightBg) {
+      if (displayedText && typewriterOverrideText === null && Array.isArray(highlightWords) && highlightWords.length > 0 && highlightBg) {
         const escaped = highlightWords.filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
         if (escaped.length > 0) {
           const pattern = new RegExp(`(${escaped.join('|')})`, 'gi');
@@ -558,9 +589,9 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
                 <span
                   key={idx}
                   style={{
-                    backgroundColor: highlightBg,
-                    padding: '2px 10px',
-                    borderRadius: '8px',
+                    color: highlightBg,
+                    borderBottom: `3px solid ${highlightBg}`,
+                    paddingBottom: '2px',
                   }}
                 >
                   {part}

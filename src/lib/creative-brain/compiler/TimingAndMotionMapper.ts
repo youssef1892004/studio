@@ -140,15 +140,28 @@ export function buildCameraPanZoom(camera: SceneCameraMovement): MotionElement['
 }
 
 /**
- * Extracts explicit opacity percentage hints from AI layer notes (e.g. "opacity 80%" -> 0.8).
+ * Extracts explicit opacity percentage hints ONLY for layers matching a role keyword.
+ * Never steals grid/ambient layer opacity (e.g. "8% opacity grid") for foreground visuals.
  */
-export function parseLayerOpacity(layers: SceneLayerPlane[], fallback: number): number {
-  for (const layer of layers) {
+export function parseLayerOpacity(
+  layers: SceneLayerPlane[],
+  fallback: number,
+  targetLayerKeywords?: string[]
+): number {
+  const candidates =
+    targetLayerKeywords && targetLayerKeywords.length > 0
+      ? layers.filter((layer) => {
+        const idHay = `${layer.layerName} ${layer.layerRole}`.toLowerCase();
+        return targetLayerKeywords.some((kw) => idHay.includes(kw.toLowerCase()));
+      })
+      : [];
+
+  for (const layer of candidates) {
     const note = `${layer.treatment} ${layer.blendOrOpacityNote || ''}`;
     const pct = note.match(/(\d{1,3})\s*%/);
     if (pct) {
       const val = Number(pct[1]);
-      if (val >= 0 && val <= 100 && val > 5) {
+      if (val >= 20 && val <= 100) {
         return Number((val / 100).toFixed(2));
       }
     }
@@ -247,7 +260,7 @@ export function resolvePlacementBox(params: {
     case 'center':
       return { x: clampX((canvasW - boxW) / 2), y: clampY((canvasH - boxH) / 2), textAlign: 'center' };
     case 'right_col':
-      return { x: clampX(canvasW * 0.72), y: clampY(canvasH * 0.36), textAlign: 'left' };
+      return { x: clampX(canvasW * 0.68), y: clampY(canvasH * 0.34), textAlign: 'left' };
     case 'top_right':
       return { x: clampX(canvasW - marginX - boxW), y: clampY(marginY), textAlign: 'right' };
     case 'top_left':
@@ -255,21 +268,29 @@ export function resolvePlacementBox(params: {
     case 'bottom_left':
     case 'left_bottom':
     default:
-      return { x: clampX(marginX), y: clampY(canvasH * 0.74), textAlign: 'left' };
+      return { x: clampX(marginX), y: clampY(canvasH * 0.72), textAlign: 'left' };
   }
 }
 
 /**
- * Parses explicit contrast/background hex shifts if mentioned in scene visual notes.
+ * Computes contrast-aware scene surface tinting honoring contrastMode & scene mood.
  */
 export function resolveSceneSurfaceColors(
   planColor: CreativeScenePlan['visualConcept'],
   palette: CreativeScenePlan['layoutDecisions']['compositionApproach'],
-  fallbackBg: string
+  fallbackBg: string,
+  colorMoodShift?: string,
+  contrastMode?: 'dark' | 'light' | 'mixed_dynamic'
 ): string {
-  const combined = `${planColor} ${palette}`.toLowerCase();
+  const combined = `${planColor} ${palette} ${colorMoodShift || ''}`.toLowerCase();
+  if (contrastMode === 'light') {
+    return '#F8FAFC';
+  }
   if (/black|void|#000/i.test(combined) && !/grid/i.test(combined)) {
-    return fallbackBg;
+    return '#050811';
+  }
+  if (/warm|gold|sunset|amber/i.test(combined)) {
+    return '#141016';
   }
   return fallbackBg;
 }

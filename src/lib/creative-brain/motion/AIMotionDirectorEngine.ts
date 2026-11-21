@@ -36,72 +36,6 @@ function round3(val: number): number {
   return Number(val.toFixed(3));
 }
 
-function toUtf8SvgUri(svg: string): string {
-  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-}
-
-function buildRackGhostSilhouetteSvg(width: number, height: number, accentHex: string): string {
-  const cols = 4;
-  const rows = 2;
-  let rects = '';
-  const startX = Math.round(width * 0.14);
-  const startY = Math.round(height * 0.16);
-  const cellW = Math.round((width * 0.72) / cols);
-  const cellH = Math.round((height * 0.68) / rows);
-
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const rx = startX + c * cellW + 18;
-      const ry = startY + r * cellH + 14;
-      const rw = cellW - 36;
-      const rh = cellH - 28;
-      rects += `
-        <rect x="${rx}" y="${ry}" width="${rw}" height="${rh}" rx="10"
-              fill="${accentHex}" fill-opacity="0.06"
-              stroke="${accentHex}" stroke-width="2.2" stroke-opacity="0.88"
-              stroke-dasharray="10 6" />
-        <line x1="${rx + 18}" y1="${ry + 44}" x2="${rx + rw - 18}" y2="${ry + 44}"
-              stroke="${accentHex}" stroke-width="1.5" stroke-opacity="0.65" />
-        <line x1="${rx + 18}" y1="${ry + 82}" x2="${rx + rw - 18}" y2="${ry + 82}"
-              stroke="${accentHex}" stroke-width="1.5" stroke-opacity="0.55" />
-        <circle cx="${rx + rw - 28}" cy="${ry + 24}" r="5" fill="${accentHex}" fill-opacity="0.95" />
-      `;
-    }
-  }
-
-  return toUtf8SvgUri(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
-      <rect x="0" y="0" width="${width}" height="${height}" fill="none" />
-      ${rects}
-    </svg>`
-  );
-}
-
-function buildClusterExpansionGridSvg(
-  width: number,
-  height: number,
-  primaryHex: string,
-  accentHex: string
-): string {
-  const marginX = 48;
-  const marginY = 36;
-  const innerW = width - marginX * 2;
-  const innerH = height - marginY * 2;
-  return toUtf8SvgUri(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
-      <rect x="${marginX}" y="${marginY}" width="${innerW}" height="${innerH}" rx="20"
-            fill="none" stroke="${primaryHex}" stroke-width="2" stroke-opacity="0.72"
-            stroke-dasharray="18 10" />
-      <rect x="${marginX + 24}" y="${marginY + 20}" width="${innerW - 48}" height="${innerH - 40}" rx="14"
-            fill="none" stroke="${accentHex}" stroke-width="1.4" stroke-opacity="0.45" />
-      <path d="M ${marginX} ${marginY + 60} L ${marginX} ${marginY} L ${marginX + 60} ${marginY}" fill="none" stroke="${accentHex}" stroke-width="4" />
-      <path d="M ${width - marginX - 60} ${marginY} L ${width - marginX} ${marginY} L ${width - marginX} ${marginY + 60}" fill="none" stroke="${accentHex}" stroke-width="4" />
-      <path d="M ${marginX} ${height - marginY - 60} L ${marginX} ${height - marginY} L ${marginX + 60} ${height - marginY}" fill="none" stroke="${accentHex}" stroke-width="4" />
-      <path d="M ${width - marginX - 60} ${height - marginY} L ${width - marginX} ${height - marginY} L ${width - marginX} ${height - marginY - 60}" fill="none" stroke="${accentHex}" stroke-width="4" />
-    </svg>`
-  );
-}
-
 function extractAudioSyncCues(
   scene: CreativeScenePlan,
   effectiveDurationSec: number
@@ -413,6 +347,10 @@ export class AIMotionDirectorEngine {
       transitionFx
     );
 
+    const isRtl =
+      /[\u0600-\u06FF]/.test(`${scene.title || ''} ${scene.textAndTypography?.headline?.text || ''}`) ||
+      cloned.some((e) => /[\u0600-\u06FF]/.test(`${e.text || ''} ${e.content || ''}`));
+
     const keyframedElementIds = new Set<string>();
     const continuousEffectsApplied = new Set<string>();
     let antiBlackOpeningApplied = false;
@@ -436,6 +374,11 @@ export class AIMotionDirectorEngine {
       const id = el.id;
       const elDescriptor = `${el.name || ''} ${el.text || el.content || ''} ${el.id}`;
       const matchedBeats = findMatchingBeats(beats, elDescriptor);
+
+      // Avoid double-zooming elements when scene cameraRig already drives parallax & camera scale
+      if (cameraRig.enabled && (el as any).panZoom) {
+        delete (el as any).panZoom;
+      }
 
       // A. Zero Black Opening Gap Guarantee on base & establishing elements
       if (id.startsWith(`${idPrefix}backdrop_`)) {
@@ -596,11 +539,11 @@ export class AIMotionDirectorEngine {
           continuousEffectsApplied.add('glitch_jitter');
         }
 
-        // Metric proof pulse synced to beat + audio VO/SFX (e.g. 380ms metric pulse @2.0s)
+        // Metric proof pulse synced to beat + audio VO/SFX
         const proofBeat = beats.find(
           (b) =>
             b.offsetSec >= 0.6 &&
-            /pulse|bloom|overshoot|380ms|metric/i.test(`${b.target} ${b.action} ${b.easingFeel}`) &&
+            /pulse|bloom|overshoot|metric/i.test(`${b.target} ${b.action} ${b.easingFeel}`) &&
             !/node/i.test(b.target)
         );
         if (proofBeat) {
@@ -679,7 +622,7 @@ export class AIMotionDirectorEngine {
 
       // F. Divider line draws via MotionPresetEngine
       if (el.type === 'divider') {
-        const divAnim = MotionPresetEngine.getDividerDraw(false);
+        const divAnim = MotionPresetEngine.getDividerDraw(isRtl);
         el.animation = {
           ...(el.animation || {}),
           entrance: { ...divAnim.entrance, duration: 0.6 },
@@ -688,45 +631,6 @@ export class AIMotionDirectorEngine {
     }
 
     // 2. Synthesize Dedicated AI-Directed Specialty FX Layers (Strictly when instructed by AI plan)
-    // 2A. Strobing Rack Silhouette Ghost (e.g. Scene 1 "background rack ghost appears ... strobing red outline")
-    const ghostBeat = beats.find((b) => /rack ghost|silhouette|hidden context/i.test(`${b.target} ${b.action}`));
-    if (ghostBeat || /rack ghost|strobing red outline/i.test(`${layerSummary} ${scene.animationInstructions?.choreographyConcept || ''}`)) {
-      const gStart = clamp(ghostBeat?.offsetSec ?? 2.5, 0.5, effectiveDurationSec - 0.45);
-      const gDur = clamp(ghostBeat?.durationSec ?? 0.42, 0.25, 0.8);
-      const ghostId = `${idPrefix}fx_rack_ghost_${scene.sceneId}`;
-      cloned.push({
-        id: ghostId,
-        type: 'image',
-        name: 'AI FX: Strobing Rack Ghost Silhouette',
-        src: buildRackGhostSilhouetteSvg(canvasW, canvasH, '#EF4444'),
-        mediaUrl: buildRackGhostSilhouetteSvg(canvasW, canvasH, '#EF4444'),
-        mediaFit: 'contain',
-        x: 0,
-        y: 0,
-        width: canvasW,
-        height: canvasH,
-        coordinateSpace: 'px',
-        opacity: 0.95,
-        zIndex: 14,
-        startTime: round3(timeOffset + gStart),
-        duration: round3(gDur),
-        ...({ role: 'hero_rack_ghost' } as Record<string, unknown>),
-        animation: {
-          continuous: {
-            type: 'strobe_flash',
-            duration: 0.5,
-            frequencyHz: 9,
-            minOpacity: 0.08,
-            maxOpacity: 0.92,
-            idleOpacity: 0.1,
-            windowStartSec: round3(timeOffset + gStart),
-            windowEndSec: round3(timeOffset + gStart + gDur),
-          },
-        },
-      } as MotionElement);
-      continuousEffectsApplied.add('strobe_flash');
-    }
-
     // 2B. Error Flash & Horizontal Scanline Overlay (e.g. "red error overlay flashes full-frame")
     const errorFlashBeat = beats.find((b) => /error overlay|flashes full-frame/i.test(`${b.target} ${b.action}`));
     if (errorFlashBeat) {
@@ -763,9 +667,9 @@ export class AIMotionDirectorEngine {
       keyframedElementIds.add(flashElId);
     }
 
-    // 2C. Proof Metric Bloom Halo synced to VO/SFX (e.g. emerald bloom halo @2.0s)
+    // 2C. Proof Metric Bloom Halo synced to VO/SFX
     const bloomBeat = beats.find(
-      (b) => b.offsetSec >= 0.6 && /bloom|380ms|proof/i.test(`${b.target} ${b.action}`)
+      (b) => b.offsetSec >= 0.6 && /bloom|metric\s*highlight|proof/i.test(`${b.target} ${b.action}`)
     );
     if (bloomBeat) {
       const bT = round3(timeOffset + bloomBeat.offsetSec);
@@ -919,16 +823,13 @@ export class AIMotionDirectorEngine {
       } as MotionElement);
       keyframedElementIds.add(flashOutId);
     } else if (transitionFx.fxStyle === 'zoom_pullback') {
-      // Expanding isometric rack cluster perimeter frame during camera zoom-out pullback
-      const expandId = `${idPrefix}fx_trans_expand_${scene.sceneId}`;
-      const frameSvg = buildClusterExpansionGridSvg(canvasW, canvasH, palette.primary, palette.accent);
+      // Subtle atmospheric radial vignette bridge during camera pullback (no geometric wireframe SVG)
+      const vignetteId = `${idPrefix}fx_trans_pullback_${scene.sceneId}`;
       cloned.push({
-        id: expandId,
-        type: 'image',
-        name: 'AI Transition: Rack Cluster Expansion Grid',
-        src: frameSvg,
-        mediaUrl: frameSvg,
-        mediaFit: 'contain',
+        id: vignetteId,
+        type: 'shape',
+        shapeKind: 'rectangle',
+        name: 'AI Transition: Camera Pullback Vignette',
         x: 0,
         y: 0,
         width: canvasW,
@@ -938,14 +839,17 @@ export class AIMotionDirectorEngine {
         zIndex: 12,
         startTime: round3(Math.max(timeOffset, transStartAbs - 0.15)),
         duration: round3(transDur + 0.2),
-        ...({ role: 'fx_overlay' } as Record<string, unknown>),
+        ...({
+          role: 'fx_overlay',
+          background: `radial-gradient(circle at 50% 50%, transparent 56%, ${hexToRgba(palette.background, 0.58)} 100%)`,
+        } as Record<string, unknown>),
         keyframes: [
-          { id: `${expandId}_0`, time: round3(transStartAbs - 0.12), properties: { opacity: 0, scale: 0.86 } },
-          { id: `${expandId}_1`, time: round3(transStartAbs + transDur * 0.55), properties: { opacity: 0.92, scale: 0.98 }, easing: 'easeOutCubic' },
-          { id: `${expandId}_2`, time: transEndAbs, properties: { opacity: 0.78, scale: 1.04 }, easing: 'easeOutQuad' },
+          { id: `${vignetteId}_0`, time: round3(transStartAbs - 0.12), properties: { opacity: 0, scale: 0.96 } },
+          { id: `${vignetteId}_1`, time: round3(transStartAbs + transDur * 0.55), properties: { opacity: 0.82, scale: 1.0 }, easing: 'easeOutCubic' },
+          { id: `${vignetteId}_2`, time: transEndAbs, properties: { opacity: 0.65, scale: 1.03 }, easing: 'easeOutQuad' },
         ],
       } as MotionElement);
-      keyframedElementIds.add(expandId);
+      keyframedElementIds.add(vignetteId);
       for (const el of cloned) {
         if (el.id.includes('callout_') && (el as any).role !== 'fx_overlay') {
           el.animation = {

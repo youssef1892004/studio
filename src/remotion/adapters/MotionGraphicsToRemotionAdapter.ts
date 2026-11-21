@@ -142,6 +142,7 @@ export class MotionGraphicsToRemotionAdapter {
         boxShadow: el.boxShadow || undefined,
         filter: el.filter || undefined,
         clipPath: el.clipPath || undefined,
+        mixBlendMode: ((el as any).mixBlendMode as any) || undefined,
         color: el.textColor || el.color || undefined,
         fontSize: el.fontSize ? `${el.fontSize}px` : undefined,
         fontWeight: el.fontWeight || undefined,

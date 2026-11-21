@@ -165,25 +165,35 @@ function resolveNonOverlappingY(
 ): number {
   const minY = Math.max(48, Math.round(canvasH * 0.06));
   const maxY = Math.max(minY, canvasH - marginBottom - candidate.h);
-  let y = candidate.y;
-  let guard = 0;
-  while (guard < 8) {
+  // Clamp BEFORE collision probing so final clamping never moves a box back onto an occupied rect
+  let y = Math.max(minY, Math.min(maxY, candidate.y));
+  const tried = new Set<number>([y]);
+
+  for (let guard = 0; guard < 10; guard++) {
     const probe = { ...candidate, y };
     const blocker = occupied.find((o) => rectsOverlap(probe, o));
     if (!blocker) break;
-    const pushedDown = blocker.y + blocker.h + 18;
-    if (pushedDown <= maxY) {
+
+    const pushedDown = Math.round(blocker.y + blocker.h + 18);
+    const pushedUp = Math.round(blocker.y - candidate.h - 18);
+
+    if (pushedDown <= maxY && !tried.has(pushedDown)) {
       y = pushedDown;
+    } else if (pushedUp >= minY && !tried.has(pushedUp)) {
+      y = pushedUp;
     } else {
-      const pushedUp = blocker.y - candidate.h - 18;
-      if (pushedUp >= minY) {
-        y = pushedUp;
-      } else {
-        y = maxY;
-        break;
+      // Linear fallback scan to find any clear Y slot within safe vertical bounds
+      let foundClear = false;
+      for (let probeY = minY; probeY <= maxY; probeY += 28) {
+        if (!occupied.some((o) => rectsOverlap({ ...candidate, y: probeY }, o))) {
+          y = probeY;
+          foundClear = true;
+          break;
+        }
       }
+      if (!foundClear) break;
     }
-    guard++;
+    tried.add(y);
   }
   return Math.max(minY, Math.min(maxY, y));
 }
@@ -350,6 +360,7 @@ export class SceneCompiler {
         : Math.max(baseSceneDur, voMinDur);
     const trimEps = Math.max(0, Math.min(0.25, options.trimEndEpsilonSec ?? 0));
     const effectiveDurationSec = Math.max(0.8, Number((rawDurationSec - trimEps).toFixed(3)));
+    const timeScale = baseSceneDur > 0.2 ? effectiveDurationSec / baseSceneDur : 1;
     const timeOffset = Math.max(0, options.masterTimeOffsetSec ?? 0);
     const idPrefix = options.masterTimeOffsetSec !== undefined ? `sc${scene.sceneNumber}_` : '';
 
@@ -359,6 +370,7 @@ export class SceneCompiler {
     const boundAssetIds = new Set<string>();
     const placedExternalAssetUrls = new Set<string>();
     const occupiedTextBoxes: RectBox[] = [];
+    let logoPlacedInScene = false;
 
     const cameraPanZoom = buildCameraPanZoom(scene.cameraMovement);
     const bgGradient = buildSceneBackgroundString(scene, palette);
@@ -407,7 +419,7 @@ export class SceneCompiler {
       elements.push({
         id: `${idPrefix}broll_media_${scene.sceneId}`,
         type: isVid ? 'video' : 'image',
-        name: `${sceneBackdrop.title || 'Atmospheric B-Roll'} (${sceneBackdrop.provider || 'pixabay'})`,
+        name: `${sceneBackdrop.title || 'Scene Backdrop Visual'} (${sceneBackdrop.provider || 'asset'})`,
         slotId: `backdrop_${scene.sceneId}`,
         src: backdropSrc,
         mediaUrl: backdropSrc,
@@ -417,11 +429,11 @@ export class SceneCompiler {
         width: canvasW,
         height: canvasH,
         coordinateSpace: 'px',
-        opacity: sceneBackdrop.opacity ?? 0.36,
+        opacity: sceneBackdrop.opacity ?? 0.94,
         zIndex: 1,
         startTime: Number(timeOffset.toFixed(3)),
         duration: elDurTrimmed,
-        panZoom: !isVid ? cameraPanZoom : undefined,
+        panZoom: undefined,
         ...({
           trimBefore: sceneBackdrop.trimBeforeSec ?? 0,
           muted: true,
@@ -431,28 +443,39 @@ export class SceneCompiler {
               ? Number(Math.max(0.5, sceneBackdrop.durationSec / effectiveDurationSec).toFixed(3))
               : 1.0,
         } as Record<string, unknown>),
-        animation: makeEntrance('fade_in', 0.45),
+        animation: makeEntrance('fade_in', 0.4),
       } as MotionElement);
 
-      // Contrast scrim guarantees foreground SVG telemetry + typography stay crisp over B-roll
+      // Directional negative-space contrast scrim preserves vivid hero focal visual while keeping text crisp
+      const negZone = `${scene.artDirection?.negativeSpaceZone || ''} ${scene.textAndTypography?.headline?.placementNotes || ''}`.toLowerCase();
+      const scrimGradient = /right/.test(negZone)
+        ? `linear-gradient(270deg, ${hexToRgba(palette.background, 0.72)} 0%, ${hexToRgba(palette.background, 0.34)} 48%, ${hexToRgba(palette.background, 0.08)} 100%)`
+        : /top/.test(negZone)
+          ? `linear-gradient(180deg, ${hexToRgba(palette.background, 0.72)} 0%, ${hexToRgba(palette.background, 0.32)} 45%, ${hexToRgba(palette.background, 0.1)} 100%)`
+          : /bottom/.test(negZone)
+            ? `linear-gradient(0deg, ${hexToRgba(palette.background, 0.74)} 0%, ${hexToRgba(palette.background, 0.32)} 46%, ${hexToRgba(palette.background, 0.08)} 100%)`
+            : /center/.test(negZone)
+              ? `radial-gradient(circle at 50% 50%, ${hexToRgba(palette.background, 0.62)} 0%, ${hexToRgba(palette.background, 0.28)} 58%, ${hexToRgba(palette.background, 0.45)} 100%)`
+              : `linear-gradient(90deg, ${hexToRgba(palette.background, 0.72)} 0%, ${hexToRgba(palette.background, 0.32)} 48%, ${hexToRgba(palette.background, 0.08)} 100%)`;
+
       elements.push({
         id: `${idPrefix}scrim_${scene.sceneId}`,
         type: 'shape',
         shapeKind: 'rectangle',
-        name: 'Cinematography Contrast Veil',
+        name: 'Negative-Space Contrast Veil',
         x: 0,
         y: 0,
         width: canvasW,
         height: canvasH,
         coordinateSpace: 'px',
-        opacity: 0.56,
+        opacity: 0.88,
         zIndex: 2,
         startTime: Number(timeOffset.toFixed(3)),
         duration: effectiveDurationSec,
         fillColor: palette.background,
         backgroundColor: palette.background,
         ...({
-          background: `radial-gradient(circle at 50% 45%, ${hexToRgba(palette.background, 0.52)} 0%, ${hexToRgba(palette.background, 0.84)} 100%)`,
+          background: scrimGradient,
         } as Record<string, unknown>),
       } as MotionElement);
 
@@ -461,7 +484,7 @@ export class SceneCompiler {
         sceneId: scene.sceneId,
         assetKind: isVid ? 'video_footage' : 'still_image',
         role: 'background',
-        description: sceneBackdrop.title || `Environmental B-roll for ${scene.title}`,
+        description: sceneBackdrop.title || `Environmental visual for ${scene.title}`,
         resolvedUrl: sceneBackdrop.url,
         proxyUrl: backdropSrc,
         mediaType: isVid ? 'video' : 'image',
@@ -477,33 +500,11 @@ export class SceneCompiler {
       });
     }
 
-    // Subtle accent edge rule anchored from scene narrative mood
-    const accentGlowColor = isErrorScene ? '#E11D48' : palette.primary;
-    elements.push({
-      id: `${idPrefix}accent_rule_${scene.sceneId}`,
-      type: 'divider',
-      name: 'Top Precision Rule',
-      x: Math.round(canvasW * 0.05),
-      y: Math.round(canvasH * 0.045),
-      width: Math.round(canvasW * 0.9),
-      height: 2,
-      coordinateSpace: 'px',
-      opacity: 0.55,
-      zIndex: 13,
-      startTime: Number(timeOffset.toFixed(3)),
-      duration: effectiveDurationSec,
-      fillColor: accentGlowColor,
-      backgroundColor: accentGlowColor,
-      animation: makeEntrance(
-        direction === 'rtl' ? 'wipe_reveal_right' : 'wipe_reveal_left',
-        0.55
-      ),
-    });
-
     // 2. Spatial Zones -> Visual / Substrate / Asset Elements
     const zones = [...(scene.layoutDecisions.spatialZones || [])].sort(
       (a, b) => zoneDepthToBaseZIndex(a.layerDepth) - zoneDepthToBaseZIndex(b.layerDepth)
     );
+    let fullBleedPlatePlaced = Boolean(sceneBackdrop?.url);
 
     zones.forEach((zone, idx) => {
       const zX = Math.round(((zone.boundsPercent?.x ?? 0) / 100) * canvasW);
@@ -567,9 +568,8 @@ export class SceneCompiler {
         const isVideo = resolved.external.mediaType === 'video';
         const isLogoAsset =
           resolved.matchedReq?.assetKind === 'brand_logo' ||
-          resolved.external.fit === 'contain' ||
           /logo|شعار|brand\s*mark|brand_logo/i.test(
-            `${zone.role} ${zone.contentDescription} ${resolved.external.name || ''}`
+            `${zone.role} ${zone.contentDescription} ${resolved.external.name || ''} ${resolved.matchedReq?.role || ''}`
           );
 
         // Prevent duplicate logo or duplicate external visual from rendering twice in the same scene
@@ -584,18 +584,61 @@ export class SceneCompiler {
           !isLogoAsset &&
           (resolved.matchedReq?.assetKind === 'texture_overlay' ||
             resolved.external.layerRole === 'atmospheric_backdrop' ||
-            (zone.layerDepth === 'midground' && /heatmap|overlay|gradient/i.test(zone.role + zone.contentDescription)));
+            (zone.layerDepth === 'midground' && /overlay|gradient|texture/i.test(zone.role + zone.contentDescription)));
+        const parsedLayerOpacity = parseLayerOpacity(scene.layeringAndDepth.layers || [], 0.96, [
+          zone.role,
+          zone.zoneId,
+          'hero',
+          'main',
+          'visual',
+        ]);
         const targetOpacity =
           resolved.external.opacity ??
-          (isLogoAsset ? 1.0 : isTextureOverlay ? 0.38 : parseLayerOpacity(scene.layeringAndDepth.layers || [], 0.96));
+          (isLogoAsset ? 1.0 : isTextureOverlay ? 0.42 : Math.max(0.88, parsedLayerOpacity));
 
-        // Ensure logo stays inside safe margins and registers in collision avoidance so text never overlaps it
+        const isRedundantInsetPlate =
+          !isLogoAsset &&
+          !isTextureOverlay &&
+          fullBleedPlatePlaced &&
+          resolved.external.provider !== 'user_upload' &&
+          !resolved.matchedReq?.matchedUserAssetId;
+        if (isRedundantInsetPlate) {
+          return;
+        }
+
+        const promoteToFullBleed =
+          !isLogoAsset &&
+          !isTextureOverlay &&
+          !fullBleedPlatePlaced &&
+          ['deepinfra_flux', 'pixabay', 'stock', 'stock_video'].includes(resolved.external.provider || '');
+
+        if (promoteToFullBleed) {
+          fullBleedPlatePlaced = true;
+        }
+
+        // Ensure logo uses proportional brand-mark bounds inside safe margins and registers for collision avoidance
         const safePadX = Math.round(canvasW * 0.06);
         const safePadY = Math.round(canvasH * 0.06);
-        const finalX = isLogoAsset ? Math.max(safePadX, Math.min(canvasW - safePadX - zW, zX)) : zX;
-        const finalY = isLogoAsset ? Math.max(safePadY, Math.min(canvasH - safePadY - zH, zY)) : zY;
+        const finalW = isLogoAsset ? Math.min(zW, Math.round(canvasW * 0.24)) : promoteToFullBleed ? canvasW : zW;
+        const finalH = isLogoAsset ? Math.min(zH, Math.round(canvasH * 0.16)) : promoteToFullBleed ? canvasH : zH;
+        const rawLogoX = isLogoAsset && zW > finalW ? zX + Math.round((zW - finalW) / 2) : zX;
+        const rawLogoY = isLogoAsset && zH > finalH ? Math.min(zY + Math.round(zH * 0.18), Math.round(canvasH * 0.24)) : zY;
+        const finalX = isLogoAsset ? Math.max(safePadX, Math.min(canvasW - safePadX - finalW, rawLogoX)) : promoteToFullBleed ? 0 : zX;
+        const finalY = isLogoAsset ? Math.max(safePadY, Math.min(canvasH - safePadY - finalH, rawLogoY)) : promoteToFullBleed ? 0 : zY;
+        const logoOffset = Math.min(0.45, beat.startTime);
+        const itemStart = promoteToFullBleed
+          ? Number(timeOffset.toFixed(3))
+          : isLogoAsset
+            ? Number((timeOffset + logoOffset).toFixed(3))
+            : elStart;
+        const itemDuration = promoteToFullBleed
+          ? effectiveDurationSec
+          : isLogoAsset
+            ? Math.max(0.5, Number((effectiveDurationSec - logoOffset).toFixed(3)))
+            : elDuration;
         if (isLogoAsset) {
-          occupiedTextBoxes.push({ x: finalX, y: finalY, w: zW, h: zH });
+          logoPlacedInScene = true;
+          occupiedTextBoxes.push({ x: finalX, y: finalY, w: finalW, h: finalH });
         }
 
         elements.push({
@@ -605,21 +648,21 @@ export class SceneCompiler {
           slotId: resolved.matchedReq?.assetRequirementId || zone.zoneId,
           src: mediaUrl,
           mediaUrl,
-          mediaFit: isLogoAsset ? 'contain' : resolved.external.fit || 'cover',
+          mediaFit: isLogoAsset ? 'contain' : promoteToFullBleed ? 'cover' : resolved.external.fit || 'cover',
           x: finalX,
           y: finalY,
-          width: zW,
-          height: zH,
+          width: finalW,
+          height: finalH,
           coordinateSpace: 'px',
-          opacity: targetOpacity,
-          zIndex: isTextureOverlay ? Math.max(1, baseZ - 1) : baseZ,
-          startTime: elStart,
-          duration: elDuration,
-          borderRadius: isLogoAsset ? 0 : 14,
-          borderColor: isLogoAsset ? undefined : hexToRgba(palette.primary, 0.35),
-          borderWidth: isLogoAsset ? 0 : 1,
-          boxShadow: isLogoAsset ? undefined : `0 22px 54px ${hexToRgba('#000000', 0.55)}`,
-          panZoom: !isVideo && !isLogoAsset && zone.layerDepth !== 'overlay' ? cameraPanZoom : undefined,
+          opacity: promoteToFullBleed ? 0.96 : targetOpacity,
+          zIndex: isLogoAsset ? Math.max(14, baseZ) : promoteToFullBleed ? 1 : isTextureOverlay ? Math.max(1, baseZ - 1) : baseZ,
+          startTime: itemStart,
+          duration: itemDuration,
+          borderRadius: isLogoAsset || promoteToFullBleed ? 0 : 14,
+          borderColor: isLogoAsset || promoteToFullBleed ? undefined : hexToRgba(palette.primary, 0.32),
+          borderWidth: isLogoAsset || promoteToFullBleed ? 0 : 1,
+          boxShadow: isLogoAsset || promoteToFullBleed ? undefined : `0 22px 54px ${hexToRgba('#000000', 0.55)}`,
+          panZoom: undefined,
           ...({
             trimBefore: resolved.external.trimBeforeSec ?? 0,
             muted: true,
@@ -629,66 +672,46 @@ export class SceneCompiler {
                 ? Number(Math.max(0.5, resolved.external.durationSec / elDuration).toFixed(3))
                 : 1.0,
           } as Record<string, unknown>),
-          animation: makeEntrance(beat.entrancePreset, beat.entDuration),
+          animation: makeEntrance(promoteToFullBleed ? 'fade_in' : beat.entrancePreset, promoteToFullBleed ? 0.4 : beat.entDuration),
         } as MotionElement);
 
-        // Preserve SVG technical artwork ABOVE backdrop/texture layer if this zone originally represented a structural/heatmap diagram
-        if (resolved.external.layerRole === 'atmospheric_backdrop' || isTextureOverlay) {
-          const overlayVisual = synthesizeZoneVisual({
-            zone,
-            pixelWidth: zW,
-            pixelHeight: zH,
-            scene,
-            palette,
-            matchingAssets,
-          });
-          if (overlayVisual.kind === 'svg_image' && overlayVisual.svgDataUri) {
-            elements.push({
-              id: `${elementId}_svg_diagram`,
-              type: 'image',
-              name: `${zone.role} (SVG Telemetry Overlay)`,
-              src: overlayVisual.svgDataUri,
-              mediaUrl: overlayVisual.svgDataUri,
-              mediaFit: 'contain',
-              x: zX,
-              y: zY,
-              width: zW,
-              height: zH,
-              coordinateSpace: 'px',
-              opacity: isTextureOverlay ? 0.88 : 0.65,
-              zIndex: baseZ + 1,
-              startTime: elStart,
-              duration: elDuration,
-              borderRadius: overlayVisual.borderRadius ?? 12,
-              animation: makeEntrance('fade_in', 0.4),
-            });
-          }
+        if (promoteToFullBleed) {
+          const negZone = `${scene.artDirection?.negativeSpaceZone || ''} ${scene.textAndTypography?.headline?.placementNotes || ''}`.toLowerCase();
+          const scrimGradient = /right/.test(negZone)
+            ? `linear-gradient(270deg, ${hexToRgba(palette.background, 0.84)} 0%, ${hexToRgba(palette.background, 0.44)} 48%, ${hexToRgba(palette.background, 0.12)} 100%)`
+            : /top/.test(negZone)
+              ? `linear-gradient(180deg, ${hexToRgba(palette.background, 0.84)} 0%, ${hexToRgba(palette.background, 0.42)} 46%, ${hexToRgba(palette.background, 0.12)} 100%)`
+              : /bottom/.test(negZone)
+                ? `linear-gradient(0deg, ${hexToRgba(palette.background, 0.86)} 0%, ${hexToRgba(palette.background, 0.42)} 48%, ${hexToRgba(palette.background, 0.12)} 100%)`
+                : /center/.test(negZone)
+                  ? `radial-gradient(circle at 50% 50%, ${hexToRgba(palette.background, 0.7)} 0%, ${hexToRgba(palette.background, 0.36)} 58%, ${hexToRgba(palette.background, 0.52)} 100%)`
+                  : `linear-gradient(90deg, ${hexToRgba(palette.background, 0.84)} 0%, ${hexToRgba(palette.background, 0.42)} 48%, ${hexToRgba(palette.background, 0.12)} 100%)`;
+
+          elements.push({
+            id: `${idPrefix}zone_scrim_${scene.sceneId}`,
+            type: 'shape',
+            shapeKind: 'rectangle',
+            name: 'Negative-Space Contrast Veil',
+            x: 0,
+            y: 0,
+            width: canvasW,
+            height: canvasH,
+            coordinateSpace: 'px',
+            opacity: 0.78,
+            zIndex: 2,
+            startTime: Number(timeOffset.toFixed(3)),
+            duration: effectiveDurationSec,
+            fillColor: palette.background,
+            backgroundColor: palette.background,
+            ...({
+              background: scrimGradient,
+            } as Record<string, unknown>),
+          } as MotionElement);
         }
         return;
       }
 
       if (isPureTypographyZone) {
-        elements.push({
-          id: elementId,
-          type: 'shape',
-          shapeKind: 'rectangle',
-          name: `${zone.role} (Frame)`,
-          x: zX,
-          y: zY,
-          width: zW,
-          height: zH,
-          coordinateSpace: 'px',
-          opacity: 0.14,
-          zIndex: baseZ,
-          startTime: elStart,
-          duration: elDuration,
-          fillColor: hexToRgba(palette.surface, 0.5),
-          backgroundColor: hexToRgba(palette.surface, 0.5),
-          borderColor: hexToRgba(palette.primary, 0.28),
-          borderWidth: 1,
-          borderRadius: 14,
-          animation: makeEntrance('fade_in', 0.35),
-        });
         return;
       }
 
@@ -721,7 +744,7 @@ export class SceneCompiler {
           duration: elDuration,
           borderRadius: visual.borderRadius ?? 12,
           boxShadow: visual.boxShadow,
-          panZoom: zone.layerDepth === 'midground' || zone.layerDepth === 'foreground' ? cameraPanZoom : undefined,
+          panZoom: undefined,
           animation: {
             entrance: {
               type: beat.startTime === 0 ? 'fade_in' : beat.entrancePreset,
@@ -788,6 +811,107 @@ export class SceneCompiler {
       });
     }
 
+    // 2B. Guaranteed Uploaded / Brand Logo Fallback for logo scenes & closing brand reveal
+    const needsGuaranteedLogo =
+      !logoPlacedInScene &&
+      ((scene.requiredAssets || []).some(
+        (r) =>
+          r.assetKind === 'brand_logo' ||
+          /logo|brand\s*mark|شعار/i.test(`${r.role} ${r.description}`)
+      ) ||
+        scene.artDirection?.compositionRole === 'brand_reveal' ||
+        scene.sceneNumber === plan.scenes.length);
+
+    if (needsGuaranteedLogo && options.resolvedAssets) {
+      const logoReq = (scene.requiredAssets || []).find(
+        (r) =>
+          r.assetKind === 'brand_logo' ||
+          /logo|brand\s*mark|شعار/i.test(`${r.role} ${r.description}`)
+      );
+      const explicitKeys = [
+        logoReq?.matchedUserAssetId,
+        logoReq ? `${scene.sceneId}::${logoReq.assetRequirementId}` : undefined,
+        logoReq?.assetRequirementId,
+        'brand_logo',
+      ].filter(Boolean) as string[];
+      let resolvedLogoExt: ResolvedExternalAsset | undefined;
+      for (const k of explicitKeys) {
+        const hit = options.resolvedAssets[k];
+        if (hit?.url && hit.mediaType === 'image') {
+          resolvedLogoExt = hit;
+          break;
+        }
+      }
+      if (!resolvedLogoExt) {
+        resolvedLogoExt = Object.entries(options.resolvedAssets).find(
+          ([k, v]) =>
+            v?.url &&
+            v.mediaType === 'image' &&
+            /logo|brand_logo|شعار/i.test(`${k} ${v.name || ''} ${v.title || ''}`)
+        )?.[1];
+      }
+
+      if (resolvedLogoExt?.url && !placedExternalAssetUrls.has(resolvedLogoExt.url.trim())) {
+        const logoSrc = toBrowserMediaUrl(resolvedLogoExt);
+        const isClosingBrand =
+          scene.artDirection?.compositionRole === 'brand_reveal' ||
+          scene.sceneNumber === plan.scenes.length;
+        const logoW = Math.round(canvasW * (isClosingBrand ? 0.22 : 0.14));
+        const logoH = Math.round(canvasH * (isClosingBrand ? 0.16 : 0.11));
+        const logoX = isClosingBrand
+          ? Math.round((canvasW - logoW) / 2)
+          : Math.round(canvasW * 0.06);
+        const logoY = isClosingBrand
+          ? Math.round(canvasH * 0.24)
+          : Math.round(canvasH * 0.06);
+
+        placedExternalAssetUrls.add(resolvedLogoExt.url.trim());
+        logoPlacedInScene = true;
+        occupiedTextBoxes.push({ x: logoX, y: logoY, w: logoW, h: logoH });
+
+        const logoElId = `${idPrefix}brand_logo_${scene.sceneId}`;
+        elements.push({
+          id: logoElId,
+          type: 'image',
+          name: `${resolvedLogoExt.name || 'Brand Logo'} (Brand Logo)`,
+          slotId: logoReq?.assetRequirementId || 'brand_logo',
+          src: logoSrc,
+          mediaUrl: logoSrc,
+          mediaFit: 'contain',
+          x: logoX,
+          y: logoY,
+          width: logoW,
+          height: logoH,
+          coordinateSpace: 'px',
+          opacity: 1,
+          zIndex: 15,
+          startTime: Number(timeOffset.toFixed(3)),
+          duration: effectiveDurationSec,
+          borderRadius: 0,
+          borderWidth: 0,
+          panZoom: undefined,
+          animation: makeEntrance('pop_in', 0.45),
+        } as MotionElement);
+
+        assetBindings.push({
+          assetRequirementId: logoReq?.assetRequirementId || `brand_logo_${scene.sceneId}`,
+          sceneId: scene.sceneId,
+          assetKind: 'brand_logo',
+          role: 'brand_logo',
+          description: resolvedLogoExt.name || 'Brand Logo',
+          matchedUserAssetId: logoReq?.matchedUserAssetId,
+          resolvedUrl: resolvedLogoExt.url,
+          proxyUrl: logoSrc,
+          mediaType: 'image',
+          provider: resolvedLogoExt.provider || 'user_upload',
+          resolutionMode: 'user_or_ai_asset',
+          generatedElementId: logoElId,
+          searchKeywords: [],
+          priority: 'essential',
+        });
+      }
+    }
+
     // 3. Headline Typography
     const headlineSpec = scene.textAndTypography.headline;
     let headlineBottomY = Math.round(canvasH * 0.25);
@@ -796,7 +920,18 @@ export class SceneCompiler {
 
     if (headlineSpec?.text) {
       const notes = headlineSpec.placementNotes || '';
-      const isNarrowCol = /left-center|left column|right column|sidebar|lower left|upper left/i.test(notes);
+      const negSpace = scene.artDirection?.negativeSpaceZone || '';
+      const negAnchor =
+        /center/i.test(negSpace)
+          ? 'center'
+          : /right/i.test(negSpace)
+            ? 'right_col'
+            : /top/i.test(negSpace)
+              ? 'top_left'
+              : 'left_bottom';
+      const isNarrowCol = /left-center|left column|right column|sidebar|lower left|upper left|left|right/i.test(
+        `${notes} ${negSpace}`
+      );
       headlineWidth = Math.round(canvasW * (isNarrowCol ? 0.5 : 0.84));
       const fontSize = chooseHeadlineFontSize(
         headlineSpec.text,
@@ -805,19 +940,25 @@ export class SceneCompiler {
       );
       const estH = estimateTextHeight(headlineSpec.text, fontSize, headlineWidth);
       const placed = resolvePlacementBox({
-        placementNotes: notes,
+        placementNotes: notes || negSpace,
         canvasW,
         canvasH,
         boxW: headlineWidth,
         boxH: estH,
-        fallbackAnchor: 'left_bottom',
+        fallbackAnchor: negAnchor,
       });
+      const resolvedHeadlineY = resolveNonOverlappingY(
+        { x: placed.x, y: placed.y, w: headlineWidth, h: estH },
+        occupiedTextBoxes,
+        canvasH,
+        Math.round(canvasH * 0.06)
+      );
 
       const hlDirection: 'rtl' | 'ltr' = containsArabic(headlineSpec.text) ? 'rtl' : direction;
       const hlAlign = hlDirection === 'rtl' && placed.textAlign === 'left' ? 'right' : placed.textAlign;
       const rawBeat = resolveBeatForTarget(
         scene.animationInstructions.timingBeats || [],
-        ['headline', 'text', 'tagline', 'question', '380ms', 'title', 'hook'],
+        ['headline', 'text', 'tagline', 'question', 'title', 'hook'],
         0.15,
         effectiveDurationSec
       );
@@ -835,7 +976,7 @@ export class SceneCompiler {
         text: headlineSpec.text,
         content: headlineSpec.text,
         x: placed.x,
-        y: placed.y,
+        y: resolvedHeadlineY,
         width: headlineWidth,
         height: estH,
         coordinateSpace: 'px',
@@ -858,9 +999,9 @@ export class SceneCompiler {
         animation: makeEntrance(rawBeat.entrancePreset, Math.min(0.45, rawBeat.entDuration)),
       });
 
-      occupiedTextBoxes.push({ x: placed.x, y: placed.y, w: headlineWidth, h: estH });
+      occupiedTextBoxes.push({ x: placed.x, y: resolvedHeadlineY, w: headlineWidth, h: estH });
       headlineAnchorX = placed.x;
-      headlineBottomY = placed.y + estH;
+      headlineBottomY = resolvedHeadlineY + estH;
     }
 
     // 4. Subtext Typography (collision-avoidant below headline or independent anchor)
@@ -897,8 +1038,10 @@ export class SceneCompiler {
           subX = Math.round((canvasW - subW) / 2);
           subAlign = 'center';
         }
-        subY = resolveNonOverlappingY({ x: subX, y: subY, w: subW, h: subH }, occupiedTextBoxes, canvasH, 48);
       }
+      subX = Math.max(48, Math.min(canvasW - 240, subX));
+      const clampedSubW = Math.min(subW, Math.max(200, canvasW - subX - 48));
+      subY = resolveNonOverlappingY({ x: subX, y: subY, w: clampedSubW, h: subH }, occupiedTextBoxes, canvasH, 48);
 
       const beat = resolveBeatForTarget(
         scene.animationInstructions.timingBeats || [],
@@ -916,7 +1059,7 @@ export class SceneCompiler {
         content: subtextSpec.text,
         x: subX,
         y: subY,
-        width: subW,
+        width: clampedSubW,
         height: subH,
         coordinateSpace: 'px',
         opacity: 0.94,
@@ -935,15 +1078,19 @@ export class SceneCompiler {
         animation: makeEntrance(beat.entrancePreset, beat.entDuration),
       });
 
-      occupiedTextBoxes.push({ x: subX, y: subY, w: subW, h: subH });
+      occupiedTextBoxes.push({ x: subX, y: subY, w: clampedSubW, h: subH });
     }
 
-    // 5. Callout Elements & Live Telemetry Counters
+    // 5. Callout Elements & Editorial Badges
     const callouts = scene.textAndTypography.calloutElements || [];
     callouts.forEach((callout, cIdx) => {
+      if (/^\s*(green\s+success\s+ticks?|red\s+error|glow|highlight|icon\s+placeholder)\s*$/i.test(callout.label || '')) {
+        return;
+      }
       const boxW = Math.round(canvasW * 0.24);
-      const metric = parseNumericMetric(callout.label);
-      const boxH = metric ? Math.round(110 * (canvasH / 1080)) : Math.round(74 * (canvasH / 1080));
+      const rawMetric = parseNumericMetric(callout.label);
+      const metric = rawMetric && rawMetric.value !== 0 ? rawMetric : null;
+      const boxH = metric ? Math.round(110 * (canvasH / 1080)) : Math.round(70 * (canvasH / 1080));
 
       const placed = resolvePlacementBox({
         placementNotes: callout.placementNotes || '',
@@ -1030,6 +1177,7 @@ export class SceneCompiler {
 
         // Dedicated non-overlapping label in lower band of card
         const descText = callout.purpose.length <= 42 ? callout.purpose : callout.label;
+        const descIsRtl = containsArabic(descText) || direction === 'rtl';
         elements.push({
           id: `${idPrefix}callout_caption_${scene.sceneNumber}_${cIdx + 1}`,
           type: 'text',
@@ -1045,16 +1193,18 @@ export class SceneCompiler {
           zIndex: 16,
           startTime: elStart,
           duration: elDur,
-          fontFamily: fonts.monoFont,
+          fontFamily: descIsRtl ? fonts.bodyFont : fonts.monoFont,
           fontSize: Math.max(13, Math.round(15 * (canvasW / 1920))),
           fontWeight: 500,
           color: palette.textMuted,
           textColor: palette.textMuted,
-          textAlign: 'left',
+          textAlign: descIsRtl ? 'right' : 'left',
+          direction: descIsRtl ? 'rtl' : 'ltr',
           lineHeight: 1.25,
           animation: makeEntrance('fade_in', 0.35),
         });
       } else {
+        const badgeIsRtl = containsArabic(callout.label) || direction === 'rtl';
         elements.push({
           id: `${idPrefix}callout_badge_${scene.sceneNumber}_${cIdx + 1}`,
           type: 'badge',
@@ -1070,17 +1220,18 @@ export class SceneCompiler {
           zIndex: 15,
           startTime: elStart,
           duration: elDur,
-          fontFamily: fonts.monoFont,
+          fontFamily: fonts.bodyFont,
           fontSize: Math.max(15, Math.round(20 * (canvasW / 1920))),
-          fontWeight: 700,
+          fontWeight: 600,
           color: palette.textPrimary,
           textColor: palette.textPrimary,
           textAlign: 'center',
-          backgroundColor: hexToRgba(palette.surface, 0.9),
-          borderColor: calloutAccent,
-          borderWidth: 1.5,
+          direction: badgeIsRtl ? 'rtl' : 'ltr',
+          backgroundColor: hexToRgba(palette.surface, 0.74),
+          borderColor: hexToRgba(calloutAccent, 0.42),
+          borderWidth: 1,
           borderRadius: 12,
-          boxShadow: `0 10px 28px ${hexToRgba('#000000', 0.4)}`,
+          boxShadow: `0 10px 28px ${hexToRgba('#000000', 0.35)}`,
           animation: makeEntrance(beat.entrancePreset, beat.entDuration),
         });
       }
@@ -1088,50 +1239,25 @@ export class SceneCompiler {
       occupiedTextBoxes.push({ x: placed.x, y: resolvedY, w: boxW, h: boxH });
     });
 
-    // 6. Native Progress Bar when scene involves telemetry comparison / scaling / cost / utilization
-    if (
-      /utilization|progress|cost|latency|380ms|scale|allocat/i.test(
-        `${scene.narrativeRole} ${scene.visualConcept} ${scene.layoutDecisions.focalPoint}`
-      )
-    ) {
-      const barW = Math.round(canvasW * 0.24);
-      const barX = Math.round(canvasW * 0.71);
-      const barY = resolveNonOverlappingY(
-        { x: barX, y: Math.round(canvasH * 0.84), w: barW, h: 16 },
-        occupiedTextBoxes,
-        canvasH,
-        36
-      );
-      const targetPct = /zero|idle|\$0/i.test(scene.visualConcept) ? 94 : 98;
-      elements.push({
-        id: `${idPrefix}telemetry_bar_${scene.sceneId}`,
-        type: 'progress_bar',
-        name: `Telemetry Gauge (${scene.narrativeRole})`,
-        x: barX,
-        y: barY,
-        width: barW,
-        height: 14,
-        coordinateSpace: 'px',
-        opacity: 0.95,
-        zIndex: 15,
-        startTime: Number((timeOffset + 0.65).toFixed(3)),
-        duration: Math.max(0.5, Number((effectiveDurationSec - 0.65).toFixed(3))),
-        progressValue: targetPct,
-        progressPercent: targetPct,
-        backgroundColor: hexToRgba(palette.surface, 0.9),
-        fillColor: isErrorScene ? '#E11D48' : palette.accent,
-        borderColor: hexToRgba(palette.primary, 0.45),
-        borderWidth: 1,
-        borderRadius: 999,
-        animation: makeEntrance('fade_in', 0.3),
-      });
-    }
-
     const titleText = scene.textAndTypography.headline?.text || scene.narrativeRole;
     const subtitleText = scene.textAndTypography.subtext?.text || scene.objective;
 
+    const scaledSceneForMotion: CreativeScenePlan =
+      Math.abs(timeScale - 1) > 0.04
+        ? {
+          ...scene,
+          animationInstructions: {
+            ...scene.animationInstructions,
+            timingBeats: (scene.animationInstructions?.timingBeats || []).map((b) => ({
+              ...b,
+              offsetSec: Number((b.offsetSec * timeScale).toFixed(3)),
+            })),
+          },
+        }
+        : scene;
+
     const directedMotion = AIMotionDirectorEngine.directScene({
-      scene,
+      scene: scaledSceneForMotion,
       palette,
       elements,
       canvasW,
@@ -1220,11 +1346,11 @@ export class SceneCompiler {
       const voLeadSec = 0.12;
       const availableSlotSec = Math.max(0.6, effectiveDurationSec - voLeadSec - 0.05);
       const rawVoDur = resolvedVo.durationSec || availableSlotSec;
-      // If voiceover slightly exceeds the enforced scene duration slot, apply bounded playbackRate
-      // (up to 1.25x) so narration completes cleanly inside its scene without truncating or overflowing.
+      // If voiceover slightly exceeds the scene slot, apply gentle bounded playbackRate
+      // (up to 1.20x so cadence stays natural without chipmunk pitch artifacts).
       const neededRate = rawVoDur > availableSlotSec ? rawVoDur / availableSlotSec : 1.0;
       const voPlaybackRate =
-        neededRate > 1.02 ? Number(Math.min(1.25, neededRate).toFixed(3)) : 1.0;
+        neededRate > 1.02 ? Number(Math.min(1.2, neededRate).toFixed(3)) : 1.0;
       const fittedVoDur = Math.max(0.5, Math.min(availableSlotSec, rawVoDur / voPlaybackRate));
       timelineItems.push({
         id: `${idPrefix}vo_${scene.sceneId}`,
@@ -1237,7 +1363,7 @@ export class SceneCompiler {
         layerIndex: 0,
         url: voBrowserUrl,
         audioUrl: voBrowserUrl,
-        volume: 1.0,
+        volume: 0.88,
         fadeIn: 0.04,
         fadeOut: 0.08,
         sourceType: 'ai_voice',
@@ -1248,20 +1374,25 @@ export class SceneCompiler {
     const compiledSfxEntries = (scene.audioInstructions.soundEffects || []).map((sfx, sfxIdx) => {
       const cueKey = `${scene.sceneId}_sfx_${sfxIdx}`;
       const matchedSfx = options.resolvedSfx?.[cueKey];
+      const scaledOffset = (Number(sfx.cueTimeOffsetSec) || 0) * timeScale;
       const offsetWithinScene = Math.max(
         0,
-        Math.min(effectiveDurationSec - 0.35, Number(sfx.cueTimeOffsetSec) || 0)
+        Math.min(effectiveDurationSec - 0.25, scaledOffset)
       );
       const absSec = Number((timeOffset + offsetWithinScene).toFixed(3));
       const sfxBrowserUrl = matchedSfx ? toBrowserMediaUrl(matchedSfx) : undefined;
 
       if (matchedSfx && sfxBrowserUrl) {
         const remainingInScene = Math.max(0.35, effectiveDurationSec - offsetWithinScene);
+        const allowTailBleed = /transition|whoosh|swell|riser|bridge|reveal|impact/i.test(
+          `${sfx.sfxDescription} ${sfx.sonicPurpose || ''} ${scene.audioInstructions?.audioTransitionNote || ''}`
+        );
+        const maxSfxWindow = remainingInScene + (allowTailBleed ? 0.5 : 0.15);
         const sfxDur = Math.max(
           0.35,
-          Math.min(remainingInScene, matchedSfx.durationSec || remainingInScene)
+          Math.min(maxSfxWindow, matchedSfx.durationSec || remainingInScene)
         );
-        const vol = sfx.intensity === 'prominent' ? 0.85 : sfx.intensity === 'medium' ? 0.65 : 0.45;
+        const vol = sfx.intensity === 'prominent' ? 0.38 : sfx.intensity === 'medium' ? 0.28 : 0.2;
         timelineItems.push({
           id: `${idPrefix}sfx_${scene.sceneNumber}_${sfxIdx + 1}`,
           name: matchedSfx.title || sfx.sfxDescription,
@@ -1274,7 +1405,7 @@ export class SceneCompiler {
           audioUrl: sfxBrowserUrl,
           volume: vol,
           fadeIn: 0.02,
-          fadeOut: Number(Math.min(0.22, sfxDur * 0.25).toFixed(3)),
+          fadeOut: Number(Math.min(0.24, sfxDur * 0.28).toFixed(3)),
           visible: true,
         });
       }
@@ -1388,10 +1519,29 @@ export class SceneCompiler {
 
     let reconciledDurations = naturalSceneDurations;
     if (strictBudget && naturalSum > maxAllowedTotalSec && scenes.length > 0) {
-      const scale = targetTotalSec / naturalSum;
-      reconciledDurations = naturalSceneDurations.map((d) =>
-        Math.max(1.5, Number((d * scale).toFixed(3)))
+      // First trim slack from quiet / logo scenes so tight VO scenes preserve <= 1.18x playbackRate
+      const minNeededPerScene = scenes.map((sc) => {
+        const vo = options.resolvedVoiceovers?.[sc.sceneId];
+        return vo?.durationSec ? Math.max(1.8, Number((vo.durationSec / 1.18 + 0.18).toFixed(3))) : 1.8;
+      });
+      const slackPerScene = naturalSceneDurations.map((d, i) =>
+        Math.max(0, d - minNeededPerScene[i])
       );
+      const totalSlack = slackPerScene.reduce((a, b) => a + b, 0);
+      const excess = Math.max(0, naturalSum - targetTotalSec);
+
+      if (totalSlack >= excess && totalSlack > 0.05) {
+        const takeRatio = excess / totalSlack;
+        reconciledDurations = naturalSceneDurations.map((d, i) =>
+          Math.max(1.4, Number((d - slackPerScene[i] * takeRatio).toFixed(3)))
+        );
+      } else {
+        const scale = targetTotalSec / naturalSum;
+        reconciledDurations = naturalSceneDurations.map((d) =>
+          Math.max(1.4, Number((d * scale).toFixed(3)))
+        );
+      }
+
       const scaledSum = reconciledDurations.reduce((a, b) => a + b, 0);
       if (scaledSum > maxAllowedTotalSec) {
         const tighten = maxAllowedTotalSec / scaledSum;
@@ -1420,7 +1570,6 @@ export class SceneCompiler {
     let stitchCursorSec = 0;
 
     scenes.forEach((sc, idx) => {
-      const isLast = idx === scenes.length - 1;
       const standalone = compiledScenes[idx];
       const sceneOffset =
         options.adjustDurationToVoiceover || strictBudget ? stitchCursorSec : sc.startTimeSec;
@@ -1428,7 +1577,7 @@ export class SceneCompiler {
         ...options,
         sceneDurationOverrideSec: reconciledDurations[idx],
         masterTimeOffsetSec: sceneOffset,
-        trimEndEpsilonSec: isLast ? 0 : 0.04,
+        trimEndEpsilonSec: 0,
       });
       masterElements.push(...stitched.document.elements);
       masterTimelineItems.push(...stitched.timelineItems);
@@ -1442,10 +1591,10 @@ export class SceneCompiler {
       (strictBudget && stitchCursorSec > 0
         ? stitchCursorSec
         : Math.max(
-            plan.totalDurationSec || 10,
-            stitchCursorSec,
-            ...scenes.map((s) => s.endTimeSec || 0)
-          )
+          plan.totalDurationSec || 10,
+          stitchCursorSec,
+          ...scenes.map((s) => s.endTimeSec || 0)
+        )
       ).toFixed(3)
     );
 
@@ -1463,7 +1612,7 @@ export class SceneCompiler {
           layerIndex: 2,
           url: musicBrowserUrl,
           audioUrl: musicBrowserUrl,
-          volume: Math.max(0.06, Math.min(0.35, options.resolvedMusic.volume ?? 0.18)),
+          volume: Math.max(0.12, Math.min(0.28, options.resolvedMusic.volume ?? 0.22)),
           fadeIn: 0.5,
           fadeOut: 1.0,
           visible: true,

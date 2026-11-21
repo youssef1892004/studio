@@ -180,6 +180,66 @@ export class BrowserRenderService {
       throw new Error(`تعذر التصدير من المتصفح لوجود عناصر غير متوافقة: ${fatalErrors}`);
     }
 
+    // 2.5 Pre-warm unique visual image URLs so late-mounting scene plates hit warm browser cache instead of stalling delayRender()
+    if (typeof window !== 'undefined' && typeof Image !== 'undefined') {
+      const urlsToWarm = new Set<string>();
+      const pushUrl = (raw?: unknown) => {
+        if (typeof raw !== 'string') return;
+        const trimmed = raw.trim();
+        if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return;
+        if (/^https?:\/\//i.test(trimmed) && !trimmed.startsWith(window.location.origin)) {
+          urlsToWarm.add(`/api/asset-proxy?url=${encodeURIComponent(trimmed)}`);
+        } else {
+          urlsToWarm.add(trimmed);
+        }
+      };
+
+      for (const item of projectProps.visualItems || []) {
+        if (item.type === 'image') pushUrl(item.src);
+        const docElements = item.motionDoc?.elements || [];
+        for (const el of docElements) {
+          const anyEl = el as unknown as { type?: string; src?: string; props?: { src?: string } };
+          if (anyEl.type === 'image' || anyEl.type === 'logo') {
+            pushUrl(anyEl.props?.src ?? anyEl.src);
+          }
+        }
+      }
+
+      const uniqueUrls = Array.from(urlsToWarm);
+      const concurrency = 4;
+      for (let i = 0; i < uniqueUrls.length; i += concurrency) {
+        const batch = uniqueUrls.slice(i, i + concurrency);
+        await Promise.all(
+          batch.map(
+            (url) =>
+              new Promise<void>((resolve) => {
+                const img = new Image();
+                let settled = false;
+                const done = () => {
+                  if (settled) return;
+                  settled = true;
+                  resolve();
+                };
+                const timer = setTimeout(done, 10000);
+                img.onload = () => {
+                  clearTimeout(timer);
+                  if (typeof img.decode === 'function') {
+                    img.decode().catch(() => undefined).finally(done);
+                  } else {
+                    done();
+                  }
+                };
+                img.onerror = () => {
+                  clearTimeout(timer);
+                  done();
+                };
+                img.src = url;
+              })
+          )
+        );
+      }
+    }
+
     // 3. Lazy-load official @remotion/web-renderer
     const { renderMediaOnWeb } = await import('@remotion/web-renderer');
 
