@@ -18,6 +18,12 @@ export interface CameraRigSegment {
   endXPercent?: number;
   startYPercent?: number;
   endYPercent?: number;
+  startRotateDeg?: number;
+  endRotateDeg?: number;
+  startRotateXDeg?: number;
+  endRotateXDeg?: number;
+  startRotateYDeg?: number;
+  endRotateYDeg?: number;
   easing?: EasingType;
 }
 
@@ -39,6 +45,15 @@ export interface CinematicCameraRig {
   endXPercent?: number;
   startYPercent?: number;
   endYPercent?: number;
+  startRotateDeg?: number;
+  endRotateDeg?: number;
+  startRotateXDeg?: number;
+  endRotateXDeg?: number;
+  startRotateYDeg?: number;
+  endRotateYDeg?: number;
+  perspectivePx?: number;
+  handheldAmpPx?: number;
+  handheldFreqHz?: number;
   easing?: EasingType;
   originXPercent?: number;
   originYPercent?: number;
@@ -51,6 +66,10 @@ export interface CameraEvaluationResult {
   scale: number;
   txPercent: number;
   tyPercent: number;
+  rotateDeg: number;
+  rotateXDeg: number;
+  rotateYDeg: number;
+  perspectivePx: number;
   jitterX: number;
   jitterY: number;
   originXPercent: number;
@@ -98,6 +117,10 @@ export function evaluateCameraRigAtFrame(
       scale: 1,
       txPercent: 0,
       tyPercent: 0,
+      rotateDeg: 0,
+      rotateXDeg: 0,
+      rotateYDeg: 0,
+      perspectivePx: 1400,
       jitterX: 0,
       jitterY: 0,
       originXPercent: 50,
@@ -111,6 +134,9 @@ export function evaluateCameraRigAtFrame(
   let scale = rig.startScale ?? 1;
   let txPercent = rig.startXPercent ?? 0;
   let tyPercent = rig.startYPercent ?? 0;
+  let rotateDeg = rig.startRotateDeg ?? 0;
+  let rotateXDeg = rig.startRotateXDeg ?? 0;
+  let rotateYDeg = rig.startRotateYDeg ?? 0;
 
   if (Array.isArray(rig.segments) && rig.segments.length > 0) {
     const sorted = [...rig.segments].sort((a, b) => a.startSec - b.startSec);
@@ -118,11 +144,17 @@ export function evaluateCameraRigAtFrame(
       scale = sorted[0].startScale;
       txPercent = sorted[0].startXPercent ?? 0;
       tyPercent = sorted[0].startYPercent ?? 0;
+      rotateDeg = sorted[0].startRotateDeg ?? rig.startRotateDeg ?? 0;
+      rotateXDeg = sorted[0].startRotateXDeg ?? rig.startRotateXDeg ?? 0;
+      rotateYDeg = sorted[0].startRotateYDeg ?? rig.startRotateYDeg ?? 0;
     } else if (timeSec >= sorted[sorted.length - 1].endSec) {
       const last = sorted[sorted.length - 1];
       scale = last.endScale;
       txPercent = last.endXPercent ?? 0;
       tyPercent = last.endYPercent ?? 0;
+      rotateDeg = last.endRotateDeg ?? rig.endRotateDeg ?? 0;
+      rotateXDeg = last.endRotateXDeg ?? rig.endRotateXDeg ?? 0;
+      rotateYDeg = last.endRotateYDeg ?? rig.endRotateYDeg ?? 0;
     } else {
       for (let i = 0; i < sorted.length; i++) {
         const seg = sorted[i];
@@ -133,6 +165,9 @@ export function evaluateCameraRigAtFrame(
           scale = lerp(seg.startScale, seg.endScale, easedT);
           txPercent = lerp(seg.startXPercent ?? 0, seg.endXPercent ?? 0, easedT);
           tyPercent = lerp(seg.startYPercent ?? 0, seg.endYPercent ?? 0, easedT);
+          rotateDeg = lerp(seg.startRotateDeg ?? 0, seg.endRotateDeg ?? 0, easedT);
+          rotateXDeg = lerp(seg.startRotateXDeg ?? 0, seg.endRotateXDeg ?? 0, easedT);
+          rotateYDeg = lerp(seg.startRotateYDeg ?? 0, seg.endRotateYDeg ?? 0, easedT);
           break;
         }
         // Fill brief gaps safely by holding previous segment end state
@@ -140,6 +175,9 @@ export function evaluateCameraRigAtFrame(
           scale = seg.endScale;
           txPercent = seg.endXPercent ?? 0;
           tyPercent = seg.endYPercent ?? 0;
+          rotateDeg = seg.endRotateDeg ?? 0;
+          rotateXDeg = seg.endRotateXDeg ?? 0;
+          rotateYDeg = seg.endRotateYDeg ?? 0;
           break;
         }
       }
@@ -150,10 +188,24 @@ export function evaluateCameraRigAtFrame(
     scale = lerp(rig.startScale ?? 1, rig.endScale ?? 1, easedT);
     txPercent = lerp(rig.startXPercent ?? 0, rig.endXPercent ?? 0, easedT);
     tyPercent = lerp(rig.startYPercent ?? 0, rig.endYPercent ?? 0, easedT);
+    rotateDeg = lerp(rig.startRotateDeg ?? 0, rig.endRotateDeg ?? 0, easedT);
+    rotateXDeg = lerp(rig.startRotateXDeg ?? 0, rig.endRotateXDeg ?? 0, easedT);
+    rotateYDeg = lerp(rig.startRotateYDeg ?? 0, rig.endRotateYDeg ?? 0, easedT);
   }
 
   let jitterX = 0;
   let jitterY = 0;
+
+  if (rig.handheldAmpPx && rig.handheldAmpPx > 0) {
+    const freq = Math.max(0.4, rig.handheldFreqHz ?? 2.4);
+    const amp = rig.handheldAmpPx;
+    jitterX +=
+      Math.sin(timeSec * freq * Math.PI * 2) * amp +
+      Math.sin(timeSec * freq * 3.73 * Math.PI * 2 + 0.9) * amp * 0.45;
+    jitterY +=
+      Math.cos(timeSec * freq * 0.87 * Math.PI * 2 + 0.4) * amp * 0.72 +
+      Math.cos(timeSec * freq * 4.19 * Math.PI * 2 + 1.7) * amp * 0.35;
+  }
 
   if (Array.isArray(rig.pulses)) {
     for (let idx = 0; idx < rig.pulses.length; idx++) {
@@ -185,6 +237,10 @@ export function evaluateCameraRigAtFrame(
     scale,
     txPercent,
     tyPercent,
+    rotateDeg,
+    rotateXDeg,
+    rotateYDeg,
+    perspectivePx: rig.perspectivePx ?? 1400,
     jitterX,
     jitterY,
     originXPercent: rig.originXPercent ?? 50,
@@ -195,6 +251,8 @@ export function evaluateCameraRigAtFrame(
 /**
  * Depth parallax factor by z-order and role.
  * Fullscreen FX overlays & solid backdrops remain pinned so viewport edges stay sealed.
+ * Multi-plane depth factors give genuine differential separation between background (0.85),
+ * midground (1.25), and foreground atmospheric/FX planes (1.65).
  */
 export function getLayerDepthWeight(
   zIndex: number,
@@ -208,10 +266,13 @@ export function getLayerDepthWeight(
   if (role === 'canvas_backdrop' || role === 'fx_overlay' || groupId === 'transitions') {
     return 0;
   }
+  if (role === 'brand_logo_hero') {
+    return 0.35;
+  }
   if (zIndex <= 0) return 0;
-  if (zIndex <= 2) return 0.45;
-  if (zIndex <= 8) return 0.85;
-  if (zIndex <= 12) return 1.05;
+  if (zIndex <= 2) return 0.85;
+  if (zIndex <= 8) return 1.25;
+  if (zIndex <= 13) return 1.65;
   // Screen-space foreground typography/UI cards stay locked in safe areas (never shear behind midground)
   return 0;
 }

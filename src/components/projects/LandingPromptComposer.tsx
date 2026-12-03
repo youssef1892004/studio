@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { uploadFileDirectToWasabi } from '@/lib/direct-upload-client';
 import toast from 'react-hot-toast';
 import {
   ArrowLeft,
@@ -230,18 +231,13 @@ export function LandingPromptComposer({
 
     for (const draft of drafts) {
       try {
-        const formData = new FormData();
-        formData.append('file', draft.file);
-        formData.append('project_id', projectId);
-
-        const res = await fetch('/api/upload', {
-          method: 'POST',
-          headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
-          body: formData,
+        const data = await uploadFileDirectToWasabi({
+          file: draft.file,
+          projectId,
+          role: draft.role,
+          token: authToken,
         });
-
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data?.url) {
+        if (!data?.url) {
           failedCount++;
           continue;
         }

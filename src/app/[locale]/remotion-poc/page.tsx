@@ -8,69 +8,118 @@
  * through Remotion without modifying project data or the Native Timeline.
  */
 
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import toast from 'react-hot-toast';
-import { createArabicExplainer10sScene } from '@/lib/motion-graphics/code-authored/sample-scenes/arabic-explainer-10s';
+import {
+  SceneGenerator,
+  SCENE_STRATEGIES,
+  SceneGenerationResult,
+  SceneStrategyId,
+} from '@/lib/motion-graphics/scene-engine';
 import { RemotionPlayerBridge } from '@/remotion/components/RemotionPlayerBridge';
 import { RemotionWebExportCard } from '@/remotion/components/RemotionWebExportCard';
-import { PlayCircle, ShieldCheck, Cpu, Code2, RefreshCw, Loader2 } from 'lucide-react';
+import { PlayCircle, ShieldCheck, Cpu, Code2, RefreshCw, Loader2, Layers, Sparkles } from 'lucide-react';
 
 export default function RemotionPocPage() {
   // Input form draft values
   const [headline, setHeadline] = useState('تحكّم برمجي كامل في كل حركة وإطار');
+  const [contentText, setContentText] = useState('');
   const [primaryColor, setPrimaryColor] = useState('#0062A8');
-  const [accentColor, setAccentColor] = useState('#0084D6');
+  const [secondaryColor, setSecondaryColor] = useState('#38BDF8');
+  const [strategyFilter, setStrategyFilter] = useState<'auto' | SceneStrategyId>('auto');
+  const [durationSec, setDurationSec] = useState(10);
 
   // Loading feedback & committed scene state
   const [isRegenerating, setIsRegenerating] = useState(false);
-  const [sceneContract, setSceneContract] = useState(() =>
-    createArabicExplainer10sScene({
-      sceneId: `code_scene_ar_10s_init`,
-      headline: 'تحكّم برمجي كامل في كل حركة وإطار',
+  const regenCountRef = useRef(0);
+
+  const [sceneResult, setSceneResult] = useState<SceneGenerationResult>(() =>
+    SceneGenerator.generate({
+      title: 'تحكّم برمجي كامل في كل حركة وإطار',
       primaryColor: '#0062A8',
-      accentColor: '#0084D6',
+      secondaryColor: '#38BDF8',
       duration: 10.0,
+      width: 1920,
+      height: 1080,
+      fps: 30,
+      seed: 'initial_poc_seed_v1',
     })
   );
-  const [generationId, setGenerationId] = useState('init');
+  const [generationId, setGenerationId] = useState('init_v1');
+  const recentStrategiesRef = useRef<SceneStrategyId[]>([sceneResult.strategy]);
 
-  // Real scene regeneration handler
-  const handleRegenerateScene = async (customHeadline?: string, customPrimaryColor?: string) => {
+  // Real procedural scene regeneration handler
+  const handleRegenerateScene = async (overrides?: {
+    title?: string;
+    primaryColor?: string;
+    secondaryColor?: string;
+    content?: string;
+    strategy?: 'auto' | SceneStrategyId;
+  }) => {
     if (isRegenerating) return;
 
-    const targetHeadline = customHeadline !== undefined ? customHeadline : headline;
-    const targetPrimaryColor = customPrimaryColor !== undefined ? customPrimaryColor : primaryColor;
+    const targetHeadline = overrides?.title !== undefined ? overrides.title : headline;
+    const targetPrimary = overrides?.primaryColor !== undefined ? overrides.primaryColor : primaryColor;
+    const targetSecondary = overrides?.secondaryColor !== undefined ? overrides.secondaryColor : secondaryColor;
+    const targetContent = overrides?.content !== undefined ? overrides.content : contentText;
+    const targetStrategy = overrides?.strategy !== undefined ? overrides.strategy : strategyFilter;
 
-    if (customHeadline !== undefined) setHeadline(customHeadline);
-    if (customPrimaryColor !== undefined) setPrimaryColor(customPrimaryColor);
+    if (overrides?.title !== undefined) setHeadline(overrides.title);
+    if (overrides?.primaryColor !== undefined) setPrimaryColor(overrides.primaryColor);
+    if (overrides?.secondaryColor !== undefined) setSecondaryColor(overrides.secondaryColor);
+    if (overrides?.content !== undefined) setContentText(overrides.content);
+    if (overrides?.strategy !== undefined) setStrategyFilter(overrides.strategy);
 
     setIsRegenerating(true);
-    console.log('[RemotionPOC] Regenerating scene with:', {
-      headline: targetHeadline,
-      primaryColor: targetPrimaryColor,
-      accentColor,
+    regenCountRef.current += 1;
+    const nextSeed = `poc_gen_${Date.now()}_${regenCountRef.current}`;
+
+    console.log('[RemotionPOC] Requesting procedural scene generation:', {
+      title: targetHeadline,
+      primaryColor: targetPrimary,
+      secondaryColor: targetSecondary,
+      strategyMode: targetStrategy,
+      previousStrategy: sceneResult.strategy,
+      seed: nextSeed,
     });
 
     try {
-      // Yield briefly so React renders the disabled loading button immediately
+      // Yield briefly so React renders the disabled loading button state immediately
       await new Promise((resolve) => setTimeout(resolve, 60));
 
-      const newSceneId = `code_scene_ar_10s_${Date.now()}`;
-      const newScene = createArabicExplainer10sScene({
-        sceneId: newSceneId,
-        headline: (targetHeadline || '').trim() || 'تحكّم برمجي كامل في كل حركة وإطار',
-        primaryColor: targetPrimaryColor,
-        accentColor,
-        duration: 10.0,
+      const nextResult = SceneGenerator.generate({
+        title: (targetHeadline || '').trim() || 'تحكّم برمجي كامل في كل حركة وإطار',
+        content: targetContent.trim() || undefined,
+        primaryColor: targetPrimary,
+        secondaryColor: targetSecondary,
+        duration: durationSec,
+        width: 1920,
+        height: 1080,
+        fps: 30,
+        seed: nextSeed,
+        previousStrategy: targetStrategy === 'auto' ? sceneResult.strategy : undefined,
+        recentStrategies: targetStrategy === 'auto' ? recentStrategiesRef.current.slice(-5) : undefined,
+        forceStrategy: targetStrategy === 'auto' ? undefined : targetStrategy,
       });
 
-      // Immutable state update: pass new document to Remotion preview and reset to frame 0
-      setSceneContract(newScene);
-      setGenerationId(newSceneId);
+      if (!nextResult.validation.valid) {
+        throw new Error(nextResult.validation.errors.join(' | '));
+      }
 
-      toast.success('تمت إعادة توليد المشهد وتحديث المعاينة بنجاح!');
+      // Track recent strategies for balanced cycling
+      recentStrategiesRef.current = [
+        ...recentStrategiesRef.current.filter((s) => s !== nextResult.strategy).slice(-5),
+        nextResult.strategy,
+      ];
+
+      // Immutable state update: pass validated document to Preview & Export, reset playback to frame 0
+      setSceneResult(nextResult);
+      setGenerationId(`${nextResult.document.id}_${regenCountRef.current}`);
+
+      toast.success(`تم توليد مشهد جديد بنمط: ${nextResult.strategyLabelEn}`);
     } catch (err: any) {
-      console.error('[RemotionPOC] Scene regeneration failed:', err);
+      // Preserve previous valid sceneResult intact if generation or validation fails
+      console.error('[RemotionPOC] Scene generation failed (preserving previous valid scene):', err);
       toast.error(`فشل توليد المشهد: ${err?.message || 'حدث خطأ غير متوقع'}`);
     } finally {
       setIsRegenerating(false);
@@ -85,13 +134,13 @@ export default function RemotionPocPage() {
           <div>
             <div className="flex items-center gap-2 text-cyan-400 text-sm font-semibold mb-1">
               <PlayCircle className="w-5 h-5" />
-              <span>Muejam Studio — Remotion Architecture POC</span>
+              <span>Muejam Studio — Dynamic Scene Generation Engine v1 + Remotion POC</span>
             </div>
             <h1 className="text-2xl md:text-3xl font-extrabold text-white">
-              محرك الرندرة والتركيب البصري عبر Remotion
+              محرك التوليد البصري التوليدي والتركيب عبر Remotion
             </h1>
             <p className="text-sm text-slate-400 mt-1">
-              إثبات توافق وتشغيل وثيقة MotionGraphicsDocument كاملة بمعدل 30 إطار/ثانية دون استبدال التايملاين
+              توليد تكوينات وبُنى حركية متنوعة برمجياً (6 استراتيجيات تكوين) من نفس النص مع معاينة وتصدير MP4 متطابقين
             </p>
           </div>
 
@@ -102,15 +151,15 @@ export default function RemotionPocPage() {
             </span>
             <span className="bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 text-xs px-3 py-1.5 rounded-full flex items-center gap-1.5 font-medium">
               <Cpu className="w-4 h-4" />
-              Frame-Based Architecture
+              Deterministic Scene Engine v1
             </span>
           </div>
         </div>
 
         {/* Dynamic Controls Bar */}
-        <div className="flex flex-col gap-4 p-4 rounded-xl bg-slate-900/60 border border-slate-800 text-xs">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <div className="flex flex-col gap-1.5 md:col-span-2">
+        <div className="flex flex-col gap-4 p-5 rounded-2xl bg-slate-900/70 border border-slate-800 text-xs shadow-lg">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+            <div className="flex flex-col gap-1.5 md:col-span-5">
               <label className="text-slate-400 font-medium">العنوان الرئيسي للمشهد (Dynamic Title):</label>
               <input
                 type="text"
@@ -118,30 +167,56 @@ export default function RemotionPocPage() {
                 disabled={isRegenerating}
                 onChange={(e) => setHeadline(e.target.value)}
                 placeholder="اكتب عنوان المشهد هنا..."
-                className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-white outline-none focus:border-cyan-500 transition-colors"
+                className="px-3 py-2.5 bg-slate-950 border border-slate-800 rounded-lg text-white outline-none focus:border-cyan-500 transition-colors"
               />
             </div>
 
-            <div className="flex flex-col gap-1.5">
-              <label className="text-slate-400 font-medium">اللون الرئيسي (Primary):</label>
-              <div className="flex items-center gap-2">
+            <div className="flex flex-col gap-1.5 md:col-span-3">
+              <label className="text-slate-400 font-medium">استراتيجية التكوين (Composition Strategy):</label>
+              <select
+                value={strategyFilter}
+                disabled={isRegenerating}
+                onChange={(e) => setStrategyFilter(e.target.value as any)}
+                className="px-3 py-2.5 bg-slate-950 border border-slate-800 rounded-lg text-white outline-none focus:border-cyan-500 transition-colors"
+              >
+                <option value="auto">تنويع تلقائي ذكي (Auto Variate)</option>
+                {SCENE_STRATEGIES.map((st) => (
+                  <option key={st.id} value={st.id}>
+                    {st.labelAr}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1.5 md:col-span-2">
+              <label className="text-slate-400 font-medium">الألوان (Primary / Accent):</label>
+              <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5">
                 <input
                   type="color"
                   value={primaryColor}
                   disabled={isRegenerating}
                   onChange={(e) => setPrimaryColor(e.target.value)}
-                  className="w-9 h-9 rounded cursor-pointer bg-transparent border-0"
+                  title="Primary Color"
+                  className="w-7 h-7 rounded cursor-pointer bg-transparent border-0"
                 />
-                <span className="font-mono text-slate-300">{primaryColor}</span>
+                <input
+                  type="color"
+                  value={secondaryColor}
+                  disabled={isRegenerating}
+                  onChange={(e) => setSecondaryColor(e.target.value)}
+                  title="Secondary Color"
+                  className="w-7 h-7 rounded cursor-pointer bg-transparent border-0"
+                />
+                <span className="font-mono text-[11px] text-slate-300">{primaryColor}</span>
               </div>
             </div>
 
-            <div className="flex items-end">
+            <div className="flex items-end md:col-span-2">
               <button
                 type="button"
                 onClick={() => handleRegenerateScene()}
                 disabled={isRegenerating}
-                className={`w-full py-2.5 rounded-lg transition-all flex items-center justify-center gap-2 font-medium text-xs shadow-md ${
+                className={`w-full py-2.5 px-3 rounded-lg transition-all flex items-center justify-center gap-2 font-semibold text-xs shadow-md ${
                   isRegenerating
                     ? 'bg-slate-800 text-slate-400 cursor-wait border border-slate-700'
                     : 'bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white cursor-pointer active:scale-95 shadow-cyan-950/40'
@@ -150,7 +225,7 @@ export default function RemotionPocPage() {
                 {isRegenerating ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin text-cyan-400 shrink-0" />
-                    <span>جاري إعادة توليد المشهد...</span>
+                    <span>جاري التوليد...</span>
                   </>
                 ) : (
                   <>
@@ -162,14 +237,43 @@ export default function RemotionPocPage() {
             </div>
           </div>
 
-          {/* Verification Presets & Active Scene Meta */}
+          {/* Optional Custom Bullet Points / Content Input & Duration */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+            <div className="flex flex-col gap-1.5 md:col-span-10">
+              <label className="text-slate-400 font-medium">محاور المحتوى الاختيارية (مفصولة بـ | أو سطر جديد للبطاقات والخط الزمني):</label>
+              <input
+                type="text"
+                value={contentText}
+                disabled={isRegenerating}
+                onChange={(e) => setContentText(e.target.value)}
+                placeholder="مثال: سرعة المعالجة: تصدير فوري في المتصفح | جودة سينمائية: دعم 1080p و 60fps | مرونة كاملة: قوالب حركية متعددة"
+                className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 outline-none focus:border-cyan-500 transition-colors"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5 md:col-span-2">
+              <label className="text-slate-400 font-medium">المدة (Duration):</label>
+              <select
+                value={durationSec}
+                disabled={isRegenerating}
+                onChange={(e) => setDurationSec(Number(e.target.value))}
+                className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-lg text-white outline-none focus:border-cyan-500 transition-colors"
+              >
+                <option value={5}>5 ثوانٍ</option>
+                <option value={10}>10 ثوانٍ</option>
+                <option value={15}>15 ثانية</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Verification Presets & Active Scene Metadata Status */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-800/80">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-slate-400 text-[11px] font-medium">سيناريوهات التحقق (Test Scenarios):</span>
+              <span className="text-slate-400 text-[11px] font-medium">سيناريوهات التحقق:</span>
               <button
                 type="button"
                 disabled={isRegenerating}
-                onClick={() => handleRegenerateScene('Muejam Studio — AI Video Editor', '#0062A8')}
+                onClick={() => handleRegenerateScene({ title: 'Muejam Studio — AI Video Editor', primaryColor: '#0062A8', strategy: 'auto' })}
                 className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-[11px] transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <span className="w-2 h-2 rounded-full bg-[#0062A8] inline-block" />
@@ -178,7 +282,7 @@ export default function RemotionPocPage() {
               <button
                 type="button"
                 disabled={isRegenerating}
-                onClick={() => handleRegenerateScene('Create Professional Videos with Remotion', '#E63946')}
+                onClick={() => handleRegenerateScene({ title: 'Create Professional Videos with Remotion', primaryColor: '#E63946', strategy: 'auto' })}
                 className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-rose-300 border border-slate-700 text-[11px] transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <span className="w-2 h-2 rounded-full bg-[#E63946] inline-block" />
@@ -187,7 +291,7 @@ export default function RemotionPocPage() {
               <button
                 type="button"
                 disabled={isRegenerating}
-                onClick={() => handleRegenerateScene('مستقبل صناعة الفيديو بالذكاء الاصطناعي', '#16A085')}
+                onClick={() => handleRegenerateScene({ title: 'مستقبل صناعة الفيديو بالذكاء الاصطناعي', primaryColor: '#16A085', strategy: 'auto' })}
                 className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 text-[11px] transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <span className="w-2 h-2 rounded-full bg-[#16A085] inline-block" />
@@ -195,10 +299,14 @@ export default function RemotionPocPage() {
               </button>
             </div>
 
-            <div className="flex items-center gap-2 text-[11px] text-slate-400 font-mono">
-              <span>المشهد النشط:</span>
-              <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800 text-slate-200">
-                {sceneContract.nativeDocument.id}
+            <div className="flex items-center gap-2 flex-wrap text-[11px]">
+              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-cyan-950/60 border border-cyan-800/50 text-cyan-300 font-semibold">
+                <Sparkles className="w-3.5 h-3.5" />
+                النمط النشط: {sceneResult.strategyLabelAr} ({sceneResult.variantName})
+              </span>
+              <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-950 border border-slate-800 text-slate-300 font-mono">
+                <Layers className="w-3.5 h-3.5 text-emerald-400" />
+                {sceneResult.validation.stats.elementCount} عناصر
               </span>
             </div>
           </div>
@@ -208,7 +316,7 @@ export default function RemotionPocPage() {
         <div className="flex flex-col gap-4" dir="ltr">
           <RemotionPlayerBridge
             key={generationId}
-            document={sceneContract.nativeDocument}
+            document={sceneResult.document}
             autoPlay={false}
           />
         </div>
@@ -216,8 +324,8 @@ export default function RemotionPocPage() {
         {/* Browser-Side In-Memory Export Card (@remotion/web-renderer) */}
         <RemotionWebExportCard
           key={generationId}
-          document={sceneContract.nativeDocument}
-          title={headline || sceneContract.nativeDocument.name}
+          document={sceneResult.document}
+          title={headline || sceneResult.document.name}
         />
 
         {/* Architecture Diagnostics */}

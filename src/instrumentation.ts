@@ -9,6 +9,13 @@ export async function register() {
       // Ignore if not supported
     }
 
+    try {
+      const { installHasuraFetchInterceptor } = await import('@/server/hasura-http');
+      installHasuraFetchInterceptor();
+    } catch (err) {
+      console.warn('[Instrumentation] Failed to install Hasura fetch interceptor:', err);
+    }
+
     const posthog = getPostHogClient();
     posthog.capture({
       distinctId: 'system',

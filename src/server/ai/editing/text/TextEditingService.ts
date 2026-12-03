@@ -168,8 +168,9 @@ export class TextEditingService {
     const mergedSegments = batchResults.flatMap(r => r.correctedSegments);
     const totalCorrected = batchResults.reduce((acc, r) => acc + (r.summary?.correctedCount || 0), 0);
     const mergedHighlights = batchResults.flatMap(r => r.summary?.highlights || []).slice(0, 10);
+    const anyBatchSucceeded = batchResults.some((r: any) => r._llmSucceeded !== false);
 
-    return {
+    const combinedRes: CorrectTranscriptResult & { _llmSucceeded?: boolean } = {
       correctedSegments: mergedSegments,
       summary: {
         totalSegments: segments.length,
@@ -177,6 +178,8 @@ export class TextEditingService {
         highlights: mergedHighlights,
       },
     };
+    Object.defineProperty(combinedRes, '_llmSucceeded', { value: anyBatchSucceeded, enumerable: false });
+    return combinedRes;
   }
 
   private async correctBatch(
@@ -195,7 +198,7 @@ export class TextEditingService {
       rawResponse = await this.llmProvider.generateCompletion(messages, true);
     } catch (llmErr: any) {
       console.error('[TextEditingService] LLM completion failed for batch:', llmErr);
-      return {
+      const fallbackRes: CorrectTranscriptResult & { _llmSucceeded?: boolean } = {
         correctedSegments: segments.map((s) => ({
           index: s.index,
           text: s.text,
@@ -207,6 +210,8 @@ export class TextEditingService {
           highlights: [],
         },
       };
+      Object.defineProperty(fallbackRes, '_llmSucceeded', { value: false, enumerable: false });
+      return fallbackRes;
     }
 
     try {

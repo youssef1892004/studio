@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import toast from 'react-hot-toast';
+import { v4 as uuidv4 } from 'uuid';
 import {
   AIGenerationJob,
   AIGenerationJobConfig,
@@ -64,7 +65,7 @@ export function useAIGenerationCenter({ projectId, token }: UseAIGenerationCente
 
   // Active polling: poll every 2.5s whenever there are active jobs (queued, running, saving)
   const hasActiveJobs = jobs.some(
-    (j) => j.status === 'queued' || j.status === 'running' || j.status === 'waiting_provider' || j.status === 'saving'
+    (j) => j.status === 'queued' || j.status === 'running' || j.status === 'waiting_provider' || j.status === 'saving' || j.status === 'cancel_requested'
   );
 
   useEffect(() => {
@@ -98,6 +99,7 @@ export function useAIGenerationCenter({ projectId, token }: UseAIGenerationCente
   const startGeneration = useCallback(
     async (params: {
       prompt: string;
+      idempotencyKey?: string;
       targetDuration: number;
       aspectRatio: string;
       stylePreset: string;
@@ -114,7 +116,7 @@ export function useAIGenerationCenter({ projectId, token }: UseAIGenerationCente
       referenceStyleStrength?: ReferenceStyleStrength | number | string;
       enableReferenceStyling?: boolean;
       autoBuildTimeline?: boolean;
-    }): Promise<AIGenerationJob | null> => {
+    }): Promise<(AIGenerationJob & { deduplicated?: boolean }) | null> => {
       if (!projectId) {
         toast.error('لم يتم العثور على معرّف المشروع');
         return null;
@@ -127,6 +129,7 @@ export function useAIGenerationCenter({ projectId, token }: UseAIGenerationCente
           body: JSON.stringify({
             projectId,
             ...params,
+            idempotencyKey: params.idempotencyKey || uuidv4(),
           }),
         });
 
@@ -137,8 +140,14 @@ export function useAIGenerationCenter({ projectId, token }: UseAIGenerationCente
 
         const newJob: AIGenerationJob = data.job;
         setJobs((prev) => [newJob, ...prev.filter((j) => j.id !== newJob.id)]);
-        toast.success('تم إطلاق عملية إنشاء الفيديو بالخلفية! يمكنك متابعة العمل بحرية.');
-        return newJob;
+        const deduplicated = Boolean(data.deduplicated);
+        if (deduplicated) {
+          toast('هناك عملية Director جارية بالفعل لهذا المشروع؛ لم يتم إنشاء عملية أو حجز جديد.', { icon: 'ℹ️' });
+        } else {
+          toast.success('تم إطلاق عملية إنشاء الفيديو بالخلفية! يمكنك متابعة العمل بحرية.');
+        }
+        // Keep the historical job-shaped return value for existing callers.
+        return { ...newJob, deduplicated };
       } catch (err: any) {
         toast.error(err.message || 'حدث خطأ أثناء بدء العملية');
         return null;
@@ -294,7 +303,7 @@ export function useAIGenerationCenter({ projectId, token }: UseAIGenerationCente
   );
 
   const activeJobs = jobs.filter(
-    (j) => j.status === 'queued' || j.status === 'running' || j.status === 'waiting_provider' || j.status === 'saving'
+    (j) => j.status === 'queued' || j.status === 'running' || j.status === 'waiting_provider' || j.status === 'saving' || j.status === 'cancel_requested'
   );
   const completedJobs = jobs.filter((j) => j.status === 'completed');
   const failedJobs = jobs.filter((j) => j.status === 'failed' || j.status === 'partial');

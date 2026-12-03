@@ -7,8 +7,10 @@ WORKDIR /app
 # Install curl to download wasm-pack and build dependencies to prevent compilation hangs
 RUN apt-get update && apt-get install -y curl build-essential pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*
 
-# Install wasm-pack
-RUN curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+# Install wasm-pack (follow redirects and verify binary so failed downloads are never cached)
+ENV PATH="/root/.cargo/bin:${PATH}"
+RUN curl -fsSL https://drager.github.io/wasm-pack/installer/init.sh | sh \
+    && wasm-pack --version
 
 # Copy Rust Source
 COPY media-engine ./media-engine

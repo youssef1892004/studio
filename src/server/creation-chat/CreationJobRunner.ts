@@ -33,6 +33,8 @@ import {
   mapChatAttachmentsToBrandAssets,
 } from '@/lib/creation-chat/classic-director-adapter';
 import { SceneDirectorService, type GeneratedDirectorPlan } from '@/server/ai/director/SceneDirectorService';
+import { StudioDirectorProcessor } from '@/server/ai/director/StudioDirectorProcessor';
+import { VoiceUnavailableError } from '@/server/adapters/ElevenLabsAdapter';
 import { DirectorProjectBuilder } from '@/lib/director/director-project-builder';
 import {
   CreativeBrainError,
@@ -54,6 +56,7 @@ import {
   claimSpecificCreationJob,
   getCreationJobById,
   isCreationJobCancellationRequested,
+  listCreationJobsForProject,
   mergeProjectAiMetadataAtomic,
   persistClassicDirectorProjectBlocksAtomic,
   prepareRetryCreationJob,
@@ -62,6 +65,24 @@ import {
   requestCreationJobCancellation,
   updateCreationJobProgress,
 } from './creation-jobs-db';
+import { TargetedSceneCorrector } from '@/server/ai/creative-brain/TargetedSceneCorrector';
+import {
+  calculateVisionCostUsd,
+  createEmptyJobCostAccounting,
+  finalizeJobCostAccounting,
+  mergeJobCostAccounting,
+  type JobCostAccounting,
+} from '@/lib/creation-chat/cost-accounting';
+import {
+  prepareReservationForCreationJobRetry,
+  reconcileAllUnsettledAndAbandonedCreationJobs,
+  reconcileCreationJobBillingOnce,
+  verifyOrRecoverJobReservationBeforeExecution,
+} from '@/server/credits/background-job-billing';
+import {
+  extendCreditReservationExpiry,
+  releaseCredits,
+} from '@/server/credits/credits.service';
 
 const MAX_CONCURRENT_JOBS = 2;
 const WORKER_ID = `node_worker_${process.pid}_${crypto.randomBytes(3).toString('hex')}`;
@@ -72,6 +93,7 @@ const globalState = globalThis as unknown as {
   __muejamActiveCreationJobs?: Map<string, AbortController>;
   __muejamWorkerStarted?: boolean;
   __muejamWorkerInterval?: ReturnType<typeof setInterval>;
+  __muejamLastQueueClaimWarnAt?: number;
 };
 
 export const creationJobEvents: EventEmitter =
@@ -121,9 +143,10 @@ export class CreationJobRunner {
       void CreationJobRunner.pumpQueue();
     }, 600);
 
+    const pollIntervalMs = process.env.NODE_ENV === 'production' ? 15_000 : 45_000;
     globalState.__muejamWorkerInterval = setInterval(() => {
       void CreationJobRunner.pumpQueue();
-    }, 15_000);
+    }, pollIntervalMs);
   }
 
   /**
@@ -137,10 +160,18 @@ export class CreationJobRunner {
   }
 
   public static async cancelJob(jobId: string): Promise<CreationProductionJobRecord | null> {
-    const updated = await requestCreationJobCancellation(jobId);
+    let updated = await requestCreationJobCancellation(jobId);
     const ctrl = activeAbortControllers.get(jobId);
     if (ctrl) {
       ctrl.abort();
+    }
+    // If the job was still 'queued', it transitioned directly to terminal 'cancelled'
+    // without an active worker — immediately release its credit reservation.
+    if (updated?.status === 'cancelled') {
+      const reconciled = await reconcileCreationJobBillingOnce(jobId, WORKER_ID);
+      if (reconciled) {
+        updated = reconciled;
+      }
     }
     if (updated) {
       broadcastJobUpdate(updated);
@@ -151,6 +182,13 @@ export class CreationJobRunner {
   public static async retryJob(jobId: string): Promise<CreationProductionJobRecord | null> {
     const existing = await getCreationJobById(jobId);
     if (!existing) return null;
+    if (existing.status !== 'failed' && existing.status !== 'cancelled') {
+      return null;
+    }
+
+    // Phase 3: Reconcile prior reservation if needed & preserve/create valid reservation before requeue
+    const { nextBilling, createdNewReservation } =
+      await prepareReservationForCreationJobRetry(existing);
 
     // Retain previously completed steps, reset failed/running steps back to pending
     const resetSteps = existing.steps.map((s) => {
@@ -165,25 +203,37 @@ export class CreationJobRunner {
       };
     });
 
-    const retried = await prepareRetryCreationJob(jobId, resetSteps);
-    if (!retried) return null;
+    const nextInputPayload = {
+      ...(existing.inputPayload || {}),
+      billing: nextBilling,
+    };
 
-    // Reflect activeJobId cleanly on project metadata
-    try {
-      const blocks = await readProjectBlocksRawSql(retried.projectId);
-      const chat = blocks?.aiMetadata?.creationChat as CreationChatState | undefined;
-      if (chat) {
-        await mergeProjectAiMetadataAtomic(retried.projectId, {
-          creationChat: {
-            ...chat,
-            stage: retried.jobType === 'creative_analysis' ? 'analyzing' : 'producing',
-            activeJobId: retried.id,
-            lastJobId: retried.id,
-          },
-        });
+    const retried = await prepareRetryCreationJob(jobId, resetSteps, nextInputPayload);
+    if (!retried) {
+      if (createdNewReservation) {
+        await releaseCredits(nextBilling.reservationId, 'concurrent_retry_conflict');
       }
-    } catch (syncErr) {
-      console.warn('[CreationJobRunner] Non-fatal retry metadata sync warning:', syncErr);
+      return null;
+    }
+
+    // Reflect activeJobId cleanly on project metadata for Creation Chat jobs only
+    if (retried.jobType !== 'studio_director_generation') {
+      try {
+        const blocks = await readProjectBlocksRawSql(retried.projectId);
+        const chat = blocks?.aiMetadata?.creationChat as CreationChatState | undefined;
+        if (chat) {
+          await mergeProjectAiMetadataAtomic(retried.projectId, {
+            creationChat: {
+              ...chat,
+              stage: retried.jobType === 'creative_analysis' ? 'analyzing' : 'producing',
+              activeJobId: retried.id,
+              lastJobId: retried.id,
+            },
+          });
+        }
+      } catch (syncErr) {
+        console.warn('[CreationJobRunner] Non-fatal retry metadata sync warning:', syncErr);
+      }
     }
 
     broadcastJobUpdate(retried);
@@ -192,14 +242,35 @@ export class CreationJobRunner {
   }
 
   public static async pumpQueue(): Promise<void> {
+    // Reconcile crash-abandoned jobs & any terminal jobs with unsettled reservations on startup/poll
+    await reconcileAllUnsettledAndAbandonedCreationJobs().catch((err) => {
+      console.warn('[CreationJobRunner] Billing reconciliation sweep warning:', err);
+    });
+
     if (activeAbortControllers.size >= MAX_CONCURRENT_JOBS) return;
 
     while (activeAbortControllers.size < MAX_CONCURRENT_JOBS) {
       let claimed: CreationProductionJobRecord | null = null;
       try {
         claimed = await claimNextCreationJob(WORKER_ID, 90);
+        globalState.__muejamLastQueueClaimWarnAt = 0;
       } catch (err) {
-        console.warn('[CreationJobRunner] Queue claim check skipped:', err);
+        const now = Date.now();
+        const lastWarn = globalState.__muejamLastQueueClaimWarnAt || 0;
+        if (now - lastWarn >= 60_000) {
+          globalState.__muejamLastQueueClaimWarnAt = now;
+          const msg = err instanceof Error ? err.message : String(err);
+          const causeMsg =
+            err && typeof err === 'object' && 'cause' in err && (err as { cause?: unknown }).cause
+              ? (() => {
+                  const c = (err as { cause: unknown }).cause;
+                  return c instanceof Error ? c.message : String(c);
+                })()
+              : '';
+          console.warn(
+            `[CreationJobRunner] Queue claim check skipped: ${msg}${causeMsg ? ` (${causeMsg})` : ''}`
+          );
+        }
         return;
       }
       if (!claimed) break;
@@ -235,9 +306,62 @@ export class CreationJobRunner {
       });
     }
 
+    // Phase 2 & 3 Pre-Execution Billing Gate:
+    // A job must NEVER begin paid provider execution without an active confirmed reservation.
+    const reservationGate = await verifyOrRecoverJobReservationBeforeExecution(job);
+    if (!reservationGate.ok) {
+      const ts = nowIso();
+      steps = steps.map((s) =>
+        s.status === 'completed'
+          ? s
+          : { ...s, status: 'failed', endedAt: ts, errorMessage: reservationGate.errorMessage }
+      );
+      const blockedJob = await updateCreationJobProgress(job.id, {
+        status: 'failed',
+        steps,
+        completedAt: ts,
+        errorCode: reservationGate.errorCode,
+        errorMessage: reservationGate.errorMessage,
+        expectedWorkerId: WORKER_ID,
+      });
+      await CreationJobRunner.syncChatOnFailureOrCancel(job, 'failed', reservationGate.errorMessage);
+      if (blockedJob) broadcastJobUpdate(blockedJob);
+      activeAbortControllers.delete(job.id);
+      setImmediate(() => {
+        void CreationJobRunner.pumpQueue();
+      });
+      return;
+    }
+
+    const activeReservationId = reservationGate.reservationId;
+    job = {
+      ...job,
+      inputPayload: {
+        ...(job.inputPayload || {}),
+        billing: reservationGate.billing,
+      },
+    };
+
+    let currentCheckpoint: Record<string, any> | null = job.checkpoint
+      ? { ...job.checkpoint }
+      : null;
+    let leaseLost = false;
+    let jobFinalized = false;
+    let progressChain: Promise<CreationProductionJobRecord | null> = Promise.resolve(null);
+    let heartbeatTicks = 0;
+
     const leaseInterval = setInterval(async () => {
       try {
-        await renewCreationJobLease(job.id, WORKER_ID, 90);
+        const renewed = await renewCreationJobLease(job.id, WORKER_ID, 90);
+        if (!renewed) {
+          leaseLost = true;
+          controller.abort();
+          return;
+        }
+        heartbeatTicks += 1;
+        if (heartbeatTicks % 6 === 0) {
+          await extendCreditReservationExpiry(activeReservationId, 15).catch(() => false);
+        }
         const cancelReq = await isCreationJobCancellationRequested(job.id);
         if (cancelReq) {
           controller.abort();
@@ -247,32 +371,78 @@ export class CreationJobRunner {
       }
     }, 5000);
 
-    const commitProgress = async (patch: {
+    const commitProgress = (patch: {
       steps?: CreationJobStep[];
       currentStepKey?: CreationJobStepKey | null;
+      progressPercent?: number;
       checkpoint?: Record<string, any>;
-    }) => {
-      if (patch.steps) steps = patch.steps;
-      const pct = computeOverallJobProgress(steps);
-      const updated = await updateCreationJobProgress(job.id, {
-        steps,
-        currentStepKey: patch.currentStepKey ?? job.currentStepKey,
-        progressPercent: pct,
-        checkpoint: patch.checkpoint,
+    }): Promise<CreationProductionJobRecord | null> => {
+      const nextOp = progressChain.then(async () => {
+        if (leaseLost || jobFinalized || controller.signal.aborted) {
+          return null;
+        }
+        if (patch.steps) steps = patch.steps;
+        if (patch.checkpoint !== undefined) {
+          currentCheckpoint = patch.checkpoint
+            ? { ...(currentCheckpoint || {}), ...patch.checkpoint }
+            : null;
+          job = { ...job, checkpoint: currentCheckpoint };
+        }
+        const pct =
+          typeof patch.progressPercent === 'number'
+            ? Math.max(0, Math.min(99, Math.round(patch.progressPercent)))
+            : computeOverallJobProgress(steps);
+        if (patch.currentStepKey !== undefined) {
+          job = { ...job, currentStepKey: patch.currentStepKey };
+        }
+        const updated = await updateCreationJobProgress(job.id, {
+          steps,
+          currentStepKey: patch.currentStepKey ?? job.currentStepKey,
+          progressPercent: pct,
+          checkpoint: patch.checkpoint !== undefined ? currentCheckpoint : undefined,
+          expectedWorkerId: WORKER_ID,
+        });
+        if (updated) {
+          broadcastJobUpdate(updated);
+        }
+        return updated;
+      }).catch((err) => {
+        console.warn(`[CreationJobRunner] Progress commit warning for job ${job.id}:`, err);
+        return null;
       });
-      if (updated) {
-        broadcastJobUpdate(updated);
-      }
-      return updated;
+      progressChain = nextOp;
+      return nextOp;
     };
 
     try {
-      if (job.jobType === 'creative_analysis') {
+      const markTerminalReady = async () => {
+        await progressChain;
+        if (controller.signal.aborted || (await isCreationJobCancellationRequested(job.id))) {
+          throw new Error('JOB_CANCELLED');
+        }
+        jobFinalized = true;
+      };
+
+      if (job.jobType === 'studio_director_generation') {
+        await StudioDirectorProcessor.run({
+          job,
+          steps,
+          workerId: WORKER_ID,
+          signal: controller.signal,
+          commitProgress,
+          markTerminalReady,
+        });
+        const latestCompleted = await getCreationJobById(job.id);
+        if (latestCompleted) {
+          broadcastJobUpdate(latestCompleted);
+        }
+      } else if (job.jobType === 'creative_analysis') {
         await CreationJobRunner.runCreativeAnalysisJob({
           job,
           steps,
           signal: controller.signal,
           commitProgress,
+          markTerminalReady,
         });
       } else {
         await CreationJobRunner.runVideoProductionJob({
@@ -280,50 +450,90 @@ export class CreationJobRunner {
           steps,
           signal: controller.signal,
           commitProgress,
+          markTerminalReady,
         });
       }
     } catch (err: any) {
-      const isCancelled =
-        controller.signal.aborted ||
-        err instanceof CreativeBrainError && err.code === 'CANCELLED' ||
-        err?.message === 'JOB_CANCELLED';
+      await progressChain.catch(() => null);
+      jobFinalized = true;
+      if (!leaseLost) {
+        const isCancelled =
+          controller.signal.aborted ||
+          (err instanceof CreativeBrainError && err.code === 'CANCELLED') ||
+          err?.name === 'AbortError' ||
+          err?.code === 'CANCELLED' ||
+          err?.message === 'JOB_CANCELLED';
 
-      const ts = nowIso();
-      if (isCancelled) {
-        steps = steps.map((s) =>
-          s.status === 'running' ? { ...s, status: 'failed', endedAt: ts, errorMessage: 'Cancelled by user' } : s
-        );
-        const cancelledJob = await updateCreationJobProgress(job.id, {
-          status: 'cancelled',
-          steps,
-          completedAt: ts,
-          errorCode: 'CANCELLED',
-          errorMessage: 'Cancelled by user',
-        });
-        await CreationJobRunner.syncChatOnFailureOrCancel(job, 'cancelled', 'Cancelled by user');
-        if (cancelledJob) broadcastJobUpdate(cancelledJob);
-      } else {
-        const message = err?.message || 'Background execution failed unexpectedly.';
-        const activeKey =
-          steps.find((s) => s.status === 'running')?.key || job.currentStepKey || steps[0]?.key;
-        steps = steps.map((s) =>
-          s.status === 'running' || (s.key === activeKey && s.status === 'pending')
-            ? { ...s, status: 'failed', endedAt: ts, errorMessage: message }
-            : s
-        );
-        const failedJob = await updateCreationJobProgress(job.id, {
-          status: 'failed',
-          steps,
-          completedAt: ts,
-          errorCode: err?.code || 'JOB_EXECUTION_FAILED',
-          errorMessage: message,
-        });
-        await CreationJobRunner.syncChatOnFailureOrCancel(job, 'failed', message);
-        if (failedJob) broadcastJobUpdate(failedJob);
+        const ts = nowIso();
+        if (isCancelled) {
+          steps = steps.map((s) =>
+            s.status === 'running' ? { ...s, status: 'failed', endedAt: ts, errorMessage: 'Cancelled by user' } : s
+          );
+          const cancelledJob = await updateCreationJobProgress(job.id, {
+            status: 'cancelled',
+            steps,
+            checkpoint: currentCheckpoint,
+            completedAt: ts,
+            errorCode: 'CANCELLED',
+            errorMessage: 'Cancelled by user',
+            expectedWorkerId: WORKER_ID,
+          });
+          if (cancelledJob) {
+            await CreationJobRunner.syncChatOnFailureOrCancel(job, 'cancelled', 'Cancelled by user');
+            broadcastJobUpdate(cancelledJob);
+          }
+        } else {
+          const jobLocale = job.inputPayload?.uiLocale === 'en' ? 'en' : 'ar';
+          const isVoiceErr =
+            err instanceof VoiceUnavailableError ||
+            err?.name === 'VoiceUnavailableError' ||
+            err?.code === 'VOICE_UNAVAILABLE' ||
+            err?.code === 'VOICE_SLOTS_FULL' ||
+            err?.code === 'VOICE_NOT_FOUND';
+          const message = isVoiceErr
+            ? (jobLocale === 'ar' ? err?.messageAr : err?.messageEn) ||
+              err?.message ||
+              'Selected voice is unavailable.'
+            : err?.message || 'Background execution failed unexpectedly.';
+          const errorCode = isVoiceErr
+            ? err?.code || 'VOICE_UNAVAILABLE'
+            : err?.code || 'JOB_EXECUTION_FAILED';
+          const activeKey =
+            steps.find((s) => s.status === 'running')?.key || job.currentStepKey || steps[0]?.key;
+          steps = steps.map((s) =>
+            s.status === 'running' || (s.key === activeKey && s.status === 'pending')
+              ? { ...s, status: 'failed', endedAt: ts, errorMessage: message }
+              : s
+          );
+          const failedJob = await updateCreationJobProgress(job.id, {
+            status: 'failed',
+            steps,
+            checkpoint: currentCheckpoint,
+            completedAt: ts,
+            errorCode,
+            errorMessage: message,
+            expectedWorkerId: WORKER_ID,
+          });
+          if (failedJob) {
+            await CreationJobRunner.syncChatOnFailureOrCancel(job, 'failed', message);
+            broadcastJobUpdate(failedJob);
+          }
+        }
       }
     } finally {
       clearInterval(leaseInterval);
       activeAbortControllers.delete(job.id);
+      if (!leaseLost) {
+        // Settle or release reservation ONLY AFTER final output and terminal job state are persisted
+        try {
+          const reconciledJob = await reconcileCreationJobBillingOnce(job.id, WORKER_ID);
+          if (reconciledJob) {
+            broadcastJobUpdate(reconciledJob);
+          }
+        } catch (billErr) {
+          console.error(`[CreationJobRunner] Billing reconciliation error for job ${job.id}:`, billErr);
+        }
+      }
       setImmediate(() => {
         void CreationJobRunner.pumpQueue();
       });
@@ -339,6 +549,7 @@ export class CreationJobRunner {
       currentStepKey?: CreationJobStepKey | null;
       checkpoint?: Record<string, any>;
     }) => Promise<CreationProductionJobRecord | null>;
+    markTerminalReady?: () => Promise<void>;
   }) {
     const { job, signal, commitProgress } = params;
     let steps = [...params.steps];
@@ -440,30 +651,33 @@ export class CreationJobRunner {
         const classicLang: 'ar' | 'en' | 'auto' =
           briefInput.language === 'ar' || briefInput.language === 'en' ? briefInput.language : 'auto';
 
-        draftPlan = await SceneDirectorService.generateStoryboardDraft({
-          prompt: briefInput.brief,
-          targetDuration: Number(briefInput.durationSec) || 30,
-          aspectRatio: classicAspect,
-          stylePreset: 'cinematic',
-          language: classicLang,
-          projectId: job.projectId,
-          includeStockMedia: true,
-          brandAssets: mappedBrandAssets,
-          generateVisualFallbacks: true,
-          backgroundMusicUrl: userMusic?.url,
-          backgroundMusicName: userMusic?.name,
-          previousPlan: isClassicRevision ? payload.previousClassicPlan : undefined,
-          revisionFeedback: isClassicRevision ? String(payload.revisionFeedback || '') : undefined,
-        });
+        draftPlan = await SceneDirectorService.generateStoryboardDraft(
+          {
+            prompt: briefInput.brief,
+            targetDuration: Number(briefInput.durationSec) || 30,
+            aspectRatio: classicAspect,
+            stylePreset: 'cinematic',
+            language: classicLang,
+            projectId: job.projectId,
+            includeStockMedia: true,
+            brandAssets: mappedBrandAssets,
+            generateVisualFallbacks: true,
+            backgroundMusicUrl: userMusic?.url,
+            backgroundMusicName: userMusic?.name,
+            previousPlan: isClassicRevision ? payload.previousClassicPlan : undefined,
+            revisionFeedback: isClassicRevision ? String(payload.revisionFeedback || '') : undefined,
+          },
+          { signal }
+        );
 
         await commitProgress({
           checkpoint: {
-            ...(job.checkpoint || {}),
             completedClassicPlan: draftPlan,
           },
         });
       }
 
+      await params.markTerminalReady?.();
       const ts = nowIso();
       steps = steps.map((s) =>
         s.status === 'completed' ? s : { ...s, status: 'completed', progressPercent: 100, startedAt: s.startedAt || ts, endedAt: ts }
@@ -486,6 +700,7 @@ export class CreationJobRunner {
         steps,
         progressPercent: 100,
         completedAt: ts,
+        expectedWorkerId: WORKER_ID,
         resultSummary: {
           engine: 'classic_director',
           planId: draftPlan.planId,
@@ -504,6 +719,8 @@ export class CreationJobRunner {
 
     // Reuse completed plan from checkpoint if failure happened solely while persisting project state
     let generatedPlan: CreativeProductionPlan | null = job.checkpoint?.completedPlan || null;
+    let analysisCostAccounting: JobCostAccounting | null =
+      job.checkpoint?.completedAnalysisCostAccounting || null;
     let usedPlanCache = false;
     let singleSceneNumber: number | null = null;
     const isRevision = Boolean(payload.isRevision && payload.previousPlan && payload.revisionFeedback);
@@ -534,8 +751,26 @@ export class CreationJobRunner {
         fingerprint: planFingerprint,
       }).catch(() => null);
       if (cached?.plan) {
-        generatedPlan = cached.plan;
+        generatedPlan = {
+          ...cached.plan,
+          requestedDurationSec:
+            cached.plan.requestedDurationSec ?? briefInput.durationSec ?? cached.plan.totalDurationSec,
+        };
         usedPlanCache = true;
+        const hitAcc = createEmptyJobCostAccounting();
+        hitAcc.deepseek = {
+          calls: 0,
+          retries: 0,
+          promptTokens: generatedPlan.modelAttribution?.promptTokens ?? 0,
+          completionTokens: generatedPlan.modelAttribution?.completionTokens ?? 0,
+          reasoningTokens: generatedPlan.modelAttribution?.reasoningTokens ?? 0,
+          promptCacheHitTokens: 0,
+          promptCacheMissTokens: 0,
+          totalTokens: generatedPlan.modelAttribution?.totalTokens ?? 0,
+          planCacheHit: true,
+          costUsd: 0,
+        };
+        analysisCostAccounting = finalizeJobCostAccounting(hitAcc);
       }
     }
 
@@ -622,6 +857,21 @@ export class CreationJobRunner {
           result.telemetry?.promptCacheMissTokens ?? (generatedPlan.modelAttribution?.promptTokens ?? 0),
       };
       const costBreakdown = calculateDeepSeekCost(usagePayload);
+      const freshAcc = createEmptyJobCostAccounting();
+      freshAcc.deepseek = {
+        calls: result.telemetry?.providerCalls ?? result.attempts,
+        retries: result.telemetry?.retryCount ?? Math.max(0, result.attempts - 1),
+        promptTokens: usagePayload.prompt_tokens,
+        completionTokens: usagePayload.completion_tokens,
+        reasoningTokens:
+          result.telemetry?.reasoningTokens ?? generatedPlan.modelAttribution?.reasoningTokens ?? 0,
+        promptCacheHitTokens: usagePayload.prompt_cache_hit_tokens,
+        promptCacheMissTokens: usagePayload.prompt_cache_miss_tokens,
+        totalTokens: usagePayload.total_tokens,
+        planCacheHit: false,
+        costUsd: costBreakdown.totalCost,
+      };
+      analysisCostAccounting = finalizeJobCostAccounting(freshAcc);
       void recordAIUsage({
         userId: job.userId,
         projectId: job.projectId,
@@ -665,10 +915,14 @@ export class CreationJobRunner {
 
       await commitProgress({
         checkpoint: {
-          ...(job.checkpoint || {}),
           completedPlan: generatedPlan,
+          completedAnalysisCostAccounting: analysisCostAccounting,
         },
       });
+    }
+
+    if (!analysisCostAccounting) {
+      analysisCostAccounting = finalizeJobCostAccounting(createEmptyJobCostAccounting());
     }
 
     // Ensure final storyboard step is marked completed cleanly
@@ -678,6 +932,7 @@ export class CreationJobRunner {
         : { ...s, status: 'completed', progressPercent: 100, endedAt: s.endedAt || nowIso() }
     );
 
+    await params.markTerminalReady?.();
     const completedAt = nowIso();
     const storyboardSummary = buildFriendlyStoryboardView(generatedPlan, uiLocale);
 
@@ -698,14 +953,18 @@ export class CreationJobRunner {
       steps,
       progressPercent: 100,
       completedAt,
+      expectedWorkerId: WORKER_ID,
       resultSummary: {
         engine: 'creative_brain',
         planId: generatedPlan.planId,
         title: generatedPlan.title,
         sceneCount: generatedPlan.scenes.length,
+        requestedDurationSec: generatedPlan.requestedDurationSec ?? briefInput.durationSec,
         totalDurationSec: generatedPlan.totalDurationSec,
         requestedModel: generatedPlan.modelAttribution?.requestedModel,
         returnedModel: generatedPlan.modelAttribution?.returnedModel,
+        usedPlanCache,
+        costAccounting: analysisCostAccounting,
       },
     });
     if (completedJob) broadcastJobUpdate(completedJob);
@@ -720,6 +979,7 @@ export class CreationJobRunner {
       currentStepKey?: CreationJobStepKey | null;
       checkpoint?: Record<string, any>;
     }) => Promise<CreationProductionJobRecord | null>;
+    markTerminalReady?: () => Promise<void>;
   }) {
     const { job, signal, commitProgress } = params;
     let steps = [...params.steps];
@@ -766,9 +1026,66 @@ export class CreationJobRunner {
       };
       let builtResultForDb: any = job.checkpoint?.completedClassicBuilt || null;
 
+      const projectBlocksForVoice = await readProjectBlocksRawSql(job.projectId).catch(() => null);
+      const effectiveVoiceSettings =
+        payload.voiceSettings || projectBlocksForVoice?.aiMetadata?.voiceSettings || undefined;
+
       if (!builtSnapshot || !builtResultForDb) {
+        const classicUsageEvents: Array<{
+          operationId?: string;
+          attemptNumber: number;
+          kind: 'elevenlabs_tts' | 'flux_image';
+          sceneId?: string;
+          sceneIndex: number;
+          contentFingerprint?: string;
+          assetKey?: string;
+          text?: string;
+          reused?: boolean;
+        }> = Array.isArray(job.checkpoint?.classicUsageEvents)
+          ? [...job.checkpoint.classicUsageEvents]
+          : [];
+        const seenClassicOpIds = new Set<string>(
+          classicUsageEvents.map((e) => e.operationId).filter((id): id is string => Boolean(id))
+        );
+        const attemptNum = Number(job.inputPayload?.billing?.attemptNumber ?? job.retryCount ?? 0);
+
         const producedPlan = await SceneDirectorService.produceMediaForPlan({
           draftPlan,
+          jobId: job.id,
+          attemptNumber: attemptNum,
+          signal,
+          resumeCheckpoint: job.checkpoint?.classicDirectorCheckpoint || null,
+          onSceneCheckpoint: async (directorCheckpoint) => {
+            await commitProgress({
+              checkpoint: {
+                classicDirectorCheckpoint: directorCheckpoint,
+                classicUsageEvents: [...classicUsageEvents],
+              },
+            });
+          },
+          onProviderUsage: async (usageEv) => {
+            if (usageEv.reused) return;
+            if (usageEv.operationId && seenClassicOpIds.has(usageEv.operationId)) {
+              return;
+            }
+            if (usageEv.operationId) {
+              seenClassicOpIds.add(usageEv.operationId);
+            }
+            classicUsageEvents.push({
+              operationId: usageEv.operationId,
+              attemptNumber: attemptNum,
+              kind: usageEv.kind,
+              sceneId: usageEv.sceneId,
+              sceneIndex: usageEv.sceneIndex,
+              contentFingerprint: usageEv.contentFingerprint,
+              assetKey: usageEv.assetKey,
+              text: usageEv.text,
+              reused: false,
+            });
+            await commitProgress({
+              checkpoint: { classicUsageEvents: [...classicUsageEvents] },
+            });
+          },
           request: {
             prompt: draftPlan.aiMetadata?.generationPrompt || draftPlan.title,
             targetDuration: draftPlan.targetDuration,
@@ -779,6 +1096,11 @@ export class CreationJobRunner {
             includeStockMedia: payload.includeStockMedia !== false,
             generateVisualFallbacks: true,
             projectId: job.projectId,
+            voiceId: effectiveVoiceSettings?.defaultVoiceId,
+            voiceName: effectiveVoiceSettings?.defaultVoiceName,
+            voicePublicOwnerId: effectiveVoiceSettings?.defaultPublicOwnerId,
+            narrationControls: effectiveVoiceSettings?.narrationControls,
+            perSceneVoiceOverrides: effectiveVoiceSettings?.perSceneOverrides,
             brandAssets: mappedBrandAssets.length > 0 ? mappedBrandAssets : draftPlan.brandAssets,
             backgroundMusicUrl: userMusic?.url || draftPlan.musicPlan?.audioUrl,
             backgroundMusicName: userMusic?.name,
@@ -845,7 +1167,6 @@ export class CreationJobRunner {
 
         await commitProgress({
           checkpoint: {
-            ...(job.checkpoint || {}),
             completedClassicProduction: builtSnapshot,
             completedClassicBuilt: builtResultForDb,
             completedClassicCounts: summaryCounts,
@@ -853,6 +1174,7 @@ export class CreationJobRunner {
         });
       }
 
+      await params.markTerminalReady?.();
       const ts = nowIso();
       steps = steps.map((s) =>
         s.status === 'completed'
@@ -877,6 +1199,7 @@ export class CreationJobRunner {
         steps,
         progressPercent: 100,
         completedAt: ts,
+        expectedWorkerId: WORKER_ID,
         resultSummary: {
           engine: 'classic_director',
           planId: draftPlan.planId,
@@ -894,23 +1217,184 @@ export class CreationJobRunner {
     // -------------------------------------------------------------------------
     // Engine Branch B: AI Creative Brain Production & Scene Compilation
     // -------------------------------------------------------------------------
-    // Prefer passed plan or latest plan stored in project blocks_json
+    const blocksSnapshot = (await readProjectBlocksRawSql(job.projectId)) || {};
     let plan: CreativeProductionPlan | null = payload.plan || null;
     if (!plan) {
-      const blocks = await readProjectBlocksRawSql(job.projectId);
-      plan = blocks?.aiMetadata?.creativeProductionPlan || null;
+      plan = blocksSnapshot?.aiMetadata?.creativeProductionPlan || null;
     }
     if (!plan) {
       throw new Error('Missing CreativeProductionPlan for video production job.');
     }
 
+    const requestedDurationSec = Math.max(
+      5,
+      Number(
+        payload.requestedDurationSec ??
+          plan.requestedDurationSec ??
+          blocksSnapshot?.aiMetadata?.creationChat?.activeBrief?.durationSec ??
+          plan.totalDurationSec
+      ) || 30
+    );
+
     const userMusic = extractUserMusicAttachment(Array.isArray(payload.attachments) ? payload.attachments : []);
 
-    // Reuse completed compilation from checkpoint if previous attempt failed during final DB flush
+    // Lookup project jobs to aggregate prior DeepSeek planning cost & support single-scene repairs
+    const projectJobs = await listCreationJobsForProject(job.projectId, 20).catch(() => []);
+    const matchingAnalysisJob = projectJobs.find(
+      (j) =>
+        j.jobType === 'creative_analysis' &&
+        j.status === 'completed' &&
+        (j.resultSummary?.planId === plan?.planId || j.resultSummary?.costAccounting)
+    );
+    let analysisCostAccounting: JobCostAccounting | null =
+      (matchingAnalysisJob?.resultSummary?.costAccounting as JobCostAccounting | undefined) || null;
+    if (!analysisCostAccounting && plan.modelAttribution) {
+      const pTok = plan.modelAttribution.promptTokens || 0;
+      const cTok = plan.modelAttribution.completionTokens || 0;
+      const est = calculateDeepSeekCost({
+        prompt_tokens: pTok,
+        completion_tokens: cTok,
+        total_tokens: plan.modelAttribution.totalTokens || pTok + cTok,
+        prompt_cache_hit_tokens: 0,
+        prompt_cache_miss_tokens: pTok,
+      });
+      const baseAcc = createEmptyJobCostAccounting();
+      baseAcc.deepseek = {
+        calls: plan.modelAttribution.attempts || 1,
+        retries: Math.max(0, (plan.modelAttribution.attempts || 1) - 1),
+        promptTokens: pTok,
+        completionTokens: cTok,
+        reasoningTokens: plan.modelAttribution.reasoningTokens || 0,
+        promptCacheHitTokens: 0,
+        promptCacheMissTokens: pTok,
+        totalTokens: plan.modelAttribution.totalTokens || pTok + cTok,
+        planCacheHit: false,
+        costUsd: est.totalCost,
+      };
+      analysisCostAccounting = finalizeJobCostAccounting(baseAcc);
+    }
+
+    // Determine if this run is a targeted single-scene repair rather than full project regeneration
+    const explicitRepairIds: string[] = Array.isArray(payload.repairSceneIds)
+      ? payload.repairSceneIds.filter((s: any) => typeof s === 'string' && s.trim().length > 0)
+      : [];
+    const checkpointRepairIds: string[] = Array.isArray(job.checkpoint?.failingSceneIds)
+      ? job.checkpoint.failingSceneIds.filter((s: any) => typeof s === 'string' && s.trim().length > 0)
+      : [];
+    const repairSceneIdsToFix =
+      explicitRepairIds.length > 0 ? explicitRepairIds : checkpointRepairIds;
+
     let resolutionResult: {
       compiledProject: any;
       resolutionReport: any;
-    } | null = job.checkpoint?.completedProduction || null;
+      assetState?: any;
+    } | null = null;
+
+    if (repairSceneIdsToFix.length > 0) {
+      const sourceCheckpointJob =
+        job.checkpoint?.assetState && job.checkpoint?.completedProduction
+          ? job
+          : projectJobs.find((j) => j.checkpoint?.assetState && j.checkpoint?.completedProduction);
+
+      if (sourceCheckpointJob?.checkpoint?.assetState && sourceCheckpointJob?.checkpoint?.completedProduction) {
+        const prevProd = sourceCheckpointJob.checkpoint.completedProduction;
+        const prevAssetState = sourceCheckpointJob.checkpoint.assetState;
+        const repairHints: Record<string, string> = {
+          ...(payload.repairHintsByScene || {}),
+        };
+        const prevRecs: Record<string, any> =
+          sourceCheckpointJob.checkpoint.recommendedRepairsByScene ||
+          prevProd.compiledProject?.qualityGate?.recommendedRepairsByScene ||
+          {};
+        for (const sid of repairSceneIdsToFix) {
+          if (!prevRecs[sid]) prevRecs[sid] = 'regenerate_scene_visual';
+          if (!repairHints[sid]) {
+            const targetScene = plan.scenes.find((s: any) => s.sceneId === sid);
+            const isBrandReveal =
+              targetScene?.artDirection?.compositionRole === 'brand_reveal' ||
+              targetScene?.sceneNumber === plan.scenes.length;
+            repairHints[sid] = isBrandReveal
+              ? 'Ultra-clean dark obsidian glass architectural backdrop plate ONLY with subtle emerald/cyan rim light and empty smooth center surface, ZERO fake logos, ZERO emblems, ZERO baked-in text, ZERO placeholder blur.'
+              : 'Regenerate clean physical architectural or product visual plate from scratch with zero baked-in text or placeholder blur.';
+          }
+        }
+
+        const repaired = await TargetedSceneCorrector.applyTargetedRepairs({
+          plan,
+          compiledProject: prevProd.compiledProject,
+          failingSceneIds: repairSceneIdsToFix,
+          recommendedRepairsByScene: prevRecs,
+          repairNotesByScene: repairHints,
+          requestedDurationSec,
+          sceneVisualAudits: prevAssetState.sceneVisualAudits,
+          resolvedAssets: prevAssetState.resolvedAssets,
+          resolvedSceneBackdrops: prevAssetState.resolvedSceneBackdrops,
+          resolvedSceneMotionVideos: prevAssetState.resolvedSceneMotionVideos,
+          resolvedVoiceovers: prevAssetState.resolvedVoiceovers,
+          resolvedSfx: prevAssetState.resolvedSfx,
+          resolvedMusic: prevAssetState.resolvedMusic,
+        });
+
+        plan = repaired.plan;
+        const deltaAcc = createEmptyJobCostAccounting();
+        deltaAcc.imageGeneration.generatedCount = repaired.repairCostDelta.generatedImages;
+        deltaAcc.imageGeneration.regeneratedCount = repaired.repairCostDelta.regeneratedImages;
+        deltaAcc.imageGeneration.costUsd = repaired.repairCostDelta.imageCostUsd;
+        deltaAcc.vision = {
+          calls: repaired.repairCostDelta.visionCalls,
+          promptTokens: repaired.repairCostDelta.visionPromptTokens,
+          completionTokens: repaired.repairCostDelta.visionCompletionTokens,
+          totalTokens: repaired.repairCostDelta.visionTotalTokens,
+          costUsd: repaired.repairCostDelta.visionCostUsd || calculateVisionCostUsd(
+            repaired.repairCostDelta.visionPromptTokens,
+            repaired.repairCostDelta.visionCompletionTokens
+          ),
+        };
+
+        const mergedProdCost = mergeJobCostAccounting(
+          prevProd.resolutionReport?.costAccounting,
+          deltaAcc
+        );
+
+        const nextAssetState = {
+          ...prevAssetState,
+          resolvedAssets: repaired.workingAssets,
+          resolvedSceneBackdrops: repaired.workingBackdrops,
+          sceneVisualAudits: repaired.workingVisualAudits,
+        };
+        const nextReport = {
+          ...prevProd.resolutionReport,
+          planId: repaired.plan.planId,
+          qualityGate: repaired.compiledProject.qualityGate,
+          costAccounting: mergedProdCost,
+          summary: {
+            ...(prevProd.resolutionReport?.summary || {}),
+            preRenderPassed: repaired.preRenderReport.passed,
+            preRenderScore: repaired.preRenderReport.score,
+            audioAuditPassed: repaired.compiledProject.audioAudit?.passed,
+            warnings: Array.from(
+              new Set([...(prevProd.resolutionReport?.summary?.warnings || []), ...repaired.notes])
+            ),
+          },
+        };
+        resolutionResult = {
+          compiledProject: repaired.compiledProject,
+          resolutionReport: nextReport,
+          assetState: nextAssetState,
+        };
+      }
+    }
+
+    // Reuse completed passing checkpoint if failure happened solely during final DB flush
+    if (
+      !resolutionResult &&
+      job.checkpoint?.completedProduction?.compiledProject?.qualityGate?.readyForDelivery === true
+    ) {
+      resolutionResult = {
+        ...job.checkpoint.completedProduction,
+        assetState: job.checkpoint.assetState,
+      };
+    }
 
     if (!resolutionResult) {
       if (steps.some((s) => s.key === 'searching_visual_assets')) {
@@ -924,13 +1408,21 @@ export class CreationJobRunner {
       }
 
       let activeAssetCheckpoint = job.checkpoint?.assetResolutionCheckpoint || null;
+      const effectiveVoiceSettings =
+        payload.voiceSettings || blocksSnapshot?.aiMetadata?.voiceSettings || undefined;
 
       resolutionResult = await CreativeAssetIntelligenceService.resolveAndCompilePlan(plan, {
         projectId: job.projectId,
+        requestedDurationSec,
         includeStockMedia: payload.includeStockMedia !== false,
         includeSfx: payload.includeSfx !== false,
         generateVoiceover: payload.generateVoiceover !== false,
         adjustDurationToVoiceover: true,
+        voiceId: effectiveVoiceSettings?.defaultVoiceId,
+        voiceName: effectiveVoiceSettings?.defaultVoiceName,
+        voicePublicOwnerId: effectiveVoiceSettings?.defaultPublicOwnerId,
+        narrationControls: effectiveVoiceSettings?.narrationControls,
+        perSceneVoiceOverrides: effectiveVoiceSettings?.perSceneOverrides,
         userMusicUrl: userMusic?.url,
         userMusicTitle: userMusic?.name,
         userMusicDurationSec: userMusic?.durationSec,
@@ -967,7 +1459,7 @@ export class CreationJobRunner {
               steps,
               currentStepKey: ev.progressPercent >= 100 ? 'motion_and_camera' : 'searching_visual_assets',
               checkpoint: ev.checkpoint
-                ? { ...(job.checkpoint || {}), assetResolutionCheckpoint: ev.checkpoint }
+                ? { assetResolutionCheckpoint: ev.checkpoint }
                 : undefined,
             });
           } else if (ev.phase === 'sfx' && steps.some((s) => s.key === 'generating_sfx')) {
@@ -1027,24 +1519,94 @@ export class CreationJobRunner {
               status: 'running',
               startedAt: ts,
               progressPercent: 50,
-              detailAr: 'حفظ النتائج وتجهيز المعاينة...',
-              detailEn: 'Saving assets and preparing player preview...',
+              detailAr: 'فحص جودة المشاهد وحفظ النتائج...',
+              detailEn: 'Checking scene visual quality & saving project state...',
             }));
             await commitProgress({ steps, currentStepKey: 'preparing_preview' });
           }
         },
       });
-
-      await commitProgress({
-        checkpoint: {
-          ...(job.checkpoint || {}),
-          completedProduction: resolutionResult,
-        },
-      });
     }
 
-    const { compiledProject, resolutionReport } = resolutionResult;
+    const { compiledProject, resolutionReport, assetState } = resolutionResult;
+    const combinedCostAccounting = mergeJobCostAccounting(
+      analysisCostAccounting,
+      resolutionReport?.costAccounting
+    );
+
+    const qualityGate = compiledProject?.qualityGate || resolutionReport?.qualityGate;
+    const audioPassed = compiledProject?.audioAudit?.passed !== false;
+    const readyForDelivery =
+      (qualityGate ? qualityGate.readyForDelivery && qualityGate.passed : true) && audioPassed;
+
+    await commitProgress({
+      checkpoint: {
+        completedProduction: { compiledProject, resolutionReport },
+        ...(assetState ? { assetState } : {}),
+        failingSceneIds: qualityGate?.failingSceneIds || [],
+        recommendedRepairsByScene: qualityGate?.recommendedRepairsByScene || {},
+        unresolvedCriticalDefects: qualityGate?.unresolvedCriticalDefects || [],
+      },
+    });
+
     const ts = nowIso();
+    if (!readyForDelivery) {
+      const failingNums = (qualityGate?.unresolvedCriticalDefects || [])
+        .map((d: any) => (d.sceneNumber > 0 ? `#${d.sceneNumber}` : null))
+        .filter(Boolean);
+      const uniqueNumsStr = Array.from(new Set(failingNums)).join(', ');
+      const friendlyBlockerMsg =
+        uiLocale === 'ar'
+          ? `توقّف تجهيز الفيديو النهائي لأن ${uniqueNumsStr ? `المشهد (${uniqueNumsStr})` : 'أحد المشاهد'} يحتوي على خلل بصري أو صوتي حرج لم يُعالج بعد. اضغط "إعادة المحاولة" لإصلاح المشهد المتأثر فقط دون إعادة إنشاء المشروع بالكامل.`
+          : `Final delivery was paused because ${uniqueNumsStr ? `scene(s) ${uniqueNumsStr}` : 'one or more scenes'} still has an unresolved critical quality defect. Retry to repair only the affected scene(s).`;
+
+      steps = withStepPatch(steps, 'preparing_preview', (s) => ({
+        ...s,
+        status: 'failed',
+        endedAt: ts,
+        progressPercent: 95,
+        detailAr: friendlyBlockerMsg,
+        detailEn: friendlyBlockerMsg,
+      }));
+
+      await CreationJobRunner.persistBlockedQualityResultToProject({
+        projectId: job.projectId,
+        jobId: job.id,
+        plan,
+        compiledProject,
+        costAccounting: combinedCostAccounting,
+        message: friendlyBlockerMsg,
+      });
+
+      const failedJob = await updateCreationJobProgress(job.id, {
+        status: 'failed',
+        currentStepKey: 'preparing_preview',
+        steps,
+        progressPercent: 95,
+        completedAt: ts,
+        expectedWorkerId: WORKER_ID,
+        errorCode: 'CRITICAL_VISUAL_DEFECT_UNRESOLVED',
+        errorMessage: friendlyBlockerMsg,
+        resultSummary: {
+          engine: 'creative_brain',
+          planId: plan.planId,
+          sceneCount: compiledProject.scenes.length,
+          requestedDurationSec,
+          totalDurationSec: compiledProject.totalDurationSec,
+          qualityGatePassed: false,
+          readyForDelivery: false,
+          preRenderScore: qualityGate?.score ?? 0,
+          failingSceneIds: qualityGate?.failingSceneIds || [],
+          unresolvedCriticalDefects: qualityGate?.unresolvedCriticalDefects || [],
+          repairableSingleSceneOnly: true,
+          costAccounting: combinedCostAccounting,
+        },
+      });
+      if (failedJob) broadcastJobUpdate(failedJob);
+      return;
+    }
+
+    await params.markTerminalReady?.();
     steps = steps.map((s) =>
       s.status === 'completed' ? s : { ...s, status: 'completed', progressPercent: 100, startedAt: s.startedAt || ts, endedAt: ts }
     );
@@ -1056,6 +1618,7 @@ export class CreationJobRunner {
       plan,
       compiledProject,
       resolutionReport,
+      costAccounting: combinedCostAccounting,
       uiLocale,
     });
 
@@ -1065,14 +1628,21 @@ export class CreationJobRunner {
       steps,
       progressPercent: 100,
       completedAt: ts,
+      expectedWorkerId: WORKER_ID,
       resultSummary: {
         engine: 'creative_brain',
         planId: plan.planId,
         sceneCount: compiledProject.scenes.length,
+        requestedDurationSec,
         totalDurationSec: compiledProject.totalDurationSec,
+        qualityGatePassed: true,
+        readyForDelivery: true,
+        preRenderScore: qualityGate?.score ?? resolutionReport?.summary?.preRenderScore ?? 100,
+        voiceoverCoveragePercent: compiledProject.audioAudit?.voiceoverCoveragePercent ?? 100,
         realVisualsBound: resolutionReport.summary?.realVisualsBound || 0,
         voiceoversGenerated: resolutionReport.summary?.voiceoversGenerated || 0,
         sfxBound: resolutionReport.summary?.sfxBound || 0,
+        costAccounting: combinedCostAccounting,
       },
     });
     if (completedJob) broadcastJobUpdate(completedJob);
@@ -1168,6 +1738,7 @@ export class CreationJobRunner {
     plan?: CreativeProductionPlan;
     compiledProject?: any;
     resolutionReport?: any;
+    costAccounting?: JobCostAccounting;
     classicPlan?: GeneratedDirectorPlan;
     classicProduction?: ClassicDirectorProductionSnapshot;
     classicBuiltResult?: any;
@@ -1261,6 +1832,7 @@ export class CreationJobRunner {
         activeCreationEngine: 'creative_brain',
         creativeProductionPlan: params.plan,
         compiledCreativeProject: params.compiledProject,
+        ...(params.costAccounting ? { lastJobCostAccounting: params.costAccounting } : {}),
         creationChat: {
           ...existingChat,
           selectedEngine: 'creative_brain',
@@ -1277,19 +1849,66 @@ export class CreationJobRunner {
     }
   }
 
+  private static async persistBlockedQualityResultToProject(params: {
+    projectId: string;
+    jobId: string;
+    plan: CreativeProductionPlan;
+    compiledProject: any;
+    costAccounting?: JobCostAccounting;
+    message: string;
+  }) {
+    const blocks = (await readProjectBlocksRawSql(params.projectId)) || {};
+    const existingMeta = blocks.aiMetadata || {};
+    const existingChat: CreationChatState = existingMeta.creationChat || {
+      version: '1.0',
+      stage: 'awaiting_approval',
+      selectedEngine: 'creative_brain',
+      attachments: [],
+      messages: [],
+    };
+    const msgId = `msg_quality_block_${params.jobId}`;
+    const alreadyHasMsg = existingChat.messages.some((m) => m.id === msgId);
+    const errMsg: CreationChatMessage = {
+      id: msgId,
+      role: 'assistant',
+      kind: 'error',
+      engine: 'creative_brain',
+      content: params.message,
+      createdAt: nowIso(),
+      planId: params.plan.planId,
+      jobId: params.jobId,
+    };
+    await mergeProjectAiMetadataAtomic(params.projectId, {
+      activeCreationEngine: 'creative_brain',
+      creativeProductionPlan: params.plan,
+      compiledCreativeProject: params.compiledProject,
+      ...(params.costAccounting ? { lastJobCostAccounting: params.costAccounting } : {}),
+      creationChat: {
+        ...existingChat,
+        selectedEngine: 'creative_brain',
+        stage: 'awaiting_approval',
+        activeJobId: undefined,
+        lastJobId: params.jobId,
+        messages: alreadyHasMsg ? existingChat.messages : [...existingChat.messages, errMsg],
+      },
+    });
+  }
+
   private static async syncChatOnFailureOrCancel(
     job: CreationProductionJobRecord,
     outcome: 'failed' | 'cancelled',
     errorText: string
   ) {
+    if (job.jobType === 'studio_director_generation') return;
     try {
       const blocks = await readProjectBlocksRawSql(job.projectId);
       const existingChat = blocks?.aiMetadata?.creationChat as CreationChatState | undefined;
       if (!existingChat) return;
 
       const uiLocale = job.inputPayload?.uiLocale === 'en' ? 'en' : 'ar';
+      const existingCompiled = blocks?.aiMetadata?.compiledCreativeProject;
       const fallbackStage =
-        blocks?.aiMetadata?.compiledCreativeProject
+        existingCompiled && existingCompiled.qualityGate?.readyForDelivery !== false
           ? 'ready'
           : blocks?.aiMetadata?.creativeProductionPlan
             ? 'awaiting_approval'

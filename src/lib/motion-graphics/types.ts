@@ -14,7 +14,8 @@ export type MotionElementType =
   | 'region'
   | 'container'
   | 'icon'
-  | 'waveform';
+  | 'waveform'
+  | 'procedural_fx';
 
 export type ShapeKind = 'rectangle' | 'circle' | 'pill' | 'line';
 
@@ -299,6 +300,10 @@ export interface MotionElement {
   aspectRatioLocked?: boolean;
   isLocked?: boolean;
   hidden?: boolean;
+  depthFactor?: number;
+  mixBlendMode?: string;
+  fxKind?: string;
+  fxConfig?: Record<string, any>;
 
   // Keyframe sequences (Phase 7D.4)
   keyframes?: MotionKeyframe[];

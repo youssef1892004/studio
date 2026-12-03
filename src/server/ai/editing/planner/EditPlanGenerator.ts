@@ -10,6 +10,12 @@ import { SignalAggregator } from '../signals/SignalAggregator';
 import { SceneAnalyzer } from '../signals/SceneAnalyzer';
 import { CreativeIntentEngine } from './CreativeIntentEngine';
 import { PlacementCalculator } from '../execution/PlacementCalculator';
+import { RawFootageVisualAnalyzer } from '../signals/RawFootageVisualAnalyzer';
+import { CREATIVE_PLAN_CONTRACT_VERSION, type CreativePlanContract } from '@/lib/creative-plan-contract';
+
+function cleanText(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
 
 /**
  * Edit Plan Generator (Full-Video Intelligence Upgrade)
@@ -26,6 +32,15 @@ export class EditPlanGenerator {
     const { project, videoTrackItems = [], density = 'balanced' } = request;
     const projectId = request.projectId || project?.id || 'proj_unknown';
 
+    // Bounded visual pass over project source clips. Unsupported media or provider
+    // failures are explicit and keep the existing transcript-only planner usable.
+    const visualAnalysis = await RawFootageVisualAnalyzer.analyze({
+      project,
+      videoTrackItems,
+      transcriptText: request.transcriptText,
+      enabled: request.includeVisualEvidence,
+    });
+
     // 1. Signal Aggregation (Deterministic speech timing, clips, silences, boundary gaps)
     const signals = SignalAggregator.aggregate({
       project,
@@ -38,6 +53,16 @@ export class EditPlanGenerator {
     // 2. Semantic Scene Analysis with Full-Video Diagnostics
     const sceneDiagnostics = await SceneAnalyzer.analyzeWithDiagnostics(signals);
     const scenes = sceneDiagnostics.scenes;
+    for (const observation of visualAnalysis.observations) {
+      const scene = scenes.find((candidate) => observation.timelineTime >= candidate.start && observation.timelineTime <= candidate.end);
+      if (!scene) continue;
+      scene.visualOpportunities = Array.from(new Set([
+        ...scene.visualOpportunities,
+        ...observation.objects,
+        ...observation.tags,
+      ])).slice(0, 16);
+      scene.summary = [scene.summary, `Observed source footage: ${observation.description}`].filter(Boolean).join(' ');
+    }
     signals.scenes = scenes;
 
     // 3. Creative Intent Evaluation & Temporal Concept Mapping
@@ -82,6 +107,13 @@ export class EditPlanGenerator {
 
       validSuggestions.push(s);
     }
+    for (const suggestion of validSuggestions) {
+      if (!suggestion.sceneId) continue;
+      const scene = scenes.find((candidate) => candidate.id === suggestion.sceneId);
+      if (!scene) continue;
+      const matching = visualAnalysis.observations.filter((observation) => observation.timelineTime >= scene.start && observation.timelineTime <= scene.end);
+      if (matching.length) suggestion.evidence.visualObservations = matching;
+    }
 
     // 5. Build Deterministic Coverage Report (Distinguishes transcript coverage vs visual density)
     const coverageReport = this.buildCoverageReport(signals, sceneDiagnostics);
@@ -95,8 +127,71 @@ export class EditPlanGenerator {
     const otherCount = validSuggestions.length - (brollCount + sfxCount + transitionCount);
 
     const planId = `plan_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const creativePlanContract: CreativePlanContract = {
+      contractVersion: CREATIVE_PLAN_CONTRACT_VERSION,
+      source: 'raw_footage',
+      sourcePlanId: planId,
+      direction: {
+        creativeIntent: cleanText(project?.creativeBrief || project?.script_text || request.transcriptText),
+        targetAudience: null,
+        narrativeArc: null,
+        pacingStrategy: density,
+        emotionalProgression: null,
+        visualDiversityStrategy: 'Use observed footage details only as scene-specific grounding alongside transcript timing.',
+        rationale: visualAnalysis.status === 'analyzed' ? 'Raw footage was sampled with source-time provenance.' : 'Transcript-only planning; visual observations unavailable.',
+      },
+      scenes: scenes.map((scene) => {
+        const sceneSuggestions = validSuggestions.filter((suggestion) => suggestion.sceneId === scene.id);
+        const observations = visualAnalysis.observations.filter((observation) => observation.timelineTime >= scene.start && observation.timelineTime <= scene.end);
+        return {
+          sceneId: scene.id,
+          narrativeBeatId: `beat:${scene.id}`,
+          beatRelationship: null,
+          purpose: scene.summary || scene.topic,
+          coreMessage: scene.topic,
+          creativeRationale: null,
+          visualConcept: [...new Set([...scene.entities, ...scene.visualOpportunities])].join(', ') || null,
+          durationSec: Math.max(0, scene.end - scene.start),
+          durationRationale: null,
+          shotContinuity: null,
+          movementInstructions: null,
+          transition: null,
+          assetDecisionIds: sceneSuggestions.map((suggestion) => `${planId}:${suggestion.id}`),
+          timelineMapping: null,
+          groundingEvidence: {
+            transcriptSpans: sceneSuggestions.map((suggestion) => ({ startSec: suggestion.evidence.start, endSec: suggestion.evidence.end, text: suggestion.evidence.text })),
+            visualObservations: observations.map((observation) => ({
+              observationId: observation.id,
+              assetId: observation.assetId,
+              sourceReference: observation.sourceUrl,
+              sourceTimeSec: observation.sourceTime,
+              timelineTimeSec: observation.timelineTime,
+              description: observation.description,
+              confidence: observation.confidence,
+            })),
+          },
+        };
+      }),
+      assetDecisions: validSuggestions.map((suggestion) => {
+        const observation = suggestion.evidence.visualObservations?.[0];
+        return {
+          decisionId: `${planId}:${suggestion.id}`,
+          sceneId: suggestion.sceneId || null,
+          assetType: suggestion.type,
+          selectedAssetId: null,
+          origin: observation ? 'uploaded_footage' : 'unknown',
+          status: 'planned',
+          rationale: suggestion.reason || null,
+          provider: null,
+          providerAssetId: null,
+          sourceReference: observation?.sourceUrl || null,
+          license: null,
+        };
+      }),
+      timelineItemIds: [],
+    };
 
-    return {
+    const planObj: EditPlan & { _usedLlm?: boolean } = {
       version: '1.0',
       id: planId,
       projectId,
@@ -107,6 +202,8 @@ export class EditPlanGenerator {
       suggestions: validSuggestions,
       coverageReport,
       temporalConceptMap,
+      visualAnalysis,
+      creativePlanContract,
       summary: {
         totalSuggestions: validSuggestions.length,
         brollCount,
@@ -119,6 +216,11 @@ export class EditPlanGenerator {
         unverifiedGapsCount,
       },
     };
+    Object.defineProperty(planObj, '_usedLlm', {
+      value: Boolean(sceneDiagnostics.usedLlm),
+      enumerable: false,
+    });
+    return planObj;
   }
 
   /**

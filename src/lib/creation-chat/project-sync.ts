@@ -15,6 +15,11 @@ import {
   parseTimelineFromBlocksJson,
 } from '@/components/studio/studio-page/utils/projectLoading';
 import { resolveChatMediaDisplayUrl } from '@/lib/creation-chat/chat-helpers';
+import {
+  deduplicateChatAttachments,
+  findMatchingAnalysis,
+  normalizeMediaUrlForIdentity,
+} from '@/lib/creation-chat/asset-dedup';
 import type {
   AssetVisionAnalysis,
   ClassicDirectorProductionSnapshot,
@@ -23,6 +28,8 @@ import type {
   CreationChatState,
   Project,
   ProjectAIMetadata,
+  ProjectAssetRegistryEntry,
+  ProjectVoiceSettings,
 } from '@/lib/types';
 import type { CreativeProductionPlan } from '@/lib/creative-brain/types';
 import type { CompiledCreativeProject } from '@/lib/creative-brain/compiler/types';
@@ -37,6 +44,7 @@ export interface HydratedCreationProject {
   compiledCreativeProject: CompiledCreativeProject | null;
   classicDirectorPlan: Record<string, any> | null;
   classicDirectorProduction: ClassicDirectorProductionSnapshot | null;
+  voiceSettings: ProjectVoiceSettings | null;
   assetAnalyses: Record<string, AssetVisionAnalysis>;
   existingProjectAssets: CreationChatAttachment[];
   excludedAssetIds: string[];
@@ -114,46 +122,72 @@ function normalizeHasuraAssetRows(
     video_url?: string[];
     voice_url?: string[];
   }>,
-  analyses: Record<string, AssetVisionAnalysis>
+  analyses: Record<string, AssetVisionAnalysis>,
+  registryByHash?: Record<string, ProjectAssetRegistryEntry>
 ): CreationChatAttachment[] {
-  const items: CreationChatAttachment[] = [];
-  const seenUrls = new Set<string>();
+  const hashByAssetId = new Map<string, ProjectAssetRegistryEntry>();
+  const hashByUrl = new Map<string, ProjectAssetRegistryEntry>();
+  for (const reg of Object.values(registryByHash || {})) {
+    if (reg?.assetId) hashByAssetId.set(reg.assetId, reg);
+    const norm = normalizeMediaUrlForIdentity(reg?.url);
+    if (norm) hashByUrl.set(norm, reg);
+  }
+
+  const rawItems: CreationChatAttachment[] = [];
 
   for (const row of rows) {
     const processList = (urls: string[] | undefined, mediaType: 'image' | 'video' | 'audio') => {
       for (const u of urls || []) {
-        if (!u || seenUrls.has(u)) continue;
-        seenUrls.add(u);
-        const filename = u.split('/').pop()?.split('?')[0] || `${mediaType}-${row.id.slice(0, 6)}`;
-        const analysis = analyses[row.id];
+        if (!u) continue;
+        const normUrl = normalizeMediaUrlForIdentity(u);
+        const reg = hashByAssetId.get(row.id) || (normUrl ? hashByUrl.get(normUrl) : undefined);
+        const analysis = findMatchingAnalysis({
+          analyses,
+          assetId: row.id,
+          assetUrl: u,
+          contentHash: reg?.contentHash,
+        });
+        const contentHash = reg?.contentHash || analysis?.contentHash;
+        const filename =
+          reg?.name ||
+          analysis?.assetName ||
+          u.split('/').pop()?.split('?')[0] ||
+          `${mediaType}-${row.id.slice(0, 6)}`;
         const role =
           mediaType === 'video'
             ? 'main_footage'
             : mediaType === 'audio'
               ? 'voiceover'
-              : analysis?.detectedRole === 'logo' || /logo/i.test(filename)
-                ? 'logo'
-                : analysis?.detectedRole === 'screenshot'
-                  ? 'ui_screenshot'
-                  : 'supporting_visual';
+              : reg?.role ||
+                (analysis?.detectedRole === 'logo' || /logo/i.test(filename)
+                  ? 'logo'
+                  : analysis?.detectedRole === 'screenshot'
+                    ? 'ui_screenshot'
+                    : 'supporting_visual');
 
-        items.push({
+        rawItems.push({
           id: row.id,
           assetId: row.id,
-          name: analysis?.assetName || filename,
+          contentHash,
+          analysisVersion: analysis?.modelVersion,
+          sourceOrigin: 'project_library',
+          name: filename,
           url: u,
           previewUrl: resolveChatMediaDisplayUrl(u),
           mimeType:
-            mediaType === 'image'
+            reg?.mimeType ||
+            (mediaType === 'image'
               ? 'image/png'
               : mediaType === 'video'
                 ? 'video/mp4'
-                : 'audio/mpeg',
+                : 'audio/mpeg'),
           mediaType,
           role,
+          sizeBytes: reg?.sizeBytes,
+          createdAt: reg?.createdAt || analysis?.analyzedAt,
           status: 'ready',
           analysisStage: 'ready',
-          analysis,
+          analysis: analysis || undefined,
         });
       }
     };
@@ -163,30 +197,35 @@ function normalizeHasuraAssetRows(
     processList(row.voice_url, 'audio');
   }
 
-  return items;
+  return deduplicateChatAttachments(rawItems);
 }
 
-function getAttachmentMatchKeys(att: Pick<CreationChatAttachment, 'id' | 'assetId' | 'url'>): string[] {
+function getAttachmentMatchKeys(
+  att: Pick<CreationChatAttachment, 'id' | 'assetId' | 'contentHash' | 'url'>
+): string[] {
   const keys: string[] = [];
+  if (att.contentHash) keys.push(`hash:${att.contentHash.trim().toLowerCase()}`);
   if (att.id) keys.push(att.id);
   if (att.assetId) keys.push(att.assetId);
-  if (att.url && !att.url.startsWith('blob:')) keys.push(att.url);
+  const normUrl = normalizeMediaUrlForIdentity(att.url);
+  if (normUrl) keys.push(normUrl);
   return keys;
 }
 
 /**
  * Reconciles composer-tray attachments across Hasura `Voice_Studio_Asset` rows and persisted `creationChat`:
+ * - Deduplicates identically hashed files across existing DB assets and saved draft attachments.
  * - Any attachment explicitly deleted pre-send (`excludedAssetIds`) never comes back.
  * - Any attachment already submitted inside `messages[].attachments` remains inside message history and is omitted from the composer tray.
- * - Pre-existing Studio assets (not deleted or sent) remain available in the composer tray alongside active draft uploads.
  */
 export function reconcileHydratedCreationAttachments(params: {
   savedChat?: CreationChatState | null;
   existingProjectAssets: CreationChatAttachment[];
   excludedAssetIds?: string[];
   assetAnalyses: Record<string, AssetVisionAnalysis>;
+  projectAssetRegistry?: Record<string, ProjectAssetRegistryEntry>;
 }): CreationChatAttachment[] {
-  const { savedChat, existingProjectAssets, excludedAssetIds, assetAnalyses } = params;
+  const { savedChat, existingProjectAssets, excludedAssetIds, assetAnalyses, projectAssetRegistry } = params;
   const excludedSet = new Set((excludedAssetIds || []).filter(Boolean));
   const alreadySentSet = new Set<string>();
 
@@ -198,29 +237,49 @@ export function reconcileHydratedCreationAttachments(params: {
     }
   }
 
-  const isOmitted = (att: Pick<CreationChatAttachment, 'id' | 'assetId' | 'url'>): boolean =>
-    getAttachmentMatchKeys(att).some((k) => excludedSet.has(k) || alreadySentSet.has(k));
+  const isOmitted = (
+    att: Pick<CreationChatAttachment, 'id' | 'assetId' | 'contentHash' | 'url'>
+  ): boolean => getAttachmentMatchKeys(att).some((k) => excludedSet.has(k) || alreadySentSet.has(k));
+
+  const regByUrl = new Map<string, ProjectAssetRegistryEntry>();
+  for (const reg of Object.values(projectAssetRegistry || {})) {
+    const norm = normalizeMediaUrlForIdentity(reg?.url);
+    if (norm) regByUrl.set(norm, reg);
+  }
 
   const savedAttachments = Array.isArray(savedChat?.attachments) ? savedChat.attachments : [];
-  const mergedByKey = new Map<string, CreationChatAttachment>();
+  const combined: CreationChatAttachment[] = [];
 
   for (const dbAsset of existingProjectAssets) {
     if (!dbAsset.url || isOmitted(dbAsset)) continue;
-    mergedByKey.set(dbAsset.url, dbAsset);
+    combined.push(dbAsset);
   }
 
   for (const chatAtt of savedAttachments) {
     if (!chatAtt.url || isOmitted(chatAtt)) continue;
+    const normUrl = normalizeMediaUrlForIdentity(chatAtt.url);
+    const reg = normUrl ? regByUrl.get(normUrl) : undefined;
     const canonicalId = chatAtt.assetId || chatAtt.id;
-    const hydratedAnalysis = chatAtt.analysis || assetAnalyses[canonicalId];
+    const contentHash = chatAtt.contentHash || reg?.contentHash;
+    const hydratedAnalysis =
+      chatAtt.analysis ||
+      findMatchingAnalysis({
+        analyses: assetAnalyses,
+        assetId: canonicalId,
+        assetUrl: chatAtt.url,
+        contentHash,
+      }) ||
+      undefined;
     const settledStatus =
       chatAtt.status === 'uploading' || chatAtt.status === 'analyzing'
         ? chatAtt.url.startsWith('blob:')
           ? 'error'
           : 'ready'
         : chatAtt.status;
-    mergedByKey.set(chatAtt.url, {
+    combined.push({
       ...chatAtt,
+      contentHash: contentHash || hydratedAnalysis?.contentHash,
+      analysisVersion: chatAtt.analysisVersion || hydratedAnalysis?.modelVersion,
       previewUrl: resolveChatMediaDisplayUrl(chatAtt.url),
       analysis: hydratedAnalysis,
       status: settledStatus,
@@ -228,7 +287,7 @@ export function reconcileHydratedCreationAttachments(params: {
     });
   }
 
-  return Array.from(mergedByKey.values());
+  return deduplicateChatAttachments(combined);
 }
 
 export async function hydrateProjectCreationContext(
@@ -260,7 +319,11 @@ export async function hydrateProjectCreationContext(
       variables: { project_id: projectId },
     });
     if (Array.isArray(assetRes?.data?.Voice_Studio_Asset)) {
-      existingProjectAssets = normalizeHasuraAssetRows(assetRes.data.Voice_Studio_Asset, assetAnalyses);
+      existingProjectAssets = normalizeHasuraAssetRows(
+        assetRes.data.Voice_Studio_Asset,
+        assetAnalyses,
+        aiMeta.projectAssetRegistry
+      );
     }
   } catch (err) {
     console.warn('[CreationChatSync] Non-fatal error loading Voice_Studio_Asset rows:', err);
@@ -282,6 +345,7 @@ export async function hydrateProjectCreationContext(
     existingProjectAssets,
     excludedAssetIds,
     assetAnalyses,
+    projectAssetRegistry: aiMeta.projectAssetRegistry,
   });
 
   const activeCreationEngine: CreationAIEngine =
@@ -301,7 +365,9 @@ export async function hydrateProjectCreationContext(
         selectedEngine: activeCreationEngine,
         attachments: trayAttachments,
         stage:
-          aiMeta.compiledCreativeProject || aiMeta.classicDirectorProduction
+          (aiMeta.compiledCreativeProject &&
+            aiMeta.compiledCreativeProject.qualityGate?.readyForDelivery !== false) ||
+          aiMeta.classicDirectorProduction
             ? 'ready'
             : aiMeta.creativeProductionPlan || aiMeta.classicDirectorPlan
               ? 'awaiting_approval'
@@ -318,6 +384,7 @@ export async function hydrateProjectCreationContext(
     compiledCreativeProject: aiMeta.compiledCreativeProject || null,
     classicDirectorPlan: aiMeta.classicDirectorPlan || null,
     classicDirectorProduction: aiMeta.classicDirectorProduction || null,
+    voiceSettings: aiMeta.voiceSettings || null,
     assetAnalyses,
     existingProjectAssets,
     excludedAssetIds,
@@ -335,6 +402,7 @@ export async function persistCreationChatProjectState(params: {
   compiledCreativeProject?: CompiledCreativeProject | null;
   classicDirectorPlan?: Record<string, any> | null;
   classicDirectorProduction?: ClassicDirectorProductionSnapshot | null;
+  voiceSettings?: ProjectVoiceSettings | null;
   assetAnalyses?: Record<string, AssetVisionAnalysis>;
   excludedAssetIds?: string[];
   generationPrompt?: string;
@@ -350,6 +418,7 @@ export async function persistCreationChatProjectState(params: {
     compiledCreativeProject,
     classicDirectorPlan,
     classicDirectorProduction,
+    voiceSettings,
     assetAnalyses,
     excludedAssetIds,
     generationPrompt,
@@ -396,23 +465,29 @@ export async function persistCreationChatProjectState(params: {
     ...(classicDirectorProduction !== undefined
       ? { classicDirectorProduction: classicDirectorProduction || undefined }
       : {}),
+    ...(voiceSettings !== undefined
+      ? { voiceSettings: voiceSettings || undefined }
+      : {}),
     ...(assetAnalyses ? { assetAnalyses } : {}),
     ...(excludedAssetIds !== undefined ? { excludedAssetIds } : {}),
   };
+
+  const presetIdFallback =
+    creationChat.activeBrief?.aspectRatio === '9:16'
+      ? 'tiktok'
+      : creationChat.activeBrief?.aspectRatio === '1:1'
+        ? 'instagram'
+        : 'youtube';
 
   const mergedPayload = buildMergedProjectBlocksPayload({
     existingRawBlocksJson,
     parsedTimeline,
     aiMetadataPatch,
-    presetIdFallback: creationChat.activeBrief?.aspectRatio === '9:16'
-      ? 'tiktok'
-      : creationChat.activeBrief?.aspectRatio === '1:1'
-        ? 'instagram'
-        : 'youtube',
+    presetIdFallback,
   });
 
   const authToken = token || (typeof window !== 'undefined' ? localStorage.getItem('token') : null);
-  const res = await fetch('/api/project/save-timeline', {
+  const res = await fetch('/api/projects/update-blocks', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -420,14 +495,21 @@ export async function persistCreationChatProjectState(params: {
     },
     body: JSON.stringify({
       projectId,
-      blocksJson: mergedPayload,
+      patch: {
+        aiMetadata: aiMetadataPatch,
+        ensureProjectDataEnvelope: {
+          activePresetId: presetIdFallback,
+        },
+      },
     }),
   });
 
+  const resBody = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const errBody = await res.json().catch(() => ({}));
-    throw new Error(errBody.error || `Failed to save project state (${res.status})`);
+    throw new Error(resBody.error || `Failed to save project state (${res.status})`);
   }
 
-  return mergedPayload;
+  return resBody.blocks_json && typeof resBody.blocks_json === 'object'
+    ? resBody.blocks_json
+    : mergedPayload;
 }

@@ -7,8 +7,12 @@ node_modules
 
 # Next.js & Build Artifacts (should not be copied to builder stage)
 .next
+.tmp_forensic
+.tmp_next_build
 out
 build
+scratch
+debug
 media-engine/target
 media-engine/pkg
 

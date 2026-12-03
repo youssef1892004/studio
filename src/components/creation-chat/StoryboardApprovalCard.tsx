@@ -8,13 +8,15 @@ import {
   Edit3,
   Film,
   Loader2,
+  Mic,
   Palette,
   Send,
   Sparkles,
   Video,
+  X,
 } from 'lucide-react';
 import type { CreativeProductionPlan } from '@/lib/creative-brain/types';
-import type { CreationAIEngine } from '@/lib/types';
+import type { CreationAIEngine, ProjectVoiceSettings } from '@/lib/types';
 import { buildFriendlyStoryboardView } from '@/lib/creation-chat/chat-helpers';
 import { buildFriendlyClassicStoryboardView } from '@/lib/creation-chat/classic-director-adapter';
 import { getEngineDisplayLabel } from './AIEngineSelector';
@@ -24,11 +26,15 @@ export interface StoryboardApprovalCardProps {
   engine?: CreationAIEngine;
   plan?: CreativeProductionPlan | null;
   classicPlan?: Record<string, any> | null;
+  voiceSettings?: ProjectVoiceSettings | null;
   isApproved: boolean;
   isProducing: boolean;
   isRevising: boolean;
   onApproveAndProduce: () => void;
   onRequestChanges: (feedback: string) => void;
+  onOpenVoiceLibrary?: () => void;
+  onOpenSceneVoicePicker?: (sceneId: string, sceneTitle: string) => void;
+  onClearSceneVoiceOverride?: (sceneId: string) => void;
 }
 
 export const StoryboardApprovalCard: React.FC<StoryboardApprovalCardProps> = ({
@@ -36,11 +42,15 @@ export const StoryboardApprovalCard: React.FC<StoryboardApprovalCardProps> = ({
   engine = 'creative_brain',
   plan,
   classicPlan,
+  voiceSettings,
   isApproved,
   isProducing,
   isRevising,
   onApproveAndProduce,
   onRequestChanges,
+  onOpenVoiceLibrary,
+  onOpenSceneVoicePicker,
+  onClearSceneVoiceOverride,
 }) => {
   const isAr = uiLocale === 'ar';
   const effectiveEngine: CreationAIEngine =
@@ -195,11 +205,46 @@ export const StoryboardApprovalCard: React.FC<StoryboardApprovalCardProps> = ({
                 <span dir="auto" className="truncate">
                   {scene.cameraAndMood}
                 </span>
-                {scene.assetCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded bg-white/5 text-gray-300 shrink-0">
-                    {isAr ? `${scene.assetCount} عنصر بصري` : `${scene.assetCount} visual(s)`}
-                  </span>
-                )}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {scene.assetCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded bg-white/5 text-gray-300">
+                      {isAr ? `${scene.assetCount} عنصر بصري` : `${scene.assetCount} visual(s)`}
+                    </span>
+                  )}
+                  {onOpenSceneVoicePicker && (
+                    <span className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={isProducing || isRevising}
+                        onClick={() => onOpenSceneVoicePicker(scene.sceneId, scene.headline)}
+                        className={`px-1.5 py-0.5 rounded border inline-flex items-center gap-1 transition-colors disabled:opacity-40 ${
+                          voiceSettings?.perSceneOverrides?.[scene.sceneId]
+                            ? 'bg-cyan-500/15 border-cyan-400/40 text-cyan-200 hover:bg-cyan-500/25'
+                            : 'bg-white/5 border-white/10 text-gray-300 hover:text-white hover:border-white/25'
+                        }`}
+                        title={isAr ? 'تخصيص صوت لهذا المشهد' : 'Override voice for this scene'}
+                      >
+                        <Mic className="w-2.5 h-2.5 text-cyan-400" />
+                        <span className="max-w-[110px] truncate">
+                          {voiceSettings?.perSceneOverrides?.[scene.sceneId]?.voiceName ||
+                            (isAr ? 'صوت المشهد' : 'Scene voice')}
+                        </span>
+                      </button>
+                      {voiceSettings?.perSceneOverrides?.[scene.sceneId] &&
+                        onClearSceneVoiceOverride && (
+                          <button
+                            type="button"
+                            disabled={isProducing || isRevising}
+                            onClick={() => onClearSceneVoiceOverride(scene.sceneId)}
+                            title={isAr ? 'الرجوع للصوت الافتراضي للمشروع' : 'Revert to project voice'}
+                            className="p-0.5 rounded bg-white/5 hover:bg-red-500/20 text-gray-400 hover:text-red-300"
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </button>
+                        )}
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
           ))}
@@ -271,6 +316,30 @@ export const StoryboardApprovalCard: React.FC<StoryboardApprovalCardProps> = ({
               </button>
             </div>
           </form>
+        )}
+
+        {/* Narration Voice Summary Bar */}
+        {onOpenVoiceLibrary && (
+          <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <Mic className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <span className="text-gray-400">
+                {isAr ? 'صوت التعليق للمشروع:' : 'Project Narration Voice:'}
+              </span>
+              <span className="font-semibold text-cyan-200 truncate">
+                {voiceSettings?.defaultVoiceName ||
+                  (isAr ? 'الصوت المصري الافتراضي' : 'Default Narration Voice')}
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={isProducing || isRevising}
+              onClick={onOpenVoiceLibrary}
+              className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/30 text-[11px] font-semibold text-cyan-200 transition-colors disabled:opacity-40"
+            >
+              {isAr ? 'تغيير الصوت والمكتبة المصرية' : 'Change Voice / Library'}
+            </button>
+          </div>
         )}
 
         {/* Approval & Production Buttons */}

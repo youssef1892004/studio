@@ -1,131 +1,106 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
-import { v4 as uuidv4 } from 'uuid';
 import { getUserId, verifyProjectOwnership } from '@/lib/project-auth';
+import {
+    authorizeDirectUpload,
+    completeDirectUpload,
+    parseVerifiedUploadToken,
+    MAX_CONTROL_JSON_BYTES,
+} from '@/server/storage/direct-upload.service';
 
-// --- تهيئة Wasabi و Hasura من متغيرات البيئة ---
-const HASURA_GRAPHQL_URL = process.env.HASURA_GRAPHQL_URL;
-const HASURA_ADMIN_SECRET = process.env.HASURA_ADMIN_SECRET;
-const AWS_ACCESS_KEY_ID = process.env.AWS_ACCESS_KEY_ID; 
-const AWS_SECRET_ACCESS_KEY = process.env.AWS_SECRET_ACCESS_KEY; 
-const S3_BUCKET_NAME = process.env.AWS_S3_BUCKET_NAME; 
-const AWS_REGION = process.env.AWS_REGION; 
+export const runtime = 'nodejs';
+export const maxDuration = 300;
 
-// [FIX 1] تعريف نقطة نهاية Wasabi بناءً على البيانات المقدمة
-const WASABI_ENDPOINT = "https://s3.eu-south-1.wasabisys.com";
-const MAX_AUDIO_SIZE = 50 * 1024 * 1024; // 50MB
-
-
-// دالة لحفظ الرابط في Hasura (بدون تغيير)
-async function saveLinkToHasura(projectId: string, s3Url: string): Promise<string> {
-    if (!HASURA_GRAPHQL_URL || !HASURA_ADMIN_SECRET) {
-        throw new Error("Hasura environment variables not configured on server side.");
-    }
-
-    const mutation = `
-        mutation InsertProjectLink($projectId: uuid!, $link: String!) {
-            insert_libaray_Project_link_Storage_one(
-                object: { projectid: $projectId, project_link: $link }
-            ) {
-                id
-            }
-        }
-    `;
-
-    const response = await fetch(HASURA_GRAPHQL_URL, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'x-hasura-admin-secret': HASURA_ADMIN_SECRET,
-        },
-        body: JSON.stringify({
-            query: mutation,
-            variables: { projectId, link: s3Url },
-        }),
-    });
-
-    const data = await response.json();
-    if (data.errors) {
-        console.error("Hasura Error:", data.errors);
-        throw new Error(data.errors[0].message || "Failed to insert link into Hasura.");
-    }
-    
-    return data.data.insert_libaray_Project_link_Storage_one.id;
-}
-
-
+/**
+ * Project Audio Upload Endpoint (Direct-to-Wasabi Presigned Flow)
+ *
+ * Replaces legacy Base64 audio buffering (up to 50MB in Node.js memory)
+ * with authenticated presigned PUT authorization + HeadObject verification.
+ */
 export async function POST(request: NextRequest) {
     try {
+        const contentLength = Number(request.headers.get('content-length') || '0');
+        if (contentLength > MAX_CONTROL_JSON_BYTES) {
+            return NextResponse.json(
+                {
+                    error: 'Base64/in-memory audio upload is disabled. Request a presigned upload URL first.',
+                    code: 'DIRECT_UPLOAD_REQUIRED',
+                },
+                { status: 413 }
+            );
+        }
+
         const userId = await getUserId(request);
         if (!userId) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
         }
 
-        const { dataUrl, projectId } = await request.json();
-
-        if (!dataUrl || !projectId) {
-            return NextResponse.json({ error: 'Missing required parameters: dataUrl and projectId.' }, { status: 400 });
+        const body = await request.json().catch(() => null);
+        if (!body || typeof body !== 'object') {
+            return NextResponse.json({ error: 'Invalid JSON request body.' }, { status: 400 });
         }
 
-        // Verify project ownership
+        if (body.dataUrl) {
+            return NextResponse.json(
+                {
+                    error: 'Base64 dataUrl audio uploads are disabled for memory safety. Use presigned direct-to-Wasabi upload.',
+                    code: 'DIRECT_UPLOAD_REQUIRED',
+                },
+                { status: 413 }
+            );
+        }
+
+        if (body.action === 'complete' || typeof body.uploadToken === 'string') {
+            const claims = parseVerifiedUploadToken(body.uploadToken);
+            if (!claims) {
+                return NextResponse.json({ error: 'Invalid or expired upload authorization token.' }, { status: 401 });
+            }
+            if (!claims.pid) {
+                return NextResponse.json({ error: 'Missing projectId in upload session.' }, { status: 400 });
+            }
+
+            const ownership = await verifyProjectOwnership(request, claims.pid);
+            if (!ownership.authorized) {
+                return NextResponse.json({ error: ownership.error }, { status: ownership.status });
+            }
+
+            const completed = await completeDirectUpload({
+                claims,
+                authenticatedUserId: userId,
+                expectedFlow: 'project_audio',
+            });
+            return NextResponse.json(completed.body, { status: completed.status });
+        }
+
+        const { projectId, fileName = 'audio.mp3', fileType = 'audio/mpeg', fileSize } = body;
+        if (!projectId || fileSize === undefined) {
+            return NextResponse.json(
+                { error: 'Missing required parameters: projectId and fileSize.' },
+                { status: 400 }
+            );
+        }
+
         const ownership = await verifyProjectOwnership(request, projectId);
         if (!ownership.authorized) {
             return NextResponse.json({ error: ownership.error }, { status: ownership.status });
         }
-        
-        if (!S3_BUCKET_NAME || !AWS_REGION || !AWS_ACCESS_KEY_ID || !AWS_SECRET_ACCESS_KEY) {
-             return NextResponse.json({ error: 'CRITICAL: S3 environment variables are missing.' }, { status: 500 });
-        }
 
-        // 1. تحويل Base64 Data URL إلى Buffer
-        const base64Data = dataUrl.replace(/^data:audio\/[^;]+;base64,/, "");
-        const audioBuffer = Buffer.from(base64Data, 'base64');
-
-        if (audioBuffer.length > MAX_AUDIO_SIZE) {
-            return NextResponse.json({ error: 'Audio file exceeds maximum allowed size of 50MB' }, { status: 413 });
-        }
-
-        // [FIX 2] تهيئة العميل: إضافة endpoint لـ Wasabi هو الحل الجوهري للمصادقة
-        const s3Client = new S3Client({
-            region: AWS_REGION,
-            endpoint: WASABI_ENDPOINT, 
-            credentials: {
-                accessKeyId: AWS_ACCESS_KEY_ID,
-                secretAccessKey: AWS_SECRET_ACCESS_KEY,
-            }
+        const authorized = await authorizeDirectUpload({
+            flow: 'project_audio',
+            userId,
+            projectId,
+            fileName,
+            fileType,
+            fileSize,
         });
 
-        // 2. رفع الملف إلى Wasabi
-        const safeProjectId = projectId.replace(/[^a-zA-Z0-9_-]/g, '');
-        const objectKey = `studio-audio/${safeProjectId}/${uuidv4()}.mp3`;
-        const uploadParams = {
-            Bucket: S3_BUCKET_NAME,
-            Key: objectKey,
-            Body: audioBuffer,
-            ContentType: 'audio/mpeg',
-        };
-        
-        await s3Client.send(new PutObjectCommand(uploadParams));
-
-        // 3. بناء رابط Wasabi العام
-        // [FIX 3] يجب أن يكون الرابط وفقاً لنقطة نهاية Wasabi ونمط المسار: [endpoint]/[bucket]/[key]
-        const s3Url = `${WASABI_ENDPOINT}/${S3_BUCKET_NAME}/${objectKey}`;
-
-        // 4. حفظ الرابط في Hasura (تم التعطيل لأنه مكرر ويتم من الواجهة الأمامية)
-        // await saveLinkToHasura(projectId, s3Url); 
-
-        // 5. إرجاع رابط S3 الدائم
-        return NextResponse.json({ 
-            persistentAudioUrl: s3Url,
-            message: "Audio uploaded to Wasabi and link saved successfully."
-        }, { status: 200 });
-
+        return NextResponse.json(authorized.body, { status: authorized.status });
     } catch (error: any) {
-        console.error("CRITICAL WASABI UPLOAD/HASURA ERROR:", error);
-        // تم تعديل رسالة الخطأ لتشمل نقطة النهاية للتشخيص
-        return NextResponse.json({ 
-            error: error.message || 'An unexpected server error occurred during upload.',
-            details: `Failed to connect or authenticate to Wasabi at: ${WASABI_ENDPOINT}. Check your keys and firewall settings.`
-        }, { status: 500 });
+        console.error('CRITICAL WASABI UPLOAD ERROR:', error);
+        return NextResponse.json(
+            {
+                error: error.message || 'An unexpected server error occurred during upload.',
+            },
+            { status: 500 }
+        );
     }
 }

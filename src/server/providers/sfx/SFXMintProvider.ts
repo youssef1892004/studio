@@ -26,6 +26,11 @@ export class SFXMintProvider implements ISfxProvider {
    * Searches the SFXMint library using SfxSearchQuery
    */
   public async search(query: SfxSearchQuery): Promise<SfxCandidate[]> {
+    if (query.signal?.aborted) {
+      const abortErr = new Error('JOB_CANCELLED');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
     this.lastRateLimitError = null;
     const queries = (query.queries || []).filter((q) => typeof q === 'string' && q.trim().length > 0);
     if (queries.length === 0) {
@@ -40,6 +45,11 @@ export class SFXMintProvider implements ISfxProvider {
 
     // Query primary first and short-circuit immediately once candidates exist (conserves lookup quota)
     for (const q of queries) {
+      if (query.signal?.aborted) {
+        const abortErr = new Error('JOB_CANCELLED');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
       if (candidatesBySlug.size >= Math.min(limit, 3)) break;
 
       try {
@@ -49,6 +59,7 @@ export class SFXMintProvider implements ISfxProvider {
           format,
           category: query.category,
           maxDurationMs,
+          signal: query.signal,
         });
 
         for (const candidate of results) {
@@ -57,6 +68,11 @@ export class SFXMintProvider implements ISfxProvider {
           }
         }
       } catch (err: any) {
+        if (query.signal?.aborted || err?.message === 'JOB_CANCELLED') {
+          const abortErr = new Error('JOB_CANCELLED');
+          abortErr.name = 'AbortError';
+          throw abortErr;
+        }
         const msg = String(err?.message || err);
         console.warn(`[SFXMintProvider] Search error for query "${q}":`, msg);
         if (msg.includes('429')) {
@@ -78,7 +94,13 @@ export class SFXMintProvider implements ISfxProvider {
     format: AudioFormat;
     category?: string;
     maxDurationMs?: number;
+    signal?: AbortSignal;
   }): Promise<SfxCandidate[]> {
+    if (params.signal?.aborted) {
+      const abortErr = new Error('JOB_CANCELLED');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
     const url = new URL(this.baseUrl);
     url.searchParams.set('q', params.q);
     url.searchParams.set('limit', String(params.limit));
@@ -94,6 +116,10 @@ export class SFXMintProvider implements ISfxProvider {
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.defaultTimeoutMs);
+    const onExternalAbort = () => controller.abort();
+    if (params.signal) {
+      params.signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
 
     let response: Response;
     try {
@@ -107,12 +133,20 @@ export class SFXMintProvider implements ISfxProvider {
         signal: controller.signal,
       });
     } catch (err: any) {
+      if (params.signal?.aborted) {
+        const abortErr = new Error('JOB_CANCELLED');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
       if (err.name === 'AbortError') {
         throw new Error(`SFXMint search timed out after ${this.defaultTimeoutMs}ms`);
       }
       throw err;
     } finally {
       clearTimeout(timeout);
+      if (params.signal) {
+        params.signal.removeEventListener('abort', onExternalAbort);
+      }
     }
 
     if (!response.ok) {

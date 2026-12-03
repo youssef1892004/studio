@@ -508,6 +508,7 @@ export interface AssetVisionAnalysis {
     orientation?: 'landscape' | 'portrait' | 'square';
     backgroundType?: string;
   };
+  videoStyleProfile?: Record<string, any>;
   confidence: number;
   errorMessage?: string;
 }
@@ -600,7 +601,10 @@ export interface CreationJobStep {
   errorMessage?: string;
 }
 
-export type CreationProductionJobType = 'creative_analysis' | 'video_production';
+export type CreationProductionJobType =
+  | 'creative_analysis'
+  | 'video_production'
+  | 'studio_director_generation';
 
 export type CreationProductionJobStatus =
   | 'queued'
@@ -636,9 +640,30 @@ export interface CreationProductionJobRecord {
   completedAt?: string | null;
 }
 
+export type CreationAttachmentSourceOrigin = 'new_upload' | 'project_library';
+
+export interface ProjectAssetRegistryEntry {
+  contentHash: string;
+  assetId?: string;
+  name: string;
+  mimeType: string;
+  mediaCategory: 'image' | 'video' | 'audio' | 'reference';
+  role?: CreationChatAttachmentRole;
+  sizeBytes: number;
+  key: string;
+  url: string;
+  previewUrl: string;
+  createdAt: string;
+  uploadedBy?: string;
+  sourceOrigin?: CreationAttachmentSourceOrigin;
+}
+
 export interface CreationChatAttachment {
   id: string;
   assetId?: string;
+  contentHash?: string;
+  analysisVersion?: string;
+  sourceOrigin?: CreationAttachmentSourceOrigin;
   name: string;
   url: string;
   previewUrl?: string;
@@ -710,6 +735,40 @@ export interface CreationChatState {
   lastProductionSummary?: string;
 }
 
+export type NarrationPresetId =
+  | 'premium_ad'
+  | 'natural_egyptian'
+  | 'corporate'
+  | 'documentary'
+  | 'energetic_social';
+
+export interface NarrationControlSettings {
+  presetId?: NarrationPresetId;
+  stability?: number;       // 0.0 .. 1.0
+  similarityBoost?: number; // 0.0 .. 1.0
+  style?: number;           // 0.0 .. 1.0 (only applied on models supporting style)
+  speed?: number;           // 0.7 .. 1.2
+  useSpeakerBoost?: boolean;
+  languageCode?: string;    // e.g. 'ar' (only applied on models supporting language_code)
+  modelId?: string;
+}
+
+export interface SceneVoiceOverride {
+  voiceId: string;
+  voiceName?: string;
+  publicOwnerId?: string;
+  controls?: NarrationControlSettings;
+}
+
+export interface ProjectVoiceSettings {
+  defaultVoiceId: string;
+  defaultVoiceName?: string;
+  defaultPublicOwnerId?: string;
+  narrationControls: NarrationControlSettings;
+  perSceneOverrides?: Record<string, SceneVoiceOverride>;
+  updatedAt?: string;
+}
+
 export interface ProjectAIMetadata {
   generationPrompt?: string;
   scriptText?: string;
@@ -721,12 +780,16 @@ export interface ProjectAIMetadata {
   instantiatedAt?: string;
   generatedAt?: string;
   assetAnalyses?: Record<string, AssetVisionAnalysis>;
+  projectAssetRegistry?: Record<string, ProjectAssetRegistryEntry>;
   excludedAssetIds?: string[];
   activeCreationEngine?: CreationAIEngine;
   creativeProductionPlan?: CreativeProductionPlan;
   compiledCreativeProject?: CompiledCreativeProject;
+  /** Immutable generation-time rationale and provenance snapshot for either creative plan path. */
+  creativePlanContract?: import('@/lib/creative-plan-contract').CreativePlanContractResult;
   classicDirectorPlan?: Record<string, any>;
   classicDirectorProduction?: ClassicDirectorProductionSnapshot;
+  lastJobCostAccounting?: Record<string, any>;
   creativePlanHistory?: Array<{
     planId: string;
     title: string;
@@ -735,6 +798,7 @@ export interface ProjectAIMetadata {
     schemaVersion: string;
   }>;
   creationChat?: CreationChatState;
+  voiceSettings?: ProjectVoiceSettings;
 }
 
 export interface ProjectDataV2 {

@@ -102,6 +102,8 @@ export class DeepInfraImageProvider implements IImageGenerationProvider {
       this.client = new OpenAI({
         baseURL: DEEPINFRA_BASE_URL,
         apiKey: apiKey.trim(),
+        timeout: 90_000,
+        maxRetries: 2,
       });
     }
 
@@ -145,6 +147,12 @@ export class DeepInfraImageProvider implements IImageGenerationProvider {
    * Generate image via DeepInfra OpenAI-compatible Images API.
    */
   public async generateImage(options: ImageGenerationOptions): Promise<GeneratedImageResult> {
+    if (options.signal?.aborted) {
+      const abortErr = new Error('JOB_CANCELLED');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+
     const client = this.getClient();
 
     const prompt = (options.prompt || '').trim();
@@ -158,17 +166,36 @@ export class DeepInfraImageProvider implements IImageGenerationProvider {
 
     let response: any;
     try {
-      response = await client.images.generate({
-        model: model,
-        prompt: prompt,
-        n: 1,
-        size: sizeString as any,
-      });
+      response = await client.images.generate(
+        {
+          model: model,
+          prompt: prompt,
+          n: 1,
+          size: sizeString as any,
+        },
+        options.signal ? { signal: options.signal } : undefined
+      );
     } catch (err: any) {
+      if (
+        options.signal?.aborted ||
+        err?.name === 'AbortError' ||
+        err?.name === 'APIUserAbortError' ||
+        err?.message === 'JOB_CANCELLED'
+      ) {
+        const abortErr = new Error('JOB_CANCELLED');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
       // Sanitize any accidental error messages containing keys
       const msg = err?.message || 'DeepInfra API request failed';
       const sanitized = msg.replace(/(Bearer\s+)[A-Za-z0-9_-]+/gi, '$1[REDACTED]');
       throw new Error(`DeepInfra Image Generation Error: ${sanitized}`);
+    }
+
+    if (options.signal?.aborted) {
+      const abortErr = new Error('JOB_CANCELLED');
+      abortErr.name = 'AbortError';
+      throw abortErr;
     }
 
     if (!response?.data || !response.data[0]) {
@@ -184,7 +211,7 @@ export class DeepInfraImageProvider implements IImageGenerationProvider {
       sourceType = 'b64_json';
     } else if (item.url) {
       sourceType = 'url';
-      const fetchRes = await fetch(item.url);
+      const fetchRes = await fetch(item.url, options.signal ? { signal: options.signal } : undefined);
       if (!fetchRes.ok) {
         throw new Error(`Failed to fetch generated image from provider URL (HTTP ${fetchRes.status})`);
       }

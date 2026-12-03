@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { NextRequest, NextResponse } from 'next/server';
 import { HasuraUser } from '@/lib/types';
 import { getEnv } from '@/lib/env';
+import { hasuraPost } from '@/server/hasura-http';
 import dns from 'node:dns';
 
 try {
@@ -43,37 +44,18 @@ async function getUserByEmail(email: string): Promise<HasuraUser | undefined> {
 
   console.log(`[Auth] Fetching user from: ${url}`);
 
-  let response: Response | undefined;
-  let attempts = 0;
-  const maxAttempts = 3;
-  let lastError: any = null;
+  const res = await hasuraPost(
+    url,
+    { query: GET_USER_QUERY, variables: { email } },
+    { 'x-hasura-admin-secret': secret! },
+    { connectTimeoutsMs: [1800, 3000, 5000], requestTimeoutMs: 10_000 }
+  );
 
-  while (attempts < maxAttempts) {
-    try {
-      response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-hasura-admin-secret': secret!,
-        },
-        body: JSON.stringify({ query: GET_USER_QUERY, variables: { email } }),
-      });
-      break;
-    } catch (err: any) {
-      attempts++;
-      lastError = err;
-      console.warn(`[Auth] Hasura connection attempt ${attempts} failed (${err?.message || err})...`);
-      if (attempts >= maxAttempts) throw err;
-      await new Promise((resolve) => setTimeout(resolve, 800));
-    }
+  if (!res.ok) {
+    throw new Error(`Hasura returned HTTP status ${res.status}: ${res.text.slice(0, 100)}`);
   }
 
-  if (!response || !response.ok) {
-    const text = response ? await response.text() : String(lastError);
-    throw new Error(`Hasura returned HTTP status ${response?.status || 500}: ${text.slice(0, 100)}`);
-  }
-
-  const data = await response.json();
+  const data = JSON.parse(res.text);
   if (data.errors) {
     throw new Error(data.errors[0].message);
   }
@@ -201,7 +183,7 @@ export async function POST(request: NextRequest) {
       name: 'token',
       value: token,
       httpOnly: true, // Secure httpOnly flag to prevent XSS credential theft
-      secure: process.env.NODE_ENV === 'production' || isSecure,
+      secure: isSecure,
       sameSite: 'lax',
       path: '/',
       maxAge: rememberMe ? 60 * 60 * 24 * 7 : 60 * 60 * 24, // 7 days with rememberMe, 24 hours otherwise

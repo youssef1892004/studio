@@ -52,7 +52,7 @@ export function useStudioController() {
   const audio = useAudioControls(state, history);
   const splitting = useClipSplitting(state, history);
   const contextActions = useContextActions(state, history, splitting.handleSplitAtPlayhead);
-  const exportActions = useExportActions(state);
+  const exportActions = useExportActions(state, history);
   const voiceBlocks = useVoiceBlockActions(state, persistence);
   const addItems = useAddTimelineItems(state, history);
   const quickUpload = useQuickUpload(state, addItems);

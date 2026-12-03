@@ -1,0 +1,39 @@
+{
+  "description": "P0-D Hasura permission hardening: remove direct client 'user' role GraphQL update access on Voice_Studio.projects.blocks_json so all blocks_json mutations must pass through server-side CAS / atomic JSONB merge routes.",
+  "applied_at": "2026-12-02T04:50:46Z",
+  "hasura_resource_version": {
+    "before": 395,
+    "after": 396
+  },
+  "source": "default",
+  "table": {
+    "schema": "Voice_Studio",
+    "name": "projects"
+  },
+  "role": "user",
+  "before_update_permission": {
+    "columns": "*",
+    "filter": {
+      "user_id": {
+        "_eq": "X-Hasura-User-Id"
+      }
+    },
+    "check": null
+  },
+  "after_update_permission": {
+    "columns": [
+      "book_URL",
+      "crated_at",
+      "description",
+      "id",
+      "name",
+      "user_id"
+    ],
+    "filter": {
+      "user_id": {
+        "_eq": "X-Hasura-User-Id"
+      }
+    },
+    "check": null
+  }
+}

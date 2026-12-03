@@ -17,6 +17,12 @@ import type {
   ProjectAIMetadata,
 } from '@/lib/types';
 import { structureTimelineData } from '@/lib/timeline-adapters';
+import { hasuraPost } from '@/server/hasura-http';
+import {
+  readProjectBlocksWithRevision,
+  mergeProjectPartialBlocksAtomic,
+  materializeServerTimelineAtomic,
+} from '@/server/project/project-blocks-persistence';
 
 function getHasuraSqlConfig(): { queryUrl: string; adminSecret: string } {
   const rawUrl =
@@ -28,7 +34,7 @@ function getHasuraSqlConfig(): { queryUrl: string; adminSecret: string } {
   return { queryUrl, adminSecret };
 }
 
-function sqlUuidExpr(id: string): string {
+export function sqlUuidExpr(id: string): string {
   const safe = String(id || '').trim();
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(safe)) {
     throw new Error(`Invalid UUID parameter: ${safe}`);
@@ -36,76 +42,76 @@ function sqlUuidExpr(id: string): string {
   return `'${safe}'::uuid`;
 }
 
-function sqlTextExpr(value: string | null | undefined): string {
+export function sqlTextExpr(value: string | null | undefined): string {
   if (value === null || value === undefined) return 'NULL';
   const b64 = Buffer.from(String(value), 'utf8').toString('base64');
   return `convert_from(decode('${b64}', 'base64'), 'UTF8')`;
 }
 
-function sqlJsonbExpr(value: unknown): string {
+export function sqlJsonbExpr(value: unknown): string {
   if (value === null || value === undefined) return 'NULL';
   const json = JSON.stringify(value);
   const b64 = Buffer.from(json, 'utf8').toString('base64');
   return `convert_from(decode('${b64}', 'base64'), 'UTF8')::jsonb`;
 }
 
-async function runSql(sql: string, readOnly = false): Promise<{ columns: string[]; rows: any[][] }> {
+export type CreationJobsSqlRunnerFn = (
+  sql: string,
+  readOnly?: boolean
+) => Promise<{ columns: string[]; rows: any[][] }>;
+
+let creationJobsSqlOverride: CreationJobsSqlRunnerFn | null = null;
+let cachedStudioDirectorJobTypeReadyUntilMs = 0;
+
+/**
+ * Test-only hook allowing deterministic billing & concurrency tests without live Hasura calls.
+ */
+export function setCreationJobsSqlRunnerForTests(runner: CreationJobsSqlRunnerFn | null): void {
+  creationJobsSqlOverride = runner;
+  cachedStudioDirectorJobTypeReadyUntilMs = 0;
+}
+
+export function resetStudioDirectorMigrationCacheForTests(): void {
+  cachedStudioDirectorJobTypeReadyUntilMs = 0;
+}
+
+export async function runSql(sql: string, readOnly = false): Promise<{ columns: string[]; rows: any[][] }> {
+  if (creationJobsSqlOverride) {
+    return creationJobsSqlOverride(sql, readOnly);
+  }
+
   const { queryUrl, adminSecret } = getHasuraSqlConfig();
   if (!adminSecret) {
     throw new Error('HASURA_ADMIN_SECRET is missing on server; PostgreSQL job persistence unavailable.');
   }
 
-  let lastErr: unknown;
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      const res = await fetch(queryUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-hasura-admin-secret': adminSecret,
-        },
-        body: JSON.stringify({
-          type: 'run_sql',
-          args: {
-            source: 'default',
-            sql,
-            read_only: readOnly,
-          },
-        }),
-      });
+  const res = await hasuraPost(
+    queryUrl,
+    {
+      type: 'run_sql',
+      args: {
+        source: 'default',
+        sql,
+        read_only: readOnly,
+      },
+    },
+    {
+      'x-hasura-admin-secret': adminSecret,
+    },
+    { connectTimeoutsMs: [2000, 3500, 6000], requestTimeoutMs: 20_000 }
+  );
 
-      const text = await res.text();
-      if (!res.ok) {
-        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 3) {
-          await new Promise((r) => setTimeout(r, 350 * attempt));
-          continue;
-        }
-        throw new Error(`Hasura SQL failed (${res.status}): ${text.slice(0, 400)}`);
-      }
-
-      const parsed = JSON.parse(text);
-      const result = parsed?.result;
-      if (!Array.isArray(result) || result.length === 0) {
-        return { columns: [], rows: [] };
-      }
-      const [columns, ...rows] = result;
-      return { columns: columns as string[], rows };
-    } catch (err: any) {
-      lastErr = err;
-      const msg = String(err?.cause?.code || err?.message || err);
-      const isTransient =
-        msg.includes('ECONNRESET') ||
-        msg.includes('ETIMEDOUT') ||
-        msg.includes('ENOTFOUND') ||
-        msg.includes('fetch failed');
-      if (isTransient && attempt < 3) {
-        await new Promise((r) => setTimeout(r, 400 * attempt));
-        continue;
-      }
-      throw err;
-    }
+  if (!res.ok) {
+    throw new Error(`Hasura SQL failed (${res.status}): ${res.text.slice(0, 400)}`);
   }
-  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+
+  const parsed = JSON.parse(res.text);
+  const result = parsed?.result;
+  if (!Array.isArray(result) || result.length === 0) {
+    return { columns: [], rows: [] };
+  }
+  const [columns, ...rows] = result;
+  return { columns: columns as string[], rows };
 }
 
 function parseJsonSafe(raw: any): any {
@@ -165,7 +171,37 @@ const JOB_SELECT_COLUMNS = `
   created_at, started_at, updated_at, completed_at
 `;
 
+export const MAX_AUTO_CRASH_RECOVERIES = 2;
+
+export async function findExistingActiveOrIdempotentCreationJob(params: {
+  projectId: string;
+  jobType: CreationProductionJobType;
+  idempotencyKey?: string;
+}): Promise<CreationProductionJobRecord | null> {
+  const projUuid = sqlUuidExpr(params.projectId);
+  const idemTrimmed = params.idempotencyKey?.trim();
+  const idemExpr = idemTrimmed ? sqlTextExpr(idemTrimmed) : 'NULL';
+
+  const sql = `
+    SELECT ${JOB_SELECT_COLUMNS}
+    FROM "Voice_Studio"."creation_production_jobs"
+    WHERE project_id = ${projUuid}
+      AND (
+        (${idemTrimmed ? 'TRUE' : 'FALSE'} AND idempotency_key = ${idemExpr})
+        OR (job_type = ${sqlTextExpr(params.jobType)} AND status IN ('queued', 'running', 'cancel_requested'))
+      )
+    ORDER BY
+      CASE WHEN (${idemTrimmed ? 'TRUE' : 'FALSE'} AND idempotency_key = ${idemExpr}) THEN 0 ELSE 1 END,
+      created_at DESC
+    LIMIT 1;
+  `;
+  const res = await runSql(sql, true);
+  if (res.rows.length === 0) return null;
+  return mapRowToJobRecord(res.columns, res.rows[0]);
+}
+
 export async function createOrGetIdempotentCreationJob(params: {
+  id?: string;
   projectId: string;
   userId: string;
   jobType: CreationProductionJobType;
@@ -176,74 +212,69 @@ export async function createOrGetIdempotentCreationJob(params: {
 }): Promise<{ job: CreationProductionJobRecord; deduplicated: boolean }> {
   const projUuid = sqlUuidExpr(params.projectId);
   const userUuid = sqlUuidExpr(params.userId);
-  const idemExpr = params.idempotencyKey?.trim() ? sqlTextExpr(params.idempotencyKey.trim()) : 'NULL';
-
-  if (params.idempotencyKey?.trim()) {
-    const existingSql = `
-      SELECT ${JOB_SELECT_COLUMNS}
-      FROM "Voice_Studio"."creation_production_jobs"
-      WHERE project_id = ${projUuid} AND idempotency_key = ${idemExpr}
-      LIMIT 1;
-    `;
-    const existing = await runSql(existingSql, true);
-    if (existing.rows.length > 0) {
-      return {
-        job: mapRowToJobRecord(existing.columns, existing.rows[0]),
-        deduplicated: true,
-      };
-    }
-  }
-
-  // Prevent concurrent duplicate jobs of the same jobType for the same project (e.g. double-click / rapid Enter)
-  const activeSameTypeSql = `
-    SELECT ${JOB_SELECT_COLUMNS}
-    FROM "Voice_Studio"."creation_production_jobs"
-    WHERE project_id = ${projUuid}
-      AND job_type = ${sqlTextExpr(params.jobType)}
-      AND status IN ('queued', 'running')
-    ORDER BY created_at DESC
-    LIMIT 1;
-  `;
-  const activeSameType = await runSql(activeSameTypeSql, true);
-  if (activeSameType.rows.length > 0) {
-    return {
-      job: mapRowToJobRecord(activeSameType.columns, activeSameType.rows[0]),
-      deduplicated: true,
-    };
-  }
+  const jobIdExpr = params.id ? sqlUuidExpr(params.id) : 'uuid_generate_v4()';
+  const idemTrimmed = params.idempotencyKey?.trim();
+  const idemExpr = idemTrimmed ? sqlTextExpr(idemTrimmed) : 'NULL';
 
   const insertSql = `
-    INSERT INTO "Voice_Studio"."creation_production_jobs" (
-      project_id, user_id, job_type, status, execution_mode, idempotency_key,
-      current_step_key, progress_percent, steps_json, input_payload
+    WITH lock_guard AS (
+      SELECT pg_advisory_xact_lock(hashtext((${projUuid})::text)) AS locked
+    ),
+    existing AS (
+      SELECT ${JOB_SELECT_COLUMNS}
+      FROM "Voice_Studio"."creation_production_jobs", lock_guard
+      WHERE project_id = ${projUuid}
+        AND (
+          (${idemTrimmed ? 'TRUE' : 'FALSE'} AND idempotency_key = ${idemExpr})
+          OR (job_type = ${sqlTextExpr(params.jobType)} AND status IN ('queued', 'running', 'cancel_requested'))
+        )
+      ORDER BY
+        CASE WHEN (${idemTrimmed ? 'TRUE' : 'FALSE'} AND idempotency_key = ${idemExpr}) THEN 0 ELSE 1 END,
+        created_at DESC
+      LIMIT 1
+    ),
+    inserted AS (
+      INSERT INTO "Voice_Studio"."creation_production_jobs" (
+        id, project_id, user_id, job_type, status, execution_mode, idempotency_key,
+        current_step_key, progress_percent, steps_json, input_payload
+      )
+      SELECT
+        ${jobIdExpr},
+        ${projUuid},
+        ${userUuid},
+        ${sqlTextExpr(params.jobType)},
+        'queued',
+        'server_worker',
+        ${idemExpr},
+        ${sqlTextExpr(params.currentStepKey ?? null)},
+        0,
+        ${sqlJsonbExpr(params.steps)},
+        ${sqlJsonbExpr(params.inputPayload)}
+      FROM lock_guard
+      WHERE NOT EXISTS (SELECT 1 FROM existing)
+      ON CONFLICT (project_id, idempotency_key) WHERE idempotency_key IS NOT NULL
+      DO NOTHING
+      RETURNING ${JOB_SELECT_COLUMNS}
     )
-    VALUES (
-      ${projUuid},
-      ${userUuid},
-      ${sqlTextExpr(params.jobType)},
-      'queued',
-      'server_worker',
-      ${idemExpr},
-      ${sqlTextExpr(params.currentStepKey ?? null)},
-      0,
-      ${sqlJsonbExpr(params.steps)},
-      ${sqlJsonbExpr(params.inputPayload)}
-    )
-    ON CONFLICT (project_id, idempotency_key) WHERE idempotency_key IS NOT NULL
-    DO UPDATE SET updated_at = "Voice_Studio"."creation_production_jobs".updated_at
-    RETURNING ${JOB_SELECT_COLUMNS}, (xmax <> 0) AS was_conflict;
+    SELECT ${JOB_SELECT_COLUMNS}, FALSE AS was_deduplicated FROM inserted
+    UNION ALL
+    SELECT ${JOB_SELECT_COLUMNS}, TRUE AS was_deduplicated FROM existing
+    LIMIT 1;
   `;
 
   const res = await runSql(insertSql, false);
   if (res.rows.length === 0) {
     throw new Error('Failed to create creation production job row.');
   }
-  const conflictIdx = res.columns.indexOf('was_conflict');
-  const wasConflict =
-    conflictIdx >= 0 && (res.rows[0][conflictIdx] === 't' || res.rows[0][conflictIdx] === 'true');
+  const dedupIdx = res.columns.indexOf('was_deduplicated');
+  const wasDeduplicated =
+    dedupIdx >= 0 &&
+    (res.rows[0][dedupIdx] === 't' ||
+      res.rows[0][dedupIdx] === 'true' ||
+      res.rows[0][dedupIdx] === true);
   return {
     job: mapRowToJobRecord(res.columns, res.rows[0]),
-    deduplicated: wasConflict,
+    deduplicated: wasDeduplicated,
   };
 }
 
@@ -275,6 +306,122 @@ export async function listCreationJobsForProject(
   return res.rows.map((r) => mapRowToJobRecord(res.columns, r));
 }
 
+export async function listStudioDirectorJobsForProject(
+  projectId: string,
+  limit = 50
+): Promise<CreationProductionJobRecord[]> {
+  const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
+  const sql = `
+    SELECT ${JOB_SELECT_COLUMNS}
+    FROM "Voice_Studio"."creation_production_jobs"
+    WHERE project_id = ${sqlUuidExpr(projectId)}
+      AND job_type = 'studio_director_generation'
+    ORDER BY created_at DESC
+    LIMIT ${safeLimit};
+  `;
+  const res = await runSql(sql, true);
+  return res.rows.map((r) => mapRowToJobRecord(res.columns, r));
+}
+
+/**
+ * Verifies that "Voice_Studio"."creation_production_jobs" exists AND has the additive
+ * migration (006_add_studio_director_job_type.sql) permitting job_type = 'studio_director_generation'.
+ */
+export async function verifyStudioDirectorJobTypeMigrationReady(): Promise<boolean> {
+  const now = Date.now();
+  if (cachedStudioDirectorJobTypeReadyUntilMs > now) {
+    return true;
+  }
+
+  try {
+    const sql = `
+      SELECT cls.oid::text AS rel_oid,
+             COALESCE(string_agg(pg_get_constraintdef(c.oid), ' | '), '') AS check_defs
+        FROM pg_class cls
+        JOIN pg_namespace nsp ON nsp.oid = cls.relnamespace
+        LEFT JOIN pg_constraint c ON c.conrelid = cls.oid AND c.contype = 'c'
+       WHERE nsp.nspname = 'Voice_Studio'
+         AND cls.relname = 'creation_production_jobs'
+       GROUP BY cls.oid;
+    `;
+    const res = await runSql(sql, true);
+    if (!res.rows || res.rows.length === 0) {
+      return false;
+    }
+    const checkDefs = String(res.rows[0][1] || '');
+    const allowsStudioDirector = checkDefs.includes('studio_director_generation');
+    if (allowsStudioDirector) {
+      cachedStudioDirectorJobTypeReadyUntilMs = now + 60_000;
+    }
+    return allowsStudioDirector;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteStudioDirectorCreationJob(
+  jobId: string,
+  projectId: string
+): Promise<'deleted' | 'not_found' | 'active_conflict'> {
+  const existing = await getCreationJobById(jobId);
+  if (
+    !existing ||
+    existing.projectId !== projectId ||
+    existing.jobType !== 'studio_director_generation'
+  ) {
+    return 'not_found';
+  }
+
+  if (
+    existing.status === 'queued' ||
+    existing.status === 'running' ||
+    existing.status === 'cancel_requested'
+  ) {
+    return 'active_conflict';
+  }
+
+  const billingStatus = existing.inputPayload?.billing?.billingStatus;
+  if (billingStatus === 'reserved' || billingStatus === 'finalizing') {
+    return 'active_conflict';
+  }
+
+  const sql = `
+    DELETE FROM "Voice_Studio"."creation_production_jobs"
+     WHERE id = ${sqlUuidExpr(jobId)}
+       AND project_id = ${sqlUuidExpr(projectId)}
+       AND job_type = 'studio_director_generation'
+       AND status IN ('completed', 'failed', 'cancelled')
+    RETURNING id;
+  `;
+  const res = await runSql(sql, false);
+  return res.rows.length > 0 ? 'deleted' : 'not_found';
+}
+
+export async function markStudioDirectorJobAppliedToTimeline(params: {
+  jobId: string;
+  projectId: string;
+  appliedAt: string;
+  mode: 'replace' | 'append';
+}): Promise<CreationProductionJobRecord | null> {
+  const patchPayload = {
+    appliedAt: params.appliedAt,
+    appliedMode: params.mode,
+  };
+  const sql = `
+    UPDATE "Voice_Studio"."creation_production_jobs"
+       SET result_summary = COALESCE(result_summary, '{}'::jsonb) || ${sqlJsonbExpr(patchPayload)},
+           updated_at = NOW()
+     WHERE id = ${sqlUuidExpr(params.jobId)}
+       AND project_id = ${sqlUuidExpr(params.projectId)}
+       AND job_type = 'studio_director_generation'
+       AND status = 'completed'
+    RETURNING ${JOB_SELECT_COLUMNS};
+  `;
+  const res = await runSql(sql, false);
+  if (res.rows.length === 0) return null;
+  return mapRowToJobRecord(res.columns, res.rows[0]);
+}
+
 export async function claimNextCreationJob(
   workerId: string,
   leaseSeconds = 90
@@ -282,10 +429,14 @@ export async function claimNextCreationJob(
   const safeLease = Math.max(30, Math.min(600, Math.floor(leaseSeconds)));
   const sql = `
     WITH candidate AS (
-      SELECT id
+      SELECT id, status
       FROM "Voice_Studio"."creation_production_jobs"
       WHERE status = 'queued'
-         OR (status = 'running' AND (worker_lease IS NULL OR worker_lease < NOW()))
+         OR (
+           status = 'running'
+           AND (worker_lease IS NULL OR worker_lease < NOW())
+           AND retry_count < ${MAX_AUTO_CRASH_RECOVERIES}
+         )
       ORDER BY created_at ASC
       FOR UPDATE SKIP LOCKED
       LIMIT 1
@@ -294,6 +445,7 @@ export async function claimNextCreationJob(
        SET status = 'running',
            worker_id = ${sqlTextExpr(workerId)},
            worker_lease = NOW() + (${safeLease} || ' seconds')::interval,
+           retry_count = CASE WHEN candidate.status = 'running' THEN j.retry_count + 1 ELSE j.retry_count END,
            started_at = COALESCE(j.started_at, NOW()),
            updated_at = NOW()
       FROM candidate
@@ -303,6 +455,43 @@ export async function claimNextCreationJob(
   const res = await runSql(sql, false);
   if (res.rows.length === 0) return null;
   return mapRowToJobRecord(res.columns, res.rows[0]);
+}
+
+export async function failCrashAbandonedCreationJobs(limit = 20): Promise<CreationProductionJobRecord[]> {
+  const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
+  const sql = `
+    WITH abandoned AS (
+      SELECT id
+      FROM "Voice_Studio"."creation_production_jobs"
+      WHERE (
+        status IN ('running', 'cancel_requested')
+        AND (worker_lease IS NULL OR worker_lease < NOW())
+        AND retry_count >= ${MAX_AUTO_CRASH_RECOVERIES}
+      )
+      OR (
+        status = 'cancel_requested'
+        AND (worker_lease IS NULL OR worker_lease < NOW())
+      )
+      ORDER BY updated_at ASC
+      FOR UPDATE SKIP LOCKED
+      LIMIT ${safeLimit}
+    )
+    UPDATE "Voice_Studio"."creation_production_jobs" j
+       SET status = CASE WHEN j.status = 'cancel_requested' THEN 'cancelled' ELSE 'failed' END,
+           error_code = CASE WHEN j.status = 'cancel_requested' THEN 'CANCELLED' ELSE 'WORKER_CRASH_ABANDONED' END,
+           error_message = CASE
+             WHEN j.status = 'cancel_requested' THEN 'Cancelled after worker lease expiry.'
+             ELSE 'Background worker crashed repeatedly and job was safely terminated.'
+           END,
+           worker_lease = NULL,
+           completed_at = COALESCE(j.completed_at, NOW()),
+           updated_at = NOW()
+      FROM abandoned
+     WHERE j.id = abandoned.id
+    RETURNING ${JOB_SELECT_COLUMNS.split(',').map((c) => `j.${c.trim()}`).join(', ')};
+  `;
+  const res = await runSql(sql, false);
+  return res.rows.map((r) => mapRowToJobRecord(res.columns, r));
 }
 
 export async function claimSpecificCreationJob(
@@ -319,7 +508,14 @@ export async function claimSpecificCreationJob(
            started_at = COALESCE(started_at, NOW()),
            updated_at = NOW()
      WHERE id = ${sqlUuidExpr(jobId)}
-       AND (status = 'queued' OR (status = 'running' AND (worker_lease IS NULL OR worker_lease < NOW())))
+       AND (
+         status = 'queued'
+         OR (
+           status = 'running'
+           AND (worker_lease IS NULL OR worker_lease < NOW())
+           AND retry_count < ${MAX_AUTO_CRASH_RECOVERIES}
+         )
+       )
     RETURNING ${JOB_SELECT_COLUMNS};
   `;
   const res = await runSql(sql, false);
@@ -358,12 +554,16 @@ export async function updateCreationJobProgress(
     errorCode?: string | null;
     errorMessage?: string | null;
     completedAt?: string | null;
+    expectedWorkerId?: string;
   }
 ): Promise<CreationProductionJobRecord | null> {
   const setClauses: string[] = ['updated_at = NOW()'];
 
   if (patch.status !== undefined) {
     setClauses.push(`status = ${sqlTextExpr(patch.status)}`);
+    if (patch.status === 'completed' || patch.status === 'failed' || patch.status === 'cancelled') {
+      setClauses.push('worker_lease = NULL');
+    }
   }
   if (patch.currentStepKey !== undefined) {
     setClauses.push(`current_step_key = ${sqlTextExpr(patch.currentStepKey)}`);
@@ -393,16 +593,143 @@ export async function updateCreationJobProgress(
     );
   }
 
+  const whereClauses: string[] = [`id = ${sqlUuidExpr(jobId)}`];
+  if (patch.expectedWorkerId) {
+    whereClauses.push(`worker_id = ${sqlTextExpr(patch.expectedWorkerId)}`);
+    whereClauses.push(
+      patch.status === 'completed'
+        ? `status = 'running'`
+        : `status IN ('running', 'cancel_requested')`
+    );
+  } else {
+    whereClauses.push(
+      patch.status === 'completed'
+        ? `status NOT IN ('completed', 'failed', 'cancelled', 'cancel_requested')`
+        : `status NOT IN ('completed', 'failed', 'cancelled')`
+    );
+  }
+
   const sql = `
     UPDATE "Voice_Studio"."creation_production_jobs"
        SET ${setClauses.join(', ')}
-     WHERE id = ${sqlUuidExpr(jobId)}
+     WHERE ${whereClauses.join(' AND ')}
     RETURNING ${JOB_SELECT_COLUMNS};
   `;
 
   const res = await runSql(sql, false);
   if (res.rows.length === 0) return null;
   return mapRowToJobRecord(res.columns, res.rows[0]);
+}
+
+export async function updateCreationJobBillingPayload(
+  jobId: string,
+  billingRecord: Record<string, any>
+): Promise<CreationProductionJobRecord | null> {
+  const sql = `
+    UPDATE "Voice_Studio"."creation_production_jobs"
+       SET input_payload = jsonb_set(
+             COALESCE(input_payload, '{}'::jsonb),
+             '{billing}',
+             ${sqlJsonbExpr(billingRecord)},
+             true
+           ),
+           updated_at = NOW()
+     WHERE id = ${sqlUuidExpr(jobId)}
+    RETURNING ${JOB_SELECT_COLUMNS};
+  `;
+  const res = await runSql(sql, false);
+  if (res.rows.length === 0) return null;
+  return mapRowToJobRecord(res.columns, res.rows[0]);
+}
+
+/**
+ * Atomically claims exclusive right to settle or release a terminal job's reservation.
+ * Concurrent callers on the same or different server instances are serialized by PostgreSQL
+ * row locking so only ONE caller receives the claimed job row.
+ */
+export async function claimCreationJobBillingFinalization(
+  jobId: string,
+  claimantId: string
+): Promise<CreationProductionJobRecord | null> {
+  const finalizingPatch = {
+    billingStatus: 'finalizing',
+    finalizingBy: claimantId,
+    finalizingAt: new Date().toISOString(),
+  };
+  const sql = `
+    UPDATE "Voice_Studio"."creation_production_jobs"
+       SET input_payload = jsonb_set(
+             COALESCE(input_payload, '{}'::jsonb),
+             '{billing}',
+             (COALESCE(input_payload->'billing', '{}'::jsonb) || ${sqlJsonbExpr(finalizingPatch)})
+             || jsonb_build_object('finalizingUntil', (NOW() + INTERVAL '60 seconds')::text),
+             true
+           ),
+           updated_at = NOW()
+     WHERE id = ${sqlUuidExpr(jobId)}
+       AND status IN ('completed', 'failed', 'cancelled')
+       AND (input_payload->'billing'->>'reservationId') IS NOT NULL
+       AND (
+         COALESCE(input_payload->'billing'->>'billingStatus', '') = 'reserved'
+         OR (
+           COALESCE(input_payload->'billing'->>'billingStatus', '') = 'finalizing'
+           AND COALESCE((input_payload->'billing'->>'finalizingUntil')::timestamptz, to_timestamp(0)) < NOW()
+         )
+       )
+    RETURNING ${JOB_SELECT_COLUMNS};
+  `;
+  const res = await runSql(sql, false);
+  if (res.rows.length === 0) return null;
+  return mapRowToJobRecord(res.columns, res.rows[0]);
+}
+
+export async function completeCreationJobBillingFinalization(params: {
+  jobId: string;
+  finalBilling: Record<string, any>;
+  updatedCheckpoint?: Record<string, any> | null;
+}): Promise<CreationProductionJobRecord | null> {
+  const checkpointClause =
+    params.updatedCheckpoint !== undefined
+      ? `, checkpoint_json = ${sqlJsonbExpr(params.updatedCheckpoint)}`
+      : '';
+  const sql = `
+    UPDATE "Voice_Studio"."creation_production_jobs"
+       SET input_payload = jsonb_set(
+             COALESCE(input_payload, '{}'::jsonb),
+             '{billing}',
+             ${sqlJsonbExpr(params.finalBilling)},
+             true
+           )${checkpointClause},
+           updated_at = NOW()
+     WHERE id = ${sqlUuidExpr(params.jobId)}
+    RETURNING ${JOB_SELECT_COLUMNS};
+  `;
+  const res = await runSql(sql, false);
+  if (res.rows.length === 0) return null;
+  return mapRowToJobRecord(res.columns, res.rows[0]);
+}
+
+export async function listCreationJobsNeedingBillingReconciliation(
+  limit = 25
+): Promise<CreationProductionJobRecord[]> {
+  const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
+  const sql = `
+    SELECT ${JOB_SELECT_COLUMNS}
+    FROM "Voice_Studio"."creation_production_jobs"
+    WHERE status IN ('completed', 'failed', 'cancelled')
+      AND (input_payload->'billing'->>'reservationId') IS NOT NULL
+      AND (
+        COALESCE(input_payload->'billing'->>'billingStatus', '') = 'reserved'
+        OR (
+          COALESCE(input_payload->'billing'->>'billingStatus', '') = 'finalizing'
+          AND COALESCE((input_payload->'billing'->>'finalizingUntil')::timestamptz, to_timestamp(0)) < NOW()
+        )
+      )
+    ORDER BY updated_at ASC
+    LIMIT ${safeLimit};
+  `;
+  const res = await runSql(sql, true);
+  return res.rows.map((r) => mapRowToJobRecord(res.columns, r));
 }
 
 export async function requestCreationJobCancellation(jobId: string): Promise<CreationProductionJobRecord | null> {
@@ -428,8 +755,11 @@ export async function requestCreationJobCancellation(jobId: string): Promise<Cre
 
 export async function prepareRetryCreationJob(
   jobId: string,
-  resetSteps: CreationJobStep[]
+  resetSteps: CreationJobStep[],
+  nextInputPayload?: Record<string, any>
 ): Promise<CreationProductionJobRecord | null> {
+  const payloadClause =
+    nextInputPayload !== undefined ? `input_payload = ${sqlJsonbExpr(nextInputPayload)},` : '';
   const sql = `
     UPDATE "Voice_Studio"."creation_production_jobs"
        SET status = 'queued',
@@ -439,6 +769,7 @@ export async function prepareRetryCreationJob(
            error_message = NULL,
            completed_at = NULL,
            retry_count = retry_count + 1,
+           ${payloadClause}
            steps_json = ${sqlJsonbExpr(resetSteps)},
            updated_at = NOW()
      WHERE id = ${sqlUuidExpr(jobId)}
@@ -464,30 +795,36 @@ export async function isCreationJobCancellationRequested(jobId: string): Promise
 }
 
 export async function readProjectBlocksRawSql(projectId: string): Promise<Record<string, any> | null> {
-  const sql = `
-    SELECT blocks_json
-    FROM "Voice_Studio"."projects"
-    WHERE id = ${sqlUuidExpr(projectId)}
-    LIMIT 1;
-  `;
-  const res = await runSql(sql, true);
-  if (res.rows.length === 0) return null;
-  const parsed = parseJsonSafe(res.rows[0][0]);
-  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  const snap = await readProjectBlocksWithRevision(projectId);
+  return snap ? snap.blocksJson : null;
 }
 
 export async function mergeProjectAiMetadataAtomic(
   projectId: string,
   aiPatch: Partial<ProjectAIMetadata>
 ): Promise<boolean> {
-  const sql = `
-    SELECT "Voice_Studio".merge_project_ai_metadata_atomic(
-      ${sqlUuidExpr(projectId)},
-      ${sqlJsonbExpr(aiPatch)}
-    );
-  `;
-  const res = await runSql(sql, false);
-  return Boolean(res.rows?.[0]?.[0]);
+  const res = await mergeProjectPartialBlocksAtomic({
+    projectId,
+    patch: { aiMetadata: aiPatch },
+  });
+  return res.updated;
+}
+
+export async function mergeProjectAssetRegistryEntryAtomic(params: {
+  projectId: string;
+  contentHash: string;
+  entry: Record<string, any>;
+}): Promise<boolean> {
+  const res = await mergeProjectPartialBlocksAtomic({
+    projectId: params.projectId,
+    patch: {
+      assetRegistryEntry: {
+        contentHash: params.contentHash,
+        entry: params.entry,
+      },
+    },
+  });
+  return res.updated;
 }
 
 export async function persistClassicDirectorProjectBlocksAtomic(params: {
@@ -519,18 +856,10 @@ export async function persistClassicDirectorProjectBlocksAtomic(params: {
 
   delete structuredTop.aiMetadata;
 
-  const projUuid = sqlUuidExpr(projectId);
-  const sql = `
-    BEGIN;
-    UPDATE "Voice_Studio"."projects"
-       SET blocks_json = COALESCE(blocks_json, '{}'::jsonb) || ${sqlJsonbExpr(structuredTop)}
-     WHERE id = ${projUuid};
-    SELECT "Voice_Studio".merge_project_ai_metadata_atomic(
-      ${projUuid},
-      ${sqlJsonbExpr(aiMetadataPatch)}
-    );
-    COMMIT;
-  `;
-  await runSql(sql, false);
-  return true;
+  const res = await materializeServerTimelineAtomic({
+    projectId,
+    timelineBlocks: structuredTop,
+    aiMetadataPatch,
+  });
+  return res.updated;
 }

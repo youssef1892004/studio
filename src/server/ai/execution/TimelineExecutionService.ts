@@ -459,6 +459,10 @@ export class TimelineExecutionService {
           format: command.asset.format || 'mp3',
           license: command.asset.license || 'CC0-1.0',
           visible: true,
+          metadata: {
+            evidence: command.evidence,
+            evidenceSource: command.evidence.visualObservations?.length ? 'transcript_and_raw_footage' : 'transcript',
+          },
         };
       } else {
         // 4b. Visual Layer Allocation (Collision Check)
@@ -524,6 +528,10 @@ export class TimelineExecutionService {
           transform,
           opacity: 1,
           visible: true,
+          metadata: {
+            evidence: command.evidence,
+            evidenceSource: command.evidence.visualObservations?.length ? 'transcript_and_raw_footage' : 'transcript',
+          },
         };
       }
 

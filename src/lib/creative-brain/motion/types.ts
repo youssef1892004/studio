@@ -26,6 +26,10 @@ export type TransitionFxStyle =
   | 'flash_cut'
   | 'zoom_pullback'
   | 'grid_wipe'
+  | 'light_burst'
+  | 'glow_bloom'
+  | 'iris_portal'
+  | 'fade_to_black'
   | 'crossfade';
 
 export interface TransitionFxSpec {
@@ -34,6 +38,12 @@ export interface TransitionFxSpec {
   durationSec: number;
   fxStyle: TransitionFxStyle;
   accentHex: string;
+}
+
+export interface UnsupportedMotionLimitation {
+  source: string;
+  instruction: string;
+  reason: string;
 }
 
 export interface SceneMotionReport {
@@ -51,6 +61,9 @@ export interface SceneMotionReport {
   transitionFx: TransitionFxSpec;
   continuousEffectsApplied: string[];
   antiBlackOpeningApplied: boolean;
+  executedMotionDirectives?: string[];
+  unsupportedMotionInstructions?: UnsupportedMotionLimitation[];
+  motionRichnessScore?: number;
 }
 
 export interface DirectSceneMotionParams {

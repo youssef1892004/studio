@@ -8,12 +8,14 @@ import type {
   ProjectAIMetadata,
 } from "@/lib/types";
 import { flattenTimelineData } from "@/lib/timeline-adapters";
+import { extractTimelineRevision } from "@/lib/timeline-revision";
 import { normalizeTransform } from "./normalizeTransform";
 
 export interface LoadedTimeline {
   items: any[];
   layers: TimelineLayer[];
   layerCount: number;
+  timelineRevision?: number;
   activePresetId?: string;
   scenes?: VideoSceneDefinition[];
   assetSlots?: Record<string, AssetSlot>;
@@ -121,16 +123,41 @@ export function parseTimelineFromBlocksJson(blocksJson: any): LoadedTimeline {
     });
   }
 
+  const timelineRevision = extractTimelineRevision(parsed);
+
   return {
     items: loadedItems,
     layers: loadedLayers,
     layerCount,
+    timelineRevision,
     activePresetId,
     scenes,
     assetSlots,
     styleTokens,
     aiMetadata,
     schemaRevision,
+  };
+}
+
+/**
+ * Reconciles a 409 TIMELINE_REVISION_CONFLICT response (or freshly fetched server `blocks_json`)
+ * into normalized Studio timeline state + authoritative server `timelineRevision`.
+ */
+export function parseConflictReconciliationState(conflictPayload: {
+  currentRevision?: number;
+  latestBlocksJson?: any;
+}): LoadedTimeline & { timelineRevision: number } {
+  const parsed = parseTimelineFromBlocksJson(conflictPayload.latestBlocksJson || {});
+  const explicitRev =
+    typeof conflictPayload.currentRevision === "number" &&
+    Number.isInteger(conflictPayload.currentRevision) &&
+    conflictPayload.currentRevision >= 0
+      ? conflictPayload.currentRevision
+      : (parsed.timelineRevision ?? 0);
+
+  return {
+    ...parsed,
+    timelineRevision: explicitRev,
   };
 }
 

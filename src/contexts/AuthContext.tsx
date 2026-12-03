@@ -142,8 +142,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setUser(userData);
     setToken(userToken);
 
-    // Fetch subscription after logging in
-    await refreshSubscription(userToken);
+    // Refresh subscription asynchronously so redirect happens immediately after login
+    void refreshSubscription(userToken);
   }, [refreshSubscription]);
 
   const router = useRouter();

@@ -315,6 +315,25 @@ export function inspectImageBinaryMetadata(
 export class DeepInfraVisionProvider {
   public readonly model = DEEPINFRA_GEMMA_VISION_MODEL;
   private client: OpenAI | null = null;
+  private usageStats = {
+    calls: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+  };
+
+  public getUsageStats(): {
+    calls: number;
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+  } {
+    return { ...this.usageStats };
+  }
+
+  public resetUsageStats(): void {
+    this.usageStats = { calls: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+  }
 
   private getClient(): OpenAI {
     const apiKey = process.env.DEEPINFRA_API_KEY;
@@ -992,6 +1011,16 @@ ${aspectInfo}`.trim();
           temperature: params.temperature ?? 0.15,
           max_tokens: params.maxTokens ?? 1400,
         });
+        const usage = response.usage;
+        this.usageStats.calls += 1;
+        if (usage) {
+          const pTok = Number(usage.prompt_tokens) || 0;
+          const cTok = Number(usage.completion_tokens) || 0;
+          const tTok = Number(usage.total_tokens) || pTok + cTok;
+          this.usageStats.promptTokens += pTok;
+          this.usageStats.completionTokens += cTok;
+          this.usageStats.totalTokens += tTok;
+        }
         rawContent = response.choices?.[0]?.message?.content || '';
         break;
       } catch (apiErr: any) {
@@ -1045,11 +1074,15 @@ Inspect this candidate visual for the following scene:
 - Brand/Product Context: ${params.brandContext || 'General commercial production'}
 - Forbidden baked-in promo/off-topic labels: ${forbidden}
 
+IMPORTANT BACKDROP PLATE RULE: If the Scene Purpose states this is a background/backdrop plate where brand logos, headlines, or taglines are composited separately on top by the video renderer, do NOT expect or require any logo, brand mark, or text inside the image itself — evaluate ONLY the physical environment, lighting, composition cleanliness, and absence of fake/hallucinated text or fake emblems.
+
+Reject ANY image containing baked-in hallucinated gibberish, blurred/illegible placeholder text blocks, fake terminal/CLI commands, fake painted logos or typography on a text-free plate, UI widget overlays, watermarks, or off-topic promotional banners.
+
 Evaluate carefully and return ONLY compact JSON:
 {
-  "relevant": boolean (true ONLY if the image cleanly fits the scene purpose and brand context with zero watermarks and zero intrusive baked-in promo headlines),
+  "relevant": boolean (true ONLY if the image cleanly fits the scene purpose with zero watermarks, zero blurred/hallucinated placeholder text, and zero intrusive baked-in text/fake-logo/UI overlays),
   "confidence": number (0.0 to 1.0),
-  "hasBakedInText": boolean (true if noticeable banners, marketing headlines, UI watermarks, or large promo text are baked into the photo/frame),
+  "hasBakedInText": boolean (true if ANY baked-in text, gibberish letters, blurred text blocks, fake painted brand text/emblem, CLI/terminal text, promo headlines, or watermarks appear inside the frame),
   "detectedText": ["up to 5 visible words/phrases"],
   "reason": "1 concise sentence"
 }`;
@@ -1075,6 +1108,7 @@ Evaluate carefully and return ONLY compact JSON:
       headlineText?: string;
       spokenScript?: string;
       hasBrandLogo?: boolean;
+      timestampSec?: number;
     }>;
     brandName?: string;
     targetDurationSec?: number;
@@ -1108,7 +1142,7 @@ Evaluate carefully and return ONLY compact JSON:
     const sceneTable = params.scenesSpec
       .map(
         (s) =>
-          `Scene ${s.sceneNumber} (${s.sceneId}): concept="${s.visualConcept}" | headline="${s.headlineText || ''}" | VO="${(s.spokenScript || '').slice(0, 120)}" | expectsBrandLogo=${Boolean(s.hasBrandLogo)}`
+          `Scene ${s.sceneNumber} (${s.sceneId}) at ${s.timestampSec === undefined ? 'unknown' : `${s.timestampSec.toFixed(2)}s`}: concept="${s.visualConcept}" | headline="${s.headlineText || ''}" | VO="${(s.spokenScript || '').slice(0, 120)}" | expectsBrandLogo=${Boolean(s.hasBrandLogo)}`
       )
       .join('\n');
 
@@ -1118,7 +1152,8 @@ EXPECTED SCENES:
 ${sceneTable}
 
 Audit EVERY frame thoroughly against the rendered image evidence:
-- Fail any scene showing cropped/cut-off words at the frame edge, overlapping elements, distorted/cropped/duplicated logo, missing expected brand logo on the closing reveal, black/empty frames, irrelevant stock/promo screenshots, repetitive dark wireframe grids/cubes across scenes, or generic dark boilerplate cards dominating the visual.
+- Fail any scene showing cropped/cut-off words at the frame edge, overlapping elements, distorted/cropped/duplicated logo, missing expected brand logo on the closing reveal, black/empty frames, irrelevant stock/promo screenshots, blurred placeholder boxes or AI hallucinated gibberish text inside the background visual, repetitive dark wireframe grids/cubes across scenes, or generic dark boilerplate cards dominating the visual.
+- IMPORTANT ACTION RULE: Whenever a scene has baked-in gibberish/placeholder text, blurred AI-generated UI/text artifacts, black/empty frames, or irrelevant background visuals, you MUST set "irrelevantOrPollutedVisual": true and "recommendedAction": "regenerate_scene_visual" (NEVER "adjust_layout_typography", because overlays cannot fix a defective background image).
 - Return ONLY valid JSON:
 {
   "overallPassed": boolean,

@@ -5,6 +5,7 @@ import {
   TranscriptResult,
   Segment
 } from './ITranscriptProvider';
+import { redactPresignedUrls } from './transcription-safety';
 
 export class AssemblyAIProvider implements ITranscriptProvider {
   readonly providerType = 'async' as const;
@@ -31,12 +32,13 @@ export class AssemblyAIProvider implements ITranscriptProvider {
       body: JSON.stringify({
         audio_url: videoUrl,
         language_detection: true // Auto-detect language
-      })
+      }),
+      signal: AbortSignal.timeout(30_000),
     });
 
     if (!response.ok) {
-      const errText = await response.text();
-      console.error("[AssemblyAI] Failed to submit job:", errText);
+      const errText = await response.text().catch(() => "");
+      console.error("[AssemblyAI] Failed to submit job:", redactPresignedUrls(errText).slice(0, 500));
       throw new Error(`AssemblyAI submission failed: ${response.status}`);
     }
 

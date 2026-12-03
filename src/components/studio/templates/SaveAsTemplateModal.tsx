@@ -24,6 +24,7 @@ import {
 } from '@/lib/templates/types';
 import { saveCurrentProjectAsTemplate } from '@/lib/templates/templates-client';
 import { isActualMediaUrl } from '@/lib/media-streaming';
+import { uploadFileDirectToWasabi } from '@/lib/direct-upload-client';
 import { AssetSlot, ProjectDataV2, StudioBlock, TimelineItem, VideoSceneDefinition } from '@/lib/types';
 import { structureTimelineData } from '@/lib/timeline-adapters';
 
@@ -174,17 +175,12 @@ export default function SaveAsTemplateModal({
         const blob = await response.blob();
         const file = new File([blob], `asset-${blobItem.id}.bin`, { type: blob.type });
 
-        const formData = new FormData();
-        formData.append('file', file);
-        if (projectId) formData.append('project_id', projectId);
+        const data = await uploadFileDirectToWasabi({
+          file,
+          projectId: projectId || 'temp',
+        }).catch(() => null);
 
-        const uploadRes = await fetch('/api/upload', {
-          method: 'POST',
-          body: formData,
-        });
-
-        if (uploadRes.ok) {
-          const data = await uploadRes.json();
+        if (data) {
           const durableUrl = data.url || data.fileUrl;
           if (durableUrl) {
             // Update item in place

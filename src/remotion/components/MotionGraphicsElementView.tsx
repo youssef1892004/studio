@@ -15,6 +15,7 @@ import {
   deterministicSignedNoise,
   evaluateElementKeyframes,
 } from '../motion/cameraAndKeyframeEvaluator';
+import { ProceduralMotionLayerView } from './ProceduralMotionLayerView';
 
 export interface MotionGraphicsElementViewProps {
   element: AdaptedRemotionElement;
@@ -559,6 +560,31 @@ export const MotionGraphicsElementView: React.FC<MotionGraphicsElementViewProps>
               backgroundColor: rawElement.fillColor || rawElement.textColor || '#00B4D8',
               borderRadius: mergedStyle.borderRadius,
             }}
+          />
+        </div>
+      );
+    }
+
+    case 'procedural_fx': {
+      return (
+        <div
+          style={{
+            ...mergedStyle,
+            pointerEvents: 'none',
+          }}
+        >
+          <ProceduralMotionLayerView
+            fxKind={rawElement.fxKind || 'particle_field'}
+            fxConfig={rawElement.fxConfig}
+            width={Math.max(1, currentWidth)}
+            height={Math.max(1, currentHeight)}
+            localFrame={localFrame}
+            totalFrames={element.durationInFrames}
+            fps={fps}
+            sceneTimeSec={sceneTimeSec}
+            primaryColor={rawElement.fxConfig?.primaryColor || rawElement.fillColor || rawElement.color}
+            secondaryColor={rawElement.fxConfig?.secondaryColor || rawElement.strokeColor}
+            accentColor={rawElement.fxConfig?.accentColor || rawElement.highlightColor}
           />
         </div>
       );

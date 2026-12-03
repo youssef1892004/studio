@@ -78,39 +78,9 @@ export const RemotionInspector: React.FC<RemotionInspectorProps> = ({
   };
 
   const handleServerRender = async () => {
-    setIsRendering(true);
-    setRenderResult(null);
-
-    try {
-      const res = await fetch('/api/remotion/render', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sceneDocument: doc,
-          projectId,
-        }),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        throw new Error(data.error || 'Server render failed');
-      }
-
-      setRenderResult({ url: data.renderedAssetUrl });
-
-      // Update doc with durable rendered asset URL
-      updateDoc({
-        ...doc,
-        renderedAssetUrl: data.renderedAssetUrl,
-        lastRenderedAt: new Date().toISOString(),
-        renderStatus: 'completed',
-      });
-    } catch (err: any) {
-      setRenderResult({ error: err.message || 'Render failed' });
-    } finally {
-      setIsRendering(false);
-    }
+    setRenderResult({
+      error: 'الرندرة السحابية لمشاهد Remotion معطّلة حالياً. يُرجى استخدام المعاينة المباشرة والتصدير عبر المتصفح داخل الاستوديو.',
+    });
   };
 
   const durationSec = ((doc.durationInFrames || 240) / (doc.fps || 30)).toFixed(1);
@@ -416,34 +386,27 @@ export const RemotionInspector: React.FC<RemotionInspectorProps> = ({
         </div>
       )}
 
-      {/* 6. TAB 4: Server Render Prototype */}
+      {/* 6. TAB 4: Server Render Status */}
       {activeTab === 'render' && (
         <div className="space-y-3">
-          <div className="p-3 bg-gradient-to-br from-[#00B4D8]/10 to-[#070F1E] rounded-xl border border-[#00B4D8]/20 space-y-2">
-            <div className="font-bold text-white text-xs flex items-center gap-1.5">
-              <PlaySquare className="w-4 h-4 text-[#00B4D8]" />
-              <span>نموذج التصدير السحابي (Server Render PoC)</span>
+          <div className="p-3 bg-gradient-to-br from-amber-500/10 to-[#070F1E] rounded-xl border border-amber-500/30 space-y-2.5">
+            <div className="font-bold text-amber-300 text-xs flex items-center gap-1.5">
+              <AlertCircle className="w-4 h-4 text-amber-400" />
+              <span>الرندرة السحابية غير مفعّلة حالياً</span>
             </div>
-            <p className="text-[11px] text-white/70 leading-relaxed">
-              يقوم هذا الاختبار بإرسال مستند المشهد JSON إلى نقطة النهاية السحابية المخصصة لمعالجة الرندرة البرمجية وحفظ النتيجة في التخزين السحابي.
+            <p className="text-[11px] text-white/75 leading-relaxed">
+              تم إيقاف خيار الرندرة السحابية التجريبي لمنع إنشاء ملفات فيديو تجريبية غير مطابقة للمشهد الفعلي. يمكنك معاينة المشهد بالكامل وتصديره بجودته الحقيقية مباشرةً عبر المتصفح من أداة التصدير في الاستوديو.
             </p>
 
             <button
+              type="button"
               onClick={handleServerRender}
-              disabled={isRendering}
-              className="w-full py-2.5 px-3 rounded-lg bg-gradient-to-r from-[#00B4D8] to-[#0077B6] hover:from-[#0096C7] hover:to-[#023E8A] text-white text-xs font-bold flex items-center justify-center gap-2 shadow-lg shadow-[#00B4D8]/20 transition-all cursor-pointer disabled:opacity-50"
+              disabled={true}
+              aria-disabled="true"
+              className="w-full py-2.5 px-3 rounded-lg bg-white/10 text-white/40 text-xs font-bold flex items-center justify-center gap-2 border border-white/10 cursor-not-allowed opacity-60"
             >
-              {isRendering ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>جارٍ الرندرة السحابية...</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-4 h-4" />
-                  <span>رندرة المشهد الحالي (Remotion Server API)</span>
-                </>
-              )}
+              <PlaySquare className="w-4 h-4" />
+              <span>رندرة الخادم غير متاحة (استخدم التصدير عبر المتصفح)</span>
             </button>
           </div>
 

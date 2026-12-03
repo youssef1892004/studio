@@ -18,7 +18,7 @@
 import crypto from 'crypto';
 import getMP3Duration from 'get-mp3-duration';
 import { LLMProviderFactory } from '../../providers/llm/LLMProviderFactory';
-import { LLMMessage } from '../../providers/llm/ILLMProvider';
+import { ILLMProvider, LLMMessage } from '../../providers/llm/ILLMProvider';
 import { PixabayProvider } from '../../providers/stock/PixabayProvider';
 import { SFXMintProvider } from '../../providers/sfx/SFXMintProvider';
 import { ElevenLabsAdapter } from '../../adapters/ElevenLabsAdapter';
@@ -26,12 +26,28 @@ import { AudioAssetService } from '../../services/AudioAssetService';
 import { DeepInfraImageProvider } from '../../providers/image/DeepInfraImageProvider';
 import { VisionAnalysisResult } from '../../providers/vision/DeepInfraVisionProvider';
 import {
+  buildDeterministicDirectorAssetKey,
+  buildDirectorFluxPrompt,
+  computeDirectorNarrationFingerprint,
+  computeDirectorScenePlanFingerprint,
+  computeDirectorVisualPromptFingerprint,
+  sanitizeDirectorS3Segment as sanitizeS3Segment,
+} from '../../../lib/director/scene-director-fingerprints';
+import {
   NarrativeStage,
   SharedStyleTokens,
   ProjectAIMetadata,
   SceneAssetSelection,
   SceneAssetSelectionItem,
 } from '../../../lib/types';
+
+export {
+  buildDeterministicDirectorAssetKey,
+  buildDirectorFluxPrompt,
+  computeDirectorNarrationFingerprint,
+  computeDirectorScenePlanFingerprint,
+  computeDirectorVisualPromptFingerprint,
+};
 import { validateScenesAndSlots } from '../../../lib/asset-slots';
 import { MotionGraphicsDocument } from '../../../lib/motion-graphics/types';
 import { compileMotionGraphicsDocument } from '../../../lib/motion-graphics/compiler';
@@ -43,6 +59,7 @@ import {
 import { BrandIdentityResolver, ResolvedBrandIdentity } from '../../../lib/director/brand-identity-resolver';
 import { defaultMaleArabicVoice } from '../../../lib/director/voice-profiles';
 import { AudioContinuityValidator } from './AudioContinuityValidator';
+import { normalizeSceneDirectorPlan } from '@/lib/creative-plan-contract';
 import {
   SceneMotionDesigner,
   SceneVisualDesignSpec,
@@ -142,6 +159,9 @@ export interface GenerateScenePlanRequest {
   readonly language?: 'ar' | 'en' | 'auto';
   readonly voiceId?: string;
   readonly voiceName?: string;
+  readonly voicePublicOwnerId?: string;
+  readonly narrationControls?: import('@/lib/types').NarrationControlSettings;
+  readonly perSceneVoiceOverrides?: import('@/lib/types').ProjectVoiceSettings['perSceneOverrides'];
   readonly generateNarrationAudio?: boolean;
   readonly projectId?: string;
   readonly includeStockMedia?: boolean;
@@ -207,6 +227,13 @@ export interface GeneratedDirectorScene {
     readonly duration: number;
     readonly direction?: 'left' | 'right' | 'up' | 'down';
   };
+  /** Optional story-planning rationale. Existing timeline consumers may ignore these fields. */
+  readonly narrativePurpose?: string;
+  readonly relationshipToPrevious?: string;
+  readonly relationshipToNext?: string;
+  readonly uniqueVisualConcept?: string;
+  readonly durationRationale?: string;
+  readonly shotContinuity?: 'continuous' | 'new_visual' | 'transition';
 }
 
 export interface StoryboardIntegrityReport {
@@ -261,6 +288,147 @@ export interface GeneratedDirectorPlan {
   readonly referenceStyleProfile?: ReferenceVideoStyleProfile;
   readonly referenceStyleStrength?: ReferenceStyleStrength;
   readonly resolvedBrandIdentity?: ResolvedBrandIdentity;
+  /** Optional structured rationale from the narrative planning pass. */
+  readonly narrativeArc?: string;
+  readonly creativeIntent?: string;
+  readonly sceneCountRationale?: string;
+  readonly pacingStrategy?: string;
+  readonly emotionalProgression?: string[];
+  readonly narrativeBeats?: Array<{ purpose: string; sceneIndexes?: number[]; description?: string }>;
+  readonly visualDiversityStrategy?: string;
+  readonly creativePlanContract?: import('@/lib/creative-plan-contract').CreativePlanContractResult;
+}
+
+const MAX_DIRECTOR_SCENES = 24;
+
+export interface DirectorProviderUsageEvent {
+  readonly operationId: string;
+  readonly kind: 'deepseek_llm' | 'elevenlabs_tts' | 'flux_image';
+  readonly sceneId?: string;
+  readonly sceneIndex?: number;
+  readonly contentFingerprint: string;
+  readonly assetKey?: string;
+  readonly text?: string;
+  readonly url?: string;
+  readonly costUsd?: number;
+  readonly reused: boolean;
+}
+
+export interface DirectorProviderUsageRecord {
+  readonly operationId: string;
+  readonly attemptNumber: number;
+  readonly kind: 'deepseek_llm' | 'elevenlabs_tts' | 'flux_image';
+  readonly sceneId?: string;
+  readonly sceneIndex?: number;
+  readonly contentFingerprint: string;
+  readonly assetKey?: string;
+  readonly textLength?: number;
+  readonly text?: string;
+  readonly costUsd?: number;
+  readonly reused: boolean;
+  readonly createdAt: string;
+}
+
+export interface DirectorSceneTtsCheckpoint {
+  readonly status: 'completed' | 'not_requested' | 'pending' | 'failed';
+  readonly narrationFingerprint: string;
+  readonly assetKey?: string;
+  readonly audioUrl?: string;
+  readonly assetId?: string;
+  readonly generationId?: string;
+  readonly durationSec?: number;
+  readonly voiceId?: string;
+  readonly verifiedInS3: boolean;
+  readonly verifiedAt?: string;
+  readonly reusedFromS3?: boolean;
+  readonly errorMessage?: string;
+}
+
+export interface DirectorSceneImageCheckpoint {
+  readonly status: 'completed' | 'not_applicable' | 'pending' | 'failed';
+  readonly promptFingerprint: string;
+  readonly assetKey?: string;
+  readonly imageUrl?: string;
+  readonly mimeType?: string;
+  readonly sourceType?: 'user_provided' | 'stock' | 'generated' | 'unresolved';
+  readonly verifiedInS3: boolean;
+  readonly verifiedAt?: string;
+  readonly reusedFromS3?: boolean;
+  readonly errorMessage?: string;
+}
+
+export type DirectorAssetVerificationStatus =
+  | 'verified'
+  | 'unverified'
+  | 'not_applicable'
+  | 'missing_regenerated';
+
+export interface DirectorSceneCheckpoint {
+  readonly sceneId: string;
+  readonly sceneIndex: number;
+  readonly scenePlanFingerprint: string;
+  readonly narrationFingerprint: string;
+  readonly visualPromptFingerprint: string;
+  readonly tts: DirectorSceneTtsCheckpoint;
+  readonly image: DirectorSceneImageCheckpoint;
+  readonly assetVerificationStatus: DirectorAssetVerificationStatus;
+  readonly status: 'pending' | 'in_progress' | 'completed' | 'failed';
+  readonly providerUsageRecords: DirectorProviderUsageRecord[];
+  readonly resolvedScene?: GeneratedDirectorScene;
+  readonly updatedAt: string;
+}
+
+export interface SceneDirectorCheckpointState {
+  readonly version: '1.0';
+  readonly jobId?: string;
+  readonly planId?: string;
+  readonly planFingerprint?: string;
+  readonly llmPlanCompleted?: boolean;
+  readonly rawPlanSnapshot?: any;
+  readonly scenes: Record<string, DirectorSceneCheckpoint>;
+  readonly sceneOrder: string[];
+  readonly providerUsageRecords: DirectorProviderUsageRecord[];
+  readonly updatedAt: string;
+}
+
+export interface SceneDirectorTestProviders {
+  createLlmProvider?: () => ILLMProvider;
+  createVoiceProvider?: () => Pick<ElevenLabsAdapter, 'generateSpeech'>;
+  createImageProvider?: () => Pick<DeepInfraImageProvider, 'generateImage'>;
+  createStockProvider?: () => Pick<PixabayProvider, 'searchVideos' | 'searchImages'> | null;
+  createSfxProvider?: () => Pick<SFXMintProvider, 'search'>;
+  createAudioAssetService?: () => Pick<AudioAssetService, 'saveGeneratedAudio'>;
+}
+
+let directorTestProviders: SceneDirectorTestProviders | null = null;
+
+export function setSceneDirectorProvidersForTests(
+  overrides: SceneDirectorTestProviders | null
+): void {
+  directorTestProviders = overrides;
+}
+
+export function createDirectorCancelledError(message = 'JOB_CANCELLED'): Error {
+  const err = new Error(message);
+  err.name = 'AbortError';
+  (err as any).code = 'CANCELLED';
+  return err;
+}
+
+export function isDirectorCancellationError(err: any, signal?: AbortSignal): boolean {
+  return Boolean(
+    signal?.aborted ||
+      err?.message === 'JOB_CANCELLED' ||
+      err?.name === 'AbortError' ||
+      err?.name === 'APIUserAbortError' ||
+      err?.code === 'CANCELLED'
+  );
+}
+
+export function throwIfDirectorAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw createDirectorCancelledError();
+  }
 }
 
 export class SceneDirectorService {
@@ -270,8 +438,13 @@ export class SceneDirectorService {
    * voiceover synthesis, SFX resolution, or image generation so users can review & revise first.
    */
   public static async generateStoryboardDraft(
-    request: GenerateScenePlanRequest
+    request: GenerateScenePlanRequest,
+    options?: {
+      signal?: AbortSignal;
+      onProviderUsage?: (ev: DirectorProviderUsageEvent) => Promise<void> | void;
+    }
   ): Promise<GeneratedDirectorPlan> {
+    throwIfDirectorAborted(options?.signal);
     const prompt = (request.prompt || '').trim();
     if (!prompt) {
       throw new Error('A script or prompt is required to generate a video project.');
@@ -281,14 +454,6 @@ export class SceneDirectorService {
     const aspectRatio = request.aspectRatio || '16:9';
     const stylePreset = request.stylePreset || 'cinematic';
     const isArabic = request.language === 'ar' || (/[\u0600-\u06FF]/.test(prompt) && request.language !== 'en');
-
-    let estimatedSceneCount = Math.max(3, Math.min(10, Math.round(targetDuration / 8.0)));
-    if (targetDuration <= 15) estimatedSceneCount = 3;
-    else if (targetDuration <= 30) estimatedSceneCount = 4;
-    else if (targetDuration <= 45) estimatedSceneCount = 5;
-    else if (targetDuration <= 60) estimatedSceneCount = 6;
-    else if (targetDuration <= 90) estimatedSceneCount = 8;
-    else estimatedSceneCount = 10;
 
     const selectedLogo = this.selectRelevantBrandLogo(request.brandAssets, prompt)?.asset;
     const resolvedBrand = BrandIdentityResolver.resolve({
@@ -319,10 +484,17 @@ export class SceneDirectorService {
           `\nUSER REVISION FEEDBACK: ${request.revisionFeedback.trim()}\nApply these changes thoughtfully while keeping total duration ~${targetDuration}s.`
         : '';
 
+    const fullLlmPrompt = `${prompt}${revisionAddon}`;
+    const llmFingerprint = crypto
+      .createHash('sha256')
+      .update(`${fullLlmPrompt}|${targetDuration}|${aspectRatio}|${stylePreset}`)
+      .digest('hex')
+      .slice(0, 24);
+
+    throwIfDirectorAborted(options?.signal);
     const rawPlan = await this.queryLLMForPlan({
-      prompt: `${prompt}${revisionAddon}`,
+      prompt: fullLlmPrompt,
       targetDuration,
-      estimatedSceneCount,
       aspectRatio,
       stylePreset,
       language: request.language || (isArabic ? 'ar' : 'en'),
@@ -330,10 +502,19 @@ export class SceneDirectorService {
       referenceStyleProfile: sanitizedReferenceProfile,
       referenceStyleStrength,
       brandIdentity: resolvedBrand,
+      signal: options?.signal,
+    });
+    throwIfDirectorAborted(options?.signal);
+
+    await options?.onProviderUsage?.({
+      operationId: `draft:deepseek_llm:${llmFingerprint}`,
+      kind: 'deepseek_llm',
+      contentFingerprint: llmFingerprint,
+      reused: false,
     });
 
     const { sanitizedScenes, integrityReport } = this.sanitizeAndValidateStoryboard(
-      rawPlan.scenes,
+      rawPlan.scenes.slice(0, MAX_DIRECTOR_SCENES),
       prompt,
       isArabic,
       resolvedBrand
@@ -361,9 +542,7 @@ export class SceneDirectorService {
         ? raw.narrativeStage
         : idx === 0
           ? 'hook'
-          : idx === normalizedScenes.length - 1
-            ? 'cta'
-            : 'core_explanation';
+          : 'core_explanation';
       const dur = Number(raw.duration) || 5;
       const visualType: 'video' | 'image' | 'motion' =
         raw.visualAssetType === 'motion' || raw.visualAssetType === 'scene'
@@ -378,6 +557,12 @@ export class SceneDirectorService {
         order: idx,
         duration: dur,
         narrativeStage: stage,
+        narrativePurpose: raw.narrativePurpose,
+        relationshipToPrevious: raw.relationshipToPrevious,
+        relationshipToNext: raw.relationshipToNext,
+        uniqueVisualConcept: raw.uniqueVisualConcept,
+        durationRationale: raw.durationRationale,
+        shotContinuity: raw.shotContinuity,
         scriptSegment: (raw.scriptSegment || '').trim(),
         voiceoverText: (raw.scriptSegment || '').trim(),
         headlineText: raw.headlineText || raw.name || '',
@@ -453,7 +638,7 @@ export class SceneDirectorService {
         ? { url: request.backgroundMusicUrl, name: request.backgroundMusicName || 'Background Music' }
         : undefined);
 
-    return {
+    const draftPlanResult: GeneratedDirectorPlan = {
       planId,
       title: rawPlan.title || (isArabic ? 'مشروع فيديو جديد' : 'New Video Project'),
       targetDuration,
@@ -469,6 +654,13 @@ export class SceneDirectorService {
         creativeDirection: rawPlan.creativeDirection || stylePreset,
         generatedAt: new Date().toISOString(),
       },
+      narrativeArc: rawPlan.narrativeArc,
+      creativeIntent: rawPlan.creativeIntent,
+      sceneCountRationale: rawPlan.sceneCountRationale,
+      pacingStrategy: rawPlan.pacingStrategy,
+      emotionalProgression: rawPlan.emotionalProgression,
+      narrativeBeats: rawPlan.narrativeBeats,
+      visualDiversityStrategy: rawPlan.visualDiversityStrategy,
       brandAssets: request.brandAssets,
       selectedBrandLogoId: selectedLogo?.id,
       resolvedBrandIdentity: resolvedBrand,
@@ -497,6 +689,10 @@ export class SceneDirectorService {
           },
       scenes: draftScenes,
     };
+    return {
+      ...draftPlanResult,
+      creativePlanContract: normalizeSceneDirectorPlan(draftPlanResult),
+    };
   }
 
   /**
@@ -507,6 +703,15 @@ export class SceneDirectorService {
   public static async produceMediaForPlan(params: {
     draftPlan: GeneratedDirectorPlan;
     request: GenerateScenePlanRequest;
+    jobId?: string;
+    attemptNumber?: number;
+    signal?: AbortSignal;
+    resumeCheckpoint?: SceneDirectorCheckpointState | null;
+    onSceneCheckpoint?: (checkpoint: SceneDirectorCheckpointState) => Promise<void> | void;
+    onProviderUsage?: (ev: DirectorProviderUsageEvent & {
+      kind: 'elevenlabs_tts' | 'flux_image';
+      sceneIndex: number;
+    }) => Promise<void> | void;
     onProgress?: (ev: {
       phase: 'visuals' | 'audio' | 'assembling';
       progressPercent: number;
@@ -514,7 +719,19 @@ export class SceneDirectorService {
       detailEn: string;
     }) => Promise<void> | void;
   }): Promise<GeneratedDirectorPlan> {
-    const { draftPlan, request, onProgress } = params;
+    const {
+      draftPlan,
+      request,
+      jobId,
+      attemptNumber,
+      signal,
+      resumeCheckpoint,
+      onSceneCheckpoint,
+      onProviderUsage,
+      onProgress,
+    } = params;
+    throwIfDirectorAborted(signal);
+
     const isArabic =
       draftPlan.language === 'ar' ||
       (/[\u0600-\u06FF]/.test(request.prompt || draftPlan.title) && draftPlan.language !== 'en');
@@ -534,32 +751,51 @@ export class SceneDirectorService {
       detailAr: 'جاري تجهيز الوسائط والمشاهد للمخرج الكلاسيكي...',
       detailEn: 'Preparing visuals & audio for Classic AI Director scenes...',
     });
+    throwIfDirectorAborted(signal);
 
-    const rawSceneInputs = (draftPlan.scenes || []).map((s) => ({
-      name: s.name,
-      narrativeStage: s.narrativeStage,
-      duration: s.duration,
-      assignedAssetId: s.assetSlot?.userAssetId,
-      scriptSegment: s.scriptSegment,
-      headlineText: s.headlineText,
-      captionText: s.captionText,
-      visualPrompt: s.visualPrompt,
-      visualAssetType: s.visualAssetType,
-      motionKind: s.motionKind,
-      motionData: s.motionData,
-      visualDesign: s.visualDesign,
-      searchKeywords: s.searchKeywords,
-      animationInType: s.animation?.in?.type,
-      animationInDirection: s.animation?.in?.direction,
-      transitionPresetId: s.transitionToNext?.presetId,
-      soundEffects: (s.audioIntent?.soundEffects || []).map((sfx) => ({
-        description: sfx.description,
-        searchKeywords: sfx.searchKeywords,
-        startOffsetSec: sfx.startOffsetSec,
-        durationSec: sfx.durationSec,
-        volume: sfx.volume,
-      })),
-    }));
+    const planStableSeed = draftPlan.planId || jobId || request.projectId || 'classic_plan';
+    const rawSceneInputs = (draftPlan.scenes || []).map((s, idx) => {
+      const fallbackStableId = `scene_${idx + 1}_${crypto
+        .createHash('sha256')
+        .update(`${planStableSeed}:${idx}`)
+        .digest('hex')
+        .slice(0, 6)}`;
+      return {
+        sceneId: s.sceneId || fallbackStableId,
+        slotId: s.assetSlot?.slotId,
+        voiceId: s.audioIntent?.narration?.voiceId,
+        voiceName: s.audioIntent?.narration?.voiceName,
+        name: s.name,
+        narrativeStage: s.narrativeStage,
+        duration: s.duration,
+        narrativePurpose: s.narrativePurpose,
+        relationshipToPrevious: s.relationshipToPrevious,
+        relationshipToNext: s.relationshipToNext,
+        uniqueVisualConcept: s.uniqueVisualConcept,
+        durationRationale: s.durationRationale,
+        shotContinuity: s.shotContinuity,
+        assignedAssetId: s.assetSlot?.userAssetId,
+        scriptSegment: s.scriptSegment,
+        headlineText: s.headlineText,
+        captionText: s.captionText,
+        visualPrompt: s.visualPrompt,
+        visualAssetType: s.visualAssetType,
+        motionKind: s.motionKind,
+        motionData: s.motionData,
+        visualDesign: s.visualDesign,
+        searchKeywords: s.searchKeywords,
+        animationInType: s.animation?.in?.type,
+        animationInDirection: s.animation?.in?.direction,
+        transitionPresetId: s.transitionToNext?.presetId,
+        soundEffects: (s.audioIntent?.soundEffects || []).map((sfx) => ({
+          description: sfx.description,
+          searchKeywords: sfx.searchKeywords,
+          startOffsetSec: sfx.startOffsetSec,
+          durationSec: sfx.durationSec,
+          volume: sfx.volume,
+        })),
+      };
+    });
 
     const { resolvedScenes, assetSelectionDiagnostics } = await this.resolveMediaAndAudioForScenes({
       scenes: rawSceneInputs,
@@ -568,14 +804,26 @@ export class SceneDirectorService {
       includeStock: request.includeStockMedia !== false,
       voiceId: request.voiceId,
       voiceName: request.voiceName,
+      voicePublicOwnerId: request.voicePublicOwnerId,
+      narrationControls: request.narrationControls,
+      perSceneVoiceOverrides: request.perSceneVoiceOverrides,
       generateNarration: request.generateNarrationAudio !== false,
       projectId: request.projectId,
+      jobId: jobId || draftPlan.planId,
+      planId: draftPlan.planId,
+      attemptNumber: attemptNumber ?? 0,
       rawMusicIntent: draftPlan.musicPlan,
       brandAssets,
       generateVisualFallbacks: request.generateVisualFallbacks !== false,
       referenceStyleProfile: draftPlan.referenceStyleProfile,
       referenceStyleStrength: draftPlan.referenceStyleStrength,
+      signal,
+      resumeCheckpoint,
+      onSceneCheckpoint,
+      onProviderUsage,
     });
+
+    throwIfDirectorAborted(signal);
 
     await onProgress?.({
       phase: 'audio',
@@ -583,6 +831,8 @@ export class SceneDirectorService {
       detailAr: 'جاري التحقق من الوسائط والصوت وتجميع التايملاين...',
       detailEn: 'Verifying media fallback coverage & audio sync...',
     });
+
+    throwIfDirectorAborted(signal);
 
     // Guarantee zero black/empty scenes when stock/image APIs rate-limit by compiling MotionGraphics fallback
     const finalScenes: GeneratedDirectorScene[] = resolvedScenes.map((sc, idx) => {
@@ -625,7 +875,7 @@ export class SceneDirectorService {
         ? { url: request.backgroundMusicUrl, name: request.backgroundMusicName || 'Background Music' }
         : undefined);
 
-    return {
+    const mediaPlanResult: GeneratedDirectorPlan = {
       ...draftPlan,
       totalDuration: Number(totalDuration.toFixed(2)),
       brandAssets,
@@ -657,6 +907,10 @@ export class SceneDirectorService {
       },
       scenes: finalScenes,
     };
+    return {
+      ...mediaPlanResult,
+      creativePlanContract: normalizeSceneDirectorPlan(mediaPlanResult),
+    };
   }
 
   /**
@@ -664,8 +918,17 @@ export class SceneDirectorService {
    * with integrated audio intent (voiceover, SFX, music) and real resolved audio assets.
    */
   public static async generateScenePlan(
-    request: GenerateScenePlanRequest
+    request: GenerateScenePlanRequest,
+    options?: {
+      jobId?: string;
+      attemptNumber?: number;
+      signal?: AbortSignal;
+      resumeCheckpoint?: SceneDirectorCheckpointState | null;
+      onSceneCheckpoint?: (checkpoint: SceneDirectorCheckpointState) => Promise<void> | void;
+      onProviderUsage?: (ev: DirectorProviderUsageEvent) => Promise<void> | void;
+    }
   ): Promise<GeneratedDirectorPlan> {
+    throwIfDirectorAborted(options?.signal);
     const prompt = (request.prompt || '').trim();
     if (!prompt) {
       throw new Error('A script or prompt is required to generate a video project.');
@@ -675,15 +938,6 @@ export class SceneDirectorService {
     const aspectRatio = request.aspectRatio || '16:9';
     const stylePreset = request.stylePreset || 'cinematic';
     const includeStockMedia = request.includeStockMedia !== false;
-
-    // 1. Determine optimal scene count based on duration
-    let estimatedSceneCount = Math.max(3, Math.min(10, Math.round(targetDuration / 8.0)));
-    if (targetDuration <= 15) estimatedSceneCount = 3;
-    else if (targetDuration <= 30) estimatedSceneCount = 4;
-    else if (targetDuration <= 45) estimatedSceneCount = 5;
-    else if (targetDuration <= 60) estimatedSceneCount = 6;
-    else if (targetDuration <= 90) estimatedSceneCount = 8;
-    else estimatedSceneCount = 10;
 
     const isArabic = request.language === 'ar' || (/[\u0600-\u06FF]/.test(prompt) && request.language !== 'en');
 
@@ -706,23 +960,94 @@ export class SceneDirectorService {
     }
     const referenceStyleStrength = request.referenceStyleStrength || 'balanced';
 
-    // 2. Call LLM to produce structured scene-by-scene script, visual direction, and audio intent
-    const rawPlan = await this.queryLLMForPlan({
-      prompt,
-      targetDuration,
-      estimatedSceneCount,
-      aspectRatio,
-      stylePreset,
-      language: request.language || (isArabic ? 'ar' : 'en'),
-      brandAssets: request.brandAssets,
-      referenceStyleProfile: sanitizedReferenceProfile,
-      referenceStyleStrength,
-      brandIdentity: resolvedBrand,
-    });
+    const planFingerprint = crypto
+      .createHash('sha256')
+      .update(
+        JSON.stringify({
+          prompt,
+          targetDuration,
+          plannerVersion: 2,
+          aspectRatio,
+          stylePreset,
+          language: request.language || (isArabic ? 'ar' : 'en'),
+          brandKey: resolvedBrand.brandKey,
+          referenceStyleStrength,
+        })
+      )
+      .digest('hex')
+      .slice(0, 24);
+
+    const attemptNum = options?.attemptNumber ?? 0;
+    const jobScope = options?.jobId || request.projectId || `plan_${planFingerprint.slice(0, 8)}`;
+    const priorCheckpoint = options?.resumeCheckpoint || null;
+
+    // 2. Call LLM (or reuse checkpointed rawPlan if resuming same planFingerprint)
+    let rawPlan: any;
+    let workingCheckpoint: SceneDirectorCheckpointState;
+
+    if (
+      priorCheckpoint?.llmPlanCompleted &&
+      priorCheckpoint.planFingerprint === planFingerprint &&
+      priorCheckpoint.rawPlanSnapshot &&
+      Array.isArray(priorCheckpoint.rawPlanSnapshot.scenes)
+    ) {
+      rawPlan = priorCheckpoint.rawPlanSnapshot;
+      workingCheckpoint = priorCheckpoint;
+    } else {
+      throwIfDirectorAborted(options?.signal);
+      rawPlan = await this.queryLLMForPlan({
+        prompt,
+        targetDuration,
+        aspectRatio,
+        stylePreset,
+        language: request.language || (isArabic ? 'ar' : 'en'),
+        brandAssets: request.brandAssets,
+        referenceStyleProfile: sanitizedReferenceProfile,
+        referenceStyleStrength,
+        brandIdentity: resolvedBrand,
+        signal: options?.signal,
+      });
+      throwIfDirectorAborted(options?.signal);
+
+      const llmOpId = `${attemptNum}:${jobScope}:deepseek_llm:${planFingerprint}`;
+      const priorUsage = Array.isArray(priorCheckpoint?.providerUsageRecords)
+        ? priorCheckpoint!.providerUsageRecords
+        : [];
+      const alreadyRecordedLlm = priorUsage.some((r) => r.operationId === llmOpId);
+      const llmUsageRecord: DirectorProviderUsageRecord = {
+        operationId: llmOpId,
+        attemptNumber: attemptNum,
+        kind: 'deepseek_llm',
+        contentFingerprint: planFingerprint,
+        reused: false,
+        createdAt: new Date().toISOString(),
+      };
+      workingCheckpoint = {
+        version: '1.0',
+        jobId: options?.jobId,
+        planId: priorCheckpoint?.planId || `plan_${planFingerprint.slice(0, 12)}`,
+        planFingerprint,
+        llmPlanCompleted: true,
+        rawPlanSnapshot: rawPlan,
+        scenes: { ...(priorCheckpoint?.scenes || {}) },
+        sceneOrder: [...(priorCheckpoint?.sceneOrder || [])],
+        providerUsageRecords: alreadyRecordedLlm ? priorUsage : [...priorUsage, llmUsageRecord],
+        updatedAt: new Date().toISOString(),
+      };
+      await options?.onSceneCheckpoint?.(workingCheckpoint);
+      if (!alreadyRecordedLlm) {
+        await options?.onProviderUsage?.({
+          operationId: llmOpId,
+          kind: 'deepseek_llm',
+          contentFingerprint: planFingerprint,
+          reused: false,
+        });
+      }
+    }
 
     // 2b. CRITICAL INTEGRITY CHECK: Sanitize storyboard against brief pollution, diagnostic leaks, and language drift
     const { sanitizedScenes, integrityReport } = this.sanitizeAndValidateStoryboard(
-      rawPlan.scenes,
+      rawPlan.scenes.slice(0, MAX_DIRECTOR_SCENES),
       prompt,
       isArabic,
       resolvedBrand
@@ -732,7 +1057,16 @@ export class SceneDirectorService {
     const normalizedScenes = this.enforceSceneScriptBudget(
       this.normalizeSceneTimings(sanitizedScenes, targetDuration),
       isArabic
-    );
+    ).map((sc: any, idx: number) => ({
+      ...sc,
+      sceneId:
+        sc.sceneId ||
+        `scene_${idx + 1}_${crypto
+          .createHash('sha256')
+          .update(`${jobScope}:${planFingerprint}:${idx}`)
+          .digest('hex')
+          .slice(0, 6)}`,
+    }));
 
     // 4. Resolve media and real audio assets (user assets, Pixabay for visuals, SFXMint for SFX, ElevenLabs if requested)
     const { resolvedScenes: scenesWithMediaAndAudio, assetSelectionDiagnostics } = await this.resolveMediaAndAudioForScenes({
@@ -742,20 +1076,32 @@ export class SceneDirectorService {
       includeStock: includeStockMedia,
       voiceId: request.voiceId,
       voiceName: request.voiceName,
+      voicePublicOwnerId: request.voicePublicOwnerId,
+      narrationControls: request.narrationControls,
+      perSceneVoiceOverrides: request.perSceneVoiceOverrides,
       generateNarration: Boolean(request.generateNarrationAudio),
       projectId: request.projectId,
+      jobId: jobScope,
+      planId: workingCheckpoint.planId,
+      attemptNumber: attemptNum,
       rawMusicIntent: rawPlan.musicIntent,
       brandAssets: request.brandAssets,
       generateVisualFallbacks: request.generateVisualFallbacks,
       referenceStyleProfile: sanitizedReferenceProfile,
       referenceStyleStrength,
+      signal: options?.signal,
+      resumeCheckpoint: workingCheckpoint,
+      onSceneCheckpoint: options?.onSceneCheckpoint,
+      onProviderUsage: options?.onProviderUsage,
     });
+
+    throwIfDirectorAborted(options?.signal);
 
     // 5. Build style tokens matching requested style preset and reference style
     const styleTokens = this.resolveStyleTokens(stylePreset, resolvedBrand, sanitizedReferenceProfile, referenceStyleStrength);
 
     // 6. Assemble complete plan (using authoritative post-voiceover scene durations)
-    const planId = `plan_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const planId = workingCheckpoint.planId || `plan_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const totalDuration = scenesWithMediaAndAudio.reduce((acc, s) => acc + s.duration, 0);
 
     const generatedPlan: GeneratedDirectorPlan = {
@@ -774,6 +1120,13 @@ export class SceneDirectorService {
         creativeDirection: rawPlan.creativeDirection || stylePreset,
         generatedAt: new Date().toISOString(),
       },
+      narrativeArc: rawPlan.narrativeArc,
+      creativeIntent: rawPlan.creativeIntent,
+      sceneCountRationale: rawPlan.sceneCountRationale,
+      pacingStrategy: rawPlan.pacingStrategy,
+      emotionalProgression: rawPlan.emotionalProgression,
+      narrativeBeats: rawPlan.narrativeBeats,
+      visualDiversityStrategy: rawPlan.visualDiversityStrategy,
       brandAssets: request.brandAssets,
       selectedBrandLogoId: this.selectRelevantBrandLogo(request.brandAssets, prompt)?.asset.id,
       resolvedBrandIdentity: resolvedBrand,
@@ -824,7 +1177,10 @@ export class SceneDirectorService {
       scenes: scenesWithMediaAndAudio,
     };
 
-    return generatedPlan;
+    return {
+      ...generatedPlan,
+      creativePlanContract: normalizeSceneDirectorPlan(generatedPlan),
+    };
   }
 
   /**
@@ -834,8 +1190,22 @@ export class SceneDirectorService {
     text: string;
     voiceId?: string;
     voiceName?: string;
+    publicOwnerId?: string;
+    narrationControls?: import('@/lib/types').NarrationControlSettings;
+    explicitSelection?: boolean;
     projectId?: string;
-  }): Promise<{ audioUrl: string; assetId?: string; generationId?: string; duration: number }> {
+    deterministicKey?: string;
+    metadata?: Record<string, string>;
+    signal?: AbortSignal;
+  }): Promise<{
+    audioUrl: string;
+    assetKey?: string;
+    reused?: boolean;
+    assetId?: string;
+    generationId?: string;
+    duration: number;
+  }> {
+    throwIfDirectorAborted(params.signal);
     const text = (params.text || '').trim();
     if (!text) {
       throw new Error('Narration text cannot be empty.');
@@ -843,18 +1213,52 @@ export class SceneDirectorService {
 
     const apiKey = process.env.ELEVENLABS_API_KEY || '';
     if (!apiKey || apiKey === 'dummy' || apiKey.length < 5) {
-      throw new Error('ELEVENLABS_API_KEY is not configured on the server. Please add your ElevenLabs API key to .env.local to generate voiceover.');
+      throw new Error('Voice synthesis key is not configured on the server.');
     }
 
-    const voiceId = params.voiceId || defaultMaleArabicVoice.voiceId; // Curated Male Arabic Voice (Bill)
-    const adapter = new ElevenLabsAdapter();
-    const assetService = new AudioAssetService();
+    const voiceId = params.voiceId || defaultMaleArabicVoice.voiceId;
+    let resolvedOwnerId = params.publicOwnerId;
+    let resolvedVoiceName = params.voiceName;
+    if (!resolvedOwnerId && voiceId) {
+      try {
+        const { getCatalogRowByVoiceId } = await import('@/server/voice/voice-catalog-db');
+        const row = await getCatalogRowByVoiceId(voiceId);
+        if (row) {
+          resolvedOwnerId = row.publicOwnerId;
+          resolvedVoiceName = resolvedVoiceName || row.name;
+        }
+      } catch {}
+    }
+
+    throwIfDirectorAborted(params.signal);
+
+    const adapter = directorTestProviders?.createVoiceProvider
+      ? directorTestProviders.createVoiceProvider()
+      : new ElevenLabsAdapter();
+    const assetService = directorTestProviders?.createAudioAssetService
+      ? directorTestProviders.createAudioAssetService()
+      : new AudioAssetService();
+    const ctrl = params.narrationControls;
+    const modelId = ctrl?.modelId || 'eleven_multilingual_v2';
 
     const audioBuffer = await adapter.generateSpeech({
       text,
       voiceId,
-      modelId: 'eleven_multilingual_v2',
+      voiceName: resolvedVoiceName,
+      publicOwnerId: resolvedOwnerId,
+      modelId,
+      signal: params.signal,
+      stability: ctrl?.stability,
+      similarityBoost: ctrl?.similarityBoost,
+      style: ctrl?.style,
+      speed: ctrl?.speed,
+      useSpeakerBoost: ctrl?.useSpeakerBoost,
+      languageCode: ctrl?.languageCode,
+      allowAutoEnroll: true,
+      explicitSelection: Boolean(params.explicitSelection ?? params.voiceId),
     });
+
+    throwIfDirectorAborted(params.signal);
 
     let measuredDuration: number | null = null;
     try {
@@ -868,8 +1272,14 @@ export class SceneDirectorService {
 
     const approximateDuration = Math.max(1.5, Number(((text.split(/\s+/).length / 140) * 60).toFixed(2)));
     const finalDuration = measuredDuration || approximateDuration;
+    const enrichedMetadata: Record<string, string> | undefined = params.deterministicKey
+      ? {
+          ...(params.metadata || {}),
+          'duration-sec': String(finalDuration),
+        }
+      : params.metadata;
 
-    let result: { assetId?: string; generationId?: string; url: string };
+    let result: { assetId?: string; generationId?: string; url: string; key?: string; reused?: boolean };
     try {
       result = await assetService.saveGeneratedAudio({
         projectId: params.projectId || '00000000-0000-0000-0000-000000000000',
@@ -878,22 +1288,42 @@ export class SceneDirectorService {
         voiceName: params.voiceName,
         audioBuffer,
         duration: finalDuration,
+        deterministicKey: params.deterministicKey,
+        metadata: enrichedMetadata,
+        signal: params.signal,
       });
     } catch (saveErr: any) {
+      if (isDirectorCancellationError(saveErr, params.signal)) {
+        throw createDirectorCancelledError();
+      }
       console.warn('[SceneDirectorService] saveGeneratedAudio GraphQL warning:', saveErr?.message);
       // Fallback to direct Wasabi S3 upload if GraphQL record creation fails
-      const { uploadToS3 } = await import('@/lib/s3-server');
-      const s3Url = await uploadToS3(
-        audioBuffer,
-        'audio/mpeg',
-        params.projectId || '00000000-0000-0000-0000-000000000000',
-        'mp3'
-      );
-      result = { url: s3Url };
+      const { uploadDeterministicToS3, uploadToS3 } = await import('@/lib/s3-server');
+      if (params.deterministicKey) {
+        const det = await uploadDeterministicToS3({
+          key: params.deterministicKey,
+          buffer: audioBuffer,
+          contentType: 'audio/mpeg',
+          metadata: enrichedMetadata,
+          signal: params.signal,
+        });
+        result = { url: det.url, key: det.key, reused: det.reused };
+      } else {
+        const s3Url = await uploadToS3(
+          audioBuffer,
+          'audio/mpeg',
+          params.projectId || '00000000-0000-0000-0000-000000000000',
+          'mp3',
+          params.signal
+        );
+        result = { url: s3Url };
+      }
     }
 
     return {
       audioUrl: result.url,
+      assetKey: result.key || params.deterministicKey,
+      reused: Boolean(result.reused),
       assetId: result.assetId,
       generationId: result.generationId,
       duration: finalDuration,
@@ -906,7 +1336,6 @@ export class SceneDirectorService {
   private static async queryLLMForPlan(params: {
     prompt: string;
     targetDuration: number;
-    estimatedSceneCount: number;
     aspectRatio: string;
     stylePreset: string;
     language?: 'ar' | 'en' | 'auto';
@@ -914,9 +1343,17 @@ export class SceneDirectorService {
     referenceStyleProfile?: ReferenceVideoStyleProfile;
     referenceStyleStrength?: ReferenceStyleStrength;
     brandIdentity?: ResolvedBrandIdentity;
+    signal?: AbortSignal;
   }): Promise<{
     title: string;
     creativeDirection?: string;
+    narrativeArc?: string;
+    creativeIntent?: string;
+    sceneCountRationale?: string;
+    pacingStrategy?: string;
+    emotionalProgression?: string[];
+    narrativeBeats?: Array<{ purpose: string; sceneIndexes?: number[]; description?: string }>;
+    visualDiversityStrategy?: string;
     musicIntent?: {
       mood?: string;
       genre?: string;
@@ -928,6 +1365,12 @@ export class SceneDirectorService {
       name: string;
       narrativeStage: string;
       duration: number;
+      narrativePurpose?: string;
+      relationshipToPrevious?: string;
+      relationshipToNext?: string;
+      uniqueVisualConcept?: string;
+      durationRationale?: string;
+      shotContinuity?: 'continuous' | 'new_visual' | 'transition';
       scriptSegment: string;
       headlineText: string;
       captionText?: string;
@@ -1020,7 +1463,7 @@ Client Brand Identity: ${brand.brandName} (${brand.brandNameEn})
 Official Brand Website: ${brand.websiteUrl}
 Primary Brand CTA: ${brand.ctaHeadlineAr} (${brand.ctaHeadlineEn})
 Target Total Duration: EXACTLY ${params.targetDuration} seconds.
-Target Scene Count: ${params.estimatedSceneCount} scenes.
+Choose 1–24 scenes based on the required narrative beats and pacing. The duration is a total-time constraint, not a scene-count formula; do not split a coherent beat merely to increase scene count.
 Target Aspect Ratio: ${params.aspectRatio}.
 Style Preset: ${params.stylePreset}.${userAssetsInfo}${referenceStyleInfo}
 
@@ -1033,17 +1476,13 @@ CRITICAL BRIEF ISOLATION & BRAND MANDATES:
 2. DOMAIN RELEVANCE & SCENE DIVERSITY (CONTEXT-AWARE CREATIVE DIRECTION):
    - You must independently analyze the client's industry domain (${brand.industryCategory.replace(/_/g, ' ')}), target audience, core product, and value proposition from the Creative Brief.
    - Design an authentic, narrative-driven storyboard tailored specifically to this product—whether it is Cloud & Infrastructure, SaaS, E-Commerce, Fintech, Healthcare, Education, AI, or Consumer Goods.
-   - Every scene must serve a clear strategic narrative objective:
-     * Hook Scene: High-impact opening capturing the target audience's immediate attention.
-     * Problem / Landscape Scene: Articulate the pain point, operational bottleneck, or legacy friction.
-     * Solution / Core Architecture: Unveil ${brand.brandName}'s core breakthrough or solution model.
-     * Demonstration Scene: Authentically showcase the real product using the uploaded screenshot (role: ui_screenshot).
-     * Transformation / Proof / Scale: Demonstrate speed, reliability, uptime, savings, or user satisfaction with concrete metrics.
-     * Outro / CTA: Dedicated branded closing card featuring the official ${brand.brandName} logo, headline "${brand.ctaHeadlineAr}", and official website "${brand.websiteUrl}".
+   - First infer what the brief needs to communicate, its narrative arc, and the distinct beats that deserve their own visual scenes. Combine related beats when continuity is stronger; separate beats only when the idea, evidence, or visual treatment meaningfully changes.
+   - Do not force a hook/problem/solution/demo/proof/CTA sequence. Use only stages and scenes justified by the user's brief. A short announcement may resolve in one or two scenes; a tutorial or concept-rich explanation may need more.
+   - For brand assets, assign only assets relevant to the brief. A CTA or logo scene is optional unless requested or clearly appropriate.
    - STRICT STORYBOARD DIVERSITY MANDATES:
      * NEVER repeat the same screenshot or visual asset across multiple scenes!
-     * Adjacent scenes MUST have different composition layouts and distinct visual treatments.
-     * Alternate between diverse visual concepts: dynamic motion graphics, workflow diagrams, metric counters, split compositions, feature highlights, and real product demonstrations.
+     * Vary visual treatments when the narrative beat changes; retain a coherent composition across a continuous shot when appropriate.
+     * Use diverse visual concepts when the brief calls for them, not as mandatory scene-to-scene decoration.
      * STRICTLY FORBIDDEN:
        - DO NOT show video editing timelines, waveform tracks, video editing suites, or Muejam Studio interfaces unless the client is specifically Muejam Studio!
        - DO NOT repeat the same website screenshot across multiple scenes!
@@ -1053,11 +1492,11 @@ CRITICAL BRIEF ISOLATION & BRAND MANDATES:
    ${isArabic ? `CRITICAL LANGUAGE REQUIREMENT: ARABIC.
    - ALL scene names, headlineTexts, scriptSegments, and calls to action MUST be in natural, fluent, professional Arabic.
    - NEVER output English headlines when language is Arabic.
-   - Closing CTA headline MUST be: "${brand.ctaHeadlineAr} | ${brand.websiteUrl}".` : `Language: English. All text in clean English. Closing CTA: "${brand.ctaHeadlineEn} | ${brand.websiteUrl}".`}
+   - If a closing CTA is appropriate, use: "${isArabic ? `${brand.ctaHeadlineAr} | ${brand.websiteUrl}` : `${brand.ctaHeadlineEn} | ${brand.websiteUrl}`}".` : `Language: English. All text in clean English.`}
 
 4. NARRATION PACING & CONTINUOUS AUDIO COVERAGE (ZERO DEAD SILENCE):
    - Narration is the central audio anchor of this video. To eliminate awkward dead silence between scenes:
-   - Every scene MUST have continuous, persuasive narration covering 80% to 90% of its duration.
+   - Narration should support the story. Allow intentional pauses, natural sound, or music-only scenes when appropriate.
    - Arabic speech in ElevenLabs reads at approximately 2.4 to 2.7 words per second.
    - STRICT DURATION-TO-WORD CALIBRATION:
      * 3.5 to 4.5 seconds scene: 9 to 12 words (~3.3 - 4.2s speech).
@@ -1065,21 +1504,18 @@ CRITICAL BRIEF ISOLATION & BRAND MANDATES:
      * 7.0 to 8.5 seconds scene: 18 to 22 words (~6.2 - 7.8s speech).
      * 9.0 to 11.0 seconds scene: 23 to 28 words (~8.2 - 9.8s speech).
    - NEVER provide a tiny 3-word or 4-word sentence for a 5+ second scene. Write complete, well-formed Arabic sentences that finish naturally 0.2–0.3s before the scene cut.
-   - The final outro scene MUST have an inspiring, concise call-to-action resolving cleanly before the project's final frame.
+   - If the brief calls for an outro, resolve its call-to-action naturally before the final frame.
 
 5. BRAND ASSET BINDING:
    - If user brand assets are provided, you MUST bind them to the appropriate scenes using "assignedAssetId": "<asset id>".
    - An asset with role 'ui_screenshot' or 'product_image' MUST be assigned to the demonstration scene.
-   - An asset with role 'logo' MUST be assigned to the final closing brand card (narrativeStage: 'cta').
+   - Assign a logo asset only when the plan includes an appropriate brand scene.
 
-6. DEDICATED CLOSING BRAND CARD (OUTRO):
-   - The final scene (Scene ${params.estimatedSceneCount}) MUST be a dedicated closing brand card with narrativeStage: 'cta'.
-   - Duration: 3.5 to 4.5 seconds (within the ${params.targetDuration}s budget).
-   - Headline: "${isArabic ? `${brand.ctaHeadlineAr} | ${brand.websiteUrl}` : `${brand.ctaHeadlineEn} | ${brand.websiteUrl}`}"
-   - Official Brand URL: "${brand.websiteUrl}"
-   - Narration: Inspiring closing call to action inviting viewers to build with ${brand.brandName} at ${brand.websiteUrl}.
-   - Visual: Clean, centered ${brand.brandName} brand logo composition on a dark modern studio backdrop.
-   - Transitions: The cut leading into this closing card MUST be 'cross_dissolve'. NEVER use 'fade_black' right before the closing outro card.
+6. STORY-DRIVEN SCENE COUNT AND PACING:
+   - Propose the beat count and scene count yourself from the narrative. Keep related content together when a continuous shot helps; create a new scene when a new beat or visual change earns it.
+   - Choose durations per beat, then make their sum exactly ${params.targetDuration}s. Respect the 1–24 scene safety bound, but do not target a preferred count.
+   - Provide plan-level narrativeArc, creativeIntent, sceneCountRationale, pacingStrategy, emotionalProgression, narrativeBeats, and visualDiversityStrategy.
+   - For every scene provide narrativePurpose, relationshipToPrevious, relationshipToNext, uniqueVisualConcept, durationRationale, and shotContinuity (continuous, new_visual, or transition).
 
 7. SCENE-SPECIFIC VISUAL COMPOSITION & STORYBOARD DIVERSITY (32 SUPPORTED LAYOUTS):
    - For each scene, design a tailored visual composition matching its narrative role.
@@ -1128,7 +1564,7 @@ CRITICAL BRIEF ISOLATION & BRAND MANDATES:
 
 Output Rules:
 1. Return ONLY a valid JSON object matching the requested schema. No markdown outside JSON, no conversational commentary.
-2. The narrative arc must flow logically through stages: 'hook', 'setup', 'core_explanation', 'climax', 'payoff', 'cta'.
+2. The narrative arc and stages must fit the brief; do not force absent beats or a CTA.
 3. Each scene must have:
    - "name": Concise scene label (e.g. "المشهد 1: المقدمة الجاذبة" or "Hook: The Problem").
    - "narrativeStage": one of ["hook", "setup", "core_explanation", "climax", "payoff", "cta"].
@@ -1140,14 +1576,14 @@ Output Rules:
    - "visualPrompt": Detailed visual description of what b-roll footage or visual imagery should be shown.
    - "visualAssetType": one of ["video", "image", "motion"].
    - "visualDesign": Object specifying:
-     * "compositionLayout": one of the 32 supported layout IDs (e.g. "split_full_to_bottom_two_thirds", "kinetic_centered_headline", "product_browser_frame", "metric_counter_progress", "four_panel_grid", "workflow_sequential_steps", "brand_outro_cta"). Adjacent scenes MUST have different layouts!
+     * "compositionLayout": one of the supported layout IDs (e.g. "split_full_to_bottom_two_thirds", "kinetic_centered_headline", "product_browser_frame", "metric_counter_progress", "four_panel_grid", "workflow_sequential_steps", "brand_outro_cta"). Preserve the same composition when the plan describes one continuous shot.
      * "backgroundStyle": one of ["ambient_glow", "geometric_layers", "gradient", "abstract_grid", "product_studio"].
      * "captionSpec": { "preset": "clean_professional", "semanticRole": "normal", "emphasisWords": ["keyword"] }
    - "motionData": optional object for motion scenes (e.g. badgeText, statValue, statSuffix, featureCards array with [{icon, title, description}]).
    - "searchKeywords": Array of 2-4 clean English keywords for stock video search (e.g. ["video editing studio", "creator workspace desk", "timeline software detail"]).
    - "animationInType": one of ["fade", "slide", "scale", "pop"].
    - "animationInDirection": one of ["up", "down", "left", "right"] (used if slide).
-   - "transitionPresetId": "cross_dissolve" (default) or "slide_left" or "zoom_in". Do NOT use "fade_black" before the final outro.
+   - "transitionPresetId": "cross_dissolve" (default) or "slide_left" or "zoom_in". Choose transitions that suit the scene relationship.
    - "soundEffects": Array of 1-2 realistic sound effects for this scene. Each sound effect has:
      * "description": Semantic purpose (e.g. "Cinematic whoosh on transition", "Subtle digital click")
      * "searchKeywords": Array of 1-3 English keywords for audio library search (e.g. ["whoosh", "swoosh transition"], ["impact", "subtle click"])
@@ -1165,6 +1601,13 @@ JSON Schema format:
 {
   "title": "Video Project Title",
   "creativeDirection": "Short aesthetic summary",
+  "narrativeArc": "Story progression that serves the brief",
+  "creativeIntent": "Audience and emotional intent",
+  "sceneCountRationale": "Why the story needs this number of scenes",
+  "pacingStrategy": "How durations and visual changes shape pacing",
+  "emotionalProgression": ["starting state", "ending state"],
+  "narrativeBeats": [{"purpose": "beat purpose", "sceneIndexes": [0], "description": "what changes"}],
+  "visualDiversityStrategy": "How the visual concepts vary meaningfully",
   "musicIntent": {
     "mood": "inspiring",
     "genre": "ambient cinematic",
@@ -1177,6 +1620,12 @@ JSON Schema format:
       "name": "Scene Title",
       "narrativeStage": "hook",
       "duration": 6.5,
+      "narrativePurpose": "What this scene contributes to the story",
+      "relationshipToPrevious": "How it follows the previous scene or opens the story",
+      "relationshipToNext": "How it prepares the next scene or resolves the story",
+      "uniqueVisualConcept": "Distinct visual concept for this scene",
+      "durationRationale": "Why this beat needs this duration",
+      "shotContinuity": "new_visual",
       "assignedAssetId": "optional_asset_id",
       "scriptSegment": "Narration text matching word budget",
       "headlineText": "On-screen Headline",
@@ -1219,8 +1668,14 @@ JSON Schema format:
       { role: 'user', content: userPrompt },
     ];
 
-    const provider = LLMProviderFactory.getProvider();
-    const rawResponse = await provider.generateCompletion(messages, true);
+    throwIfDirectorAborted(params.signal);
+    const provider = directorTestProviders?.createLlmProvider
+      ? directorTestProviders.createLlmProvider()
+      : LLMProviderFactory.getProvider();
+    const rawResponse = await provider.generateCompletion(messages, true, {
+      signal: params.signal,
+    });
+    throwIfDirectorAborted(params.signal);
 
     try {
       const parsed = JSON.parse(rawResponse);
@@ -1242,7 +1697,7 @@ JSON Schema format:
 
   /**
    * Normalizes scene durations so their sum matches targetDuration smoothly
-   * with a dedicated 3.5s - 4.5s closing brand card outro allocation.
+   * while preserving the relative duration balance proposed for each narrative beat.
    */
   private static normalizeSceneTimings(
     rawScenes: any[],
@@ -1250,30 +1705,15 @@ JSON Schema format:
   ): Array<any> {
     if (!rawScenes || rawScenes.length === 0) return [];
     const count = rawScenes.length;
-    const minDur = Math.min(1.5, Math.max(1.0, targetDuration / count));
-
-    // Allocate dedicated 3.5s - 4.5s for the final outro scene (CTA / Brand Card)
-    let outroTargetDur = 0;
-    if (count >= 3 && targetDuration >= 20) {
-      outroTargetDur = targetDuration <= 30 ? 4.0 : 4.5;
-    }
-
-    const nonOutroTarget = outroTargetDur > 0 ? (targetDuration - outroTargetDur) : targetDuration;
-    const nonOutroCount = outroTargetDur > 0 ? (count - 1) : count;
-
-    const rawTotalNonOutro = rawScenes.slice(0, nonOutroCount).reduce((sum, s) => {
+    const minDur = Math.min(0.5, targetDuration / count);
+    const rawTotal = rawScenes.reduce((sum, s) => {
       const dur = typeof s.duration === 'number' && Number.isFinite(s.duration) && s.duration > 0
         ? s.duration
         : 5.0;
       return sum + dur;
     }, 0);
-
-    const scale = rawTotalNonOutro > 0 ? nonOutroTarget / rawTotalNonOutro : 1;
-
-    const durations = rawScenes.map((s, idx) => {
-      if (outroTargetDur > 0 && idx === count - 1) {
-        return outroTargetDur;
-      }
+    const scale = rawTotal > 0 ? targetDuration / rawTotal : 1;
+    const durations = rawScenes.map((s) => {
       const rawDur = typeof s.duration === 'number' && Number.isFinite(s.duration) && s.duration > 0
         ? s.duration
         : 5.0;
@@ -1283,7 +1723,7 @@ JSON Schema format:
     let currentSum = durations.reduce((sum, d) => sum + d, 0);
     let delta = Math.round((targetDuration - currentSum) * 10) / 10;
 
-    let i = nonOutroCount - 1;
+    let i = count - 1;
     let iterations = 0;
     while (Math.abs(delta) >= 0.05 && iterations < count * 50) {
       iterations++;
@@ -1292,7 +1732,7 @@ JSON Schema format:
         durations[i] = Math.round((durations[i] + step) * 10) / 10;
         delta = Math.round((delta - step) * 10) / 10;
       }
-      i = (i - 1 + nonOutroCount) % nonOutroCount;
+      i = (i - 1 + count) % count;
     }
 
     return rawScenes.map((s, idx) => ({
@@ -1433,7 +1873,7 @@ JSON Schema format:
               : `Advanced infrastructure delivering continuous uptime, high security, and exceptional performance.`;
             visualPrompt = 'Modern cloud network architecture and secure data management';
             searchKeywords = ['cloud network infrastructure', 'enterprise data technology'];
-          } else if (idx === rawScenes.length - 1) {
+          } else if (scene.narrativeStage === 'cta') {
             headline = bCta;
             script = isArabic
               ? `ابدأ مشروعك القادم الآن واكتشف إمكانيات ${bName} اللامحدودة.`
@@ -1453,7 +1893,7 @@ JSON Schema format:
 
       // 2. Arabic Language Fidelity & Brand Leakage Enforcement
       if (isArabic) {
-        const isOutro = idx === rawScenes.length - 1;
+        const isOutro = scene.narrativeStage === 'cta';
         const bName = brandIdentity?.brandName || 'غيمة';
         const bDomain = brandIdentity?.websiteUrl || 'ghaymah.systems';
         const bCta = brandIdentity?.ctaHeadlineAr || `ابدأ مشروعك مع ${bName} | ${bDomain}`;
@@ -1865,32 +2305,178 @@ JSON Schema format:
     includeStock: boolean;
     voiceId?: string;
     voiceName?: string;
+    voicePublicOwnerId?: string;
+    narrationControls?: import('@/lib/types').NarrationControlSettings;
+    perSceneVoiceOverrides?: import('@/lib/types').ProjectVoiceSettings['perSceneOverrides'];
     generateNarration: boolean;
     projectId?: string;
+    jobId?: string;
+    planId?: string;
+    attemptNumber?: number;
     rawMusicIntent?: any;
     brandAssets?: PreGenBrandAsset[];
     generateVisualFallbacks?: boolean;
     referenceStyleProfile?: ReferenceVideoStyleProfile;
     referenceStyleStrength?: ReferenceStyleStrength;
+    signal?: AbortSignal;
+    resumeCheckpoint?: SceneDirectorCheckpointState | null;
+    onSceneCheckpoint?: (checkpoint: SceneDirectorCheckpointState) => Promise<void> | void;
+    onProviderUsage?: (ev: DirectorProviderUsageEvent & {
+      kind: 'elevenlabs_tts' | 'flux_image';
+      sceneIndex: number;
+    }) => Promise<void> | void;
   }): Promise<{
     resolvedScenes: GeneratedDirectorScene[];
     assetSelectionDiagnostics: AssetSelectionDiagnostic[];
   }> {
-    const { scenes, creativeBrief, aspectRatio, includeStock, voiceId, voiceName, generateNarration, projectId, rawMusicIntent, brandAssets, generateVisualFallbacks, referenceStyleProfile, referenceStyleStrength } = params;
+    throwIfDirectorAborted(params.signal);
+    const {
+      scenes,
+      creativeBrief,
+      aspectRatio,
+      includeStock,
+      voiceId,
+      voiceName,
+      voicePublicOwnerId,
+      narrationControls,
+      perSceneVoiceOverrides,
+      generateNarration,
+      projectId,
+      rawMusicIntent,
+      brandAssets,
+      generateVisualFallbacks,
+      referenceStyleProfile,
+      referenceStyleStrength,
+    } = params;
+
+    const attemptNum = params.attemptNumber ?? 0;
+    const jobScope = params.jobId || params.planId || projectId || 'sync';
+    const s3Mod = await import('@/lib/s3-server');
+
+    const verifyS3Asset = async (
+      candidateKey: string | undefined,
+      fallbackStoredUrl?: string
+    ): Promise<{
+      verified: boolean;
+      key?: string;
+      url?: string;
+      metadata?: Record<string, string>;
+    }> => {
+      throwIfDirectorAborted(params.signal);
+      if (!s3Mod.isS3StorageConfigured()) {
+        return { verified: false };
+      }
+      const bucket = s3Mod.getDefaultS3BucketName();
+      if (!bucket) return { verified: false };
+      const resolvedKey =
+        candidateKey ||
+        (fallbackStoredUrl ? s3Mod.parseS3Reference(fallbackStoredUrl)?.key : undefined);
+      if (!resolvedKey) return { verified: false };
+      const cleanKey = resolvedKey.replace(/^\/+/, '');
+      const head = await s3Mod.headS3Object(cleanKey, bucket, params.signal);
+      if (head.exists && (head.contentLength ?? 0) > 0) {
+        return {
+          verified: true,
+          key: cleanKey,
+          url: `${s3Mod.WASABI_ENDPOINT}/${bucket}/${cleanKey}`,
+          metadata: head.metadata,
+        };
+      }
+      return { verified: false, key: cleanKey };
+    };
+
+    const workingScenesCheckpoint: Record<string, DirectorSceneCheckpoint> = {
+      ...(params.resumeCheckpoint?.scenes || {}),
+    };
+    const workingSceneOrder: string[] = [...(params.resumeCheckpoint?.sceneOrder || [])];
+    const workingUsageRecords: DirectorProviderUsageRecord[] = [
+      ...(params.resumeCheckpoint?.providerUsageRecords || []),
+    ];
+    const emittedUsageOpIds = new Set<string>(workingUsageRecords.map((r) => r.operationId));
+
+    const emitSceneCheckpoint = async (sceneCp: DirectorSceneCheckpoint) => {
+      throwIfDirectorAborted(params.signal);
+      workingScenesCheckpoint[sceneCp.sceneId] = sceneCp;
+      if (!workingSceneOrder.includes(sceneCp.sceneId)) {
+        workingSceneOrder.push(sceneCp.sceneId);
+      }
+      if (params.onSceneCheckpoint) {
+        const snapshot: SceneDirectorCheckpointState = {
+          version: '1.0',
+          jobId: params.jobId || params.resumeCheckpoint?.jobId,
+          planId: params.planId || params.resumeCheckpoint?.planId,
+          planFingerprint: params.resumeCheckpoint?.planFingerprint,
+          llmPlanCompleted: params.resumeCheckpoint?.llmPlanCompleted,
+          rawPlanSnapshot: params.resumeCheckpoint?.rawPlanSnapshot,
+          scenes: { ...workingScenesCheckpoint },
+          sceneOrder: [...workingSceneOrder],
+          providerUsageRecords: [...workingUsageRecords],
+          updatedAt: new Date().toISOString(),
+        };
+        await params.onSceneCheckpoint(snapshot);
+      }
+    };
+
+    const recordFreshSceneUsage = async (
+      ev: {
+        operationId: string;
+        kind: 'elevenlabs_tts' | 'flux_image';
+        sceneId: string;
+        sceneIndex: number;
+        contentFingerprint: string;
+        assetKey?: string;
+        text?: string;
+        url?: string;
+        costUsd?: number;
+      },
+      sceneUsageList: DirectorProviderUsageRecord[]
+    ) => {
+      throwIfDirectorAborted(params.signal);
+      if (emittedUsageOpIds.has(ev.operationId)) {
+        return;
+      }
+      emittedUsageOpIds.add(ev.operationId);
+      const rec: DirectorProviderUsageRecord = {
+        operationId: ev.operationId,
+        attemptNumber: attemptNum,
+        kind: ev.kind,
+        sceneId: ev.sceneId,
+        sceneIndex: ev.sceneIndex,
+        contentFingerprint: ev.contentFingerprint,
+        assetKey: ev.assetKey,
+        textLength: ev.text ? ev.text.trim().length : undefined,
+        text: ev.text,
+        costUsd: ev.costUsd,
+        reused: false,
+        createdAt: new Date().toISOString(),
+      };
+      workingUsageRecords.push(rec);
+      sceneUsageList.push(rec);
+      await params.onProviderUsage?.({
+        ...ev,
+        reused: false,
+      });
+    };
 
     // 1. Stock Visual Provider (Pixabay)
-    let pixabay: PixabayProvider | null = null;
-    const hasPixabayKey = Boolean(process.env.PIXABAY_API_KEY && process.env.PIXABAY_API_KEY.length > 5);
-    if (includeStock && hasPixabayKey) {
-      try {
-        pixabay = new PixabayProvider();
-      } catch (err) {
-        console.warn('[SceneDirectorService] Pixabay provider init skipped:', err);
+    let pixabay: Pick<PixabayProvider, 'searchVideos' | 'searchImages'> | null = null;
+    if (directorTestProviders?.createStockProvider) {
+      pixabay = includeStock ? directorTestProviders.createStockProvider() : null;
+    } else {
+      const hasPixabayKey = Boolean(process.env.PIXABAY_API_KEY && process.env.PIXABAY_API_KEY.length > 5);
+      if (includeStock && hasPixabayKey) {
+        try {
+          pixabay = new PixabayProvider();
+        } catch (err) {
+          console.warn('[SceneDirectorService] Pixabay provider init skipped:', err);
+        }
       }
     }
 
     // 2. Sound Effects Provider (SFXMint - CC0)
-    const sfxProvider = new SFXMintProvider();
+    const sfxProvider: Pick<SFXMintProvider, 'search'> = directorTestProviders?.createSfxProvider
+      ? directorTestProviders.createSfxProvider()
+      : new SFXMintProvider();
 
     const orientation = aspectRatio === '9:16' ? 'vertical' : (aspectRatio === '16:9' ? 'horizontal' : 'all');
     const resolvedScenes: GeneratedDirectorScene[] = [];
@@ -1935,50 +2521,399 @@ JSON Schema format:
     }
 
     for (let i = 0; i < scenes.length; i++) {
+      throwIfDirectorAborted(params.signal);
       const raw = scenes[i];
-      const sceneId = `scene_${i + 1}_${crypto.randomBytes(3).toString('hex')}`;
-      const slotId = `slot_${sceneId}_visual`;
+      const sceneId: string =
+        (typeof raw.sceneId === 'string' && raw.sceneId.trim() ? raw.sceneId.trim() : '') ||
+        `scene_${i + 1}_${crypto
+          .createHash('sha256')
+          .update(`${jobScope}:${i}`)
+          .digest('hex')
+          .slice(0, 6)}`;
+      const slotId: string =
+        (typeof raw.slotId === 'string' && raw.slotId.trim() ? raw.slotId.trim() : '') ||
+        `slot_${sceneId}_visual`;
 
       const narrativeStages: NarrativeStage[] = [
         'hook', 'setup', 'core_explanation', 'climax', 'payoff', 'cta', 'problem', 'solution', 'proof', 'custom'
       ];
       const stage: NarrativeStage = narrativeStages.includes(raw.narrativeStage)
         ? raw.narrativeStage
-        : (i === 0 ? 'hook' : i === scenes.length - 1 ? 'cta' : 'core_explanation');
+        : (i === 0 ? 'hook' : 'core_explanation');
+
+      const scriptText = (raw.scriptSegment || '').trim();
+      const sceneOverride =
+        perSceneVoiceOverrides?.[sceneId] || perSceneVoiceOverrides?.[`scene_0${i + 1}`];
+      const effectiveSceneVoiceId = sceneOverride?.voiceId || voiceId || raw.voiceId;
+      const effectiveSceneVoiceName = sceneOverride?.voiceName || voiceName || raw.voiceName;
+      const effectiveSceneOwnerId = sceneOverride?.publicOwnerId || voicePublicOwnerId;
+      const effectiveSceneControls = {
+        ...(narrationControls || {}),
+        ...(sceneOverride?.controls || {}),
+      };
+
+      const narrationFingerprint = computeDirectorNarrationFingerprint({
+        text: scriptText,
+        voiceId: effectiveSceneVoiceId,
+        narrationControls: effectiveSceneControls,
+      });
+      const visualPromptFingerprint = computeDirectorVisualPromptFingerprint({
+        visualPrompt: raw.visualPrompt,
+        sceneName: raw.name,
+        aspectRatio,
+      });
+      const scenePlanFingerprint = computeDirectorScenePlanFingerprint({
+        sceneId,
+        sceneIndex: i,
+        rawScene: raw,
+        aspectRatio,
+        narrationFingerprint,
+        visualPromptFingerprint,
+        referenceStyleStrength,
+        brandKey: resolvedBrand.brandKey,
+      });
+
+      const prevCp = workingScenesCheckpoint[sceneId];
+      let hadMissingS3Asset = false;
+
+      // Fast-path: Reuse verified completed scene from durable checkpoint if fingerprints match AND S3 objects exist
+      if (
+        prevCp?.status === 'completed' &&
+        prevCp.resolvedScene &&
+        prevCp.scenePlanFingerprint === scenePlanFingerprint &&
+        prevCp.narrationFingerprint === narrationFingerprint &&
+        prevCp.visualPromptFingerprint === visualPromptFingerprint
+      ) {
+        const ttsCheck =
+          prevCp.tts.status === 'completed'
+            ? await verifyS3Asset(prevCp.tts.assetKey, prevCp.tts.audioUrl)
+            : { verified: true };
+        const imgCheck =
+          prevCp.image.status === 'completed'
+            ? await verifyS3Asset(prevCp.image.assetKey, prevCp.image.imageUrl)
+            : { verified: true };
+
+        if (ttsCheck.verified && imgCheck.verified) {
+          const reusedScene = prevCp.resolvedScene;
+          const uId = reusedScene.assetSlot?.userAssetId;
+          if (uId && validBrandAssetIds.has(uId)) {
+            assetUsageCounts.set(uId, (assetUsageCounts.get(uId) || 0) + 1);
+            const ba = brandAssets?.find((a) => a.id === uId);
+            if (ba && !ba.reusable && ba.role !== 'logo') {
+              consumedAssetIds.add(uId);
+            }
+            if (ba && (ba.role === 'ui_screenshot' || ba.role === 'product_image')) {
+              matchedScreenshotSceneCounter++;
+            }
+            const tracked = assetDiagTracker.get(uId);
+            if (tracked) {
+              tracked.selectedSceneIds.push(sceneId);
+              tracked.selectedSceneNames.push(reusedScene.name);
+              tracked.bestScore = Math.max(
+                tracked.bestScore,
+                reusedScene.assetSlot?.selectionConfidence ?? 0.85
+              );
+              tracked.bestReason =
+                reusedScene.assetSlot?.selectionReason || tracked.bestReason;
+            }
+          }
+          if (
+            reusedScene.assetSlot?.sourceType === 'stock' &&
+            reusedScene.assetSlot?.defaultAssetUrl
+          ) {
+            usedStockUrls.add(reusedScene.assetSlot.defaultAssetUrl);
+          }
+          if (reusedScene.motionGraphics?.layoutId) {
+            previousLayout = reusedScene.motionGraphics.layoutId;
+          }
+          for (const manifestItem of reusedScene.assetManifest?.selectedAssets || []) {
+            if (manifestItem.role === 'logo') {
+              const logoTracked = assetDiagTracker.get(manifestItem.assetId);
+              if (logoTracked && !logoTracked.selectedSceneIds.includes(sceneId)) {
+                logoTracked.selectedSceneIds.push(sceneId);
+                logoTracked.selectedSceneNames.push(reusedScene.name);
+                logoTracked.bestScore = Math.max(logoTracked.bestScore, manifestItem.confidence);
+                logoTracked.bestReason = manifestItem.reason;
+              }
+            }
+          }
+
+          const nowStr = new Date().toISOString();
+          const verifiedCp: DirectorSceneCheckpoint = {
+            ...prevCp,
+            tts:
+              prevCp.tts.status === 'completed'
+                ? {
+                    ...prevCp.tts,
+                    assetKey: ttsCheck.key || prevCp.tts.assetKey,
+                    audioUrl: ttsCheck.url || prevCp.tts.audioUrl,
+                    verifiedInS3: true,
+                    verifiedAt: nowStr,
+                    reusedFromS3: true,
+                  }
+                : prevCp.tts,
+            image:
+              prevCp.image.status === 'completed'
+                ? {
+                    ...prevCp.image,
+                    assetKey: imgCheck.key || prevCp.image.assetKey,
+                    imageUrl: imgCheck.url || prevCp.image.imageUrl,
+                    verifiedInS3: true,
+                    verifiedAt: nowStr,
+                    reusedFromS3: true,
+                  }
+                : prevCp.image,
+            assetVerificationStatus:
+              prevCp.tts.status === 'completed' || prevCp.image.status === 'completed'
+                ? 'verified'
+                : 'not_applicable',
+            updatedAt: nowStr,
+          };
+          await emitSceneCheckpoint(verifiedCp);
+          resolvedScenes.push(reusedScene);
+          continue;
+        } else {
+          hadMissingS3Asset = true;
+        }
+      }
+
+      const sceneUsageRecords: DirectorProviderUsageRecord[] = [
+        ...(prevCp?.providerUsageRecords || []),
+      ];
 
       // --- STEP A: AUTHORITATIVE VOICEOVER GENERATION FIRST ---
       // Generate narration first so the actual spoken audio duration drives scene duration
       // and Motion Graphics duration without ever truncating sentences.
-      const scriptText = (raw.scriptSegment || '').trim();
       let narrationTargetDuration = raw.duration;
       let narrationAudioUrl: string | undefined = undefined;
+      let narrationAssetKey: string | undefined = undefined;
       let narrationAssetId: string | undefined = undefined;
       let narrationGenId: string | undefined = undefined;
       let narrationStatus: 'generated' | 'pending' | 'not_requested' | 'failed' = 'pending';
       let narrationError: string | undefined = undefined;
+      let ttsCp: DirectorSceneTtsCheckpoint = {
+        status: scriptText ? (generateNarration ? 'pending' : 'not_requested') : 'not_requested',
+        narrationFingerprint,
+        verifiedInS3: false,
+      };
 
       if (scriptText) {
         if (generateNarration && process.env.ELEVENLABS_API_KEY) {
-          try {
-            const voiceResult = await this.generateVoiceoverForScene({
-              text: scriptText,
-              voiceId,
-              voiceName,
-              projectId,
-            });
-            narrationAudioUrl = voiceResult.audioUrl;
-            narrationAssetId = voiceResult.assetId;
-            narrationGenId = voiceResult.generationId;
-            narrationTargetDuration = voiceResult.duration;
+          const deterministicTtsKey = buildDeterministicDirectorAssetKey({
+            projectId,
+            jobId: jobScope,
+            sceneId,
+            operation: 'tts',
+            contentFingerprint: narrationFingerprint,
+            extension: 'mp3',
+          });
+          const candidateTtsKey =
+            prevCp?.tts?.status === 'completed' &&
+            prevCp.tts.narrationFingerprint === narrationFingerprint &&
+            prevCp.tts.assetKey
+              ? prevCp.tts.assetKey
+              : deterministicTtsKey;
+          const priorMatchedAudioUrl =
+            prevCp?.tts?.status === 'completed' &&
+            prevCp.tts.narrationFingerprint === narrationFingerprint
+              ? prevCp.tts.audioUrl
+              : undefined;
+
+          const existingTts = await verifyS3Asset(candidateTtsKey, priorMatchedAudioUrl);
+
+          if (existingTts.verified && existingTts.url && existingTts.key) {
+            let reusedDur =
+              prevCp?.tts?.narrationFingerprint === narrationFingerprint &&
+              typeof prevCp.tts.durationSec === 'number' &&
+              prevCp.tts.durationSec > 0
+                ? prevCp.tts.durationSec
+                : Number(existingTts.metadata?.['duration-sec']);
+
+            if (!Number.isFinite(reusedDur) || reusedDur <= 0) {
+              reusedDur = Math.max(
+                1.5,
+                Number(((scriptText.split(/\s+/).length / 140) * 60).toFixed(2))
+              );
+              try {
+                const s3Obj = await s3Mod.downloadFromS3(
+                  existingTts.key,
+                  s3Mod.getDefaultS3BucketName(),
+                  params.signal
+                );
+                const ms = getMP3Duration(s3Obj.buffer);
+                if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) {
+                  reusedDur = Number((ms / 1000).toFixed(2));
+                }
+              } catch (dlErr: any) {
+                if (isDirectorCancellationError(dlErr, params.signal)) {
+                  throw createDirectorCancelledError();
+                }
+              }
+            }
+
+            narrationAudioUrl = existingTts.url;
+            narrationAssetKey = existingTts.key;
+            narrationAssetId =
+              prevCp?.tts?.narrationFingerprint === narrationFingerprint
+                ? prevCp.tts.assetId
+                : undefined;
+            narrationGenId =
+              prevCp?.tts?.narrationFingerprint === narrationFingerprint
+                ? prevCp.tts.generationId
+                : undefined;
+            narrationTargetDuration = reusedDur;
             narrationStatus = 'generated';
-          } catch (voiceErr: any) {
-            console.warn(`[SceneDirectorService] Voiceover generation failed for scene ${i + 1}:`, voiceErr?.message);
-            narrationStatus = 'failed';
-            narrationError = voiceErr?.message || 'Voiceover generation failed';
+            ttsCp = {
+              status: 'completed',
+              narrationFingerprint,
+              assetKey: existingTts.key,
+              audioUrl: existingTts.url,
+              assetId: narrationAssetId,
+              generationId: narrationGenId,
+              durationSec: reusedDur,
+              voiceId: effectiveSceneVoiceId || defaultMaleArabicVoice.voiceId,
+              verifiedInS3: true,
+              verifiedAt: new Date().toISOString(),
+              reusedFromS3: true,
+            };
+          } else {
+            if (
+              prevCp?.tts?.status === 'completed' &&
+              prevCp.tts.narrationFingerprint === narrationFingerprint
+            ) {
+              hadMissingS3Asset = true;
+            }
+            try {
+              throwIfDirectorAborted(params.signal);
+              const voiceResult = await this.generateVoiceoverForScene({
+                text: scriptText,
+                voiceId: effectiveSceneVoiceId,
+                voiceName: effectiveSceneVoiceName,
+                publicOwnerId: effectiveSceneOwnerId,
+                narrationControls: effectiveSceneControls,
+                explicitSelection: Boolean(effectiveSceneVoiceId),
+                projectId,
+                deterministicKey: deterministicTtsKey,
+                metadata: {
+                  provider: 'elevenlabs',
+                  'job-id': sanitizeS3Segment(jobScope, 'sync'),
+                  'scene-id': sanitizeS3Segment(sceneId, 'scene'),
+                  fingerprint: narrationFingerprint,
+                },
+                signal: params.signal,
+              });
+              throwIfDirectorAborted(params.signal);
+
+              narrationAudioUrl = voiceResult.audioUrl;
+              narrationAssetKey = voiceResult.assetKey || deterministicTtsKey;
+              narrationAssetId = voiceResult.assetId;
+              narrationGenId = voiceResult.generationId;
+              narrationTargetDuration = voiceResult.duration;
+              narrationStatus = 'generated';
+
+              const verifiedAfterUpload = s3Mod.isS3StorageConfigured()
+                ? (await verifyS3Asset(narrationAssetKey, narrationAudioUrl)).verified
+                : false;
+
+              ttsCp = {
+                status: 'completed',
+                narrationFingerprint,
+                assetKey: narrationAssetKey,
+                audioUrl: narrationAudioUrl,
+                assetId: narrationAssetId,
+                generationId: narrationGenId,
+                durationSec: narrationTargetDuration,
+                voiceId: effectiveSceneVoiceId || defaultMaleArabicVoice.voiceId,
+                verifiedInS3: verifiedAfterUpload,
+                verifiedAt: verifiedAfterUpload ? new Date().toISOString() : undefined,
+                reusedFromS3: Boolean(voiceResult.reused),
+              };
+
+              if (!voiceResult.reused) {
+                const ttsOpId = `${attemptNum}:${jobScope}:${sceneId}:elevenlabs_tts:${narrationFingerprint}`;
+                await recordFreshSceneUsage(
+                  {
+                    operationId: ttsOpId,
+                    kind: 'elevenlabs_tts',
+                    sceneId,
+                    sceneIndex: i,
+                    contentFingerprint: narrationFingerprint,
+                    assetKey: narrationAssetKey,
+                    text: scriptText,
+                    url: narrationAudioUrl,
+                  },
+                  sceneUsageRecords
+                );
+              }
+
+              await emitSceneCheckpoint({
+                sceneId,
+                sceneIndex: i,
+                scenePlanFingerprint,
+                narrationFingerprint,
+                visualPromptFingerprint,
+                tts: ttsCp,
+                image:
+                  prevCp?.image?.promptFingerprint === visualPromptFingerprint
+                    ? prevCp.image
+                    : {
+                        status: 'pending',
+                        promptFingerprint: visualPromptFingerprint,
+                        verifiedInS3: false,
+                      },
+                assetVerificationStatus: hadMissingS3Asset
+                  ? 'missing_regenerated'
+                  : ttsCp.verifiedInS3
+                    ? 'verified'
+                    : 'unverified',
+                status: 'in_progress',
+                providerUsageRecords: [...sceneUsageRecords],
+                updatedAt: new Date().toISOString(),
+              });
+            } catch (voiceErr: any) {
+              if (isDirectorCancellationError(voiceErr, params.signal)) {
+                throw createDirectorCancelledError();
+              }
+              console.warn(
+                `[SceneDirectorService] Voiceover generation failed for scene ${i + 1}:`,
+                voiceErr?.message
+              );
+              narrationStatus = 'failed';
+              narrationError = voiceErr?.message || 'Voiceover generation failed';
+              ttsCp = {
+                status: 'failed',
+                narrationFingerprint,
+                verifiedInS3: false,
+                errorMessage: narrationError,
+              };
+              if (voiceErr?.name === 'VoiceUnavailableError' || Boolean(params.onSceneCheckpoint)) {
+                await emitSceneCheckpoint({
+                  sceneId,
+                  sceneIndex: i,
+                  scenePlanFingerprint,
+                  narrationFingerprint,
+                  visualPromptFingerprint,
+                  tts: ttsCp,
+                  image:
+                    prevCp?.image?.promptFingerprint === visualPromptFingerprint
+                      ? prevCp.image
+                      : {
+                          status: 'pending',
+                          promptFingerprint: visualPromptFingerprint,
+                          verifiedInS3: false,
+                        },
+                  assetVerificationStatus: 'unverified',
+                  status: 'failed',
+                  providerUsageRecords: [...sceneUsageRecords],
+                  updatedAt: new Date().toISOString(),
+                });
+                throw voiceErr;
+              }
+            }
           }
         } else if (!process.env.ELEVENLABS_API_KEY) {
           narrationStatus = 'pending';
-          narrationError = 'مفتاح ELEVENLABS_API_KEY غير مهيأ على الخادم';
+          narrationError = 'مفتاح التوليد الصوتي غير مهيأ على الخادم';
         } else {
           narrationStatus = 'not_requested';
         }
@@ -2273,11 +3208,13 @@ JSON Schema format:
         };
 
         try {
+          throwIfDirectorAborted(params.signal);
           if (visualType === 'video') {
             const hits = await pixabay.searchVideos({
               query: effectiveQuery,
               orientation,
               perPage: 10,
+              signal: params.signal,
             });
 
             const validHits = (hits || []).filter(h => isHitRelevant(h));
@@ -2301,6 +3238,7 @@ JSON Schema format:
               query: effectiveQuery,
               orientation,
               perPage: 10,
+              signal: params.signal,
             });
             const validHits = (hits || []).filter(h => isHitRelevant(h));
 
@@ -2315,43 +3253,206 @@ JSON Schema format:
               }
             }
           }
-        } catch (searchErr) {
+        } catch (searchErr: any) {
+          if (isDirectorCancellationError(searchErr, params.signal)) {
+            throw createDirectorCancelledError();
+          }
           console.warn(`[SceneDirectorService] Stock media search failed for scene ${i + 1}:`, searchErr);
         }
       }
 
-      // 3. AI Image Generation via DeepInfra FLUX.2 Klein 4B for suitable visual gaps
+      let imageCp: DirectorSceneImageCheckpoint = {
+        status: defaultVisualUrl || resolvedMotionDoc ? 'not_applicable' : 'pending',
+        promptFingerprint: visualPromptFingerprint,
+        sourceType: defaultVisualUrl || resolvedMotionDoc ? slotSourceType : undefined,
+        verifiedInS3: false,
+      };
+
+      // 3. AI Image Generation via DeepInfra FLUX.2 Klein 4B for suitable visual gaps (with deterministic S3 reuse)
       if (!defaultVisualUrl && !resolvedMotionDoc && process.env.DEEPINFRA_API_KEY && params.generateVisualFallbacks !== false) {
         // Protect required user assets: do NOT generate fake approximations for required product images, screenshots, or logos
         const isProtectedUserAssetSlot = (stage === 'solution' || stage === 'proof' || stage === 'cta') &&
           brandAssets?.some(a => (a.role === 'product_image' || a.role === 'ui_screenshot' || a.role === 'logo') && a.required);
 
         if (!isProtectedUserAssetSlot) {
-          try {
-            const imageProvider = new DeepInfraImageProvider();
-            const promptForGen = `${raw.visualPrompt || raw.name || 'modern software video editing workspace'}, professional clean aesthetic, minimalist design, high resolution, 8k quality, sharp focus --no explosions, fire, sci-fi cyborg, distorted faces`;
-            const genRes = await imageProvider.generateImage({
-              prompt: promptForGen,
-              aspectRatio: params.aspectRatio,
-            });
+          const defaultPngKey = buildDeterministicDirectorAssetKey({
+            projectId,
+            jobId: jobScope,
+            sceneId,
+            operation: 'flux-image',
+            contentFingerprint: visualPromptFingerprint,
+            extension: 'png',
+          });
+          const candidateImgKey =
+            prevCp?.image?.status === 'completed' &&
+            prevCp.image.promptFingerprint === visualPromptFingerprint &&
+            prevCp.image.assetKey
+              ? prevCp.image.assetKey
+              : defaultPngKey;
+          const priorMatchedImgUrl =
+            prevCp?.image?.status === 'completed' &&
+            prevCp.image.promptFingerprint === visualPromptFingerprint
+              ? prevCp.image.imageUrl
+              : undefined;
 
-            if (genRes.imageBuffer && genRes.imageBuffer.length > 0) {
-              const { uploadToS3 } = await import('@/lib/s3-server');
-              const ext = genRes.mimeType === 'image/jpeg' ? 'jpg' : (genRes.mimeType === 'image/webp' ? 'webp' : 'png');
-              try {
-                defaultVisualUrl = await uploadToS3(genRes.imageBuffer, genRes.mimeType, params.projectId || '00000000-0000-0000-0000-000000000000', ext);
-              } catch {
-                defaultVisualUrl = `data:${genRes.mimeType};base64,${genRes.imageBuffer.toString('base64')}`;
-              }
-              visualType = 'image';
-              slotFit = 'cover';
-              slotSourceType = 'generated';
-              slotStatus = 'resolved';
+          const existingImg = await verifyS3Asset(candidateImgKey, priorMatchedImgUrl);
+
+          if (existingImg.verified && existingImg.url && existingImg.key) {
+            defaultVisualUrl = existingImg.url;
+            visualType = 'image';
+            slotFit = 'cover';
+            slotSourceType = 'generated';
+            slotStatus = 'resolved';
+            imageCp = {
+              status: 'completed',
+              promptFingerprint: visualPromptFingerprint,
+              assetKey: existingImg.key,
+              imageUrl: existingImg.url,
+              sourceType: 'generated',
+              verifiedInS3: true,
+              verifiedAt: new Date().toISOString(),
+              reusedFromS3: true,
+            };
+          } else {
+            if (
+              prevCp?.image?.status === 'completed' &&
+              prevCp.image.promptFingerprint === visualPromptFingerprint
+            ) {
+              hadMissingS3Asset = true;
             }
-          } catch (genErr) {
-            console.warn(`[SceneDirectorService] AI image generation fallback skipped for scene ${i + 1}:`, genErr);
+            try {
+              throwIfDirectorAborted(params.signal);
+              const imageProvider = directorTestProviders?.createImageProvider
+                ? directorTestProviders.createImageProvider()
+                : new DeepInfraImageProvider();
+              const promptForGen = buildDirectorFluxPrompt({
+                visualPrompt: raw.visualPrompt,
+                name: raw.name,
+              });
+              const genRes = await imageProvider.generateImage({
+                prompt: promptForGen,
+                aspectRatio: params.aspectRatio,
+                signal: params.signal,
+              });
+              throwIfDirectorAborted(params.signal);
+
+              if (genRes.imageBuffer && genRes.imageBuffer.length > 0) {
+                const ext = genRes.mimeType === 'image/jpeg' ? 'jpg' : (genRes.mimeType === 'image/webp' ? 'webp' : 'png');
+                const deterministicImgKey = buildDeterministicDirectorAssetKey({
+                  projectId,
+                  jobId: jobScope,
+                  sceneId,
+                  operation: 'flux-image',
+                  contentFingerprint: visualPromptFingerprint,
+                  extension: ext,
+                });
+                let uploadedKey: string | undefined = deterministicImgKey;
+                let uploadedReused = false;
+                let verifiedImgInS3 = false;
+
+                try {
+                  const uploaded = await s3Mod.uploadDeterministicToS3({
+                    key: deterministicImgKey,
+                    buffer: genRes.imageBuffer,
+                    contentType: genRes.mimeType,
+                    metadata: {
+                      provider: 'deepinfra-flux',
+                      'job-id': sanitizeS3Segment(jobScope, 'sync'),
+                      'scene-id': sanitizeS3Segment(sceneId, 'scene'),
+                      fingerprint: visualPromptFingerprint,
+                    },
+                    signal: params.signal,
+                  });
+                  defaultVisualUrl = uploaded.url;
+                  uploadedKey = uploaded.key;
+                  uploadedReused = uploaded.reused;
+                  verifiedImgInS3 = true;
+                } catch (uploadErr: any) {
+                  if (isDirectorCancellationError(uploadErr, params.signal)) {
+                    throw createDirectorCancelledError();
+                  }
+                  uploadedKey = undefined;
+                  defaultVisualUrl = `data:${genRes.mimeType};base64,${genRes.imageBuffer.toString('base64')}`;
+                }
+
+                visualType = 'image';
+                slotFit = 'cover';
+                slotSourceType = 'generated';
+                slotStatus = 'resolved';
+
+                imageCp = {
+                  status: 'completed',
+                  promptFingerprint: visualPromptFingerprint,
+                  assetKey: uploadedKey,
+                  imageUrl: defaultVisualUrl,
+                  mimeType: genRes.mimeType,
+                  sourceType: 'generated',
+                  verifiedInS3: verifiedImgInS3,
+                  verifiedAt: verifiedImgInS3 ? new Date().toISOString() : undefined,
+                  reusedFromS3: uploadedReused,
+                };
+
+                if (!uploadedReused) {
+                  const imgOpId = `${attemptNum}:${jobScope}:${sceneId}:flux_image:${visualPromptFingerprint}`;
+                  await recordFreshSceneUsage(
+                    {
+                      operationId: imgOpId,
+                      kind: 'flux_image',
+                      sceneId,
+                      sceneIndex: i,
+                      contentFingerprint: visualPromptFingerprint,
+                      assetKey: uploadedKey,
+                      url: defaultVisualUrl,
+                      costUsd: genRes.costUsd,
+                    },
+                    sceneUsageRecords
+                  );
+                }
+
+                await emitSceneCheckpoint({
+                  sceneId,
+                  sceneIndex: i,
+                  scenePlanFingerprint,
+                  narrationFingerprint,
+                  visualPromptFingerprint,
+                  tts: ttsCp,
+                  image: imageCp,
+                  assetVerificationStatus: hadMissingS3Asset
+                    ? 'missing_regenerated'
+                    : verifiedImgInS3 || ttsCp.verifiedInS3
+                      ? 'verified'
+                      : 'unverified',
+                  status: 'in_progress',
+                  providerUsageRecords: [...sceneUsageRecords],
+                  updatedAt: new Date().toISOString(),
+                });
+              }
+            } catch (genErr: any) {
+              if (isDirectorCancellationError(genErr, params.signal)) {
+                throw createDirectorCancelledError();
+              }
+              console.warn(`[SceneDirectorService] AI image generation fallback skipped for scene ${i + 1}:`, genErr);
+              imageCp = {
+                status: 'failed',
+                promptFingerprint: visualPromptFingerprint,
+                verifiedInS3: false,
+                errorMessage: genErr?.message || 'Image generation failed',
+              };
+            }
           }
+        } else {
+          imageCp = {
+            status: 'not_applicable',
+            promptFingerprint: visualPromptFingerprint,
+            verifiedInS3: false,
+          };
         }
+      } else if (!defaultVisualUrl && !resolvedMotionDoc) {
+        imageCp = {
+          status: 'not_applicable',
+          promptFingerprint: visualPromptFingerprint,
+          verifiedInS3: false,
+        };
       }
 
       if (!defaultVisualUrl && !resolvedMotionDoc) {
@@ -2360,6 +3461,7 @@ JSON Schema format:
       }
 
       // --- B. Sound Effects (SFX via SFXMint CC0) ---
+      throwIfDirectorAborted(params.signal);
       const rawSfxList: any[] = Array.isArray(raw.soundEffects) && raw.soundEffects.length > 0
         ? raw.soundEffects
         : [
@@ -2375,6 +3477,7 @@ JSON Schema format:
 
       const resolvedSfx: SceneSoundEffectIntent[] = [];
       for (let sfxIdx = 0; sfxIdx < rawSfxList.length; sfxIdx++) {
+        throwIfDirectorAborted(params.signal);
         const rawSfx = rawSfxList[sfxIdx];
         const sfxId = `sfx_${sceneId}_${sfxIdx + 1}`;
         const sfxKeywords = Array.isArray(rawSfx.searchKeywords) && rawSfx.searchKeywords.length > 0
@@ -2392,6 +3495,7 @@ JSON Schema format:
             queries: sfxKeywords,
             limit: 1,
             targetDuration: matchedDuration,
+            signal: params.signal,
           });
 
           if (candidates && candidates.length > 0) {
@@ -2404,7 +3508,10 @@ JSON Schema format:
           } else {
             sfxStatus = 'unavailable';
           }
-        } catch (sfxErr) {
+        } catch (sfxErr: any) {
+          if (isDirectorCancellationError(sfxErr, params.signal)) {
+            throw createDirectorCancelledError();
+          }
           console.warn(`[SceneDirectorService] SFX search failed for query "${sfxKeywords.join(', ')}":`, sfxErr);
           sfxStatus = 'unavailable';
         }
@@ -2531,12 +3638,18 @@ JSON Schema format:
               ? 'motion_graphics'
               : 'ai_generated';
 
-      resolvedScenes.push({
+      const completedSceneObj: GeneratedDirectorScene = {
         sceneId,
         name: raw.name || `المشهد ${i + 1}`,
         order: i,
         duration: effectiveSceneDuration,
         narrativeStage: stage,
+        narrativePurpose: raw.narrativePurpose,
+        relationshipToPrevious: raw.relationshipToPrevious,
+        relationshipToNext: raw.relationshipToNext,
+        uniqueVisualConcept: raw.uniqueVisualConcept,
+        durationRationale: raw.durationRationale,
+        shotContinuity: raw.shotContinuity,
         scriptSegment: scriptText,
         voiceoverText: scriptText,
         headlineText: raw.headlineText || raw.name || '',
@@ -2591,7 +3704,38 @@ JSON Schema format:
           presetId: transPreset,
           duration: 0.5,
         } : undefined,
+      };
+
+      const hasS3BackedGeneratedAssets =
+        ttsCp.status === 'completed' || imageCp.status === 'completed';
+      const allGeneratedVerified =
+        (ttsCp.status !== 'completed' || ttsCp.verifiedInS3) &&
+        (imageCp.status !== 'completed' || imageCp.verifiedInS3);
+
+      const finalAssetVerificationStatus: DirectorAssetVerificationStatus = !hasS3BackedGeneratedAssets
+        ? 'not_applicable'
+        : hadMissingS3Asset && allGeneratedVerified
+          ? 'missing_regenerated'
+          : allGeneratedVerified
+            ? 'verified'
+            : 'unverified';
+
+      await emitSceneCheckpoint({
+        sceneId,
+        sceneIndex: i,
+        scenePlanFingerprint,
+        narrationFingerprint,
+        visualPromptFingerprint,
+        tts: ttsCp,
+        image: imageCp,
+        assetVerificationStatus: finalAssetVerificationStatus,
+        status: 'completed',
+        providerUsageRecords: [...sceneUsageRecords],
+        resolvedScene: completedSceneObj,
+        updatedAt: new Date().toISOString(),
       });
+
+      resolvedScenes.push(completedSceneObj);
     }
 
     const assetSelectionDiagnostics: AssetSelectionDiagnostic[] = Array.from(assetDiagTracker.values()).map((entry) => {

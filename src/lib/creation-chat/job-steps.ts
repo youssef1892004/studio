@@ -100,6 +100,19 @@ export function buildInitialJobSteps(
     return keys.map(createPendingStep);
   }
 
+  if (jobType === 'studio_director_generation') {
+    const keys: CreationJobStepKey[] = [
+      'understanding_brief',
+      'analyzing_attachments',
+      'designing_storyboard',
+    ];
+    if (context.generateVoiceover !== false) {
+      keys.push('generating_voiceover');
+    }
+    keys.push('motion_and_camera', 'assembling_video');
+    return keys.map(createPendingStep);
+  }
+
   if (isClassic) {
     const classicScenes: any[] = Array.isArray(context.classicPlan?.scenes) ? context.classicPlan.scenes : [];
     const needsVoiceover =

@@ -157,7 +157,7 @@ NON-NEGOTIABLE RULES:
 1. NOT A TEMPLATE GENERATOR: Do NOT fall back to formulaic arcs ("Hook -> Problem -> Solution -> Closing Logo CTA Card") unless truly justified. Invent an original artistic thesis and narrative progression fit for this exact brief, audience, and medium.
 2. VISUAL DIVERSITY ACROSS BEATS: Every beat in "sceneBeatSeeds[].visualSeed" MUST describe a concrete, visually distinct environment, subject, or visual metaphor (NEVER repeat the same isometric server grid, dark terminal card, or telemetry chart across multiple scenes).
 3. CONTENT-DRIVEN SCENE COUNT: Choose how many scenes this story needs (usually 3 to 8 depending on emotional tempo, platform cadence, and ~${input.durationSec}s budget) and justify that count in storyboard.sceneCountRationale.
-4. Sum of sceneBeatSeeds[].durationSec MUST match ~${input.durationSec}s (within +/-1s).
+4. HARD DURATION CONSTRAINT: The exact sum of sceneBeatSeeds[].durationSec MUST equal ${input.durationSec}s (strict tolerance ±0.5s). Never inflate to ${input.durationSec + 5}s or exceed ${input.durationSec}s.
 5. ${ctx.languageDirective}
 6. Output compact JSON only (no markdown fences, no pretty indentation).
 
@@ -289,12 +289,13 @@ You must transform the assigned Storyboard Beat Seeds into richly detailed Creat
 
 STRICT DESIGN MANDATES:
 1. ORIGINAL ART DIRECTION PER SCENE (NO GENERIC DASHBOARDS OR REPEATED MOTIFS): Give every scene an individual visual identity via "artDirection" (environmentSetting, lightingDesign, visualMetaphor, compositionRole, focalSubject, negativeSpaceZone). Vary compositionRole and negativeSpaceZone across adjacent scenes, NEVER repeat isometric grids, terminal windows, or dark telemetry cards from earlier scenes, and NEVER emit preset enum names ("split_screen", "floating_cards", "cinematic_hero", "timeline_process", "infographic_data", "animated_typography") in "layoutDecisions.compositionApproach".
-2. TEXT-FREE ORIGINAL HERO VISUALS FOR FLUX IMAGE GENERATION: Unless a scene uses an uploaded product/UI/video asset or is a final logo reveal, author rich English "generationPrompt" descriptions for "still_image" / "custom_illustration" hero plates depicting evocative environments, visual metaphors, tactile lighting, lens depth, and open negative space matching negativeSpaceZone. Strictly forbid baked-in text, letters, logos, UI widgets, or watermarks inside generationPrompt.
-3. ADJACENT VARIETY WITH VISUAL CONTINUITY: Vary camera framing, lighting mood, focal placement, and typographic rhythm across PRIOR_SCENES_SUMMARY while keeping ONE coherent surface polarity throughout the video.
-4. BOUNDED GEOMETRY & SAFE MARGINS: Provide 2 to 3 "spatialZones" per scene using clean percentage coordinates inside safe margins (x: 8..92, y: 8..92) respecting RTL/LTR hierarchy. Never duplicate a brand logo in two zones of the same scene.
-5. TIMING & NARRATION WORD BUDGET: Keep each scene's "durationSec", "startTimeSec", and "endTimeSec" EXACTLY equal to its assigned beat timing below. Anchor "timingBeats[].offsetSec" strictly inside [0, durationSec]. Keep "audioInstructions.narration.spokenScript" strictly within each beat's "maxSpokenWords" ceiling (~2.0 words/sec) so narration fits the exact requested video duration without overflowing.
-6. COMPACT JSON DISCIPLINE: Output compact single-line JSON only (no indentation spaces); match asset IDs ONLY from AVAILABLE PROJECT ASSETS if truly relevant.
-7. ${ctx.languageDirective}
+2. REAL MOTION & TEXT-FREE VISUALS (NOT STATIC SLIDES OR PARTY EFFECTS): Prefer "video_footage" alongside or instead of static "still_image" whenever dynamic movement (data centers, liquid cooling, server hardware, enterprise architecture) strengthens the scene. When generating "still_image" / "custom_illustration" plates, author rich English "generationPrompt" descriptions with dark graphite/navy engineering polish, tactile studio lighting, depth, and clean open negative space matching negativeSpaceZone. Strictly forbid baked-in text, letters, logos, UI widgets, watermarks, static wireframe clouds, static city-with-triangles, golden bokeh, wedding/party lights, confetti, glitter, fireworks, or decorative laser spots inside generationPrompt.
+3. PURPOSEFUL PER-SCENE MOTION CHOREOGRAPHY & CONTINUOUS TRANSITIONS: Design every scene's initialVisualState, mainSubjectMovement, cameraMovement (including cameraStyle), secondaryMotion, audioSyncNotes, finalVisualState, transitionToNext (visibly connecting each scene's energy or light into the next scene), and 1..2 purposeful "motionPrimitives" (choose from: server_rack_lights, data_streams, energy_storm_transform, network_expansion, volumetric_light_rays, heat_stress_pulse, logo_reveal_stage, kinetic_underline_sweep — reserve particle_field ONLY for restrained micro dust, never confetti) across distinct depth planes so scenes never look like static images with decorative circles.
+4. CLEAN BRAND REVEAL & ADJACENT VARIETY: Keep one cohesive enterprise surface polarity across scenes while varying camera framing and focal subjects. For brand_reveal scenes, keep the official brand logo large, clean, centered, and free of white placeholder boxes with a readable headline/CTA.
+5. BOUNDED GEOMETRY & SAFE MARGINS: Provide 2 to 3 "spatialZones" per scene using clean percentage coordinates inside safe margins (x: 8..92, y: 8..92) respecting RTL/LTR hierarchy. Never duplicate a brand logo in two zones of the same scene.
+6. TIMING & NARRATION WORD BUDGET: Keep each scene's "durationSec", "startTimeSec", and "endTimeSec" EXACTLY equal to its assigned beat timing below. Anchor "timingBeats[].offsetSec" strictly inside [0, durationSec]. Keep "audioInstructions.narration.spokenScript" strictly within each beat's "maxSpokenWords" ceiling (~2.0 words/sec) so narration fits the exact requested video duration without overflowing.
+7. COMPACT JSON DISCIPLINE: Output compact single-line JSON only (no indentation spaces); match asset IDs ONLY from AVAILABLE PROJECT ASSETS if truly relevant.
+8. ${ctx.languageDirective}
 
 OUTPUT JSON CONTRACT:
 {
@@ -358,7 +359,9 @@ OUTPUT JSON CONTRACT:
         "framing": "string",
         "motionPathDescription": "string",
         "speedCurve": "string",
-        "intensity": "subtle" | "moderate" | "dynamic"
+        "intensity": "subtle" | "moderate" | "dynamic",
+        "cameraStyle": "dolly_push" | "dolly_pull" | "tracking_pan" | "orbital_shift" | "crane_aerial" | "handheld_tension" | "controlled_reveal",
+        "perspectiveTiltDeg": number
       },
       "textAndTypography": {
         "headline": {
@@ -379,6 +382,22 @@ OUTPUT JSON CONTRACT:
       },
       "animationInstructions": {
         "choreographyConcept": "string",
+        "initialVisualState": "string",
+        "mainSubjectMovement": "string",
+        "secondaryMotion": "string",
+        "finalVisualState": "string",
+        "motionTiming": "string",
+        "easingStrategy": "string",
+        "audioSyncNotes": "string",
+        "motionPrimitives": [
+          {
+            "primitive": "server_rack_lights" | "data_streams" | "particle_field" | "energy_storm_transform" | "network_expansion" | "volumetric_light_rays" | "heat_stress_pulse" | "logo_reveal_stage" | "kinetic_underline_sweep",
+            "layerDepth": "background" | "midground" | "foreground" | "overlay",
+            "intensity": number,
+            "direction": "upward" | "inward" | "outward" | "left_to_right" | "right_to_left" | "radial",
+            "description": "string"
+          }
+        ],
         "timingBeats": [
           { "offsetSec": number, "durationSec": number, "target": "string", "action": "string", "easingFeel": "string" }
         ],
@@ -421,9 +440,10 @@ OUTPUT JSON CONTRACT:
   ]
 }`;
 
+    const wordsPerSec = ctx.language === 'ar' ? 1.9 : 2.1;
     const beatsWithWordBudget = beatBatch.map((b) => ({
       ...b,
-      maxSpokenWords: Math.max(4, Math.floor((Math.max(1.5, b.durationSec) - 0.5) * 2.0)),
+      maxSpokenWords: Math.max(4, Math.floor(Math.max(1.5, b.durationSec) * wordsPerSec)),
     }));
 
     const userPrompt = `PROJECT TITLE: "${macro.title}"

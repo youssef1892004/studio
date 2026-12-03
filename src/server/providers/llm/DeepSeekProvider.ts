@@ -27,6 +27,12 @@ export class DeepSeekProvider implements ILLMProvider {
     jsonMode: boolean = false,
     options?: LLMCompletionOptions
   ): Promise<LLMCompletionResult> {
+    if (options?.signal?.aborted) {
+      const abortErr = new Error('JOB_CANCELLED');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+
     const rawKey = this.openai.apiKey || '';
     if (!rawKey || !rawKey.startsWith('sk-') || rawKey === 'dummy') {
       throw new Error('DEEPSEEK_API_KEY not configured or invalid.');
@@ -36,6 +42,11 @@ export class DeepSeekProvider implements ILLMProvider {
     const temperature = typeof options?.temperature === 'number' ? options.temperature : 0.3;
 
     const attemptCompletion = async (): Promise<LLMCompletionResult> => {
+      if (options?.signal?.aborted) {
+        const abortErr = new Error('JOB_CANCELLED');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
       const startedAt = Date.now();
       const response = await this.openai.chat.completions.create(
         {
@@ -78,8 +89,13 @@ export class DeepSeekProvider implements ILLMProvider {
         JSON.parse(result.content);
       }
       return result;
-    } catch (error) {
-      if (options?.signal?.aborted) {
+    } catch (error: any) {
+      if (
+        options?.signal?.aborted ||
+        error?.name === 'AbortError' ||
+        error?.name === 'APIUserAbortError' ||
+        error?.message === 'JOB_CANCELLED'
+      ) {
         throw error;
       }
       console.error("[DeepSeekProvider] First attempt failed:", error);
@@ -91,7 +107,15 @@ export class DeepSeekProvider implements ILLMProvider {
           JSON.parse(result.content);
         }
         return result;
-      } catch (retryError) {
+      } catch (retryError: any) {
+        if (
+          options?.signal?.aborted ||
+          retryError?.name === 'AbortError' ||
+          retryError?.name === 'APIUserAbortError' ||
+          retryError?.message === 'JOB_CANCELLED'
+        ) {
+          throw retryError;
+        }
         console.error("[DeepSeekProvider] Retry failed:", retryError);
         const detail = retryError instanceof Error ? retryError.message : String(retryError);
         throw new Error(`Failed to generate valid LLM completion after retry: ${detail}`);

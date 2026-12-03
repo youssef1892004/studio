@@ -432,6 +432,68 @@ async function invokeValidatedJsonStep<T>(params: {
   throw new CreativeBrainError('SCHEMA_VALIDATION_FAILED', `[${stepLabel}] Exhausted retries.`, lastErrors);
 }
 
+function normalizeTimedBeatsToTargetDuration(
+  rawSeeds: Stage1SceneBeatSeed[],
+  targetDurationSec: number
+): { timedBeats: Array<Stage1SceneBeatSeed & { startTimeSec: number; endTimeSec: number }>; totalDurationSec: number } {
+  const safeTarget = Math.max(5, Math.round(Number(targetDurationSec) * 100) / 100);
+  const sanitizedDurations = rawSeeds.map((beat) =>
+    typeof beat?.durationSec === 'number' && Number.isFinite(beat.durationSec) && beat.durationSec > 0
+      ? Math.round(beat.durationSec * 100) / 100
+      : 4.0
+  );
+
+  const rawSum = sanitizedDurations.reduce((a, b) => a + b, 0);
+  let finalDurations = [...sanitizedDurations];
+
+  if (finalDurations.length > 0 && (Math.abs(rawSum - safeTarget) > 0.05 || rawSum <= 0)) {
+    const scale = rawSum > 0 ? safeTarget / rawSum : 1;
+    const minBeatDur = finalDurations.length * 1.8 <= safeTarget ? 1.8 : safeTarget / finalDurations.length;
+    finalDurations = sanitizedDurations.map((d) =>
+      Math.max(minBeatDur, Math.round(d * scale * 100) / 100)
+    );
+    // If minBeatDur clamping pushed sum above safeTarget, scale proportionally down smoothly
+    const clampedSum = finalDurations.reduce((a, b) => a + b, 0);
+    if (Math.abs(clampedSum - safeTarget) > 0.05 && clampedSum > 0) {
+      const fineScale = safeTarget / clampedSum;
+      finalDurations = finalDurations.map((d) => Math.max(0.8, Math.round(d * fineScale * 100) / 100));
+    }
+    // Absorb any 0.01s rounding remainder on the longest beat so the sum is exact
+    const adjustedSum = Math.round(finalDurations.reduce((a, b) => a + b, 0) * 100) / 100;
+    const remainder = Math.round((safeTarget - adjustedSum) * 100) / 100;
+    if (Math.abs(remainder) > 0) {
+      let adjustIdx = finalDurations.length - 1;
+      let maxVal = -1;
+      finalDurations.forEach((d, idx) => {
+        if (d > maxVal) {
+          maxVal = d;
+          adjustIdx = idx;
+        }
+      });
+      finalDurations[adjustIdx] = Math.max(0.8, Math.round((finalDurations[adjustIdx] + remainder) * 100) / 100);
+    }
+  }
+
+  let cursor = 0;
+  const timedBeats = rawSeeds.map((beat, idx) => {
+    const dur = finalDurations[idx] ?? 4.0;
+    const startTimeSec = Math.round(cursor * 100) / 100;
+    const endTimeSec =
+      idx === rawSeeds.length - 1 ? safeTarget : Math.round((cursor + dur) * 100) / 100;
+    const exactDur = Math.max(0.5, Math.round((endTimeSec - startTimeSec) * 100) / 100);
+    cursor = endTimeSec;
+    return {
+      ...beat,
+      sceneNumber: idx + 1,
+      durationSec: exactDur,
+      startTimeSec,
+      endTimeSec,
+    };
+  });
+
+  return { timedBeats, totalDurationSec: safeTarget };
+}
+
 export class CreativeBrainService {
   /**
    * Generates a complete, schema-validated CreativeProductionPlan using the configured real LLM.
@@ -517,8 +579,15 @@ export class CreativeBrainService {
 
     if (resume?.macro && Array.isArray(resume.timedBeats) && resume.timedBeats.length > 0) {
       macro = resume.macro;
-      timedBeats = resume.timedBeats;
-      timeCursor = resume.timeCursor || timedBeats[timedBeats.length - 1]?.endTimeSec || 0;
+      const resumeLastEnd = resume.timedBeats[resume.timedBeats.length - 1]?.endTimeSec || 0;
+      if (Math.abs(resumeLastEnd - input.durationSec) > 0.05) {
+        const normalized = normalizeTimedBeatsToTargetDuration(resume.timedBeats, input.durationSec);
+        timedBeats = normalized.timedBeats;
+        timeCursor = normalized.totalDurationSec;
+      } else {
+        timedBeats = resume.timedBeats;
+        timeCursor = resume.timeCursor || resumeLastEnd || input.durationSec;
+      }
     } else {
       await options?.onEvent?.({
         stage: 'vision_started',
@@ -543,24 +612,10 @@ export class CreativeBrainService {
         stepLabel: 'Stage1_MacroDirection',
       });
 
-      // Compute exact continuous timing windows from AI's chosen beat durations
-      timeCursor = 0;
-      timedBeats = macro.sceneBeatSeeds.map((beat, idx) => {
-        const dur =
-          typeof beat?.durationSec === 'number' && Number.isFinite(beat.durationSec) && beat.durationSec > 0
-            ? Math.round(beat.durationSec * 100) / 100
-            : 4.0;
-        const startTimeSec = Math.round(timeCursor * 100) / 100;
-        const endTimeSec = Math.round((timeCursor + dur) * 100) / 100;
-        timeCursor = endTimeSec;
-        return {
-          ...beat,
-          sceneNumber: idx + 1,
-          durationSec: dur,
-          startTimeSec,
-          endTimeSec,
-        };
-      });
+      // Normalize beat durations to match the exact requested video duration
+      const normalized = normalizeTimedBeatsToTargetDuration(macro.sceneBeatSeeds, input.durationSec);
+      timedBeats = normalized.timedBeats;
+      timeCursor = normalized.totalDurationSec;
 
       await options?.onEvent?.({
         stage: 'vision_completed',
@@ -717,6 +772,7 @@ export class CreativeBrainService {
       platform: (macro.platform || input.platform).trim(),
       aspectRatio: input.aspectRatio,
       resolution,
+      requestedDurationSec: input.durationSec,
       totalDurationSec,
       modelAttribution: {
         provider: acc.provider,
@@ -897,6 +953,10 @@ export class CreativeBrainService {
       ...existingPlan,
       planId: `cp_v1_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`,
       createdAt: new Date().toISOString(),
+      requestedDurationSec:
+        existingPlan.requestedDurationSec ?? input.durationSec ?? existingPlan.totalDurationSec,
+      totalDurationSec:
+        existingPlan.requestedDurationSec ?? existingPlan.totalDurationSec,
       scenes: updatedScenes,
       modelAttribution: {
         provider: acc.provider,

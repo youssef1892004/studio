@@ -11,7 +11,6 @@
  */
 
 import { v4 as uuidv4 } from 'uuid';
-import { executeGraphQL, UPDATE_PROJECT_BLOCKS } from '@/lib/graphql';
 import { GeneratedDirectorPlan } from '@/server/ai/director/SceneDirectorService';
 import { BuiltDirectorProjectResult } from '@/lib/director/director-project-builder';
 
@@ -119,7 +118,7 @@ const inMemoryOutputsCache = new Map<string, AIGenerationOutput[]>();
 
 function getHasuraEnv() {
   const url = process.env.HASURA_GRAPHQL_URL || process.env.NEXT_PUBLIC_HASURA_GRAPHQL_URL || 'https://graphql.muejam.com/v1/graphql';
-  const adminSecret = process.env.HASURA_ADMIN_SECRET || process.env.NEXT_PUBLIC_HASURA_ADMIN_SECRET || '';
+  const adminSecret = process.env.HASURA_ADMIN_SECRET || '';
   const queryUrl = url.replace('/v1/graphql', '/v2/query');
   return { url, adminSecret, queryUrl };
 }
@@ -157,60 +156,28 @@ async function executeSql(sql: string): Promise<any> {
 }
 
 /**
- * Read blocks_json from Voice_Studio_projects_by_pk
+ * Read blocks_json from Voice_Studio_projects_by_pk (read-only fallback for job history hydration)
  */
 async function readProjectBlocksJson(projectId: string): Promise<any> {
-  const { adminSecret } = getHasuraEnv();
-  if (!adminSecret) return null;
-
-  const query = `
-    query GetProjectBlocks($id: uuid!) {
-      Voice_Studio_projects_by_pk(id: $id) {
-        blocks_json
-      }
-    }
-  `;
-
+  if (typeof window !== 'undefined') return null;
   try {
-    const res = await executeGraphQL<any>({
-      query,
-      variables: { id: projectId },
-      headers: { 'x-hasura-admin-secret': adminSecret },
-    });
-    return res.data?.Voice_Studio_projects_by_pk?.blocks_json || null;
+    const { readProjectBlocksWithRevision } = await import(
+      '@/server/project/project-blocks-persistence'
+    );
+    const snap = await readProjectBlocksWithRevision(projectId);
+    return snap?.blocksJson || null;
   } catch {
     return null;
   }
 }
 
 /**
- * Persist job list directly into project's blocks_json.aiDirectorJobs
+ * @deprecated Retired in P1-C: Studio AI Director jobs now persist exclusively in
+ * `Voice_Studio.creation_production_jobs` (`job_type = 'studio_director_generation'`).
+ * Never writes full `timelineBundle` or heavy `plan` blobs into `blocks_json.aiDirectorJobs`.
  */
-async function syncJobsToProjectBlocksJson(projectId: string, jobs: AIGenerationJob[]): Promise<boolean> {
-  const { adminSecret } = getHasuraEnv();
-  if (!adminSecret) return false;
-
-  try {
-    const existingBlocks = (await readProjectBlocksJson(projectId)) || {};
-    const mergedBlocks = {
-      ...(typeof existingBlocks === 'object' && !Array.isArray(existingBlocks) ? existingBlocks : {}),
-      aiDirectorJobs: jobs,
-    };
-
-    const res = await executeGraphQL<any>({
-      query: UPDATE_PROJECT_BLOCKS,
-      variables: {
-        id: projectId,
-        blocks_json: mergedBlocks,
-      },
-      headers: { 'x-hasura-admin-secret': adminSecret },
-    });
-
-    return Boolean(res.data?.update_Voice_Studio_projects_by_pk?.id);
-  } catch (err) {
-    console.warn('[ai-generation-jobs-db] syncJobsToProjectBlocksJson error:', err);
-    return false;
-  }
+async function syncJobsToProjectBlocksJson(_projectId: string, _jobs: AIGenerationJob[]): Promise<boolean> {
+  return false;
 }
 
 /**
@@ -305,7 +272,9 @@ export async function updateGenerationJob(
   if (updates.workerId !== undefined) setClauses.push(`worker_id = '${updates.workerId}'`);
   if (updates.workerLease !== undefined) setClauses.push(`worker_lease = '${updates.workerLease}'`);
   if (updates.errorCode !== undefined) {
-    setClauses.push(updates.errorCode ? `'${updates.errorCode.replace(/'/g, "''")}'` : 'NULL');
+    setClauses.push(
+      updates.errorCode ? `error_code = '${updates.errorCode.replace(/'/g, "''")}'` : 'error_code = NULL'
+    );
   }
   if (updates.errorMessage !== undefined) {
     setClauses.push(

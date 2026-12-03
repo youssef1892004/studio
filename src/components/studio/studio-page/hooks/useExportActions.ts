@@ -12,6 +12,24 @@ import { downloadBlob } from "../utils/downloadBlob";
 import { BrandIdentityResolver } from "@/lib/director/brand-identity-resolver";
 import { BrandConsistencyGuard } from "@/lib/director/brand-consistency-guard";
 import type { StudioState } from "./useStudioState";
+import type { TimelineItem } from '@/lib/types';
+import { sampleRenderedVideo } from '@/lib/post-render-frame-sampler';
+import {
+  applyApprovedTextRepair,
+  buildDeterministicBlackFrameFinding,
+  type PostRenderReviewResult,
+} from '@/lib/post-render-quality';
+
+interface ExportHistory {
+  recordHistory: (cards?: any, items?: TimelineItem[]) => void;
+}
+
+interface RepairRenderContext {
+  attempts: number;
+  triedFindingIds: string[];
+  timelineOverride?: TimelineItem[];
+  lastValidBlob?: Blob;
+}
 
 export type ExportModalStage = 'config' | 'exporting' | 'completed' | 'failed';
 
@@ -19,7 +37,7 @@ export type ExportModalStage = 'config' | 'exporting' | 'completed' | 'failed';
  * Video export flow: opens the export modal, manages export lifecycle, 
  * tracks honest progress metrics, and downloads the rendered video.
  */
-export function useExportActions(state: StudioState) {
+export function useExportActions(state: StudioState, history: ExportHistory) {
   const {
     project,
     projectTitle,
@@ -27,12 +45,16 @@ export function useExportActions(state: StudioState) {
     isExporting,
     setIsExporting,
     videoTrackItems,
+    videoRef,
+    setVideoTrackItems,
     setShowExportModal,
     activePresetId,
     setNativeDimensions,
     nativeDimensions,
     canvasSettings,
     layersStateRef,
+    aiMetadata,
+    token,
   } = state;
 
   // Staged Export Lifecycle State
@@ -109,7 +131,7 @@ export function useExportActions(state: StudioState) {
     }
   };
 
-  const confirmExport = async (settings: ExportSettings) => {
+  const confirmExport = async (settings: ExportSettings, repairContext: RepairRenderContext = { attempts: 0, triedFindingIds: [] }) => {
     console.log("[Export] confirmExport called with settings:", settings);
 
     if (isExporting) {
@@ -122,10 +144,150 @@ export function useExportActions(state: StudioState) {
     setExportProgress(0);
     setExportStageMessage('جارٍ تجهيز بيئة المعالجة والوسائط...');
     setExportError(null);
-    setCompletedBlob(null);
+    if (repairContext.attempts === 0) setCompletedBlob(null);
     setElapsedSeconds(0);
     setEstimatedRemainingSeconds(null);
     setIsExporting(true);
+
+    const exportTimelineItems = repairContext.timelineOverride || videoTrackItems;
+    let renderedTimelineItems: TimelineItem[] = [];
+
+    const finishRenderedOutput = async (blob: Blob, fileName: string): Promise<void> => {
+      // Keep the latest valid artifact in memory before any optional repair attempt.
+      setCompletedBlob(blob);
+      setCompletedFileName(fileName);
+      setExportStageMessage('جارٍ فحص الإطارات النهائية...');
+      let review: PostRenderReviewResult = {
+        status: 'unavailable', reason: 'frame_sampling_not_completed', visionExecuted: false, findings: [], repairProposals: [], omittedSceneIds: [],
+        attempts: repairContext.attempts, maxAttempts: 2,
+      };
+      try {
+        const contract = aiMetadata?.creativePlanContract?.contract;
+        const sampled = await sampleRenderedVideo(blob, contract);
+        const deterministicFindings = sampled.samples
+          .map((sample) => buildDeterministicBlackFrameFinding(sample, contract))
+          .filter((finding): finding is NonNullable<typeof finding> => Boolean(finding));
+        const sendFrames = window.confirm(
+          'تصدير الفيديو اكتمل. هل تريد إرسال ورقة الإطارات إلى DeepInfra لمراجعة بصرية؟ ستُخصم 10 أرصدة عند توفر المراجعة المرئية. يمكن تخطيها.'
+        );
+        if (!sendFrames) {
+          review = {
+            status: 'partial', reason: 'vision_review_skipped_by_user', visionExecuted: false, findings: deterministicFindings,
+            repairProposals: [], omittedSceneIds: sampled.omittedSceneIds, attempts: repairContext.attempts, maxAttempts: 2,
+          };
+        } else {
+          const mappedIds = new Set((contract?.scenes || []).flatMap((scene) =>
+            scene.timelineMapping?.items.map((item) => item.timelineItemId) || []
+          ));
+          const reviewItems = renderedTimelineItems
+            .filter((item) => mappedIds.has(item.id))
+            .slice(0, 500)
+            .map((item) => ({ id: item.id, type: item.type, locked: item.locked, textStyle: item.textStyle }));
+          const response = await fetch('/api/ai/editing/post-render-review', {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({
+              projectId: project?.id,
+              durationSec: sampled.durationSec,
+              contactSheetDataUri: sampled.contactSheetDataUri,
+              samples: sampled.samples.map(({ dataUri: _dataUri, ...sample }) => sample),
+              contract,
+              timelineItems: reviewItems,
+              attempts: repairContext.attempts,
+              maxAttempts: 2,
+              triedFindingIds: repairContext.triedFindingIds,
+              omittedSceneIds: sampled.omittedSceneIds,
+            }),
+          });
+          const result = await response.json();
+          review = response.ok && result?.report
+            ? result.report as PostRenderReviewResult
+            : { status: 'unavailable', reason: result?.error || 'review_request_failed', visionExecuted: false, findings: [], repairProposals: [], omittedSceneIds: sampled.omittedSceneIds, attempts: repairContext.attempts, maxAttempts: 2 };
+          if (review.status !== 'unavailable' && deterministicFindings.length) {
+            const ids = new Set(review.findings.map((finding) => finding.findingId));
+            review.findings.push(...deterministicFindings.filter((finding) => !ids.has(finding.findingId)));
+          }
+        }
+      } catch (error: any) {
+        review = {
+          status: 'unavailable', reason: error?.message || 'post_render_review_failed', visionExecuted: false, findings: [], repairProposals: [], omittedSceneIds: [],
+          attempts: repairContext.attempts, maxAttempts: 2,
+        };
+      }
+
+      const repair = review.repairProposals[0];
+      if (repair && repairContext.attempts < 2) {
+        const changes = repair.itemChanges.map((change) => `${change.itemId}: ${change.fromFontSize}px → ${change.toFontSize}px`).join('\n');
+        const approved = window.confirm(
+          `ظهر خلل نصّي مرئي في المشهد ${repair.sceneId}. الإصلاح المقترح سيصغّر النصوص المرتبطة فقط (${changes}) ثم يعيد تصدير الفيديو كاملاً، وليس المشهد وحده. هل توافق؟`
+        );
+        if (approved) {
+          const mappedIds = new Set(repair.itemChanges.map((change) => change.itemId));
+          const repairResponse = await fetch('/api/ai/editing/post-render-repair', {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({
+              projectId: project?.id,
+              contract: aiMetadata?.creativePlanContract?.contract,
+              finding: review.findings.find((finding) => finding.findingId === repair.findingId),
+              proposal: repair,
+              timelineItems: exportTimelineItems.filter((item) => mappedIds.has(item.id)).map((item) => ({
+                id: item.id, type: item.type, locked: item.locked, textStyle: item.textStyle,
+              })),
+            }),
+          });
+          const approvedResult = await repairResponse.json();
+          const nextItems = repairResponse.ok && approvedResult?.success
+            ? applyApprovedTextRepair(exportTimelineItems, repair)
+            : null;
+          const returnedChanges = new Map((approvedResult?.updatedItems || []).map((item: any) => [item.id, item.textStyle?.fontSize]));
+          const serverChangesMatch = repair.itemChanges.every((change) => returnedChanges.get(change.itemId) === change.toFontSize);
+          if (nextItems && serverChangesMatch) {
+            history.recordHistory(undefined, nextItems);
+            videoRef.current = nextItems;
+            setVideoTrackItems(nextItems);
+            setExportProgress(0);
+            setExportStageMessage('تم اعتماد إصلاح المشهد؛ جارٍ إعادة تصدير الفيديو كاملاً...');
+            await confirmExport(settings, {
+              attempts: repairContext.attempts + 1,
+              triedFindingIds: [...repairContext.triedFindingIds, repair.findingId],
+              timelineOverride: nextItems,
+              lastValidBlob: blob,
+            });
+            return;
+          }
+          toast.error(`تم الاحتفاظ بالتصدير الحالي؛ تعذر تطبيق الإصلاح بأمان: ${approvedResult?.error || 'تغيرت بيانات الخط أو الربط الزمني'}`);
+        }
+      }
+
+      setCompletedBlob(blob);
+      setCompletedFileName(fileName);
+      setExportProgress(100);
+      setExportStage('completed');
+      setExportStageMessage(review.status === 'reviewed'
+        ? 'اكتمل التصدير والفحص البصري'
+        : `اكتمل التصدير؛ حالة الفحص: ${review.status} (${review.reason || 'مراجعة جزئية'})`);
+      downloadBlob(blob, fileName);
+      if (review.status === 'unavailable') {
+        toast(`تم التصدير، لكن المراجعة المرئية غير متاحة: ${review.reason || 'سبب غير معروف'}`, { icon: 'ℹ️', duration: 6000 });
+      } else if (review.findings.length) {
+        const unresolved = review.findings.filter((finding) => finding.unresolved).length;
+        toast(`اكتملت المراجعة مع ${review.findings.length} ملاحظة${unresolved ? `؛ ${unresolved} دون ربط موثوق بالمشهد` : ''}.`, { icon: '⚠️', duration: 6000 });
+        window.alert(`مراجعة ما بعد التصدير (${review.status})\n${review.findings.map((finding) => `${finding.severity.toUpperCase()} · ${finding.category} · ${finding.findingId}\n${finding.sceneId || 'مشهد غير محدد'} · ${finding.timestampSec.toFixed(2)}s · ثقة ${(finding.confidence * 100).toFixed(0)}%\nالعناصر: ${finding.timelineItemIds.join(', ') || 'غير محددة'}\nالإطار: ${finding.frameEvidence.map((frame) => `${frame.frameId}${frame.sha256 ? ` (${frame.sha256.slice(0, 12)})` : ''}`).join(', ')}\n${finding.explanation}`).join('\n\n')}`);
+      } else if (review.status === 'partial') {
+        toast(`تم التصدير؛ المراجعة جزئية: ${review.reason || 'التحقق التقني فقط'}.`, { icon: 'ℹ️', duration: 6000 });
+      } else {
+        toast.success('تم التصدير ومراجعة الإطارات بنجاح.');
+      }
+    };
 
     const startTime = Date.now();
     timerRef.current = setInterval(() => {
@@ -189,7 +351,7 @@ export function useExportActions(state: StudioState) {
         creativeBrief: detectedBrief,
         brandAssets: (project as any)?.brandAssets,
       });
-      const sanitizedExportItems = BrandConsistencyGuard.sanitizeTimelineItems(videoTrackItems, resolvedBrand);
+      const sanitizedExportItems = BrandConsistencyGuard.sanitizeTimelineItems(exportTimelineItems, resolvedBrand);
 
       // Prepare Visual Items for Export (Scale + Layer Order + Visibility + Parent Track Mute)
       const visualItemsForExport = buildVisualItemsForExport(
@@ -222,6 +384,7 @@ export function useExportActions(state: StudioState) {
           (typeof i.content === "string" ? i.content : "");
         return Boolean(candidateUrl && isActualMediaUrl(candidateUrl));
       });
+      renderedTimelineItems = [...visualItemsForExport, ...enabledAudioItemsForExport] as TimelineItem[];
 
       // 1. Probe GPU Hardware Acceleration (WebCodecs + WebGPU)
       const { ExportAccelerationDetector } = await import("@/lib/composition/acceleration-detector");
@@ -311,15 +474,7 @@ export function useExportActions(state: StudioState) {
             });
 
             const fileName = `${projectTitle || "video"}_${settings.resolution}.mp4`;
-            setCompletedBlob(exportResult.outputBlob);
-            setCompletedFileName(fileName);
-            setExportProgress(100);
-            setExportStage('completed');
-            setExportStageMessage('تم تصدير الفيديو بنجاح');
-
-            // Trigger download
-            downloadBlob(exportResult.outputBlob, fileName);
-            toast.success("تم تصدير الفيديو بنجاح!");
+            await finishRenderedOutput(exportResult.outputBlob, fileName);
             return;
           } catch (gpuError: any) {
             console.error("[Export] WebCodecs GPU export encountered runtime error, falling back to FFmpeg WASM:", gpuError);
@@ -379,19 +534,20 @@ export function useExportActions(state: StudioState) {
       );
 
       const fileName = `${projectTitle || "video"}_${settings.resolution}.mp4`;
-      setCompletedBlob(blob);
-      setCompletedFileName(fileName);
-      setExportProgress(100);
-      setExportStage('completed');
-      setExportStageMessage('تم تصدير الفيديو بنجاح');
-
-      downloadBlob(blob, fileName);
-      toast.success("تم تصدير الفيديو بنجاح!");
+      await finishRenderedOutput(blob, fileName);
     } catch (error: any) {
       console.error("[Export] Export Error:", error);
-      setExportStage('failed');
-      setExportError(error?.message || "حدث خطأ أثناء معالجة وتصدير الفيديو");
-      toast.error(`فشل التصدير: ${error?.message || "خطأ غير معروف"}`);
+      if (repairContext.lastValidBlob) {
+        setCompletedBlob(repairContext.lastValidBlob);
+        setExportStage('completed');
+        setExportStageMessage('فشل الإصلاح؛ احتُفظ بآخر تصدير صالح.');
+        downloadBlob(repairContext.lastValidBlob, `${projectTitle || 'video'}_${settings.resolution}.mp4`);
+        toast.error(`فشل إعادة التصدير؛ تم الاحتفاظ بالتصدير السابق: ${error?.message || 'خطأ غير معروف'}`);
+      } else {
+        setExportStage('failed');
+        setExportError(error?.message || "حدث خطأ أثناء معالجة وتصدير الفيديو");
+        toast.error(`فشل التصدير: ${error?.message || "خطأ غير معروف"}`);
+      }
     } finally {
       if (timerRef.current) {
         clearInterval(timerRef.current);

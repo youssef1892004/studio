@@ -6,6 +6,7 @@ import React, {
   useMemo,
 } from "react";
 import { getS3BaseUrl } from "../../../lib/s3-url-action";
+import { uploadFileDirectToWasabi } from "@/lib/direct-upload-client";
 import { createPortal } from "react-dom";
 import {
   UploadCloud,
@@ -629,150 +630,107 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
       }
     });
 
-    // Helper: Upload Single File
+    // Helper: Upload Single File directly to Wasabi via presigned URL
     const uploadSingle = async (asset: Asset, file: File) => {
-      return new Promise((resolve, reject) => {
-        const formData = new FormData();
-        formData.append("file", file);
-        formData.append("project_id", project?.id || "temp");
+      const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+      try {
+        const data = await uploadFileDirectToWasabi({
+          file,
+          projectId: project?.id || "temp",
+          token,
+          onProgress: (loaded) => {
+            setAssets((prev) =>
+              prev.map((a) =>
+                a.clientId === asset.clientId
+                  ? { ...a, uploadLoadedBytes: loaded }
+                  : a,
+              ),
+            );
+          },
+        });
 
-        const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
-        const xhr = new XMLHttpRequest();
-        xhr.open("POST", "/api/upload");
-        if (token) {
-          xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+        if (data.warning || data.dbError) {
+          console.warn(
+            `[${file.name}] Upload Warning:`,
+            data.warning,
+            data.dbError,
+          );
         }
 
-        xhr.upload.onprogress = (e) => {
-          if (e.lengthComputable) {
-            setAssets((prev) =>
-              prev.map((a) =>
-                a.clientId === asset.clientId
-                  ? { ...a, uploadLoadedBytes: e.loaded }
-                  : a,
-              ),
-            );
-          }
-        };
+        rememberUploadedAssetMeta(
+          { id: data.id || asset.id, url: data.url },
+          {
+            name: file.name,
+            size: file.size,
+            localUrl: asset.localUrl,
+          },
+        );
 
-        xhr.onload = () => {
-          if (xhr.status >= 200 && xhr.status < 300) {
-            try {
-              const data = JSON.parse(xhr.responseText);
-
-              if (data.warning || data.dbError) {
-                console.warn(
-                  `[${file.name}] Upload Warning:`,
-                  data.warning,
-                  data.dbError,
-                );
-              }
-
+        setAssets((prev) =>
+          prev.map((a) => {
+            if (a.clientId === asset.clientId) {
               rememberUploadedAssetMeta(
-                { id: data.id || asset.id, url: data.url },
+                { id: data.id || a.id, url: data.url },
                 {
-                  name: file.name,
-                  size: file.size,
-                  localUrl: asset.localUrl,
+                  name: a.name || file.name,
+                  size: a.size || file.size,
+                  width: a.width,
+                  height: a.height,
+                  duration: a.duration,
+                  localUrl: a.localUrl,
                 },
               );
-
-              setAssets((prev) =>
-                prev.map((a) => {
-                  if (a.clientId === asset.clientId) {
-                    rememberUploadedAssetMeta(
-                      { id: data.id || a.id, url: data.url },
-                      {
-                        name: a.name || file.name,
-                        size: a.size || file.size,
-                        width: a.width,
-                        height: a.height,
-                        duration: a.duration,
-                        localUrl: a.localUrl,
-                      },
-                    );
-                    return {
-                      ...a,
-                      id: data.id || a.id,
-                      url: data.url,
-                      created_at: data.created_at || a.created_at,
-                      status: "pending" as const,
-                      uploadLoadedBytes: undefined,
-                    };
-                  }
-                  return a;
-                }),
-              );
-
-              // Automatically queue newly uploaded raster images for AI Vision analysis
-              const uploadedKind = getNormalizedMediaKind(file.type, data.url || file.name);
-              if (project?.id && uploadedKind === "image" && data.url) {
-                const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
-                const resolvedRemote =
-                  data.url.startsWith("http")
-                    ? data.url
-                    : s3Base
-                      ? `${s3Base}/${String(data.url).replace(/^\/+/, "")}`
-                      : data.url;
-                enqueueAsset({
-                  projectId: project.id,
-                  asset: {
-                    assetId: data.id || asset.clientId,
-                    assetUrl: resolvedRemote,
-                    assetName: file.name,
-                  },
-                  token,
-                });
-              }
-
-              resolve(data);
-            } catch (err) {
-              reject(err);
+              return {
+                ...a,
+                id: data.id || a.id,
+                url: data.url,
+                created_at: data.created_at || a.created_at,
+                status: "pending" as const,
+                uploadLoadedBytes: undefined,
+              };
             }
-          } else {
-            let errorMessage = `فشل الرفع (${xhr.status})`;
-            try {
-              const errorData = JSON.parse(xhr.responseText);
-              errorMessage =
-                errorData.error || errorData.message || errorMessage;
-            } catch (e) {}
+            return a;
+          }),
+        );
 
-            console.error(`[${file.name}] Failed:`, errorMessage);
-            setAssets((prev) =>
-              prev.map((a) =>
-                a.clientId === asset.clientId
-                  ? {
-                      ...a,
-                      status: "error",
-                      errorMessage,
-                      uploadLoadedBytes: undefined,
-                    }
-                  : a,
-              ),
-            );
-            reject(new Error(errorMessage));
-          }
-        };
+        // Automatically queue newly uploaded raster images for AI Vision analysis
+        const uploadedKind = getNormalizedMediaKind(file.type, data.url || file.name);
+        if (project?.id && uploadedKind === "image" && data.url) {
+          const resolvedRemote =
+            data.url.startsWith("http")
+              ? data.url
+              : s3Base
+                ? `${s3Base}/${String(data.url).replace(/^\/+/, "")}`
+                : data.url;
+          enqueueAsset({
+            projectId: project.id,
+            asset: {
+              assetId: data.id || asset.clientId,
+              assetUrl: resolvedRemote,
+              assetName: file.name,
+            },
+            token,
+          });
+        }
 
-        xhr.onerror = () => {
-          console.error(`[${file.name}] Failed: Network Error`);
-          setAssets((prev) =>
-            prev.map((a) =>
-              a.clientId === asset.clientId
-                ? {
-                    ...a,
-                    status: "error",
-                    errorMessage: "خطأ في الاتصال بالشبكة",
-                    uploadLoadedBytes: undefined,
-                  }
-                : a,
-            ),
-          );
-          reject(new Error("Network Error"));
-        };
-
-        xhr.send(formData);
-      });
+        return data;
+      } catch (err: any) {
+        const errorMessage = err?.message || "فشل الرفع";
+        console.error(`[${file.name}] Failed:`, errorMessage);
+        setAssets((prev) =>
+          prev.map((a) =>
+            a.clientId === asset.clientId
+              ? {
+                  ...a,
+                  status: "error",
+                  errorMessage,
+                  uploadLoadedBytes: undefined,
+                }
+              : a,
+          ),
+        );
+        throw err;
+      }
     };
 
     try {

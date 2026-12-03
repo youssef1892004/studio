@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getUserId } from '@/lib/server-auth';
 import {
   CreativeBrainError,
   CreativeBrainService,
@@ -17,25 +16,26 @@ import {
 } from '@/server/ai/creative-brain/creative-plan-idempotency';
 import { CreativeBriefInput } from '@/lib/creative-brain/types';
 import { calculateDeepSeekCost, recordAIUsage } from '@/server/ai/usage';
+import { calculateOperationCredits } from '@/server/credits/credits.pricing';
+import {
+  acquireSynchronousCreditGuard,
+  authenticateAndAuthorizeSyncAiRequest,
+  type SynchronousCreditGuard,
+} from '@/server/credits/synchronous-ai-billing';
 
 /**
  * POST /api/ai/creative-brain/plan
  *
  * Generates an original, schema-validated CreativeProductionPlan (v1.0.0)
  * using DeepSeek V4 Pro with persistent PostgreSQL idempotency, in-flight
- * coalescing across concurrent duplicate clicks/retries, and fingerprint Plan Cache.
+ * coalescing across concurrent duplicate clicks/retries, fingerprint Plan Cache,
+ * and strict credit reservation/settlement on fresh provider invocations.
  */
 export async function POST(req: NextRequest) {
   let claimedIdempotencyKey: string | null = null;
-  try {
-    const userId = getUserId(req);
-    if (!userId && process.env.NODE_ENV === 'production') {
-      return NextResponse.json(
-        { success: false, error: 'Unauthorized: Authentication required.' },
-        { status: 401 }
-      );
-    }
+  let creditGuard: SynchronousCreditGuard | null = null;
 
+  try {
     const body = (await req.json()) as Partial<CreativeBriefInput> & {
       idempotencyKey?: string;
       forceRegenerate?: boolean;
@@ -53,6 +53,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // 0. Authenticate & verify project ownership (if projectId supplied) before cache/billing
+    const auth = await authenticateAndAuthorizeSyncAiRequest(req, {
+      projectId: body.projectId,
+    });
+    if (!auth.ok) {
+      return auth.response;
+    }
+    const userId = auth.userId;
+
     const input: CreativeBriefInput = {
       brief,
       targetAudience: (body.targetAudience || '').trim() || 'Target audience implied by brief',
@@ -64,13 +73,12 @@ export async function POST(req: NextRequest) {
       brandIdentity: body.brandIdentity,
       visualPreferences: body.visualPreferences,
       availableAssets: Array.isArray(body.availableAssets) ? body.availableAssets : undefined,
-      projectId: body.projectId,
+      projectId: auth.projectId || body.projectId,
     };
 
     const forceRegenerate = Boolean(body.forceRegenerate);
-    const effectiveUserId = userId || '00000000-0000-0000-0000-000000000000';
     const fingerprint = computeCreativePlanFingerprint({
-      userId: effectiveUserId,
+      userId,
       projectId: input.projectId || null,
       input,
     });
@@ -82,8 +90,8 @@ export async function POST(req: NextRequest) {
       revisionNonce: body.revisionNonce,
     });
 
-    // 1. Plan Cache: reuse valid completed plan when inputs are unchanged unless explicit regeneration
-    if (userId && !forceRegenerate) {
+    // 1. Plan Cache: reuse valid completed plan with ZERO duplicate credit charge
+    if (!forceRegenerate) {
       const cached = await findCachedCompletedPlan({
         userId,
         projectId: input.projectId || null,
@@ -102,65 +110,97 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 2. Atomic DB Idempotency & In-Flight Request Coalescing (works across multiple instances)
-    if (userId) {
-      const { record, isOwner } = await acquireOrJoinPlanRequest({
-        idempotencyKey,
-        requestFingerprint: fingerprint,
-        userId,
-        projectId: input.projectId || null,
-        isExplicitRegeneration: forceRegenerate,
-      });
+    // 2. Atomic DB Idempotency & In-Flight Request Coalescing (zero duplicate charge for followers)
+    const { record, isOwner } = await acquireOrJoinPlanRequest({
+      idempotencyKey,
+      requestFingerprint: fingerprint,
+      userId,
+      projectId: input.projectId || null,
+      isExplicitRegeneration: forceRegenerate,
+    });
 
-      if (!isOwner) {
-        if (record.status === 'completed' && record.plan) {
+    if (!isOwner) {
+      if (record.status === 'completed' && record.plan) {
+        return NextResponse.json({
+          success: true,
+          plan: record.plan,
+          validation: record.validation || { valid: true, errors: [], warnings: [] },
+          deduplicated: true,
+          cacheHit: true,
+          revisionNumber: record.revisionNumber,
+        });
+      }
+      if (record.status === 'running') {
+        const awaited = await waitForInFlightPlanRequest(record.idempotencyKey);
+        if (awaited?.status === 'completed' && awaited.plan) {
           return NextResponse.json({
             success: true,
-            plan: record.plan,
-            validation: record.validation || { valid: true, errors: [], warnings: [] },
+            plan: awaited.plan,
+            validation: awaited.validation || { valid: true, errors: [], warnings: [] },
             deduplicated: true,
-            cacheHit: true,
-            revisionNumber: record.revisionNumber,
+            cacheHit: false,
+            revisionNumber: awaited.revisionNumber,
           });
         }
-        if (record.status === 'running') {
-          const awaited = await waitForInFlightPlanRequest(record.idempotencyKey);
-          if (awaited?.status === 'completed' && awaited.plan) {
-            return NextResponse.json({
-              success: true,
-              plan: awaited.plan,
-              validation: awaited.validation || { valid: true, errors: [], warnings: [] },
-              deduplicated: true,
-              cacheHit: false,
-              revisionNumber: awaited.revisionNumber,
-            });
-          }
-          if (awaited?.status === 'failed') {
-            return NextResponse.json(
-              {
-                success: false,
-                code: awaited.errorCode || 'PLAN_GENERATION_FAILED',
-                error: awaited.errorMessage || 'Previous plan generation attempt failed.',
-                deduplicated: true,
-              },
-              { status: 500 }
-            );
-          }
+        if (awaited?.status === 'failed') {
           return NextResponse.json(
             {
               success: false,
-              code: 'IN_FLIGHT_TIMEOUT',
-              error: 'An identical plan generation is still running. Please wait a moment.',
+              code: awaited.errorCode || 'PLAN_GENERATION_FAILED',
+              error: awaited.errorMessage || 'Previous plan generation attempt failed.',
               deduplicated: true,
             },
-            { status: 409 }
+            { status: 500 }
           );
         }
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'IN_FLIGHT_TIMEOUT',
+            error: 'An identical plan generation is still running. Please wait a moment.',
+            deduplicated: true,
+          },
+          { status: 409 }
+        );
       }
-      claimedIdempotencyKey = record.idempotencyKey;
+    }
+    claimedIdempotencyKey = record.idempotencyKey;
+
+    // 3. Validate model/provider config & reserve credits BEFORE invoking DeepSeek
+    const requestedModel = resolveCreativeBrainModel();
+    const apiKey = process.env.DEEPSEEK_API_KEY || '';
+    if (!apiKey || apiKey === 'dummy' || !apiKey.startsWith('sk-')) {
+      throw new CreativeBrainError(
+        'PROVIDER_NOT_CONFIGURED',
+        'DEEPSEEK_API_KEY is missing or invalid in server configuration.'
+      );
     }
 
-    const result = await CreativeBrainService.generateProductionPlan(input);
+    const requiredCredits = calculateOperationCredits('creative_brain_plan');
+    const guardRes = await acquireSynchronousCreditGuard({
+      userId,
+      operation: 'creative_brain_plan',
+      requiredCredits,
+      referenceId: auth.projectId || null,
+    });
+    if (!guardRes.ok) {
+      if (claimedIdempotencyKey) {
+        await markPlanRequestFailed({
+          idempotencyKey: claimedIdempotencyKey,
+          errorCode: 'CREDITS_LIMIT_REACHED',
+          errorMessage: 'Insufficient credits for CreativeProductionPlan generation.',
+        }).catch(() => {});
+        claimedIdempotencyKey = null;
+      }
+      return guardRes.response;
+    }
+    creditGuard = guardRes.guard;
+
+    // 4. Execute DeepSeek V4 Pro generation
+    const result = await CreativeBrainService.generateProductionPlan(input, {
+      requestedModel,
+      signal: req.signal,
+    });
     const usagePayload = {
       prompt_tokens: result.telemetry?.promptTokens ?? result.plan.modelAttribution.promptTokens ?? 0,
       completion_tokens: result.telemetry?.completionTokens ?? result.plan.modelAttribution.completionTokens ?? 0,
@@ -170,7 +210,7 @@ export async function POST(req: NextRequest) {
     };
     const costBreakdown = calculateDeepSeekCost(usagePayload);
     const telemetry: PlanRequestTelemetry = {
-      requestedModel: result.telemetry?.requestedModel || resolveCreativeBrainModel(),
+      requestedModel: result.telemetry?.requestedModel || requestedModel,
       returnedModel: result.telemetry?.returnedModel || result.plan.modelAttribution.model,
       promptTokens: usagePayload.prompt_tokens,
       completionTokens: usagePayload.completion_tokens,
@@ -195,15 +235,24 @@ export async function POST(req: NextRequest) {
       }).catch((err) => console.warn('[API /api/ai/creative-brain/plan] Failed to persist plan cache row:', err));
     }
 
-    if (userId) {
-      void recordAIUsage({
-        userId,
-        projectId: input.projectId || null,
-        operation: 'creative_brain_plan',
-        model: result.plan.modelAttribution.model,
-        usage: usagePayload,
-      });
-    }
+    await creditGuard.settleVerifiedOnce(requiredCredits, {
+      billingBasis: 'fixed_operation_credits',
+      model: telemetry.returnedModel,
+      providerCalls: telemetry.providerCalls,
+      promptTokens: telemetry.promptTokens,
+      completionTokens: telemetry.completionTokens,
+      promptCacheHitTokens: telemetry.promptCacheHitTokens,
+      totalTokens: telemetry.totalTokens,
+      observedCostUsd: costBreakdown.totalCost,
+    });
+
+    void recordAIUsage({
+      userId,
+      projectId: input.projectId || null,
+      operation: 'creative_brain_plan',
+      model: result.plan.modelAttribution.model,
+      usage: usagePayload,
+    });
 
     return NextResponse.json({
       success: true,
@@ -213,6 +262,11 @@ export async function POST(req: NextRequest) {
       cacheHit: false,
     });
   } catch (error: any) {
+    if (creditGuard && !creditGuard.isFinalized()) {
+      await creditGuard.releaseOnce(
+        req.signal?.aborted ? 'request_cancelled' : 'creative_brain_plan_failed'
+      );
+    }
     if (claimedIdempotencyKey) {
       await markPlanRequestFailed({
         idempotencyKey: claimedIdempotencyKey,

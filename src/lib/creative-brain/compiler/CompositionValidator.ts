@@ -20,7 +20,8 @@ export interface CompositionValidationIssue {
     | 'TEXT_LOGO_OVERLAP'
     | 'WEAK_DARK_OPENING'
     | 'DURATION_DEVIATION'
-    | 'EMPTY_SCENE';
+    | 'EMPTY_SCENE'
+    | 'STATIC_SCENE_MOTION_WARNING';
   severity: 'error' | 'warning';
   message: string;
   elementIds?: string[];
@@ -179,18 +180,40 @@ export function validateCompiledComposition(
         });
       }
     }
+
+    // 4B. Motion richness check (detect accidentally static image+text scenes)
+    const hasProceduralMotion = els.some((e) => e.type === 'procedural_fx');
+    const hasVideoMotion = els.some((e) => e.type === 'video');
+    const hasElementKeyframes = els.some((e) => Array.isArray(e.keyframes) && e.keyframes.length > 0);
+    const rig = sc.document?.metadata?.cameraRig;
+    const camScaleDelta = rig
+      ? Math.abs((rig.endScale ?? 1) - (rig.startScale ?? 1))
+      : 0;
+    const camTransDelta = rig
+      ? Math.abs(rig.endXPercent ?? 0) + Math.abs(rig.endYPercent ?? 0)
+      : 0;
+    if (!hasProceduralMotion && !hasVideoMotion && !hasElementKeyframes && camScaleDelta < 0.03 && camTransDelta < 0.5) {
+      warnings.push({
+        sceneNumber: sc.sceneNumber,
+        sceneId: sc.sceneId,
+        code: 'STATIC_SCENE_MOTION_WARNING',
+        severity: 'warning',
+        message: `Scene #${sc.sceneNumber} has minimal motion (0 procedural_fx layers, 0 videos, 0 keyframes, and near-static camera).`,
+      });
+    }
   }
 
   // 5. Requested duration tolerance check
-  if (plan?.totalDurationSec) {
-    const dev = Math.abs((compiled.totalDurationSec || 0) - plan.totalDurationSec);
-    if (dev > 1.05) {
-      warnings.push({
+  const targetDurSec = plan?.requestedDurationSec ?? plan?.totalDurationSec;
+  if (targetDurSec) {
+    const dev = Math.abs((compiled.totalDurationSec || 0) - targetDurSec);
+    if (dev > 1.0) {
+      errors.push({
         sceneNumber: 0,
         sceneId: 'master',
         code: 'DURATION_DEVIATION',
-        severity: 'warning',
-        message: `Master duration ${compiled.totalDurationSec}s deviates from requested ${plan.totalDurationSec}s by ${dev.toFixed(2)}s.`,
+        severity: 'error',
+        message: `Master duration ${compiled.totalDurationSec}s deviates from requested ${targetDurSec}s by ${dev.toFixed(2)}s.`,
       });
     }
   }

@@ -18,8 +18,14 @@ import {
   readTextSnippetFromFile,
   resolveChatMediaDisplayUrl,
 } from '@/lib/creation-chat/chat-helpers';
+import {
+  CURRENT_ASSET_ANALYSIS_VERSION,
+  computeFileContentHash,
+  findMatchingAnalysis,
+} from '@/lib/creation-chat/asset-dedup';
 import { extractReferenceVideoFrames } from '@/lib/director/reference-video-extractor';
 import type { ReferenceVideoStyleProfile } from '@/lib/director/reference-style-types';
+import { uploadFileDirectToWasabi } from '@/lib/direct-upload-client';
 
 const ROLE_LABELS: Record<CreationChatAttachmentRole, { ar: string; en: string }> = {
   logo: { ar: 'شعار', en: 'Logo' },
@@ -210,12 +216,14 @@ export function buildFriendlyVideoAnalysisSummaries(params: {
 }
 
 export async function processAndAnalyzeChatFile(params: {
-  file: File;
+  file?: File | null;
   attachmentId: string;
   projectId: string;
   token?: string | null;
   preferredRole?: CreationChatAttachmentRole;
   initialAttachment: CreationChatAttachment;
+  existingAnalyses?: Record<string, AssetVisionAnalysis>;
+  forceReanalyze?: boolean;
   onUpdate: (patch: Partial<CreationChatAttachment>) => void;
   onAnalysisPersisted?: (analysisId: string, analysis: AssetVisionAnalysis) => void;
 }): Promise<CreationChatAttachment> {
@@ -226,6 +234,8 @@ export async function processAndAnalyzeChatFile(params: {
     token,
     preferredRole,
     initialAttachment,
+    existingAnalyses,
+    forceReanalyze = false,
     onUpdate,
     onAnalysisPersisted,
   } = params;
@@ -238,40 +248,66 @@ export async function processAndAnalyzeChatFile(params: {
     onUpdate(patch);
   };
 
-  applyPatch({ status: 'uploading', analysisStage: 'received' });
-
-  // Pre-extract lightweight client metadata while uploading cleanly
-  const textSnippetPromise =
-    working.mediaType === 'reference' ? readTextSnippetFromFile(file) : Promise.resolve(undefined);
-  const imageDimsPromise: Promise<{ width?: number; height?: number; aspectRatio?: string }> =
-    working.mediaType === 'image' ? readImageDimensionsFromFile(file) : Promise.resolve({});
-  const audioDurPromise =
-    working.mediaType === 'audio' ? readAudioDurationFromFile(file) : Promise.resolve(undefined);
-
-  applyPatch({ analysisStage: 'uploading' });
-
-  const formData = new FormData();
-  formData.append('file', file);
-  formData.append('project_id', projectId);
-
-  const uploadRes = await fetch('/api/upload', {
-    method: 'POST',
-    headers: authHeaders,
-    body: formData,
-  });
-
-  if (!uploadRes.ok) {
-    const errJson = await uploadRes.json().catch(() => ({}));
-    const msg = errJson.error || `Upload failed (${uploadRes.status})`;
-    applyPatch({ status: 'error', analysisStage: 'error', errorMessage: msg });
-    return working;
+  let contentHash = working.contentHash;
+  if (!contentHash && file) {
+    try {
+      contentHash = await computeFileContentHash(file);
+      applyPatch({ contentHash });
+    } catch {
+      // Non-fatal fallback
+    }
   }
 
-  const uploadData = await uploadRes.json();
-  const remoteUrl: string = uploadData.url || working.url;
-  const assetId: string = uploadData.id || attachmentId;
-  // Keep working local preview URL fallback cleanly alongside asset-proxy resolved URL
-  const safeDisplayUrl = resolveChatMediaDisplayUrl(remoteUrl, working.previewUrl);
+  const hasRemoteUploadedUrl = Boolean(working.url && !working.url.startsWith('blob:'));
+  let assetId = working.assetId || attachmentId;
+  let remoteUrl = working.url;
+  let safeDisplayUrl = working.previewUrl || resolveChatMediaDisplayUrl(working.url);
+  let uploadReturnedAnalysis: AssetVisionAnalysis | undefined;
+
+  // Pre-extract lightweight client metadata when local File is available
+  const textSnippetPromise =
+    file && working.mediaType === 'reference'
+      ? readTextSnippetFromFile(file)
+      : Promise.resolve(working.extractedTextSnippet);
+  const imageDimsPromise: Promise<{ width?: number; height?: number; aspectRatio?: string }> =
+    file && working.mediaType === 'image' ? readImageDimensionsFromFile(file) : Promise.resolve({});
+  const audioDurPromise =
+    file && working.mediaType === 'audio'
+      ? readAudioDurationFromFile(file)
+      : Promise.resolve(working.mediaMetadata?.durationSec);
+
+  if (!hasRemoteUploadedUrl) {
+    if (!file) {
+      applyPatch({
+        status: 'error',
+        analysisStage: 'error',
+        errorMessage: 'Original file is unavailable for upload.',
+      });
+      return working;
+    }
+
+    applyPatch({ status: 'uploading', analysisStage: 'uploading' });
+
+    let uploadData;
+    try {
+      uploadData = await uploadFileDirectToWasabi({
+        file,
+        projectId,
+        role: preferredRole || working.role,
+        token,
+      });
+    } catch (uploadErr: any) {
+      const msg = uploadErr?.message || 'Upload failed';
+      applyPatch({ status: 'error', analysisStage: 'error', errorMessage: msg });
+      return working;
+    }
+
+    remoteUrl = uploadData.url || working.url;
+    assetId = uploadData.id || attachmentId;
+    contentHash = uploadData.contentHash || contentHash;
+    uploadReturnedAnalysis = uploadData.existingAnalysis as AssetVisionAnalysis | undefined;
+    safeDisplayUrl = resolveChatMediaDisplayUrl(remoteUrl, working.previewUrl);
+  }
 
   const [textSnippet, imageDims, audioDur] = await Promise.all([
     textSnippetPromise,
@@ -281,18 +317,63 @@ export async function processAndAnalyzeChatFile(params: {
 
   applyPatch({
     assetId,
+    contentHash,
     url: remoteUrl,
     previewUrl: safeDisplayUrl,
     extractedTextSnippet: textSnippet || working.extractedTextSnippet,
     mediaMetadata: {
       ...(working.mediaMetadata || {}),
-      ...(imageDims.width ? { width: imageDims.width, height: imageDims.height, aspectRatio: imageDims.aspectRatio } : {}),
+      ...(imageDims.width
+        ? { width: imageDims.width, height: imageDims.height, aspectRatio: imageDims.aspectRatio }
+        : {}),
       ...(audioDur ? { durationSec: audioDur } : {}),
     },
   });
 
-  // 1. Auto-analyze Raster Image / Logo
+  // Check if an authoritative persisted analysis already exists BEFORE calling paid Vision endpoints
+  const reusableAnalysis = !forceReanalyze
+    ? uploadReturnedAnalysis ||
+      (working.analysis?.status === 'completed' ? working.analysis : undefined) ||
+      findMatchingAnalysis({
+        analyses: existingAnalyses,
+        assetId,
+        assetUrl: remoteUrl,
+        contentHash,
+        analysisVersion: CURRENT_ASSET_ANALYSIS_VERSION,
+      }) ||
+      undefined
+    : undefined;
+
+  // 1. Image / Logo Analysis (with deduplicated cached reuse)
   if (working.mediaType === 'image') {
+    if (reusableAnalysis && reusableAnalysis.status === 'completed') {
+      const refinedRole = mapAttachmentRoleFromVision(reusableAnalysis, preferredRole || working.role);
+      const summaries = buildFriendlyImageAnalysisSummaries({
+        role: refinedRole,
+        analysis: reusableAnalysis,
+        width: reusableAnalysis.imageWidth || imageDims.width,
+        height: reusableAnalysis.imageHeight || imageDims.height,
+      });
+      onAnalysisPersisted?.(reusableAnalysis.assetId || assetId, reusableAnalysis);
+      applyPatch({
+        status: 'ready',
+        analysisStage: 'ready',
+        role: refinedRole,
+        analysisVersion: reusableAnalysis.modelVersion || CURRENT_ASSET_ANALYSIS_VERSION,
+        analysis: reusableAnalysis,
+        analysisSummaryAr: summaries.ar,
+        analysisSummaryEn: summaries.en,
+        mediaMetadata: {
+          ...(working.mediaMetadata || {}),
+          width: reusableAnalysis.imageWidth || imageDims.width,
+          height: reusableAnalysis.imageHeight || imageDims.height,
+          aspectRatio: reusableAnalysis.aspectRatio || imageDims.aspectRatio,
+        },
+        errorMessage: undefined,
+      });
+      return working;
+    }
+
     const isInitialLogo = preferredRole === 'logo' || working.role === 'logo';
     applyPatch({
       status: 'analyzing',
@@ -304,10 +385,14 @@ export async function processAndAnalyzeChatFile(params: {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
+          projectId,
           assetId,
           assetUrl: remoteUrl,
-          assetName: file.name,
+          assetName: file?.name || working.name,
           userRole: preferredRole || working.role,
+          contentHash,
+          analysisVersion: CURRENT_ASSET_ANALYSIS_VERSION,
+          forceReanalyze,
         }),
       });
 
@@ -349,6 +434,7 @@ export async function processAndAnalyzeChatFile(params: {
         status: 'ready',
         analysisStage: 'ready',
         role: refinedRole,
+        analysisVersion: visionAnalysis.modelVersion || CURRENT_ASSET_ANALYSIS_VERSION,
         analysis: visionAnalysis,
         analysisSummaryAr: summaries.ar,
         analysisSummaryEn: summaries.en,
@@ -371,8 +457,44 @@ export async function processAndAnalyzeChatFile(params: {
     }
   }
 
-  // 2. Auto-analyze Video File (Contact Sheet + Real Metadata + Visual Style Analysis)
+  // 2. Video Analysis (with deduplicated cached reuse)
   if (working.mediaType === 'video') {
+    if (reusableAnalysis?.status === 'completed' && reusableAnalysis.videoStyleProfile) {
+      const profile = reusableAnalysis.videoStyleProfile as ReferenceVideoStyleProfile;
+      const summaries = buildFriendlyVideoAnalysisSummaries({
+        durationSec: working.mediaMetadata?.durationSec,
+        width: reusableAnalysis.imageWidth || working.mediaMetadata?.width,
+        height: reusableAnalysis.imageHeight || working.mediaMetadata?.height,
+        profile,
+      });
+      onAnalysisPersisted?.(reusableAnalysis.assetId || assetId, reusableAnalysis);
+      applyPatch({
+        status: 'ready',
+        analysisStage: 'ready',
+        analysisVersion: reusableAnalysis.modelVersion || CURRENT_ASSET_ANALYSIS_VERSION,
+        analysis: reusableAnalysis,
+        analysisSummaryAr: summaries.ar,
+        analysisSummaryEn: summaries.en,
+        mediaMetadata: {
+          ...(working.mediaMetadata || {}),
+          videoStyleProfile: profile as Record<string, any>,
+        },
+        errorMessage: undefined,
+      });
+      return working;
+    }
+
+    if (!file) {
+      applyPatch({
+        status: 'ready',
+        analysisStage: 'ready',
+        analysisSummaryAr: 'فيديو جاهز من أصول المشروع',
+        analysisSummaryEn: 'Video ready from project library',
+        errorMessage: undefined,
+      });
+      return working;
+    }
+
     applyPatch({
       status: 'analyzing',
       analysisStage: 'analyzing_video',
@@ -397,6 +519,12 @@ export async function processAndAnalyzeChatFile(params: {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
+          projectId,
+          assetId,
+          assetUrl: remoteUrl,
+          contentHash,
+          analysisVersion: CURRENT_ASSET_ANALYSIS_VERSION,
+          forceReanalyze,
           contactSheetDataUri: contactSheet.contactSheetDataUri,
           durationSeconds: contactSheet.duration,
           aspectRatio: contactSheet.aspectRatio,
@@ -423,36 +551,40 @@ export async function processAndAnalyzeChatFile(params: {
         profile,
       });
 
-      const videoAnalysisRecord: AssetVisionAnalysis = {
-        assetId,
-        assetUrl: remoteUrl,
-        assetName: file.name,
-        status: 'completed',
-        analyzedAt: new Date().toISOString(),
-        modelVersion: 'gemma-4-31B-it-video',
-        description: summaries.en,
-        categories: ['generic_reference'],
-        semanticTags: [
-          profile.visualStyle?.styleFamily || 'video',
-          profile.visualStyle?.motionLanguage?.character || 'motion',
-        ].filter(Boolean),
-        detectedRole: 'broll',
-        legacyRole: 'main_footage',
-        dominantColors: [
-          profile.visualStyle?.palette?.primary,
-          profile.visualStyle?.palette?.accent,
-          profile.visualStyle?.palette?.background,
-        ].filter(Boolean) as string[],
-        aspectRatio: contactSheet.aspectRatio,
-        imageWidth: contactSheet.width,
-        imageHeight: contactSheet.height,
-        confidence: profile.confidence || 0.85,
-      };
+      const videoAnalysisRecord: AssetVisionAnalysis =
+        (vidJson.assetVisionAnalysis as AssetVisionAnalysis | undefined) || {
+          assetId,
+          assetUrl: remoteUrl,
+          assetName: file.name,
+          status: 'completed',
+          analyzedAt: new Date().toISOString(),
+          modelVersion: `google/gemma-4-31B-it-video@${CURRENT_ASSET_ANALYSIS_VERSION}`,
+          contentHash,
+          description: summaries.en,
+          categories: ['generic_reference'],
+          semanticTags: [
+            profile.visualStyle?.styleFamily || 'video',
+            profile.visualStyle?.motionLanguage?.character || 'motion',
+          ].filter(Boolean),
+          detectedRole: 'broll',
+          legacyRole: 'main_footage',
+          dominantColors: [
+            profile.visualStyle?.palette?.primary,
+            profile.visualStyle?.palette?.accent,
+            profile.visualStyle?.palette?.background,
+          ].filter(Boolean) as string[],
+          aspectRatio: contactSheet.aspectRatio,
+          imageWidth: contactSheet.width,
+          imageHeight: contactSheet.height,
+          videoStyleProfile: profile as Record<string, any>,
+          confidence: profile.confidence || 0.85,
+        };
 
       onAnalysisPersisted?.(assetId, videoAnalysisRecord);
       applyPatch({
         status: 'ready',
         analysisStage: 'ready',
+        analysisVersion: videoAnalysisRecord.modelVersion || CURRENT_ASSET_ANALYSIS_VERSION,
         analysis: videoAnalysisRecord,
         analysisSummaryAr: summaries.ar,
         analysisSummaryEn: summaries.en,

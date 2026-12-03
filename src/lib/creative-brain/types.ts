@@ -185,12 +185,23 @@ export interface SceneLayeringAndDepth {
   layers: SceneLayerPlane[];
 }
 
+export type SceneCameraStyle =
+  | 'dolly_push'
+  | 'dolly_pull'
+  | 'tracking_pan'
+  | 'orbital_shift'
+  | 'crane_aerial'
+  | 'handheld_tension'
+  | 'controlled_reveal';
+
 export interface SceneCameraMovement {
   movementType: string;
   framing: string;
   motionPathDescription: string;
   speedCurve: string;
   intensity: 'subtle' | 'moderate' | 'dynamic';
+  cameraStyle?: SceneCameraStyle;
+  perspectiveTiltDeg?: number;
 }
 
 export interface SceneTypographySpec {
@@ -227,10 +238,41 @@ export interface SceneAnimationBeat {
   easingFeel: string;
 }
 
+export type SceneMotionPrimitiveKind =
+  | 'server_rack_lights'
+  | 'data_streams'
+  | 'particle_field'
+  | 'energy_storm_transform'
+  | 'network_expansion'
+  | 'volumetric_light_rays'
+  | 'heat_stress_pulse'
+  | 'logo_reveal_stage'
+  | 'kinetic_underline_sweep';
+
+export interface SceneMotionElementDirective {
+  primitive: SceneMotionPrimitiveKind;
+  layerDepth: 'background' | 'midground' | 'foreground' | 'overlay';
+  startSec?: number;
+  endSec?: number;
+  intensity?: number;
+  direction?: 'upward' | 'inward' | 'outward' | 'left_to_right' | 'right_to_left' | 'radial';
+  primaryColor?: string;
+  secondaryColor?: string;
+  description?: string;
+}
+
 export interface SceneAnimationInstructions {
   choreographyConcept: string;
   timingBeats: SceneAnimationBeat[];
   continuousMotionNotes: string;
+  initialVisualState?: string;
+  mainSubjectMovement?: string;
+  secondaryMotion?: string;
+  finalVisualState?: string;
+  motionTiming?: string;
+  easingStrategy?: string;
+  audioSyncNotes?: string;
+  motionPrimitives?: SceneMotionElementDirective[];
 }
 
 export interface SceneTransitionInstruction {
@@ -393,6 +435,7 @@ export interface CreativeProductionPlan {
     height: number;
     fps: number;
   };
+  requestedDurationSec?: number;
   totalDurationSec: number;
   modelAttribution: ModelAttributionMeta;
   creativeDirection: CreativeDirectionSpec;

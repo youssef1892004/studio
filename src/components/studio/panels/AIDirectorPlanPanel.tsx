@@ -346,6 +346,7 @@ export default function AIDirectorPlanPanel({
           density,
           transcriptText,
           transcriptSegments: resolved.segments,
+          includeVisualEvidence: true,
           videoTrackItems,
           project,
         }),
@@ -381,11 +382,20 @@ export default function AIDirectorPlanPanel({
         localStorage.setItem(`muejam_edit_plan_${project.id}`, JSON.stringify(normalizedPlan));
       }
 
-      toast.success(
-        isRtl 
-          ? `تم توليد ${normalizedPlan.suggestions.length} اقتراح إخراجي بدقة` 
-          : `Generated ${normalizedPlan.suggestions.length} editorial suggestions`
-      );
+      if (normalizedPlan.visualAnalysis?.status === 'transcript_only' || normalizedPlan.visualAnalysis?.reason?.startsWith('partial_visual_analysis:')) {
+        toast(
+          isRtl
+            ? `تم التحليل من التفريغ فقط؛ تعذر تحليل الإطارات المرئية (${normalizedPlan.visualAnalysis.reason || 'غير متاح'})`
+            : `Transcript-only analysis; visual frames were unavailable (${normalizedPlan.visualAnalysis.reason || 'unavailable'})`,
+          { icon: 'ℹ️', duration: 5000 }
+        );
+      } else {
+        toast.success(
+          isRtl
+            ? `تم توليد ${normalizedPlan.suggestions.length} اقتراح إخراجي بدقة`
+            : `Generated ${normalizedPlan.suggestions.length} editorial suggestions`
+        );
+      }
     } catch (err: any) {
       console.error('[AIDirectorPlanPanel] Error generating plan:', err);
       toast.error(err.message || 'Error running AI Director');

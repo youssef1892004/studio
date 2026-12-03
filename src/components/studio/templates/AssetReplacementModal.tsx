@@ -19,6 +19,7 @@ import toast from 'react-hot-toast';
 import { AssetSlot, TimelineItem } from '@/lib/types';
 import { replaceSlotAsset } from '@/lib/asset-slots';
 import { isActualMediaUrl } from '@/lib/media-streaming';
+import { uploadFileDirectToWasabi } from '@/lib/direct-upload-client';
 
 export interface AssetReplacementModalProps {
   isOpen: boolean;
@@ -117,21 +118,10 @@ export default function AssetReplacementModal({
     const toastId = toast.loading(`جاري رفع واستبدال الأصل في خانة "${targetSlot.label}"...`);
 
     try {
-      const formData = new FormData();
-      formData.append('file', file);
-      if (projectId) formData.append('project_id', projectId);
-
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: formData,
+      const uploadData = await uploadFileDirectToWasabi({
+        file,
+        projectId: projectId || 'temp',
       });
-
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `HTTP ${res.status}`);
-      }
-
-      const uploadData = await res.json();
       const durableUrl = uploadData.url || uploadData.fileUrl;
       const mediaType = file.type.startsWith('video/') ? 'video' : 'image';
 

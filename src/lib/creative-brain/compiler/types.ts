@@ -12,6 +12,7 @@ import {
   TransitionPatternId,
 } from '@/lib/motion-graphics/types';
 import type { TimelineItem } from '@/lib/types';
+import type { CreativePlanContractResult } from '@/lib/creative-plan-contract';
 import {
   CreativeAssetKind,
   CreativeProductionPlan,
@@ -30,7 +31,7 @@ export interface ResolvedExternalAsset {
   readonly name?: string;
   readonly title?: string;
   readonly fit?: 'cover' | 'contain';
-  readonly layerRole?: 'replace_zone' | 'atmospheric_backdrop';
+  readonly layerRole?: 'replace_zone' | 'atmospheric_backdrop' | 'motion_overlay';
   readonly opacity?: number;
   readonly durationSec?: number;
   readonly trimBeforeSec?: number;
@@ -76,6 +77,8 @@ export interface CompileSceneOptions {
   readonly resolvedAssets?: Record<string, ResolvedExternalAsset>;
   /** Scene-level atmospheric background footage/images resolved from real providers (keyed by sceneId or `scene_${sceneNumber}`) */
   readonly resolvedSceneBackdrops?: Record<string, ResolvedExternalAsset>;
+  /** Scene-level real motion stock video layers (e.g. Pixabay MP4 blended over visual plate) keyed by sceneId */
+  readonly resolvedSceneMotionVideos?: Record<string, ResolvedExternalAsset>;
   /** Synthesized ElevenLabs voiceover tracks keyed by sceneId */
   readonly resolvedVoiceovers?: Record<string, ResolvedVoiceoverTrack>;
   /** Resolved SFXMint effects keyed by `${sceneId}_sfx_${cueIndex}` */
@@ -87,6 +90,8 @@ export interface CompileSceneOptions {
   /** Enforce requested plan.totalDurationSec within tolerance (default: true, ±1.0s) */
   readonly strictDurationBudget?: boolean;
   readonly maxDurationDeviationSec?: number;
+  /** Original user brief duration constraint in seconds */
+  readonly requestedDurationSec?: number;
   /** Explicit per-scene duration override computed during master budget reconciliation */
   readonly sceneDurationOverrideSec?: number;
   readonly fpsOverride?: number;
@@ -174,6 +179,29 @@ export interface CompiledSceneResult {
   };
 }
 
+export interface CompiledQualityGateStatus {
+  readonly passed: boolean;
+  readonly readyForDelivery: boolean;
+  readonly score: number;
+  readonly failingSceneIds: string[];
+  readonly unresolvedCriticalDefects: Array<{
+    readonly sceneId: string;
+    readonly sceneNumber: number;
+    readonly code: string;
+    readonly message: string;
+    readonly recommendedAction:
+      | 'adjust_layout_typography'
+      | 'fix_logo_integration'
+      | 'regenerate_scene_visual'
+      | 'revise_scene_plan';
+  }>;
+  readonly recommendedRepairsByScene: Record<
+    string,
+    'adjust_layout_typography' | 'fix_logo_integration' | 'regenerate_scene_visual' | 'revise_scene_plan'
+  >;
+  readonly repairedSceneIds: string[];
+}
+
 export interface CompiledCreativeProject {
   readonly schemaVersion: '1.0.0';
   readonly compiledAt: string;
@@ -184,7 +212,9 @@ export interface CompiledCreativeProject {
   readonly width: number;
   readonly height: number;
   readonly fps: number;
+  readonly requestedDurationSec?: number;
   readonly totalDurationSec: number;
+  readonly qualityGate?: CompiledQualityGateStatus;
   readonly textDirection: 'rtl' | 'ltr';
   readonly scenes: CompiledSceneResult[];
   readonly masterDocument: MotionGraphicsDocument;
@@ -202,6 +232,8 @@ export interface CompiledCreativeProject {
     readonly errors: string[];
     readonly warnings: string[];
   };
+  /** Additive cross-pipeline traceability view; Native Timeline remains authoritative. */
+  readonly creativePlanContract?: CreativePlanContractResult;
   readonly audioAudit?: {
     readonly passed: boolean;
     readonly expectedVoiceovers: number;

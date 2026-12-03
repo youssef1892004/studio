@@ -95,6 +95,8 @@ export function useStudioState() {
   const aiMetadataRef = useRef<ProjectAIMetadata | undefined>(undefined);
   const [schemaRevision, setSchemaRevision] = useState<string>("2.0");
   const schemaRevisionRef = useRef<string>("2.0");
+  const timelineRevisionRef = useRef<number>(0);
+  const baselineAiMetadataRef = useRef<ProjectAIMetadata | undefined>(undefined);
 
   // [CREATOR MODE] Lifted State
   const [isCreatorMode, setIsCreatorMode] = useState(false);
@@ -324,6 +326,8 @@ export function useStudioState() {
     schemaRevision,
     setSchemaRevision,
     schemaRevisionRef,
+    timelineRevisionRef,
+    baselineAiMetadataRef,
   };
 }
 

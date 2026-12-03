@@ -13,13 +13,13 @@ export class KimiTranscriptProvider implements ITranscriptProvider {
   }
 
   async submitJob(videoUrl: string, uploadId?: string): Promise<JobSubmissionResult> {
-    // The upload service already triggers transcription automatically.
-    // We use the uploadId directly as the jobId since they map 1:1 in Kimi.
-    let jobId = uploadId || videoUrl;
+    // Strip any query string so presigned URL parameters can never enter jobId
+    const sanitizedUrlPath = (videoUrl || '').split('?')[0];
+    let jobId = uploadId || sanitizedUrlPath;
     
     // If videoUrl was passed and uploadId wasn't, try to extract the S3 key/upload path
-    if (!uploadId && videoUrl.includes('/uploads/')) {
-      const match = videoUrl.match(/(uploads\/.*)/);
+    if (!uploadId && sanitizedUrlPath.includes('/uploads/')) {
+      const match = sanitizedUrlPath.match(/(uploads\/.*)/);
       if (match) jobId = match[1];
     }
     

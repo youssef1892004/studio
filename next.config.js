@@ -9,6 +9,7 @@ const distDir = process.env.NEXT_DIST_DIR || '.next';
 const nextConfig = {
   distDir,
   output: 'standalone',
+  serverExternalPackages: ['sharp'],
   reactStrictMode: true,
   // Ensure client chunks resolve from the correct origin/port in dev
   // Use NEXT_PUBLIC_BASE_URL to avoid hardcoded localhost:3000 when dev server chooses another port

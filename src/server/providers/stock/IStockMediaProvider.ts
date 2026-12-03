@@ -12,6 +12,7 @@ export interface StockSearchQuery {
   minDuration?: number;
   maxDuration?: number;
   limit?: number;
+  signal?: AbortSignal;
 }
 
 export interface StockSearchParams {
@@ -24,6 +25,7 @@ export interface StockSearchParams {
   minHeight?: number;
   minDuration?: number;
   maxDuration?: number;
+  signal?: AbortSignal;
 }
 
 export interface RawStockItem {

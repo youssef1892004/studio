@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { executeGraphQL, DELETE_ASSET } from "../../../lib/graphql";
 import { getS3BaseUrl } from "../../../lib/s3-url-action";
+import { uploadFileDirectToWasabi } from "@/lib/direct-upload-client";
 import toast from "react-hot-toast";
 import { useVideoThumbnail } from "../hooks/useVideoThumbnail";
 import {
@@ -479,17 +480,12 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({
     try {
       await Promise.all(
         files.map(async (file) => {
-          const formData = new FormData();
-          formData.append("file", file);
-          formData.append("project_id", effectiveProjectId || "temp");
-          const res = await fetch("/api/upload", {
-            method: "POST",
-            body: formData,
+          const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+          const uploaded = await uploadFileDirectToWasabi({
+            file,
+            projectId: effectiveProjectId || "temp",
+            token,
           });
-          if (!res.ok) {
-            throw new Error(`Upload failed (${res.status})`);
-          }
-          const uploaded = await res.json();
           rememberUploadedAssetMeta(
             { id: uploaded?.id, url: uploaded?.url },
             { name: file.name, size: file.size },

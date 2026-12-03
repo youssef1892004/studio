@@ -37,6 +37,7 @@ export interface FeaturePricingInfo {
 export const FEATURE_PRICING_TABLE: FeaturePricingInfo[] = [
   { operation: "content_audit", displayName: "فحص وتقييم المحتوى (AI Feedback)", creditsDisplay: "10 رصيد", baseCredits: 10, isVariable: false },
   { operation: "analyze_transcript", displayName: "تحليل التفريغ والنقاط السلبية", creditsDisplay: "10 رصيد", baseCredits: 10, isVariable: false },
+  { operation: "post_render_review", displayName: "مراجعة جودة الفيديو بعد التصدير", creditsDisplay: "10 رصيد", baseCredits: 10, isVariable: false },
   { operation: "rewrite_script", displayName: "إعادة كتابة السكربت", creditsDisplay: "10 رصيد", baseCredits: 10, isVariable: false },
   { operation: "chat", displayName: "المساعد الذكي (AI Chat)", creditsDisplay: "5 رصيد / طلب", baseCredits: 5, isVariable: false },
   { operation: "transcription", displayName: "تفريغ الصوت والفيديو إلى نص", creditsDisplay: "10 رصيد / دقيقة", baseCredits: 10, isVariable: true },
@@ -54,6 +55,7 @@ export function calculateOperationCredits(operation: string, metadata?: any): nu
       return calculateTranscriptionCredits(metadata?.mediaDurationSeconds || 0);
     case "content_audit":
     case "analyze_transcript":
+    case "post_render_review":
     case "rewrite_script":
       return 10;
     case "chat":

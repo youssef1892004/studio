@@ -80,13 +80,26 @@ export const MotionGraphicsRemotionComposition: React.FC<MotionGraphicsRemotionC
     }
 
     const effectiveDepth = cameraRig?.parallaxByLayer === false ? 1 : depthWeight;
-    let planeScale = 1 + (cam.scale - 1) * effectiveDepth;
-    // Keep deep background media plates overscanned on camera zoom-outs to eliminate dark frame borders
-    if (el.zIndex <= 2 && (el.type === 'image' || el.type === 'video')) {
-      planeScale = Math.max(1.02, planeScale);
-    }
+    const isBackgroundPlate = el.zIndex <= 2 && (el.type === 'image' || el.type === 'video');
+    // Generous overscan bleed keeps edges sealed during lateral tracking pans & 3D perspective tilt
+    const overscanBase = isBackgroundPlate ? 1.14 : 1.0;
+    const planeScale = overscanBase * (1 + (cam.scale - 1) * effectiveDepth);
     const txPx = (cam.txPercent / 100) * docWidth * effectiveDepth + cam.jitterX * effectiveDepth;
     const tyPx = (cam.tyPercent / 100) * docHeight * effectiveDepth + cam.jitterY * effectiveDepth;
+    const rotDeg = cam.rotateDeg * Math.min(1.2, effectiveDepth);
+    const rotXDeg = cam.rotateXDeg * Math.min(1.15, effectiveDepth);
+    const rotYDeg = cam.rotateYDeg * Math.min(1.15, effectiveDepth);
+    const perspectivePart =
+      Math.abs(rotXDeg) > 0.01 || Math.abs(rotYDeg) > 0.01
+        ? `perspective(${Math.round(cam.perspectivePx)}px) rotateX(${rotXDeg.toFixed(3)}deg) rotateY(${rotYDeg.toFixed(3)}deg) `
+        : '';
+    const rotatePart = Math.abs(rotDeg) > 0.01 ? ` rotate(${rotDeg.toFixed(3)}deg)` : '';
+    const elMixBlend =
+      ((rawAny.mixBlendMode || el.style?.mixBlendMode) as React.CSSProperties['mixBlendMode']) ||
+      undefined;
+    const childElement = elMixBlend
+      ? { ...el, style: { ...el.style, mixBlendMode: undefined } }
+      : el;
 
     return (
       <div
@@ -96,12 +109,13 @@ export const MotionGraphicsRemotionComposition: React.FC<MotionGraphicsRemotionC
           inset: 0,
           zIndex: el.zIndex,
           pointerEvents: 'none',
-          transform: `translate(${txPx.toFixed(2)}px, ${tyPx.toFixed(2)}px) scale(${planeScale.toFixed(4)})`,
+          mixBlendMode: elMixBlend,
+          transform: `${perspectivePart}translate3d(${txPx.toFixed(2)}px, ${tyPx.toFixed(2)}px, 0) scale(${planeScale.toFixed(4)})${rotatePart}`,
           transformOrigin: `${cam.originXPercent}% ${cam.originYPercent}%`,
         }}
       >
         <MotionGraphicsElementView
-          element={el}
+          element={childElement}
           currentFrame={frame}
           fps={fps}
         />

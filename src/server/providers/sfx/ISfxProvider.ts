@@ -14,6 +14,7 @@ export interface SfxSearchQuery {
   format?: AudioFormat;
   category?: string;
   limit?: number;
+  signal?: AbortSignal;
 }
 
 export interface SfxAcoustics {

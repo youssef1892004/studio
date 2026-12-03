@@ -7,6 +7,7 @@ import { MediaClassifier } from '@/lib/media/MediaClassifier';
 import { useAssetBuffer, ensureAssetBuffered } from './studio/hooks/useAssetBuffer';
 import { resolvePlayableMediaUrl } from './studio/preview/VideoLayerRenderer';
 import { isActualMediaUrl } from '@/lib/media-streaming';
+import { uploadFileDirectToWasabi } from '@/lib/direct-upload-client';
 import { useVideoThumbnail } from './studio/hooks/useVideoThumbnail';
 import { PerformanceHUD, generateStressTestClips } from './timeline/PerformanceHUD';
 import { v4 as uuidv4 } from 'uuid';
@@ -211,7 +212,7 @@ const BufferedTimelineMedia: React.FC<{ mediaUrl: string; isVideo: boolean; item
         return (
             <div className="w-full h-full relative overflow-hidden bg-black flex items-center justify-center">
                 {thumbUrl && (
-                    <div 
+                    <div
                         className="absolute inset-0 bg-cover bg-center opacity-70"
                         style={{ backgroundImage: `url(${thumbUrl})` }}
                     />
@@ -576,13 +577,12 @@ const TimeRuler = ({
                         </span>
                     )}
                     <div
-                        className={`w-px ${
-                            isMajor
+                        className={`w-px ${isMajor
                                 ? 'h-2.5 bg-[#64748b]'
                                 : isMedium
-                                ? 'h-1.5 bg-[#475569]/80'
-                                : 'h-1 bg-[#334155]/70'
-                        }`}
+                                    ? 'h-1.5 bg-[#475569]/80'
+                                    : 'h-1 bg-[#334155]/70'
+                            }`}
                     />
                 </div>
             );
@@ -674,27 +674,25 @@ const TrackHeader: React.FC<TrackHeaderProps> = ({
 
     return (
         <div
-            className={`w-52 flex-shrink-0 border-r border-[#1f242d] border-b border-[#181c24] flex items-center justify-between px-2.5 group transition-colors select-none ${
-                isActive
+            className={`w-52 flex-shrink-0 border-r border-[#1f242d] border-b border-[#181c24] flex items-center justify-between px-2.5 group transition-colors select-none ${isActive
                     ? 'bg-[#182030] border-l-2 border-l-[#3b82f6]'
                     : isOccupied
-                    ? 'bg-[#12151c] hover:bg-[#161a23]'
-                    : 'bg-[#0e1117]/90 hover:bg-[#131720]'
-            } ${track.isHidden ? 'opacity-60' : ''}`}
+                        ? 'bg-[#12151c] hover:bg-[#161a23]'
+                        : 'bg-[#0e1117]/90 hover:bg-[#131720]'
+                } ${track.isHidden ? 'opacity-60' : ''}`}
             style={{ height: trackHeight }}
         >
             {/* Left Track Code Badge + Track Name & Volume */}
             <div className="flex items-center gap-2 flex-1 min-w-0 mr-1">
                 <div
-                    className={`w-6 h-6 rounded flex items-center justify-center text-[10px] font-mono font-bold shrink-0 border transition-colors ${
-                        isAudioTrack
+                    className={`w-6 h-6 rounded flex items-center justify-center text-[10px] font-mono font-bold shrink-0 border transition-colors ${isAudioTrack
                             ? isOccupied
                                 ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35'
                                 : 'bg-emerald-500/5 text-emerald-500/50 border-dashed border-emerald-500/25'
                             : isOccupied
-                            ? 'bg-blue-500/15 text-blue-400 border-blue-500/35'
-                            : 'bg-blue-500/5 text-blue-400/50 border-dashed border-blue-500/25'
-                    }`}
+                                ? 'bg-blue-500/15 text-blue-400 border-blue-500/35'
+                                : 'bg-blue-500/5 text-blue-400/50 border-dashed border-blue-500/25'
+                        }`}
                     title={isAudioTrack ? `مسار صوتي (${trackCode})` : `مسار مرئي (${trackCode})`}
                 >
                     {trackCode}
@@ -714,9 +712,8 @@ const TrackHeader: React.FC<TrackHeaderProps> = ({
                     ) : (
                         <div className="flex items-center gap-1 min-w-0">
                             <span
-                                className={`font-medium text-[11px] truncate cursor-text transition-colors ${
-                                    isOccupied ? 'text-[#e2e8f0] hover:text-white' : 'text-[#8b95a5] hover:text-[#cbd5e1]'
-                                }`}
+                                className={`font-medium text-[11px] truncate cursor-text transition-colors ${isOccupied ? 'text-[#e2e8f0] hover:text-white' : 'text-[#8b95a5] hover:text-[#cbd5e1]'
+                                    }`}
                                 title={`${track.name} (انقر مرتين لإعادة التسمية)`}
                                 onDoubleClick={() => setIsEditing(true)}
                             >
@@ -763,11 +760,10 @@ const TrackHeader: React.FC<TrackHeaderProps> = ({
                         e.stopPropagation();
                         onToggleMute();
                     }}
-                    className={`w-5 h-5 rounded text-[10px] font-mono font-bold flex items-center justify-center transition-colors ${
-                        track.isMuted
+                    className={`w-5 h-5 rounded text-[10px] font-mono font-bold flex items-center justify-center transition-colors ${track.isMuted
                             ? 'bg-rose-500/25 text-rose-300 border border-rose-500/50'
                             : 'text-[#64748b] hover:text-[#e2e8f0] hover:bg-[#1f2532]'
-                    }`}
+                        }`}
                     title={track.isMuted ? 'إلغاء كتم المسار (Unmute Track)' : 'كتم صوت المسار (Mute Track) [M]'}
                 >
                     M
@@ -781,11 +777,10 @@ const TrackHeader: React.FC<TrackHeaderProps> = ({
                             e.stopPropagation();
                             onToggleSolo?.();
                         }}
-                        className={`w-5 h-5 rounded text-[10px] font-mono font-bold flex items-center justify-center transition-colors ${
-                            track.isSolo
+                        className={`w-5 h-5 rounded text-[10px] font-mono font-bold flex items-center justify-center transition-colors ${track.isSolo
                                 ? 'bg-amber-500/25 text-amber-300 border border-amber-500/50'
                                 : 'text-[#64748b] hover:text-[#e2e8f0] hover:bg-[#1f2532]'
-                        }`}
+                            }`}
                         title={track.isSolo ? 'إلغاء العزل المنفرد (Unsolo Track)' : 'عزل المسار منفرداً (Solo Track) [S]'}
                     >
                         S
@@ -797,11 +792,10 @@ const TrackHeader: React.FC<TrackHeaderProps> = ({
                             e.stopPropagation();
                             onToggleHide();
                         }}
-                        className={`w-5 h-5 rounded flex items-center justify-center transition-colors ${
-                            track.isHidden
+                        className={`w-5 h-5 rounded flex items-center justify-center transition-colors ${track.isHidden
                                 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                                 : 'text-[#64748b] hover:text-[#e2e8f0] hover:bg-[#1f2532]'
-                        }`}
+                            }`}
                         title={track.isHidden ? 'إظهار المسار (Show Track)' : 'إخفاء المسار (Hide Track)'}
                     >
                         {track.isHidden ? <EyeOff size={12} /> : <Eye size={12} />}
@@ -815,11 +809,10 @@ const TrackHeader: React.FC<TrackHeaderProps> = ({
                         e.stopPropagation();
                         onToggleLock();
                     }}
-                    className={`w-5 h-5 rounded flex items-center justify-center transition-colors ${
-                        track.isLocked
+                    className={`w-5 h-5 rounded flex items-center justify-center transition-colors ${track.isLocked
                             ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                             : 'text-[#64748b] hover:text-[#e2e8f0] hover:bg-[#1f2532]'
-                    }`}
+                        }`}
                     title={track.isLocked ? 'إلغاء قفل المسار (Unlock Track)' : 'قفل المسار (Lock Track)'}
                 >
                     {track.isLocked ? <Lock size={12} /> : <Unlock size={12} />}
@@ -1527,7 +1520,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
 
     const handleValidDrop = async (dataStr: string, files: FileList | null, dropTime: number, trackType?: TrackType, trackId?: string) => {
         console.log('[Timeline] handleValidDrop TRIGGERED', { dataStr, hasFiles: files?.length, dropTime, trackType, trackId });
-        
+
         let parsedData: any = null;
         if (dataStr) {
             try {
@@ -1563,24 +1556,19 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             blobUrlsRef.current.add(url);
             const type = file.type.startsWith('image/') ? 'image' : file.type.startsWith('video/') ? 'video' : 'audio';
 
-            // Auto-upload the local drop to S3 behind the scenes with user feedback
+            // Auto-upload the local drop directly to Wasabi S3 behind the scenes with user feedback
             const uploadToS3 = async (tempId: string) => {
                 const projectId = document.location.pathname.split('/').pop()?.split('?')[0];
                 if (!projectId) return null;
 
-                const formData = new FormData();
-                formData.append('file', file);
-                formData.append('project_id', projectId);
-
                 try {
                     const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-                    const res = await fetch('/api/upload', {
-                        method: 'POST',
-                        headers: token ? { Authorization: `Bearer ${token}` } : {},
-                        body: formData
+                    const resData = await uploadFileDirectToWasabi({
+                        file,
+                        projectId,
+                        token,
                     });
-                    if (res.ok) {
-                        const resData = await res.json();
+                    if (resData?.url) {
                         if (onVideoTrackUpdate && resData.url) {
                             // Silently replace temporary blob URL with persistent S3 URL across live state and history snapshots
                             onVideoTrackUpdate(
@@ -1723,11 +1711,11 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                             prev => prev.map(i =>
                                 i.id === newItem.id
                                     ? {
-                                          ...i,
-                                          duration: !i.isDurationResolved ? d : i.duration,
-                                          sourceDuration: d,
-                                          isDurationResolved: true,
-                                      }
+                                        ...i,
+                                        duration: !i.isDurationResolved ? d : i.duration,
+                                        sourceDuration: d,
+                                        isDurationResolved: true,
+                                    }
                                     : i
                             ),
                             { silent: true }
@@ -1852,11 +1840,11 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                 prev => prev.map(i =>
                                     i.id === newItem.id
                                         ? {
-                                              ...i,
-                                              duration: !i.isDurationResolved ? d : i.duration,
-                                              sourceDuration: d,
-                                              isDurationResolved: true,
-                                          }
+                                            ...i,
+                                            duration: !i.isDurationResolved ? d : i.duration,
+                                            sourceDuration: d,
+                                            isDurationResolved: true,
+                                        }
                                         : i
                                 ),
                                 { silent: true }
@@ -1933,8 +1921,8 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                 typeof data.duration === 'number' && Number.isFinite(data.duration) && data.duration > 0
                     ? data.duration
                     : cachedDur && Number.isFinite(cachedDur) && cachedDur > 0 && cachedDur < 36000
-                      ? cachedDur
-                      : undefined;
+                        ? cachedDur
+                        : undefined;
 
             let estimatedDuration = 5;
             if (isVideo) estimatedDuration = resolvedDataDur ?? 10;
@@ -2082,11 +2070,11 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                             prev => prev.map(i =>
                                 i.id === newItem.id
                                     ? {
-                                          ...i,
-                                          duration: !i.isDurationResolved ? dur : i.duration,
-                                          sourceDuration: dur,
-                                          isDurationResolved: true,
-                                      }
+                                        ...i,
+                                        duration: !i.isDurationResolved ? dur : i.duration,
+                                        sourceDuration: dur,
+                                        isDurationResolved: true,
+                                    }
                                     : i
                             ),
                             { silent: true }
@@ -2192,11 +2180,11 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                 prev => prev.map(i =>
                                     i.id === newItem.id
                                         ? {
-                                              ...i,
-                                              duration: !i.isDurationResolved ? duration : i.duration,
-                                              sourceDuration: duration,
-                                              isDurationResolved: true,
-                                          }
+                                            ...i,
+                                            duration: !i.isDurationResolved ? duration : i.duration,
+                                            sourceDuration: duration,
+                                            isDurationResolved: true,
+                                        }
                                         : i
                                 ),
                                 { silent: true }
@@ -3304,8 +3292,8 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
             trackHeightPreset === 'compact'
                 ? 'default'
                 : trackHeightPreset === 'default'
-                ? 'large'
-                : 'compact';
+                    ? 'large'
+                    : 'compact';
         setTrackHeightPreset(next);
         if (typeof window !== 'undefined') {
             localStorage.setItem('muejam_track_height', next);
@@ -3864,12 +3852,11 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                             </div>
                                         )}
                                         <div
-                                            className={`border-b border-[#1a1f29] relative transition-colors group overflow-hidden ${
-                                                dragOverTrackId === track.id
+                                            className={`border-b border-[#1a1f29] relative transition-colors group overflow-hidden ${dragOverTrackId === track.id
                                                     ? track.isLocked
                                                         ? 'bg-red-500/[0.08] ring-1 ring-inset ring-red-500/50'
                                                         : (draggedMediaKind === 'visual' && track.type === 'music') ||
-                                                          (draggedMediaKind === 'audio' && track.type === 'video')
+                                                            (draggedMediaKind === 'audio' && track.type === 'video')
                                                             ? 'bg-amber-500/[0.06] ring-1 ring-inset ring-amber-500/45'
                                                             : track.type === 'music'
                                                                 ? 'bg-emerald-500/[0.08] ring-1 ring-inset ring-emerald-500/55'
@@ -3877,7 +3864,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                     : isOccupied
                                                         ? 'bg-[#101319] hover:bg-[#131720]'
                                                         : 'bg-[#0c0e13] hover:bg-[#11151d]'
-                                            } ${activeTool === 'razor' ? 'cursor-crosshair' : ''} ${track.isLocked ? 'bg-[#0e1015]' : ''}`}
+                                                } ${activeTool === 'razor' ? 'cursor-crosshair' : ''} ${track.isLocked ? 'bg-[#0e1015]' : ''}`}
                                             style={{ height: trackHeight }}
                                             onContextMenu={(e) => handleHeaderContextMenu(e, track.id)}
                                             onDragOver={(e) => {
@@ -3904,11 +3891,10 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                         </span>
                                                     ) : (
                                                         <span
-                                                            className={`text-[10px] font-semibold px-2 py-0.5 rounded border shadow-sm ${
-                                                                track.type === 'music'
+                                                            className={`text-[10px] font-semibold px-2 py-0.5 rounded border shadow-sm ${track.type === 'music'
                                                                     ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
                                                                     : 'bg-blue-500/20 border-blue-500/40 text-blue-300'
-                                                            }`}
+                                                                }`}
                                                         >
                                                             {track.type === 'music'
                                                                 ? `أفلت للإضافة إلى المسار الصوتي A${track.orderIndex + 1}`
@@ -3940,536 +3926,529 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                             )}
 
                                             {/* Locked Track Hatch Overlay */}
-                                    {track.isLocked && (
-                                        <div
-                                            className="absolute inset-0 pointer-events-none opacity-[0.04] z-30"
-                                            style={{
-                                                backgroundImage: 'repeating-linear-gradient(45deg, #ffffff 0, #ffffff 1px, transparent 0, transparent 10px)',
-                                            }}
-                                        />
-                                    )}
+                                            {track.isLocked && (
+                                                <div
+                                                    className="absolute inset-0 pointer-events-none opacity-[0.04] z-30"
+                                                    style={{
+                                                        backgroundImage: 'repeating-linear-gradient(45deg, #ffffff 0, #ffffff 1px, transparent 0, transparent 10px)',
+                                                    }}
+                                                />
+                                            )}
 
-                                    {/* Items */}
-                                    {getVisibleItems(track.items, viewport).map(item => {
-                                        const safeDuration = (Number.isFinite(item.duration) && item.duration > 0) ? item.duration : 5;
-                                        const width = Math.max(2, safeDuration * zoomLevel);
-                                        const left = item.start * zoomLevel;
-                                        const isSelected = (activeBlockId && item.blockId === activeBlockId) || selectedItemIds.includes(item.id);
-                                        const isSoloMuted = track.type === 'music' && soloTrackIds.size > 0 && !track.isSolo;
-                                        const isClipMuted = Boolean(item.isMuted || track.isMuted || isSoloMuted);
-                                        const isDimmed = Boolean(track.isHidden || isClipMuted);
+                                            {/* Items */}
+                                            {getVisibleItems(track.items, viewport).map(item => {
+                                                const safeDuration = (Number.isFinite(item.duration) && item.duration > 0) ? item.duration : 5;
+                                                const width = Math.max(2, safeDuration * zoomLevel);
+                                                const left = item.start * zoomLevel;
+                                                const isSelected = (activeBlockId && item.blockId === activeBlockId) || selectedItemIds.includes(item.id);
+                                                const isSoloMuted = track.type === 'music' && soloTrackIds.size > 0 && !track.isSolo;
+                                                const isClipMuted = Boolean(item.isMuted || track.isMuted || isSoloMuted);
+                                                const isDimmed = Boolean(track.isHidden || isClipMuted);
 
-                                        return (
-                                            <div
-                                                key={item.id}
-                                                className={`absolute top-1 bottom-1 group/item z-10 ${isSelected ? 'z-20' : ''} ${isDimmed ? 'opacity-55' : ''} ${track.isLocked ? 'cursor-not-allowed' : (activeTool === 'razor' ? 'cursor-crosshair' : 'cursor-pointer')}`}
-                                                style={{ left: `${left}px`, width: `${width}px` }}
-                                                draggable={activeTool !== 'razor' && !track.isLocked}
-                                                onDragStart={(e) => {
-                                                    if (activeTool !== 'razor' && !track.isLocked) {
-                                                        handleDragStart(e, item.id, track.type, item.start);
-                                                    }
-                                                }}
-                                                onDragEnd={() => {
-                                                    setDragTargetIndex(null);
-                                                    resetDragState();
-                                                }}
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    if (activeTool === 'razor') {
-                                                        if (track.isLocked) return;
-                                                        if (!timelineScrollRef.current) return;
-                                                        const rect = timelineScrollRef.current.getBoundingClientRect();
-                                                        const x = e.clientX - rect.left + scrollLeftRef.current;
-                                                        const clickTime = Math.max(0, x / zoomLevel);
-                                                        onSplit?.(item.id, clickTime, track.type);
-                                                        onToolChange?.('select');
-                                                    } else {
-                                                        onVideoClick?.(item.id, e);
-                                                    }
-                                                }}
-                                            >
-                                                {/* Item Content */}
-                                                <div className="h-full w-full relative overflow-hidden rounded-[4px]">
-                                                    {/* Hover Delete Action */}
-                                                    {!track.isLocked && (
-                                                        <button
-                                                            className="absolute top-1 right-2.5 p-1 bg-[#0b0d12]/85 hover:bg-rose-600 text-[#cbd5e1] hover:text-white rounded opacity-0 group-hover/item:opacity-100 transition-all z-30 border border-white/10"
-                                                            onClick={(e) => {
-                                                                e.stopPropagation();
-                                                                handleDeleteVideoItem(item.id);
-                                                            }}
-                                                            title="حذف العنصر (Delete Clip)"
-                                                        >
-                                                            <Trash2 size={11} />
-                                                        </button>
-                                                    )}
-
-                                                    {track.type === 'music' ? (
-                                                        (() => {
-                                                            const isVoice = item.type === 'voice';
-                                                            const isSfx = item.type === 'sfx' || item.type === 'audio';
-                                                            const audioTheme = isVoice
-                                                                ? {
-                                                                      badge: 'VOICE',
-                                                                      bg: 'bg-[#10231f]',
-                                                                      border: isSelected ? 'border-[#10b981] ring-1 ring-[#10b981]' : 'border-[#193b33] hover:border-[#10b981]/60',
-                                                                      badgeBg: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35',
-                                                                      waveColor: '#10b981',
-                                                                      waveProgress: '#34d399',
-                                                                  }
-                                                                : isSfx
-                                                                ? {
-                                                                      badge: 'SFX',
-                                                                      bg: 'bg-[#23131b]',
-                                                                      border: isSelected ? 'border-[#f43f5e] ring-1 ring-[#f43f5e]' : 'border-[#3d1d2b] hover:border-[#f43f5e]/60',
-                                                                      badgeBg: 'bg-rose-500/20 text-rose-300 border-rose-500/35',
-                                                                      waveColor: '#f43f5e',
-                                                                      waveProgress: '#fb7185',
-                                                                  }
-                                                                : {
-                                                                      badge: 'MUSIC',
-                                                                      bg: 'bg-[#101d2c]',
-                                                                      border: isSelected ? 'border-[#0ea5e9] ring-1 ring-[#0ea5e9]' : 'border-[#1c324a] hover:border-[#0ea5e9]/60',
-                                                                      badgeBg: 'bg-sky-500/20 text-sky-300 border-sky-500/35',
-                                                                      waveColor: '#0ea5e9',
-                                                                      waveProgress: '#38bdf8',
-                                                                  };
-
-                                                            const mediaUrl = getMediaUrl(item);
-
-                                                            return (
-                                                                <div className={`w-full h-full rounded-[4px] border flex flex-col justify-between overflow-hidden relative select-none transition-colors ${audioTheme.bg} ${audioTheme.border}`}>
-                                                                    {/* Top Metadata Bar */}
-                                                                    <div className="flex items-center justify-between px-2 pt-1 pb-0.5 z-10 w-full shrink-0 bg-black/25 border-b border-white/5">
-                                                                        <div className="flex items-center gap-1.5 min-w-0 pr-1">
-                                                                            <span className={`px-1 py-0.2 rounded text-[8px] font-mono font-bold border shrink-0 ${audioTheme.badgeBg}`}>
-                                                                                {audioTheme.badge}
-                                                                            </span>
-                                                                            {isClipMuted ? (
-                                                                                <VolumeX size={10} className="text-rose-400 shrink-0" />
-                                                                            ) : (
-                                                                                <Volume2 size={10} className="text-[#94a3b8] shrink-0" />
-                                                                            )}
-                                                                            <span
-                                                                                className="text-[11px] font-medium text-[#f1f5f9] truncate max-w-[160px]"
-                                                                                title={getAudioDisplayName(item)}
-                                                                            >
-                                                                                {getAudioDisplayName(item)}
-                                                                            </span>
-                                                                        </div>
-                                                                        <div className="flex items-center gap-1 shrink-0 pr-5">
-                                                                            {width >= 120 && (
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={(e) => {
-                                                                                        e.stopPropagation();
-                                                                                        const next = waveformStyle === 'bars' ? 'smooth' : waveformStyle === 'smooth' ? 'cyber' : 'bars';
-                                                                                        setWaveformStyle(next);
-                                                                                        if (typeof window !== 'undefined') localStorage.setItem('muejam_waveform_style', next);
-                                                                                    }}
-                                                                                    className="px-1 py-0.2 rounded bg-black/35 hover:bg-white/10 text-[8px] font-mono text-[#cbd5e1] border border-white/5 transition-colors flex items-center gap-0.5 select-none"
-                                                                                    title={`نمط الموجة: ${waveformStyle}`}
-                                                                                >
-                                                                                    <Activity size={8} />
-                                                                                    <span className="capitalize">{waveformStyle}</span>
-                                                                                </button>
-                                                                            )}
-                                                                            <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-black/45 text-[#cbd5e1]">
-                                                                                {safeDuration.toFixed(1)}s
-                                                                            </span>
-                                                                        </div>
-                                                                    </div>
-
-                                                                    {/* Waveform Body */}
-                                                                    <div className="w-full flex-1 min-h-0 relative px-1 pb-0.5 flex items-center">
-                                                                        {mediaUrl ? (
-                                                                            <WaveformSegment
-                                                                                audioUrl={mediaUrl}
-                                                                                duration={item.duration}
-                                                                                isPlaying={isPlaying && currentTime >= item.start && currentTime < item.start + item.duration}
-                                                                                color={audioTheme.waveColor}
-                                                                                progressColor={audioTheme.waveProgress}
-                                                                                zoomLevel={zoomLevel}
-                                                                                playbackTime={Math.max(0, currentTime - item.start)}
-                                                                                waveformStyle={waveformStyle}
-                                                                                onSeek={(t) => handleSeek(item.start + t)}
-                                                                                onTrim={(id, s, e) => {
-                                                                                    if (track.isLocked) {
-                                                                                        toast.error('لا يمكن تعديل عنصر في مسار مقفل');
-                                                                                        return;
-                                                                                    }
-                                                                                    const newDur = Math.max(0.2, e - s);
-                                                                                    const before = { videoTrackItems };
-                                                                                    onVideoTrackUpdate?.(prev =>
-                                                                                        prev.map(x => x.id === id ? { ...x, duration: newDur, mediaStartOffset: s } : x)
-                                                                                        , { action: 'TRIM_ITEMS', before });
-                                                                                }}
-                                                                                onDelete={(id) => {
-                                                                                    if (track.isLocked) {
-                                                                                        toast.error('لا يمكن حذف عنصر في مسار مقفل');
-                                                                                        return;
-                                                                                    }
-                                                                                    const before = { videoTrackItems };
-                                                                                    onVideoTrackUpdate?.(prev => prev.filter(x => x.id !== id), { action: 'DELETE_ITEMS', before });
-                                                                                    onMultiSelect?.((selectedItemIds || []).filter(x => x !== id));
-                                                                                }}
-                                                                                segmentId={item.id}
-                                                                                onClick={(e) => onVideoClick?.(item.id, e)}
-                                                                                onDurationLoaded={(dur) => {
-                                                                                    if (!Number.isFinite(dur) || dur <= 0) return;
-                                                                                    onVideoTrackUpdate?.(prev => {
-                                                                                        const target = prev.find(x => x.id === item.id);
-                                                                                        if (!target || target.isDurationResolved) return prev;
-                                                                                        return prev.map(x =>
-                                                                                            x.id === item.id ? { ...x, duration: dur, sourceDuration: dur, isDurationResolved: true } : x
-                                                                                        );
-                                                                                    }, { silent: true });
-                                                                                }}
-                                                                                quality={settings.waveformQuality}
-                                                                            />
-                                                                        ) : (
-                                                                            <div className="w-full h-px bg-white/15" />
-                                                                        )}
-                                                                    </div>
-                                                                </div>
-                                                            );
-                                                        })()
-                                                    ) : (track.type === 'image' || track.type === 'video') ? (
-                                                        (() => {
-                                                            // 1. Text / Subtitle Clip Card
-                                                            if (item.type === 'text' || item.type === 'subtitle') {
-                                                                return (
-                                                                    <div
-                                                                        className={`w-full h-full rounded-[4px] border flex flex-col justify-between overflow-hidden relative bg-[#1c162b] ${
-                                                                            isSelected
-                                                                                ? 'border-[#8b5cf6] ring-1 ring-[#8b5cf6]'
-                                                                                : 'border-[#33264f] hover:border-[#8b5cf6]/60'
-                                                                        }`}
-                                                                    >
-                                                                        <div className="flex items-center justify-between px-2 py-1 bg-black/25 border-b border-white/5">
-                                                                            <div className="flex items-center gap-1.5 min-w-0">
-                                                                                <span className="px-1 py-0.2 rounded bg-violet-500/20 text-violet-300 border border-violet-500/35 text-[8px] font-mono font-bold shrink-0">
-                                                                                    TEXT
-                                                                                </span>
-                                                                                <span className="truncate text-[11px] font-medium text-[#f1f5f9]">
-                                                                                    {item.content || 'نص'}
-                                                                                </span>
-                                                                            </div>
-                                                                            <span className="text-[9px] font-mono px-1 rounded bg-black/45 text-[#cbd5e1] shrink-0 mr-4">
-                                                                                {safeDuration.toFixed(1)}s
-                                                                            </span>
-                                                                        </div>
-                                                                        <div className="flex-1 flex items-center px-2 text-[10px] text-violet-200/75 truncate">
-                                                                            {item.content || 'Text Layer'}
-                                                                        </div>
-                                                                    </div>
-                                                                );
+                                                return (
+                                                    <div
+                                                        key={item.id}
+                                                        className={`absolute top-1 bottom-1 group/item z-10 ${isSelected ? 'z-20' : ''} ${isDimmed ? 'opacity-55' : ''} ${track.isLocked ? 'cursor-not-allowed' : (activeTool === 'razor' ? 'cursor-crosshair' : 'cursor-pointer')}`}
+                                                        style={{ left: `${left}px`, width: `${width}px` }}
+                                                        draggable={activeTool !== 'razor' && !track.isLocked}
+                                                        onDragStart={(e) => {
+                                                            if (activeTool !== 'razor' && !track.isLocked) {
+                                                                handleDragStart(e, item.id, track.type, item.start);
                                                             }
-
-                                                            // 2. Audio Item on Visual Track Fallback
-                                                            if (item.type === 'voice' || item.type === 'audio' || item.type === 'sfx' || item.type === 'music') {
-                                                                return (
-                                                                    <div
-                                                                        className={`w-full h-full rounded-[4px] border flex items-center justify-between px-2 overflow-hidden bg-[#10231f] ${
-                                                                            isSelected ? 'border-[#10b981] ring-1 ring-[#10b981]' : 'border-[#193b33]'
-                                                                        }`}
-                                                                    >
-                                                                        <div className="flex items-center gap-1.5 min-w-0">
-                                                                            <span className="px-1 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 text-[8px] font-mono font-bold shrink-0">
-                                                                                AUDIO
-                                                                            </span>
-                                                                            <span className="truncate text-xs font-medium text-white/90">
-                                                                                {item.content || 'Audio Clip'}
-                                                                            </span>
-                                                                        </div>
-                                                                        <span className="text-[9px] font-mono px-1 rounded bg-black/45 text-[#cbd5e1] shrink-0 mr-4">
-                                                                            {safeDuration.toFixed(1)}s
-                                                                        </span>
-                                                                    </div>
-                                                                );
+                                                        }}
+                                                        onDragEnd={() => {
+                                                            setDragTargetIndex(null);
+                                                            resetDragState();
+                                                        }}
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            if (activeTool === 'razor') {
+                                                                if (track.isLocked) return;
+                                                                if (!timelineScrollRef.current) return;
+                                                                const rect = timelineScrollRef.current.getBoundingClientRect();
+                                                                const x = e.clientX - rect.left + scrollLeftRef.current;
+                                                                const clickTime = Math.max(0, x / zoomLevel);
+                                                                onSplit?.(item.id, clickTime, track.type);
+                                                                onToolChange?.('select');
+                                                            } else {
+                                                                onVideoClick?.(item.id, e);
                                                             }
+                                                        }}
+                                                    >
+                                                        {/* Item Content */}
+                                                        <div className="h-full w-full relative overflow-hidden rounded-[4px]">
+                                                            {/* Hover Delete Action */}
+                                                            {!track.isLocked && (
+                                                                <button
+                                                                    className="absolute top-1 right-2.5 p-1 bg-[#0b0d12]/85 hover:bg-rose-600 text-[#cbd5e1] hover:text-white rounded opacity-0 group-hover/item:opacity-100 transition-all z-30 border border-white/10"
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        handleDeleteVideoItem(item.id);
+                                                                    }}
+                                                                    title="حذف العنصر (Delete Clip)"
+                                                                >
+                                                                    <Trash2 size={11} />
+                                                                </button>
+                                                            )}
 
-                                                            // 3. Motion Graphics / Remotion Scene Card (Distinct Warm Amber/Gold NLE Card)
-                                                            if (item.motionGraphics || (item as any).remotionScene) {
-                                                                const mgDoc = item.motionGraphics;
-                                                                const sceneTitle = mgDoc?.name || item.name || item.content || 'Motion Scene';
-                                                                const elementCount = Array.isArray(mgDoc?.elements) ? mgDoc.elements.length : 0;
-                                                                const sceneElements = Array.isArray(mgDoc?.elements) ? mgDoc.elements.slice(0, 4) : [];
+                                                            {track.type === 'music' ? (
+                                                                (() => {
+                                                                    const isVoice = item.type === 'voice';
+                                                                    const isSfx = item.type === 'sfx' || item.type === 'audio';
+                                                                    const audioTheme = isVoice
+                                                                        ? {
+                                                                            badge: 'VOICE',
+                                                                            bg: 'bg-[#10231f]',
+                                                                            border: isSelected ? 'border-[#10b981] ring-1 ring-[#10b981]' : 'border-[#193b33] hover:border-[#10b981]/60',
+                                                                            badgeBg: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35',
+                                                                            waveColor: '#10b981',
+                                                                            waveProgress: '#34d399',
+                                                                        }
+                                                                        : isSfx
+                                                                            ? {
+                                                                                badge: 'SFX',
+                                                                                bg: 'bg-[#23131b]',
+                                                                                border: isSelected ? 'border-[#f43f5e] ring-1 ring-[#f43f5e]' : 'border-[#3d1d2b] hover:border-[#f43f5e]/60',
+                                                                                badgeBg: 'bg-rose-500/20 text-rose-300 border-rose-500/35',
+                                                                                waveColor: '#f43f5e',
+                                                                                waveProgress: '#fb7185',
+                                                                            }
+                                                                            : {
+                                                                                badge: 'MUSIC',
+                                                                                bg: 'bg-[#101d2c]',
+                                                                                border: isSelected ? 'border-[#0ea5e9] ring-1 ring-[#0ea5e9]' : 'border-[#1c324a] hover:border-[#0ea5e9]/60',
+                                                                                badgeBg: 'bg-sky-500/20 text-sky-300 border-sky-500/35',
+                                                                                waveColor: '#0ea5e9',
+                                                                                waveProgress: '#38bdf8',
+                                                                            };
 
-                                                                return (
-                                                                    <div
-                                                                        className={`w-full h-full rounded-[4px] border flex flex-col justify-between overflow-hidden relative bg-[#21190f] ${
-                                                                            isSelected
-                                                                                ? 'border-[#f59e0b] ring-1 ring-[#f59e0b]'
-                                                                                : 'border-[#453218] hover:border-[#f59e0b]/60'
-                                                                        }`}
-                                                                    >
-                                                                        {/* Top Metadata Strip */}
-                                                                        <div className="flex items-center justify-between px-2 py-1 bg-black/30 border-b border-amber-500/15 z-10">
-                                                                            <div className="flex items-center gap-1.5 min-w-0">
-                                                                                <span className="px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[8px] font-mono font-bold uppercase shrink-0">
-                                                                                    {(item as any).remotionScene ? 'REMOTION' : 'SCENE'}
-                                                                                </span>
-                                                                                <span
-                                                                                    className="truncate text-[11px] font-semibold text-amber-100"
-                                                                                    title={sceneTitle}
-                                                                                >
-                                                                                    {sceneTitle}
-                                                                                </span>
-                                                                            </div>
-                                                                            <div className="flex items-center gap-1 shrink-0 mr-4">
-                                                                                {elementCount > 0 && width >= 110 && (
-                                                                                    <span
-                                                                                        className="text-[9px] font-mono px-1 py-0.2 rounded bg-amber-500/15 text-amber-200 border border-amber-500/25"
-                                                                                        title={`مشهد مركب يحتوي على ${elementCount} عناصر قابلة للتحرير`}
-                                                                                    >
-                                                                                        {elementCount} عناصر
+                                                                    const mediaUrl = getMediaUrl(item);
+
+                                                                    return (
+                                                                        <div className={`w-full h-full rounded-[4px] border flex flex-col justify-between overflow-hidden relative select-none transition-colors ${audioTheme.bg} ${audioTheme.border}`}>
+                                                                            {/* Top Metadata Bar */}
+                                                                            <div className="flex items-center justify-between px-2 pt-1 pb-0.5 z-10 w-full shrink-0 bg-black/25 border-b border-white/5">
+                                                                                <div className="flex items-center gap-1.5 min-w-0 pr-1">
+                                                                                    <span className={`px-1 py-0.2 rounded text-[8px] font-mono font-bold border shrink-0 ${audioTheme.badgeBg}`}>
+                                                                                        {audioTheme.badge}
                                                                                     </span>
+                                                                                    {isClipMuted ? (
+                                                                                        <VolumeX size={10} className="text-rose-400 shrink-0" />
+                                                                                    ) : (
+                                                                                        <Volume2 size={10} className="text-[#94a3b8] shrink-0" />
+                                                                                    )}
+                                                                                    <span
+                                                                                        className="text-[11px] font-medium text-[#f1f5f9] truncate max-w-[160px]"
+                                                                                        title={getAudioDisplayName(item)}
+                                                                                    >
+                                                                                        {getAudioDisplayName(item)}
+                                                                                    </span>
+                                                                                </div>
+                                                                                <div className="flex items-center gap-1 shrink-0 pr-5">
+                                                                                    {width >= 120 && (
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            onClick={(e) => {
+                                                                                                e.stopPropagation();
+                                                                                                const next = waveformStyle === 'bars' ? 'smooth' : waveformStyle === 'smooth' ? 'cyber' : 'bars';
+                                                                                                setWaveformStyle(next);
+                                                                                                if (typeof window !== 'undefined') localStorage.setItem('muejam_waveform_style', next);
+                                                                                            }}
+                                                                                            className="px-1 py-0.2 rounded bg-black/35 hover:bg-white/10 text-[8px] font-mono text-[#cbd5e1] border border-white/5 transition-colors flex items-center gap-0.5 select-none"
+                                                                                            title={`نمط الموجة: ${waveformStyle}`}
+                                                                                        >
+                                                                                            <Activity size={8} />
+                                                                                            <span className="capitalize">{waveformStyle}</span>
+                                                                                        </button>
+                                                                                    )}
+                                                                                    <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-black/45 text-[#cbd5e1]">
+                                                                                        {safeDuration.toFixed(1)}s
+                                                                                    </span>
+                                                                                </div>
+                                                                            </div>
+
+                                                                            {/* Waveform Body */}
+                                                                            <div className="w-full flex-1 min-h-0 relative px-1 pb-0.5 flex items-center">
+                                                                                {mediaUrl ? (
+                                                                                    <WaveformSegment
+                                                                                        audioUrl={mediaUrl}
+                                                                                        duration={item.duration}
+                                                                                        isPlaying={isPlaying && currentTime >= item.start && currentTime < item.start + item.duration}
+                                                                                        color={audioTheme.waveColor}
+                                                                                        progressColor={audioTheme.waveProgress}
+                                                                                        zoomLevel={zoomLevel}
+                                                                                        playbackTime={Math.max(0, currentTime - item.start)}
+                                                                                        waveformStyle={waveformStyle}
+                                                                                        onSeek={(t) => handleSeek(item.start + t)}
+                                                                                        onTrim={(id, s, e) => {
+                                                                                            if (track.isLocked) {
+                                                                                                toast.error('لا يمكن تعديل عنصر في مسار مقفل');
+                                                                                                return;
+                                                                                            }
+                                                                                            const newDur = Math.max(0.2, e - s);
+                                                                                            const before = { videoTrackItems };
+                                                                                            onVideoTrackUpdate?.(prev =>
+                                                                                                prev.map(x => x.id === id ? { ...x, duration: newDur, mediaStartOffset: s } : x)
+                                                                                                , { action: 'TRIM_ITEMS', before });
+                                                                                        }}
+                                                                                        onDelete={(id) => {
+                                                                                            if (track.isLocked) {
+                                                                                                toast.error('لا يمكن حذف عنصر في مسار مقفل');
+                                                                                                return;
+                                                                                            }
+                                                                                            const before = { videoTrackItems };
+                                                                                            onVideoTrackUpdate?.(prev => prev.filter(x => x.id !== id), { action: 'DELETE_ITEMS', before });
+                                                                                            onMultiSelect?.((selectedItemIds || []).filter(x => x !== id));
+                                                                                        }}
+                                                                                        segmentId={item.id}
+                                                                                        onClick={(e) => onVideoClick?.(item.id, e)}
+                                                                                        onDurationLoaded={(dur) => {
+                                                                                            if (!Number.isFinite(dur) || dur <= 0) return;
+                                                                                            onVideoTrackUpdate?.(prev => {
+                                                                                                const target = prev.find(x => x.id === item.id);
+                                                                                                if (!target || target.isDurationResolved) return prev;
+                                                                                                return prev.map(x =>
+                                                                                                    x.id === item.id ? { ...x, duration: dur, sourceDuration: dur, isDurationResolved: true } : x
+                                                                                                );
+                                                                                            }, { silent: true });
+                                                                                        }}
+                                                                                        quality={settings.waveformQuality}
+                                                                                    />
+                                                                                ) : (
+                                                                                    <div className="w-full h-px bg-white/15" />
                                                                                 )}
-                                                                                <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-black/50 text-amber-100/90">
+                                                                            </div>
+                                                                        </div>
+                                                                    );
+                                                                })()
+                                                            ) : (track.type === 'image' || track.type === 'video') ? (
+                                                                (() => {
+                                                                    // 1. Text / Subtitle Clip Card
+                                                                    if (item.type === 'text' || item.type === 'subtitle') {
+                                                                        return (
+                                                                            <div
+                                                                                className={`w-full h-full rounded-[4px] border flex flex-col justify-between overflow-hidden relative bg-[#1c162b] ${isSelected
+                                                                                        ? 'border-[#8b5cf6] ring-1 ring-[#8b5cf6]'
+                                                                                        : 'border-[#33264f] hover:border-[#8b5cf6]/60'
+                                                                                    }`}
+                                                                            >
+                                                                                <div className="flex items-center justify-between px-2 py-1 bg-black/25 border-b border-white/5">
+                                                                                    <div className="flex items-center gap-1.5 min-w-0">
+                                                                                        <span className="px-1 py-0.2 rounded bg-violet-500/20 text-violet-300 border border-violet-500/35 text-[8px] font-mono font-bold shrink-0">
+                                                                                            TEXT
+                                                                                        </span>
+                                                                                        <span className="truncate text-[11px] font-medium text-[#f1f5f9]">
+                                                                                            {item.content || 'نص'}
+                                                                                        </span>
+                                                                                    </div>
+                                                                                    <span className="text-[9px] font-mono px-1 rounded bg-black/45 text-[#cbd5e1] shrink-0 mr-4">
+                                                                                        {safeDuration.toFixed(1)}s
+                                                                                    </span>
+                                                                                </div>
+                                                                                <div className="flex-1 flex items-center px-2 text-[10px] text-violet-200/75 truncate">
+                                                                                    {item.content || 'Text Layer'}
+                                                                                </div>
+                                                                            </div>
+                                                                        );
+                                                                    }
+
+                                                                    // 2. Audio Item on Visual Track Fallback
+                                                                    if (item.type === 'voice' || item.type === 'audio' || item.type === 'sfx' || item.type === 'music') {
+                                                                        return (
+                                                                            <div
+                                                                                className={`w-full h-full rounded-[4px] border flex items-center justify-between px-2 overflow-hidden bg-[#10231f] ${isSelected ? 'border-[#10b981] ring-1 ring-[#10b981]' : 'border-[#193b33]'
+                                                                                    }`}
+                                                                            >
+                                                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                                                    <span className="px-1 py-0.2 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 text-[8px] font-mono font-bold shrink-0">
+                                                                                        AUDIO
+                                                                                    </span>
+                                                                                    <span className="truncate text-xs font-medium text-white/90">
+                                                                                        {item.content || 'Audio Clip'}
+                                                                                    </span>
+                                                                                </div>
+                                                                                <span className="text-[9px] font-mono px-1 rounded bg-black/45 text-[#cbd5e1] shrink-0 mr-4">
+                                                                                    {safeDuration.toFixed(1)}s
+                                                                                </span>
+                                                                            </div>
+                                                                        );
+                                                                    }
+
+                                                                    // 3. Motion Graphics / Remotion Scene Card (Distinct Warm Amber/Gold NLE Card)
+                                                                    if (item.motionGraphics || (item as any).remotionScene) {
+                                                                        const mgDoc = item.motionGraphics;
+                                                                        const sceneTitle = mgDoc?.name || item.name || item.content || 'Motion Scene';
+                                                                        const elementCount = Array.isArray(mgDoc?.elements) ? mgDoc.elements.length : 0;
+                                                                        const sceneElements = Array.isArray(mgDoc?.elements) ? mgDoc.elements.slice(0, 4) : [];
+
+                                                                        return (
+                                                                            <div
+                                                                                className={`w-full h-full rounded-[4px] border flex flex-col justify-between overflow-hidden relative bg-[#21190f] ${isSelected
+                                                                                        ? 'border-[#f59e0b] ring-1 ring-[#f59e0b]'
+                                                                                        : 'border-[#453218] hover:border-[#f59e0b]/60'
+                                                                                    }`}
+                                                                            >
+                                                                                {/* Top Metadata Strip */}
+                                                                                <div className="flex items-center justify-between px-2 py-1 bg-black/30 border-b border-amber-500/15 z-10">
+                                                                                    <div className="flex items-center gap-1.5 min-w-0">
+                                                                                        <span className="px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[8px] font-mono font-bold uppercase shrink-0">
+                                                                                            {(item as any).remotionScene ? 'REMOTION' : 'SCENE'}
+                                                                                        </span>
+                                                                                        <span
+                                                                                            className="truncate text-[11px] font-semibold text-amber-100"
+                                                                                            title={sceneTitle}
+                                                                                        >
+                                                                                            {sceneTitle}
+                                                                                        </span>
+                                                                                    </div>
+                                                                                    <div className="flex items-center gap-1 shrink-0 mr-4">
+                                                                                        {elementCount > 0 && width >= 110 && (
+                                                                                            <span
+                                                                                                className="text-[9px] font-mono px-1 py-0.2 rounded bg-amber-500/15 text-amber-200 border border-amber-500/25"
+                                                                                                title={`مشهد مركب يحتوي على ${elementCount} عناصر قابلة للتحرير`}
+                                                                                            >
+                                                                                                {elementCount} عناصر
+                                                                                            </span>
+                                                                                        )}
+                                                                                        <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-black/50 text-amber-100/90">
+                                                                                            {safeDuration.toFixed(1)}s
+                                                                                        </span>
+                                                                                    </div>
+                                                                                </div>
+
+                                                                                {/* Nested Elements Micro-Timeline Preview */}
+                                                                                <div className="flex-1 flex flex-col justify-center gap-0.5 px-2 py-1 relative">
+                                                                                    {sceneElements.length > 0 ? (
+                                                                                        sceneElements.map((el: any, idx: number) => {
+                                                                                            const elStartPct = Math.max(0, Math.min(95, ((el.startTime || 0) / safeDuration) * 100));
+                                                                                            const elDurPct = Math.max(5, Math.min(100 - elStartPct, ((el.duration || safeDuration) / safeDuration) * 100));
+                                                                                            return (
+                                                                                                <div key={el.id || idx} className="w-full h-1 bg-black/30 rounded-full overflow-hidden relative">
+                                                                                                    <div
+                                                                                                        className="absolute top-0 bottom-0 bg-amber-400/55 rounded-full"
+                                                                                                        style={{ left: `${elStartPct}%`, width: `${elDurPct}%` }}
+                                                                                                    />
+                                                                                                </div>
+                                                                                            );
+                                                                                        })
+                                                                                    ) : (
+                                                                                        <span className="text-[9px] text-amber-200/60 font-mono truncate">
+                                                                                            Interactive Motion Scene
+                                                                                        </span>
+                                                                                    )}
+                                                                                </div>
+                                                                            </div>
+                                                                        );
+                                                                    }
+
+                                                                    // 4. Video & Image Media Clips
+                                                                    const mediaUrl = getMediaUrl(item);
+                                                                    const isImageClip = item.type === 'image' || (mediaUrl ? MediaClassifier.isImage(mediaUrl) : false);
+                                                                    const isVideoClip = !isImageClip;
+                                                                    const rawClipTitle = item.name || (mediaUrl ? decodeURIComponent(mediaUrl.split('/').pop()?.split('?')[0] || '') : '') || (isImageClip ? 'Image' : 'Video');
+
+                                                                    return (
+                                                                        <div
+                                                                            className={`w-full h-full rounded-[4px] border overflow-hidden relative flex flex-col justify-between ${isImageClip ? 'bg-[#112226]' : 'bg-[#131c2b]'
+                                                                                } ${isSelected
+                                                                                    ? isImageClip
+                                                                                        ? 'border-[#14b8a6] ring-1 ring-[#14b8a6]'
+                                                                                        : 'border-[#3b82f6] ring-1 ring-[#3b82f6]'
+                                                                                    : isImageClip
+                                                                                        ? 'border-[#1e3f46] hover:border-[#14b8a6]/60'
+                                                                                        : 'border-[#233554] hover:border-[#3b82f6]/60'
+                                                                                }`}
+                                                                        >
+                                                                            {/* Filmstrip / Thumbnail Background */}
+                                                                            {mediaUrl && (
+                                                                                <div className="absolute inset-0 z-0 opacity-65">
+                                                                                    <BufferedTimelineMedia mediaUrl={mediaUrl} isVideo={isVideoClip} item={item} />
+                                                                                </div>
+                                                                            )}
+
+                                                                            {/* Top Metadata Strip */}
+                                                                            <div className="relative z-10 flex items-center justify-between px-2 py-1 bg-gradient-to-b from-black/75 via-black/45 to-transparent">
+                                                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                                                    <span
+                                                                                        className={`px-1 py-0.2 rounded text-[8px] font-mono font-bold uppercase border shrink-0 ${isImageClip
+                                                                                                ? 'bg-teal-500/25 text-teal-200 border-teal-500/40'
+                                                                                                : 'bg-blue-500/25 text-blue-200 border-blue-500/40'
+                                                                                            }`}
+                                                                                    >
+                                                                                        {isImageClip ? 'IMG' : 'VID'}
+                                                                                    </span>
+                                                                                    {isVideoClip && isClipMuted && (
+                                                                                        <VolumeX size={10} className="text-rose-400 shrink-0" />
+                                                                                    )}
+                                                                                    <span
+                                                                                        className="text-[11px] font-medium text-white/95 truncate drop-shadow-sm"
+                                                                                        title={rawClipTitle}
+                                                                                    >
+                                                                                        {rawClipTitle}
+                                                                                    </span>
+                                                                                </div>
+                                                                                <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-black/60 text-white/90 shrink-0 mr-4">
                                                                                     {safeDuration.toFixed(1)}s
                                                                                 </span>
                                                                             </div>
                                                                         </div>
+                                                                    );
+                                                                })()
+                                                            ) : (
+                                                                <div className="p-2 text-xs truncate text-gray-300">
+                                                                    {item.content}
+                                                                </div>
+                                                            )}
 
-                                                                        {/* Nested Elements Micro-Timeline Preview */}
-                                                                        <div className="flex-1 flex flex-col justify-center gap-0.5 px-2 py-1 relative">
-                                                                            {sceneElements.length > 0 ? (
-                                                                                sceneElements.map((el: any, idx: number) => {
-                                                                                    const elStartPct = Math.max(0, Math.min(95, ((el.startTime || 0) / safeDuration) * 100));
-                                                                                    const elDurPct = Math.max(5, Math.min(100 - elStartPct, ((el.duration || safeDuration) / safeDuration) * 100));
-                                                                                    return (
-                                                                                        <div key={el.id || idx} className="w-full h-1 bg-black/30 rounded-full overflow-hidden relative">
-                                                                                            <div
-                                                                                                className="absolute top-0 bottom-0 bg-amber-400/55 rounded-full"
-                                                                                                style={{ left: `${elStartPct}%`, width: `${elDurPct}%` }}
-                                                                                            />
-                                                                                        </div>
-                                                                                    );
-                                                                                })
-                                                                            ) : (
-                                                                                <span className="text-[9px] text-amber-200/60 font-mono truncate">
-                                                                                    Interactive Motion Scene
-                                                                                </span>
-                                                                            )}
-                                                                        </div>
-                                                                    </div>
-                                                                );
-                                                            }
-
-                                                            // 4. Video & Image Media Clips
-                                                            const mediaUrl = getMediaUrl(item);
-                                                            const isImageClip = item.type === 'image' || (mediaUrl ? MediaClassifier.isImage(mediaUrl) : false);
-                                                            const isVideoClip = !isImageClip;
-                                                            const rawClipTitle = item.name || (mediaUrl ? decodeURIComponent(mediaUrl.split('/').pop()?.split('?')[0] || '') : '') || (isImageClip ? 'Image' : 'Video');
-
-                                                            return (
+                                                            {/* Entrance Animation Region */}
+                                                            {item.animation?.in && item.animation.in.type && item.animation.in.type !== 'none' && (
                                                                 <div
-                                                                    className={`w-full h-full rounded-[4px] border overflow-hidden relative flex flex-col justify-between ${
-                                                                        isImageClip ? 'bg-[#112226]' : 'bg-[#131c2b]'
-                                                                    } ${
-                                                                        isSelected
-                                                                            ? isImageClip
-                                                                                ? 'border-[#14b8a6] ring-1 ring-[#14b8a6]'
-                                                                                : 'border-[#3b82f6] ring-1 ring-[#3b82f6]'
-                                                                            : isImageClip
-                                                                            ? 'border-[#1e3f46] hover:border-[#14b8a6]/60'
-                                                                            : 'border-[#233554] hover:border-[#3b82f6]/60'
-                                                                    }`}
+                                                                    className="absolute left-0 top-0 bottom-0 z-20 flex items-center px-1.5 bg-gradient-to-r from-emerald-500/45 via-emerald-500/15 to-transparent border-l-2 border-emerald-400 cursor-pointer group/anim hover:brightness-125 transition-all select-none"
+                                                                    style={{
+                                                                        width: `${Math.min(Math.max((item.animation.in.duration || 0.5) * zoomLevel, 24), Math.max(item.duration * zoomLevel * 0.45, 24))}px`,
+                                                                    }}
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        onVideoClick?.(item.id, e);
+                                                                    }}
+                                                                    title={`حركة الدخول: ${item.animation.in.type} (${item.animation.in.duration}s${item.animation.in.direction ? ` - ${item.animation.in.direction}` : ''})`}
                                                                 >
-                                                                    {/* Filmstrip / Thumbnail Background */}
-                                                                    {mediaUrl && (
-                                                                        <div className="absolute inset-0 z-0 opacity-65">
-                                                                            <BufferedTimelineMedia mediaUrl={mediaUrl} isVideo={isVideoClip} item={item} />
-                                                                        </div>
-                                                                    )}
+                                                                    <span className="text-[9px] font-bold text-emerald-200 flex items-center gap-0.5 drop-shadow-sm font-mono truncate pointer-events-none">
+                                                                        <span>IN:</span>
+                                                                        <span className="capitalize">{item.animation.in.type}</span>
+                                                                    </span>
+                                                                </div>
+                                                            )}
 
-                                                                    {/* Top Metadata Strip */}
-                                                                    <div className="relative z-10 flex items-center justify-between px-2 py-1 bg-gradient-to-b from-black/75 via-black/45 to-transparent">
-                                                                        <div className="flex items-center gap-1.5 min-w-0">
-                                                                            <span
-                                                                                className={`px-1 py-0.2 rounded text-[8px] font-mono font-bold uppercase border shrink-0 ${
-                                                                                    isImageClip
-                                                                                        ? 'bg-teal-500/25 text-teal-200 border-teal-500/40'
-                                                                                        : 'bg-blue-500/25 text-blue-200 border-blue-500/40'
-                                                                                }`}
-                                                                            >
-                                                                                {isImageClip ? 'IMG' : 'VID'}
-                                                                            </span>
-                                                                            {isVideoClip && isClipMuted && (
-                                                                                <VolumeX size={10} className="text-rose-400 shrink-0" />
-                                                                            )}
-                                                                            <span
-                                                                                className="text-[11px] font-medium text-white/95 truncate drop-shadow-sm"
-                                                                                title={rawClipTitle}
-                                                                            >
-                                                                                {rawClipTitle}
-                                                                            </span>
-                                                                        </div>
-                                                                        <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-black/60 text-white/90 shrink-0 mr-4">
-                                                                            {safeDuration.toFixed(1)}s
-                                                                        </span>
+                                                            {/* Exit Animation Region */}
+                                                            {item.animation?.out && item.animation.out.type && item.animation.out.type !== 'none' && (
+                                                                <div
+                                                                    className="absolute right-0 top-0 bottom-0 z-20 flex items-center justify-end px-1.5 bg-gradient-to-l from-amber-500/45 via-amber-500/15 to-transparent border-r-2 border-amber-400 cursor-pointer group/anim hover:brightness-125 transition-all select-none"
+                                                                    style={{
+                                                                        width: `${Math.min(Math.max((item.animation.out.duration || 0.5) * zoomLevel, 24), Math.max(item.duration * zoomLevel * 0.45, 24))}px`,
+                                                                    }}
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        onVideoClick?.(item.id, e);
+                                                                    }}
+                                                                    title={`حركة الخروج: ${item.animation.out.type} (${item.animation.out.duration}s${item.animation.out.direction ? ` - ${item.animation.out.direction}` : ''})`}
+                                                                >
+                                                                    <span className="text-[9px] font-bold text-amber-200 flex items-center gap-0.5 drop-shadow-sm font-mono truncate pointer-events-none">
+                                                                        <span className="capitalize">{item.animation.out.type}</span>
+                                                                        <span>:OUT</span>
+                                                                    </span>
+                                                                </div>
+                                                            )}
+
+                                                            {/* Loading Overlay for Generating Blocks */}
+                                                            {item.isGenerating && item.audioUrl && (
+                                                                <div className="absolute inset-0 bg-black/50 flex items-center justify-center backdrop-blur-sm z-20">
+                                                                    <div className="flex items-center gap-2 text-white text-xs font-bold">
+                                                                        <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                                                        <span>جاري التحديث...</span>
                                                                     </div>
                                                                 </div>
-                                                            );
-                                                        })()
-                                                    ) : (
-                                                        <div className="p-2 text-xs truncate text-gray-300">
-                                                            {item.content}
-                                                        </div>
-                                                    )}
+                                                            )}
 
-                                                    {/* Entrance Animation Region */}
-                                                    {item.animation?.in && item.animation.in.type && item.animation.in.type !== 'none' && (
-                                                        <div
-                                                            className="absolute left-0 top-0 bottom-0 z-20 flex items-center px-1.5 bg-gradient-to-r from-emerald-500/45 via-emerald-500/15 to-transparent border-l-2 border-emerald-400 cursor-pointer group/anim hover:brightness-125 transition-all select-none"
-                                                            style={{
-                                                                width: `${Math.min(Math.max((item.animation.in.duration || 0.5) * zoomLevel, 24), Math.max(item.duration * zoomLevel * 0.45, 24))}px`,
-                                                            }}
-                                                            onClick={(e) => {
-                                                                e.stopPropagation();
-                                                                onVideoClick?.(item.id, e);
-                                                            }}
-                                                            title={`حركة الدخول: ${item.animation.in.type} (${item.animation.in.duration}s${item.animation.in.direction ? ` - ${item.animation.in.direction}` : ''})`}
-                                                        >
-                                                            <span className="text-[9px] font-bold text-emerald-200 flex items-center gap-0.5 drop-shadow-sm font-mono truncate pointer-events-none">
-                                                                <span>IN:</span>
-                                                                <span className="capitalize">{item.animation.in.type}</span>
-                                                            </span>
-                                                        </div>
-                                                    )}
+                                                            {/* Flush Interior NLE Trim Handles (No Overlap Between Adjacent Clips) */}
+                                                            <div
+                                                                className={`absolute left-0 top-0 bottom-0 w-2.5 hover:bg-white/20 cursor-ew-resize z-40 group/handle flex items-center justify-center transition-opacity opacity-0 group-hover/item:opacity-100 ${isSelected ? '!opacity-95' : ''}`}
+                                                                draggable={false}
+                                                                onPointerDown={(e) => e.stopPropagation()}
+                                                                onMouseDown={(e) => { e.stopPropagation(); if (track.isLocked) return; handleResizeStart(e, item, 'start'); }}
+                                                                title="سحب لتعديل بداية المقطع (Trim In)"
+                                                            >
+                                                                <div className="w-0.5 h-5 bg-white/85 rounded-full pointer-events-none" />
+                                                            </div>
 
-                                                    {/* Exit Animation Region */}
-                                                    {item.animation?.out && item.animation.out.type && item.animation.out.type !== 'none' && (
-                                                        <div
-                                                            className="absolute right-0 top-0 bottom-0 z-20 flex items-center justify-end px-1.5 bg-gradient-to-l from-amber-500/45 via-amber-500/15 to-transparent border-r-2 border-amber-400 cursor-pointer group/anim hover:brightness-125 transition-all select-none"
-                                                            style={{
-                                                                width: `${Math.min(Math.max((item.animation.out.duration || 0.5) * zoomLevel, 24), Math.max(item.duration * zoomLevel * 0.45, 24))}px`,
-                                                            }}
-                                                            onClick={(e) => {
-                                                                e.stopPropagation();
-                                                                onVideoClick?.(item.id, e);
-                                                            }}
-                                                            title={`حركة الخروج: ${item.animation.out.type} (${item.animation.out.duration}s${item.animation.out.direction ? ` - ${item.animation.out.direction}` : ''})`}
-                                                        >
-                                                            <span className="text-[9px] font-bold text-amber-200 flex items-center gap-0.5 drop-shadow-sm font-mono truncate pointer-events-none">
-                                                                <span className="capitalize">{item.animation.out.type}</span>
-                                                                <span>:OUT</span>
-                                                            </span>
-                                                        </div>
-                                                    )}
-
-                                                    {/* Loading Overlay for Generating Blocks */}
-                                                    {item.isGenerating && item.audioUrl && (
-                                                        <div className="absolute inset-0 bg-black/50 flex items-center justify-center backdrop-blur-sm z-20">
-                                                            <div className="flex items-center gap-2 text-white text-xs font-bold">
-                                                                <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                                                                <span>جاري التحديث...</span>
+                                                            <div
+                                                                className={`absolute right-0 top-0 bottom-0 w-2.5 hover:bg-white/20 cursor-ew-resize z-40 group/handle flex items-center justify-center transition-opacity opacity-0 group-hover/item:opacity-100 ${isSelected ? '!opacity-95' : ''}`}
+                                                                draggable={false}
+                                                                onPointerDown={(e) => e.stopPropagation()}
+                                                                onMouseDown={(e) => { e.stopPropagation(); if (track.isLocked) return; handleResizeStart(e, item, 'end'); }}
+                                                                title="سحب لتعديل نهاية المقطع (Trim Out)"
+                                                            >
+                                                                <div className="w-0.5 h-5 bg-white/85 rounded-full pointer-events-none" />
                                                             </div>
                                                         </div>
-                                                    )}
-
-                                                    {/* Flush Interior NLE Trim Handles (No Overlap Between Adjacent Clips) */}
-                                                    <div
-                                                        className={`absolute left-0 top-0 bottom-0 w-2.5 hover:bg-white/20 cursor-ew-resize z-40 group/handle flex items-center justify-center transition-opacity opacity-0 group-hover/item:opacity-100 ${isSelected ? '!opacity-95' : ''}`}
-                                                        draggable={false}
-                                                        onPointerDown={(e) => e.stopPropagation()}
-                                                        onMouseDown={(e) => { e.stopPropagation(); if (track.isLocked) return; handleResizeStart(e, item, 'start'); }}
-                                                        title="سحب لتعديل بداية المقطع (Trim In)"
-                                                    >
-                                                        <div className="w-0.5 h-5 bg-white/85 rounded-full pointer-events-none" />
                                                     </div>
+                                                );
+                                            })}
 
+                                            {/* Visible Transition Blocks */}
+                                            {transitionsByTrack.get(track.id)?.map(boundary => {
+                                                const trans = boundary.existingTransition;
+                                                if (!trans) return null;
+                                                const duration = trans.duration || 0.5;
+                                                const startTime = Math.max(0, boundary.boundaryTime - duration / 2);
+                                                const left = startTime * zoomLevel;
+                                                const width = Math.max(24, duration * zoomLevel);
+                                                const isSelected = selectedTransitionId === (trans.id || boundary.id);
+                                                const presetName = trans.presetId?.replace(/_/g, ' ') || 'Transition';
+
+                                                return (
                                                     <div
-                                                        className={`absolute right-0 top-0 bottom-0 w-2.5 hover:bg-white/20 cursor-ew-resize z-40 group/handle flex items-center justify-center transition-opacity opacity-0 group-hover/item:opacity-100 ${isSelected ? '!opacity-95' : ''}`}
-                                                        draggable={false}
-                                                        onPointerDown={(e) => e.stopPropagation()}
-                                                        onMouseDown={(e) => { e.stopPropagation(); if (track.isLocked) return; handleResizeStart(e, item, 'end'); }}
-                                                        title="سحب لتعديل نهاية المقطع (Trim Out)"
+                                                        key={`trans-${boundary.id}`}
+                                                        className={`absolute top-2 bottom-2 z-30 flex items-center justify-between rounded px-1.5 cursor-pointer select-none group/trans transition-all ${isSelected
+                                                                ? 'ring-2 ring-amber-400 bg-amber-500/40 border border-amber-300 shadow-lg shadow-amber-500/30'
+                                                                : 'bg-gradient-to-r from-amber-600/30 via-amber-500/40 to-amber-600/30 border border-amber-400/50 hover:border-amber-300 hover:bg-amber-500/35 shadow-sm'
+                                                            }`}
+                                                        style={{ left: `${left}px`, width: `${width}px` }}
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            setSelectedTransitionId(trans.id || boundary.id);
+                                                            onMultiSelect?.([]);
+                                                        }}
+                                                        title={`${presetName} (${duration.toFixed(2)}s)`}
                                                     >
-                                                        <div className="w-0.5 h-5 bg-white/85 rounded-full pointer-events-none" />
+                                                        {/* Left Drag Resize Handle */}
+                                                        <div
+                                                            className="absolute -left-1 top-0 bottom-0 w-3 cursor-ew-resize hover:bg-amber-300/50 flex items-center justify-center opacity-0 group-hover/trans:opacity-100 transition-opacity z-40"
+                                                            onMouseDown={(e) => handleTransitionResizeStart(e, boundary, 'start')}
+                                                            title="Drag to resize transition duration"
+                                                        >
+                                                            <div className="w-1 h-3 bg-white/80 rounded-full pointer-events-none" />
+                                                        </div>
+
+                                                        {/* Transition Visual Label */}
+                                                        <div className="flex items-center gap-1 min-w-0 overflow-hidden pointer-events-none mx-auto">
+                                                            <Sparkles size={11} className="text-amber-300 shrink-0" />
+                                                            {width >= 65 && (
+                                                                <span className="text-[10px] font-medium text-amber-100 truncate capitalize">
+                                                                    {presetName}
+                                                                </span>
+                                                            )}
+                                                            {width >= 105 && (
+                                                                <span className="text-[9px] font-mono text-amber-200/80 shrink-0">
+                                                                    {duration.toFixed(1)}s
+                                                                </span>
+                                                            )}
+                                                        </div>
+
+                                                        {/* Delete Button */}
+                                                        <button
+                                                            type="button"
+                                                            className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-red-600 hover:bg-red-500 text-white flex items-center justify-center opacity-0 group-hover/trans:opacity-100 transition-opacity z-40 shadow pointer-events-auto"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                handleDeleteTransition(boundary.id);
+                                                            }}
+                                                            title="Delete Transition"
+                                                        >
+                                                            <Trash2 size={9} />
+                                                        </button>
+
+                                                        {/* Right Drag Resize Handle */}
+                                                        <div
+                                                            className="absolute -right-1 top-0 bottom-0 w-3 cursor-ew-resize hover:bg-amber-300/50 flex items-center justify-center opacity-0 group-hover/trans:opacity-100 transition-opacity z-40"
+                                                            onMouseDown={(e) => handleTransitionResizeStart(e, boundary, 'end')}
+                                                            title="Drag to resize transition duration"
+                                                        >
+                                                            <div className="w-1 h-3 bg-white/80 rounded-full pointer-events-none" />
+                                                        </div>
                                                     </div>
-                                                </div>
-                                            </div>
-                                        );
-                                    })}
-
-                                    {/* Visible Transition Blocks */}
-                                    {transitionsByTrack.get(track.id)?.map(boundary => {
-                                        const trans = boundary.existingTransition;
-                                        if (!trans) return null;
-                                        const duration = trans.duration || 0.5;
-                                        const startTime = Math.max(0, boundary.boundaryTime - duration / 2);
-                                        const left = startTime * zoomLevel;
-                                        const width = Math.max(24, duration * zoomLevel);
-                                        const isSelected = selectedTransitionId === (trans.id || boundary.id);
-                                        const presetName = trans.presetId?.replace(/_/g, ' ') || 'Transition';
-
-                                        return (
-                                            <div
-                                                key={`trans-${boundary.id}`}
-                                                className={`absolute top-2 bottom-2 z-30 flex items-center justify-between rounded px-1.5 cursor-pointer select-none group/trans transition-all ${
-                                                    isSelected
-                                                        ? 'ring-2 ring-amber-400 bg-amber-500/40 border border-amber-300 shadow-lg shadow-amber-500/30'
-                                                        : 'bg-gradient-to-r from-amber-600/30 via-amber-500/40 to-amber-600/30 border border-amber-400/50 hover:border-amber-300 hover:bg-amber-500/35 shadow-sm'
-                                                }`}
-                                                style={{ left: `${left}px`, width: `${width}px` }}
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    setSelectedTransitionId(trans.id || boundary.id);
-                                                    onMultiSelect?.([]);
-                                                }}
-                                                title={`${presetName} (${duration.toFixed(2)}s)`}
-                                            >
-                                                {/* Left Drag Resize Handle */}
-                                                <div
-                                                    className="absolute -left-1 top-0 bottom-0 w-3 cursor-ew-resize hover:bg-amber-300/50 flex items-center justify-center opacity-0 group-hover/trans:opacity-100 transition-opacity z-40"
-                                                    onMouseDown={(e) => handleTransitionResizeStart(e, boundary, 'start')}
-                                                    title="Drag to resize transition duration"
-                                                >
-                                                    <div className="w-1 h-3 bg-white/80 rounded-full pointer-events-none" />
-                                                </div>
-
-                                                {/* Transition Visual Label */}
-                                                <div className="flex items-center gap-1 min-w-0 overflow-hidden pointer-events-none mx-auto">
-                                                    <Sparkles size={11} className="text-amber-300 shrink-0" />
-                                                    {width >= 65 && (
-                                                        <span className="text-[10px] font-medium text-amber-100 truncate capitalize">
-                                                            {presetName}
-                                                        </span>
-                                                    )}
-                                                    {width >= 105 && (
-                                                        <span className="text-[9px] font-mono text-amber-200/80 shrink-0">
-                                                            {duration.toFixed(1)}s
-                                                        </span>
-                                                    )}
-                                                </div>
-
-                                                {/* Delete Button */}
-                                                <button
-                                                    type="button"
-                                                    className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-red-600 hover:bg-red-500 text-white flex items-center justify-center opacity-0 group-hover/trans:opacity-100 transition-opacity z-40 shadow pointer-events-auto"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        handleDeleteTransition(boundary.id);
-                                                    }}
-                                                    title="Delete Transition"
-                                                >
-                                                    <Trash2 size={9} />
-                                                </button>
-
-                                                {/* Right Drag Resize Handle */}
-                                                <div
-                                                    className="absolute -right-1 top-0 bottom-0 w-3 cursor-ew-resize hover:bg-amber-300/50 flex items-center justify-center opacity-0 group-hover/trans:opacity-100 transition-opacity z-40"
-                                                    onMouseDown={(e) => handleTransitionResizeStart(e, boundary, 'end')}
-                                                    title="Drag to resize transition duration"
-                                                >
-                                                    <div className="w-1 h-3 bg-white/80 rounded-full pointer-events-none" />
-                                                </div>
-                                            </div>
-                                        );
-                                    })}
+                                                );
+                                            })}
 
                                         </div>
                                     </React.Fragment>

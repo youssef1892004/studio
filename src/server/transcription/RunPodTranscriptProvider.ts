@@ -8,6 +8,74 @@ import {
   TranscriptWord,
 } from './ITranscriptProvider';
 import crypto from 'crypto';
+import fs from 'fs';
+
+const MAX_PROVIDER_AUDIO_BYTES = 50 * 1024 * 1024; // 50MB hard limit for audio sent to RunPod
+
+function combineTimeoutAndCallerSignal(
+  timeoutMs: number,
+  callerSignal?: AbortSignal
+): { signal: AbortSignal; cleanup: () => void } {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (!callerSignal) {
+    return { signal: timeoutSignal, cleanup: () => {} };
+  }
+  if (typeof (AbortSignal as any).any === 'function') {
+    return {
+      signal: (AbortSignal as any).any([callerSignal, timeoutSignal]),
+      cleanup: () => {},
+    };
+  }
+  const controller = new AbortController();
+  const onCallerAbort = () => controller.abort(callerSignal.reason);
+  const onTimeoutAbort = () => controller.abort(timeoutSignal.reason);
+  if (callerSignal.aborted) {
+    controller.abort(callerSignal.reason);
+  } else if (timeoutSignal.aborted) {
+    controller.abort(timeoutSignal.reason);
+  } else {
+    callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+    timeoutSignal.addEventListener('abort', onTimeoutAbort, { once: true });
+  }
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      callerSignal.removeEventListener('abort', onCallerAbort);
+      timeoutSignal.removeEventListener('abort', onTimeoutAbort);
+    },
+  };
+}
+
+async function resolveAudioBlobForUpload(
+  options: TranscribeOptions,
+  mimeType: string
+): Promise<Blob> {
+  if (options.filePath) {
+    const stat = await fs.promises.stat(options.filePath);
+    if (!stat.isFile() || stat.size <= 0) {
+      throw new Error('Extracted audio file is empty or missing.');
+    }
+    if (stat.size > MAX_PROVIDER_AUDIO_BYTES) {
+      throw new Error('Audio payload exceeds maximum 50MB transcription provider limit.');
+    }
+    if (typeof (fs as any).openAsBlob === 'function') {
+      // Node.js 20+ file-backed Blob: streams directly from OS file descriptor during fetch()
+      // without allocating the file in V8 heap memory.
+      return await (fs as any).openAsBlob(options.filePath, { type: mimeType });
+    }
+    const boundedBuf = await fs.promises.readFile(options.filePath);
+    return new Blob([new Uint8Array(boundedBuf)], { type: mimeType });
+  }
+
+  if (options.fileBuffer && options.fileBuffer.length > 0) {
+    if (options.fileBuffer.length > MAX_PROVIDER_AUDIO_BYTES) {
+      throw new Error('Audio buffer exceeds maximum 50MB transcription provider limit.');
+    }
+    return new Blob([new Uint8Array(options.fileBuffer)], { type: mimeType });
+  }
+
+  throw new Error('RunPod transcription requires an extracted audio filePath or fileBuffer.');
+}
 
 export class RunPodTranscriptProvider implements ITranscriptProvider {
   readonly providerType = 'sync' as const;
@@ -50,8 +118,15 @@ export class RunPodTranscriptProvider implements ITranscriptProvider {
     _uploadId?: string,
     options?: TranscribeOptions
   ): Promise<JobSubmissionResult> {
-    if (!options?.fileBuffer || options.fileBuffer.length === 0) {
-      throw new Error("RunPod transcription requires fileBuffer.");
+    const hasFilePath = Boolean(options?.filePath && options.filePath.trim().length > 0);
+    const hasFileBuffer = Boolean(options?.fileBuffer && options.fileBuffer.length > 0);
+    if (!options || (!hasFilePath && !hasFileBuffer)) {
+      throw new Error("RunPod transcription requires filePath or fileBuffer.");
+    }
+
+    const mimeType = (options.mimeType || 'audio/mp3').trim();
+    if (!mimeType.toLowerCase().startsWith('audio/')) {
+      throw new Error(`Refusing to submit non-audio media ("${mimeType}") to RunPod transcription provider.`);
     }
 
     const apiKey = this.apiKey;
@@ -66,13 +141,18 @@ export class RunPodTranscriptProvider implements ITranscriptProvider {
     let lastError: Error = new Error("Transcription failed. Please try again.");
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (options.signal?.aborted) {
+        const abortErr = new Error("Transcription request cancelled by client.");
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
+
       console.log(`[RunPod] job=${correlationJobId} attempt=${attempt}/${maxAttempts} started`);
 
       const formData = new FormData();
-      const fileName = options.fileName || 'media.mp4';
-      const mimeType = options.mimeType || 'video/mp4';
+      const fileName = options.fileName || 'audio_16k.mp3';
 
-      const blob = new Blob([new Uint8Array(options.fileBuffer)], { type: mimeType });
+      const blob = await resolveAudioBlobForUpload(options, mimeType);
       formData.append('media_file', blob, fileName);
 
       if (options.language) {
@@ -84,6 +164,10 @@ export class RunPodTranscriptProvider implements ITranscriptProvider {
 
       let response: Response | null = null;
       let isTransient = false;
+      const { signal: combinedSignal, cleanup: cleanupSignal } = combineTimeoutAndCallerSignal(
+        timeoutMs,
+        options.signal
+      );
 
       try {
         response = await fetch(endpointUrl, {
@@ -92,9 +176,15 @@ export class RunPodTranscriptProvider implements ITranscriptProvider {
             'Authorization': `Bearer ${apiKey}`,
           },
           body: formData,
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: combinedSignal,
         });
       } catch (err: any) {
+        if (options.signal?.aborted) {
+          const abortErr = new Error("Transcription request cancelled by client.");
+          abortErr.name = 'AbortError';
+          throw abortErr;
+        }
+
         const isTimeout = err.name === 'AbortError' || err.name === 'TimeoutError' || String(err.message).toLowerCase().includes('timeout');
         
         if (isTimeout) {
@@ -107,6 +197,8 @@ export class RunPodTranscriptProvider implements ITranscriptProvider {
           isTransient = true;
           console.warn(`[RunPod] job=${correlationJobId} attempt=${attempt} network error: ${err.message || 'Connection failed'}`);
         }
+      } finally {
+        cleanupSignal();
       }
 
       if (response) {

@@ -82,18 +82,18 @@ export function computeAudioEffectiveVolume(params: {
 
   // 3. Dynamic Auto-Ducking for Background Music during Voiceover (global composition frame)
   if (item.type === 'music' && voiceIntervals.length > 0) {
-    const rampFrames = Math.max(1, Math.round(0.3 * fps)); // 300ms smooth transition ramp
+    const rampFrames = Math.max(1, Math.round(0.26 * fps)); // 260ms smooth transition ramp
     let duckFactor = 1.0;
 
     for (const v of voiceIntervals) {
       if (globalFrame >= v.startFrame && globalFrame <= v.endFrame) {
-        duckFactor = 0.25;
+        duckFactor = 0.36;
         break;
       } else if (globalFrame >= v.startFrame - rampFrames && globalFrame < v.startFrame) {
         const factor = interpolate(
           globalFrame,
           [v.startFrame - rampFrames, v.startFrame],
-          [1.0, 0.25],
+          [1.0, 0.36],
           { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }
         );
         duckFactor = Math.min(duckFactor, factor);
@@ -101,7 +101,7 @@ export function computeAudioEffectiveVolume(params: {
         const factor = interpolate(
           globalFrame,
           [v.endFrame, v.endFrame + rampFrames],
-          [0.25, 1.0],
+          [0.36, 1.0],
           { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }
         );
         duckFactor = Math.min(duckFactor, factor);

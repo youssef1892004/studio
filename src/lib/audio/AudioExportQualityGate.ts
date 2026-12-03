@@ -33,6 +33,7 @@ export interface AudioQualityGateResult {
 export function auditCompiledAudioComposition(params: {
   compiledProject: CompiledCreativeProject;
   plan?: CreativeProductionPlan | null;
+  requestedDurationSec?: number;
   maxDurationDeviationSec?: number;
   requireAllPlannedVoiceovers?: boolean;
 }): AudioQualityGateResult {
@@ -121,11 +122,17 @@ export function auditCompiledAudioComposition(params: {
 
   const totalVoSec = validVoiceItems.reduce((sum, v) => sum + (Number(v.duration) || 0), 0);
   const totalDurationSec = Number(compiledProject.totalDurationSec || compiledProject.masterDocument?.duration || 0);
-  const requestedDurationSec = Number(plan?.totalDurationSec || totalDurationSec);
+  const requestedDurationSec = Number(
+    params.requestedDurationSec ??
+      compiledProject.requestedDurationSec ??
+      plan?.requestedDurationSec ??
+      plan?.totalDurationSec ??
+      totalDurationSec
+  );
   const durationDeviationSec = Number(Math.abs(totalDurationSec - requestedDurationSec).toFixed(2));
 
   if (requestedDurationSec > 0 && durationDeviationSec > maxDurationDeviationSec) {
-    warnings.push(
+    fatalErrors.push(
       `Compiled duration (${totalDurationSec.toFixed(2)}s) deviates from requested duration (${requestedDurationSec.toFixed(2)}s) by ${durationDeviationSec.toFixed(2)}s (tolerance ±${maxDurationDeviationSec}s).`
     );
   }
@@ -145,28 +152,44 @@ export function auditCompiledAudioComposition(params: {
   if (hasMusicCue && musicItems.length === 0) {
     warnings.push('Plan specifies a background music score, but no music track is bound.');
   }
+  if (musicItems.some((m) => !m.isMuted && (m.volume ?? 0.3) < 0.18)) {
+    warnings.push('Background music bed volume is below 0.18 and may become nearly inaudible after auto-ducking.');
+  }
 
-  // Verify simultaneous peak gain sum never saturates hard Int16 mixer (> 1.35 simultaneous)
+  // Verify simultaneous peak gain sum never saturates hard Int16 mixer (> 1.72 accounting for headroom & ducking)
   for (const v of validVoiceItems) {
     const vStart = v.start || 0;
     const vEnd = vStart + (v.duration || 0);
     const vVol = v.volume ?? 1;
+    const vRate = Number(v.playbackRate) || 1;
+    if (vVol < 0.9) {
+      warnings.push(`Voiceover track "${v.name || v.id}" gain (${vVol.toFixed(2)}) may under-shoot -16 LUFS clarity target.`);
+    }
+    if (vRate > 1.22) {
+      warnings.push(`Voiceover track "${v.name || v.id}" playbackRate (${vRate.toFixed(2)}x) exceeds 1.22x natural cadence cap.`);
+    }
     const overlappingSfx = sfxItems.filter((s) => {
       const sStart = s.start || 0;
       const sEnd = sStart + (s.duration || 0);
       return sStart < vEnd && sEnd > vStart;
     });
-    const maxConcurrentSfx = overlappingSfx.reduce((m, s) => Math.max(m, s.volume ?? 0.35), 0);
-    const duckedMusic = musicItems.reduce((m, mu) => Math.max(m, (mu.volume ?? 0.2) * 0.28), 0);
-    if (vVol + maxConcurrentSfx + duckedMusic > 1.38) {
+    const maxConcurrentSfx = overlappingSfx.reduce((m, s) => Math.max(m, s.volume ?? 0.38), 0);
+    const duckedMusic = musicItems.reduce((m, mu) => Math.max(m, (mu.volume ?? 0.34) * 0.34), 0);
+    if (vVol + maxConcurrentSfx + duckedMusic > 1.72) {
       warnings.push(
-        `Potential clipping near ${vStart.toFixed(2)}s: VO (${vVol.toFixed(2)}) + SFX (${maxConcurrentSfx.toFixed(2)}) + music (${duckedMusic.toFixed(2)}) > 1.38.`
+        `Potential clipping near ${vStart.toFixed(2)}s: VO (${vVol.toFixed(2)}) + SFX (${maxConcurrentSfx.toFixed(2)}) + music (${duckedMusic.toFixed(2)}) > 1.72.`
       );
     }
   }
 
   const voiceoverCoveragePercent =
     totalDurationSec > 0 ? Math.min(100, Math.round((totalVoSec / totalDurationSec) * 100)) : 0;
+
+  if (expectedVoiceovers > 0 && expectedVoiceovers === plannedScenes.length && voiceoverCoveragePercent < 98) {
+    warnings.push(
+      `Voiceover coverage is ${voiceoverCoveragePercent}% across continuously narrated scenes (${totalVoSec.toFixed(2)}s of ${totalDurationSec.toFixed(2)}s).`
+    );
+  }
 
   return {
     passed: fatalErrors.length === 0,

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { recoverStaleCreditReservations } from '@/server/credits/credits.service';
+import { reconcileAllUnsettledAndAbandonedCreationJobs } from '@/server/credits/background-job-billing';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,12 +40,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    // Execute stale recovery with 5-minute timeout window
+    // 1. Reconcile crash-abandoned or unsettled terminal Creation Chat background jobs first
+    const jobReconcile = await reconcileAllUnsettledAndAbandonedCreationJobs();
+
+    // 2. Execute stale reservation recovery with 5-minute timeout window
     const { recoveredCount } = await recoverStaleCreditReservations(5);
     const durationMs = Date.now() - startTime;
 
     console.log('[CRON_RECOVER_RESERVATIONS_COMPLETE]', {
       recovered: recoveredCount,
+      abandoned_jobs_failed: jobReconcile.abandonedJobsFailed,
+      job_reservations_reconciled: jobReconcile.reservationsReconciled,
       duration_ms: durationMs,
       timestamp: new Date().toISOString(),
     });
@@ -52,6 +58,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       status: 'ok',
       recovered: recoveredCount,
+      abandoned_jobs_failed: jobReconcile.abandonedJobsFailed,
+      job_reservations_reconciled: jobReconcile.reservationsReconciled,
       duration_ms: durationMs,
       timestamp: new Date().toISOString(),
     }, {

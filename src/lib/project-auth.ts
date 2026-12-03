@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { getUserId } from '@/lib/server-auth';
+import { hasuraPost } from '@/server/hasura-http';
 export { getUserId };
 
 const HASURA_GRAPHQL_URL = process.env.HASURA_GRAPHQL_URL;
@@ -12,9 +13,21 @@ export interface OwnershipResult {
   error?: string;
 }
 
-// Short-lived cache of verified (userId:projectId) pairs so rapid debounced autosaves
-// do not repeatedly block on extra Hasura round-trips or fail on transient connect timeouts.
-const verifiedOwnershipCache = new Map<string, number>();
+// Share verified cache & in-flight ownership lookups across Next.js route bundles and HMR reloads
+// so parallel studio API mounts coalesce into a single Hasura query instead of bursting sockets.
+const globalOwnershipState = globalThis as unknown as {
+  __muejamVerifiedOwnershipCache?: Map<string, number>;
+  __muejamInFlightOwnershipChecks?: Map<string, Promise<OwnershipResult>>;
+};
+
+const verifiedOwnershipCache: Map<string, number> =
+  globalOwnershipState.__muejamVerifiedOwnershipCache ||
+  (globalOwnershipState.__muejamVerifiedOwnershipCache = new Map<string, number>());
+
+const inFlightOwnershipChecks: Map<string, Promise<OwnershipResult>> =
+  globalOwnershipState.__muejamInFlightOwnershipChecks ||
+  (globalOwnershipState.__muejamInFlightOwnershipChecks = new Map<string, Promise<OwnershipResult>>());
+
 const OWNERSHIP_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
 /**
@@ -63,6 +76,11 @@ export async function verifyProjectOwnership(
     };
   }
 
+  const existingInFlight = inFlightOwnershipChecks.get(cacheKey);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
+
   const query = `
     query VerifyProjectOwner($id: uuid!) {
       Voice_Studio_projects_by_pk(id: $id) {
@@ -72,24 +90,26 @@ export async function verifyProjectOwnership(
     }
   `;
 
-  const maxAttempts = 3;
-  let lastError: any = null;
-
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  const checkPromise: Promise<OwnershipResult> = (async () => {
     try {
-      const res = await fetch(HASURA_GRAPHQL_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-hasura-admin-secret': HASURA_ADMIN_SECRET,
-        },
-        body: JSON.stringify({
-          query,
-          variables: { id: projectId },
-        }),
-      });
+      const res = await hasuraPost(
+        HASURA_GRAPHQL_URL,
+        { query, variables: { id: projectId } },
+        { 'x-hasura-admin-secret': HASURA_ADMIN_SECRET },
+        { connectTimeoutsMs: [2500, 4500], requestTimeoutMs: 10_000 }
+      );
 
-      const data = await res.json();
+      if (!res.ok) {
+        console.warn(`[project-auth] Hasura HTTP ${res.status} checking ownership`);
+        return {
+          authorized: false,
+          userId,
+          status: 500,
+          error: 'Failed to verify project permissions.',
+        };
+      }
+
+      const data = JSON.parse(res.text);
       if (data.errors) {
         console.warn('[project-auth] Hasura error checking ownership:', data.errors);
         return {
@@ -126,21 +146,18 @@ export async function verifyProjectOwnership(
         status: 200,
       };
     } catch (err: any) {
-      lastError = err;
-      if (attempt < maxAttempts) {
-        console.warn(
-          `[project-auth] Ownership check attempt ${attempt}/${maxAttempts} failed (${err?.message || err}), retrying...`
-        );
-        await new Promise((resolve) => setTimeout(resolve, 600 * attempt));
-      }
+      console.warn('[project-auth] Ownership check exception after retries:', err?.message || err);
+      return {
+        authorized: false,
+        userId,
+        status: 503,
+        error: 'Temporary connection timeout while verifying project ownership.',
+      };
+    } finally {
+      inFlightOwnershipChecks.delete(cacheKey);
     }
-  }
+  })();
 
-  console.warn('[project-auth] Ownership check exception after retries:', lastError?.message || lastError);
-  return {
-    authorized: false,
-    userId,
-    status: 503,
-    error: 'Temporary connection timeout while verifying project ownership.',
-  };
+  inFlightOwnershipChecks.set(cacheKey, checkPromise);
+  return checkPromise;
 }

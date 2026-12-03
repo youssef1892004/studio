@@ -22,13 +22,15 @@ import {
 import { SceneDirectorService } from './SceneDirectorService';
 import { DirectorProjectBuilder } from '@/lib/director/director-project-builder';
 import { defaultMaleArabicVoice } from '@/lib/director/voice-profiles';
+import { verifyAuthoritativeDirectorJobReservation } from '@/server/credits/background-job-billing';
 
 const MAX_CONCURRENT_JOBS = 2;
 const activeRunningJobIds = new Set<string>();
 const cancelRequestedJobIds = new Set<string>();
+const activeJobAbortControllers = new Map<string, AbortController>();
 
 function isJobCancelled(jobId: string): boolean {
-  return cancelRequestedJobIds.has(jobId);
+  return cancelRequestedJobIds.has(jobId) || Boolean(activeJobAbortControllers.get(jobId)?.signal.aborted);
 }
 
 async function abortCancelledJob(jobId: string): Promise<void> {
@@ -41,16 +43,21 @@ async function abortCancelledJob(jobId: string): Promise<void> {
   });
 }
 
+/**
+ * @deprecated Retired in P1-C in favor of `StudioDirectorProcessor` running inside the
+ * durable `CreationJobRunner` (`Voice_Studio.creation_production_jobs`,
+ * `job_type = 'studio_director_generation'`).
+ *
+ * Retained strictly as a fail-closed defense-in-depth guard so any accidental or legacy
+ * direct invocation of `AIGenerationWorker.processJob()` immediately terminates without
+ * invoking paid AI providers.
+ */
 export class AIGenerationWorker {
   /**
-   * Enqueue a new generation job and trigger background processing
+   * @deprecated Retired no-op. Studio AI Director jobs are dispatched via `CreationJobRunner.kickJob()`.
    */
-  public static async enqueue(job: AIGenerationJob): Promise<void> {
-    console.log(`[AIGenerationWorker] Enqueued job ${job.id} for project ${job.projectId}`);
-    // Start processing in next event tick
-    setTimeout(() => {
-      AIGenerationWorker.tick();
-    }, 50);
+  public static async enqueue(_job: AIGenerationJob): Promise<void> {
+    // Intentionally disabled in P1-C; never schedule fire-and-forget in-memory worker ticks.
   }
 
   /**
@@ -58,6 +65,10 @@ export class AIGenerationWorker {
    */
   public static async requestCancel(jobId: string): Promise<boolean> {
     cancelRequestedJobIds.add(jobId);
+    const ctrl = activeJobAbortControllers.get(jobId);
+    if (ctrl) {
+      ctrl.abort();
+    }
     await updateGenerationJob(jobId, {
       status: 'cancel_requested',
       stageLabel: 'جارٍ إلغاء عملية الإنشاء...',
@@ -108,7 +119,29 @@ export class AIGenerationWorker {
       return;
     }
 
+    // Phase 4 Defense-in-Depth Billing & Persistence Gate:
+    // Never rely on `inMemoryJobsCache` or unrecoverable `blocks_json.aiDirectorJobs`
+    // to authorize paid AI execution. Require authoritative PostgreSQL job + active reservation.
+    const authReservation = await verifyAuthoritativeDirectorJobReservation(jobId);
+    if (!authReservation.allowed) {
+      await updateGenerationJob(jobId, {
+        status: 'failed',
+        stage: 'failed',
+        stageLabel: 'تم إيقاف التنفيذ: يتطلب سجل حجز رصيد موثوق بقاعدة البيانات قبل تشغيل المزودات المدفوعة.',
+        errorCode: authReservation.reason || 'BILLING_PERSISTENCE_UNAVAILABLE',
+        errorMessage:
+          'Paid AI Director execution blocked: authoritative persisted credit reservation could not be verified.',
+        completedAt: new Date().toISOString(),
+      });
+      return;
+    }
+
     activeRunningJobIds.add(jobId);
+    const controller = new AbortController();
+    activeJobAbortControllers.set(jobId, controller);
+    if (cancelRequestedJobIds.has(jobId)) {
+      controller.abort();
+    }
     const workerId = `worker-node-${process.pid}`;
     const leaseTime = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
@@ -149,30 +182,60 @@ export class AIGenerationWorker {
       });
 
       const config = job.configuration;
-      const plan = await SceneDirectorService.generateScenePlan({
-        prompt: job.prompt,
-        targetDuration: config.targetDuration || 30,
-        aspectRatio: (config.aspectRatio as any) || '16:9',
-        stylePreset: (config.stylePreset as any) || 'cinematic',
-        language: (config.language as any) || 'auto',
-        voiceId: config.voiceId || defaultMaleArabicVoice.voiceId,
-        voiceName: config.voiceName || defaultMaleArabicVoice.name,
-        generateNarrationAudio: config.generateNarrationAudio !== false,
-        projectId: job.projectId,
-        includeStockMedia: config.includeStockMedia !== false,
-        brandAssets: config.brandAssets,
-        generateVisualFallbacks: config.generateVisualFallbacks !== false,
-        backgroundMusicUrl: config.backgroundMusicUrl,
-        backgroundMusicName: config.backgroundMusicName,
-        referenceStyleProfile: config.referenceStyleProfile,
-        referenceStyleStrength: config.referenceStyleStrength as any,
-        enableReferenceStyling: config.enableReferenceStyling,
-      });
+      let latestDirectorCheckpoint = (job.result as any)?.directorCheckpoint || null;
+      const plan = await SceneDirectorService.generateScenePlan(
+        {
+          prompt: job.prompt,
+          targetDuration: config.targetDuration || 30,
+          aspectRatio: (config.aspectRatio as any) || '16:9',
+          stylePreset: (config.stylePreset as any) || 'cinematic',
+          language: (config.language as any) || 'auto',
+          voiceId: config.voiceId || defaultMaleArabicVoice.voiceId,
+          voiceName: config.voiceName || defaultMaleArabicVoice.name,
+          generateNarrationAudio: config.generateNarrationAudio !== false,
+          projectId: job.projectId,
+          includeStockMedia: config.includeStockMedia !== false,
+          brandAssets: config.brandAssets,
+          generateVisualFallbacks: config.generateVisualFallbacks !== false,
+          backgroundMusicUrl: config.backgroundMusicUrl,
+          backgroundMusicName: config.backgroundMusicName,
+          referenceStyleProfile: config.referenceStyleProfile,
+          referenceStyleStrength: config.referenceStyleStrength as any,
+          enableReferenceStyling: config.enableReferenceStyling,
+        },
+        {
+          jobId,
+          signal: controller.signal,
+          resumeCheckpoint: latestDirectorCheckpoint,
+          onSceneCheckpoint: async (cp) => {
+            if (isJobCancelled(jobId)) return;
+            latestDirectorCheckpoint = cp;
+            const completedScenesCount = Object.values(cp.scenes || {}).filter(
+              (s) => s.status === 'completed'
+            ).length;
+            await updateGenerationJob(jobId, {
+              result: {
+                ...(job.result || {}),
+                ...( { directorCheckpoint: cp } as any ),
+                intermediateOutputs: {
+                  savedScenesCount: completedScenesCount,
+                },
+              },
+            });
+          },
+        }
+      );
+
+      if (isJobCancelled(jobId)) {
+        await abortCancelledJob(jobId);
+        return;
+      }
 
       // Save intermediate plan
       await updateGenerationJob(jobId, {
         result: {
           plan,
+          ...(latestDirectorCheckpoint ? ({ directorCheckpoint: latestDirectorCheckpoint } as any) : {}),
           intermediateOutputs: {
             savedScenesCount: plan.scenes.length,
           },
@@ -284,6 +347,16 @@ export class AIGenerationWorker {
 
       console.log(`[AIGenerationWorker] Successfully completed job ${jobId} (${plan.scenes.length} scenes, ${plan.totalDuration}s)`);
     } catch (error: any) {
+      if (
+        isJobCancelled(jobId) ||
+        controller.signal.aborted ||
+        error?.name === 'AbortError' ||
+        error?.code === 'CANCELLED' ||
+        error?.message === 'JOB_CANCELLED'
+      ) {
+        await abortCancelledJob(jobId);
+        return;
+      }
       console.error(`[AIGenerationWorker] Error processing job ${jobId}:`, error);
 
       // Determine if partial outputs exist
@@ -299,6 +372,7 @@ export class AIGenerationWorker {
       });
     } finally {
       activeRunningJobIds.delete(jobId);
+      activeJobAbortControllers.delete(jobId);
       cancelRequestedJobIds.delete(jobId);
       // Trigger next tick in case more jobs are queued
       AIGenerationWorker.tick();

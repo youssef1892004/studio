@@ -40,6 +40,8 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
     setStyleTokens,
     setAiMetadata,
     setSchemaRevision,
+    timelineRevisionRef,
+    baselineAiMetadataRef,
   } = state;
   const { resetHistory } = history;
 
@@ -124,6 +126,10 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
           setStyleTokens(loadedStyleTokens);
           setAiMetadata(loadedAiMetadata);
           setSchemaRevision(loadedSchemaRevision);
+          timelineRevisionRef.current = timeline.timelineRevision ?? 0;
+          baselineAiMetadataRef.current = loadedAiMetadata
+            ? JSON.parse(JSON.stringify(loadedAiMetadata))
+            : undefined;
           assetIntelligenceManager.registerMetadataUpdater(projectId, setAiMetadata);
           if (loadedAiMetadata) {
             assetIntelligenceManager.hydrateFromProjectMetadata(projectId, loadedAiMetadata);
@@ -156,6 +162,8 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
           setStyleTokens(undefined);
           setAiMetadata(undefined);
           setSchemaRevision("2.0");
+          timelineRevisionRef.current = 0;
+          baselineAiMetadataRef.current = undefined;
           assetIntelligenceManager.registerMetadataUpdater(projectId, setAiMetadata);
 
           if (lastSavedTimelineState) {

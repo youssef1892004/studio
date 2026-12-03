@@ -33,13 +33,15 @@ export function inferEntrancePresetFromBeat(
   if (/wipe|scan|line by line|reveal.*left/i.test(combined)) {
     return isRtl ? 'wipe_reveal_right' : 'wipe_reveal_left';
   }
-  if (/pop|ignite|snap|burst|elastic|back|stamp/i.test(combined)) return 'pop_in';
-  if (/expand|scale|zoom|compress/i.test(combined)) return 'scale_up';
-  if (/slide.*up|upward/i.test(combined)) return 'slide_in_up';
+  if (/pop|ignite|snap|burst|elastic|back|stamp|flex/i.test(combined)) return 'pop_in';
+  if (/accretion|coalesc|expand|scale|zoom|compress/i.test(combined)) return 'scale_up';
+  if (/fade\s*up|slide.*up|upward/i.test(combined)) return 'slide_in_up';
   if (/slide.*down|descend/i.test(combined)) return 'slide_in_down';
   if (/slide.*left/i.test(combined)) return 'slide_in_left';
   if (/slide.*right/i.test(combined)) return 'slide_in_right';
-  if (/fade|materialize|appear|bloom/i.test(combined)) return 'fade_in';
+  if (/shimmer|glow|pulse|bloom/i.test(combined)) return 'overshoot_in';
+  if (/materialize|appear/i.test(combined)) return 'scale_up';
+  if (/fade/i.test(combined)) return 'fade_in';
 
   return isRtl ? 'slide_in_left' : 'slide_in_up';
 }
@@ -50,15 +52,16 @@ export function inferEntrancePresetFromBeat(
 export function mapTransitionPattern(transition: SceneTransitionInstruction): TransitionPatternId {
   const text = `${transition.type} ${transition.visualBridgeDescription}`.toLowerCase();
 
-  if (/zoom.*out|pull.*back|expand/i.test(text)) return 'zoom_pull';
-  if (/zoom|push|forward|snap into/i.test(text)) return 'zoom_push';
+  if (/iris|circle/i.test(text)) return 'masked_circle_reveal';
+  if (/zoom.*out|pull.*back|pullback/i.test(text)) return 'zoom_pull';
+  if (/zoom|push|forward|snap into|glow expansion|light bloom/i.test(text)) return 'zoom_push';
   if (/grid|horizon|wipe/i.test(text)) return 'geometric_grid_wipe';
   if (/split|panel/i.test(text)) return 'split_panel_reveal';
   if (/slide.*right/i.test(text)) return 'slide_right';
   if (/slide.*left/i.test(text)) return 'slide_left';
   if (/slide.*up/i.test(text)) return 'slide_up';
   if (/slide.*down/i.test(text)) return 'slide_down';
-  if (/flash|color|emerald|fade/i.test(text)) return 'fade_through_color';
+  if (/light burst|burst|flash|color|emerald|fade/i.test(text)) return 'fade_through_color';
   if (/brand|end|resolve|hold/i.test(text)) return 'brand_outro_resolve';
 
   return 'cross_dissolve';

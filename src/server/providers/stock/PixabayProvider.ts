@@ -1,8 +1,8 @@
-import { 
-  IStockMediaProvider, 
-  StockSearchParams, 
+import {
+  IStockMediaProvider,
+  StockSearchParams,
   StockSearchQuery,
-  RawStockItem 
+  RawStockItem
 } from './IStockMediaProvider';
 import { PixabayCache } from './PixabayCache';
 
@@ -70,6 +70,11 @@ export class PixabayProvider implements IStockMediaProvider {
    * Search Videos on Pixabay (Official API videos/)
    */
   public async searchVideos(params: StockSearchParams): Promise<RawStockItem[]> {
+    if (params.signal?.aborted) {
+      const abortErr = new Error('JOB_CANCELLED');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
     const query = this.normalizeQuery(params.query || '');
     if (!query) return [];
 
@@ -111,10 +116,14 @@ export class PixabayProvider implements IStockMediaProvider {
     }
 
     // 5. Execute with Timeout and Retries
-    const items = await this.executeFetchWithRetry(url.toString(), (data) => {
-      if (!Array.isArray(data?.hits)) return [];
-      return data.hits.map((hit: any) => this.normalizeVideoHit(hit));
-    });
+    const items = await this.executeFetchWithRetry(
+      url.toString(),
+      (data) => {
+        if (!Array.isArray(data?.hits)) return [];
+        return data.hits.map((hit: any) => this.normalizeVideoHit(hit));
+      },
+      params.signal
+    );
 
     // 6. Cache for 24 hours
     this.cache.set(cacheKey, items);
@@ -125,6 +134,11 @@ export class PixabayProvider implements IStockMediaProvider {
    * Search Images on Pixabay (Official API api/)
    */
   public async searchImages(params: StockSearchParams): Promise<RawStockItem[]> {
+    if (params.signal?.aborted) {
+      const abortErr = new Error('JOB_CANCELLED');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
     const query = this.normalizeQuery(params.query || '');
     if (!query) return [];
 
@@ -163,10 +177,14 @@ export class PixabayProvider implements IStockMediaProvider {
       url.searchParams.set('orientation', params.orientation);
     }
 
-    const items = await this.executeFetchWithRetry(url.toString(), (data) => {
-      if (!Array.isArray(data?.hits)) return [];
-      return data.hits.map((hit: any) => this.normalizeImageHit(hit));
-    });
+    const items = await this.executeFetchWithRetry(
+      url.toString(),
+      (data) => {
+        if (!Array.isArray(data?.hits)) return [];
+        return data.hits.map((hit: any) => this.normalizeImageHit(hit));
+      },
+      params.signal
+    );
 
     this.cache.set(cacheKey, items);
     return items;
@@ -176,6 +194,11 @@ export class PixabayProvider implements IStockMediaProvider {
    * Flexible multi-query search conforming to StockSearchQuery
    */
   public async search(query: StockSearchQuery): Promise<RawStockItem[]> {
+    if (query.signal?.aborted) {
+      const abortErr = new Error('JOB_CANCELLED');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
     const mediaType = query.mediaType || 'video';
     const orientation = query.orientation || 'all';
     const limit = query.limit || 8;
@@ -183,9 +206,14 @@ export class PixabayProvider implements IStockMediaProvider {
     const seenIds = new Set<string>();
 
     for (const q of query.queries) {
+      if (query.signal?.aborted) {
+        const abortErr = new Error('JOB_CANCELLED');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
       const items = mediaType === 'image'
-        ? await this.searchImages({ query: q, orientation, perPage: limit })
-        : await this.searchVideos({ query: q, orientation, perPage: limit });
+        ? await this.searchImages({ query: q, orientation, perPage: limit, signal: query.signal })
+        : await this.searchVideos({ query: q, orientation, perPage: limit, signal: query.signal });
 
       for (const item of items) {
         if (!seenIds.has(item.id)) {
@@ -205,14 +233,29 @@ export class PixabayProvider implements IStockMediaProvider {
    */
   private async executeFetchWithRetry(
     urlStr: string,
-    normalizer: (data: any) => RawStockItem[]
+    normalizer: (data: any) => RawStockItem[],
+    externalSignal?: AbortSignal
   ): Promise<RawStockItem[]> {
+    if (externalSignal?.aborted) {
+      const abortErr = new Error('JOB_CANCELLED');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
     let attempt = 0;
 
     while (attempt <= PixabayProvider.MAX_RETRIES) {
+      if (externalSignal?.aborted) {
+        const abortErr = new Error('JOB_CANCELLED');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
       attempt++;
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), PixabayProvider.REQUEST_TIMEOUT_MS);
+      const onExternalAbort = () => controller.abort();
+      if (externalSignal) {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
 
       try {
         const res = await fetch(urlStr, {
@@ -221,6 +264,9 @@ export class PixabayProvider implements IStockMediaProvider {
         });
 
         clearTimeout(timeoutId);
+        if (externalSignal) {
+          externalSignal.removeEventListener('abort', onExternalAbort);
+        }
 
         // 429 Rate Limit Handling
         if (res.status === 429) {
@@ -254,6 +300,14 @@ export class PixabayProvider implements IStockMediaProvider {
         return normalizer(data);
       } catch (err: any) {
         clearTimeout(timeoutId);
+        if (externalSignal) {
+          externalSignal.removeEventListener('abort', onExternalAbort);
+        }
+        if (externalSignal?.aborted) {
+          const abortErr = new Error('JOB_CANCELLED');
+          abortErr.name = 'AbortError';
+          throw abortErr;
+        }
         if (err.name === 'AbortError') {
           console.warn(`[PixabayProvider] Request timed out after ${PixabayProvider.REQUEST_TIMEOUT_MS}ms`);
         } else {
@@ -285,11 +339,11 @@ export class PixabayProvider implements IStockMediaProvider {
     const height = downloadVideo.height || 1080;
     const aspectRatio = height > 0 ? Number((width / height).toFixed(3)) : 1.778;
 
-    const thumbUrl = hit.picture_id 
+    const thumbUrl = hit.picture_id
       ? `https://i.vimeocdn.com/video/${hit.picture_id}_640x360.jpg`
       : previewVideo.thumbnail || 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=640';
 
-    const title = rawTags.length > 0 
+    const title = rawTags.length > 0
       ? rawTags.slice(0, 3).map((w: string) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
       : `Pixabay Video #${hit.id}`;
 
@@ -375,7 +429,7 @@ export class PixabayProvider implements IStockMediaProvider {
         mediaType: type,
         title: `${matchedTopic.terms[i % matchedTopic.terms.length].toUpperCase()} ${type === 'video' ? 'Footage' : 'Shot'}`,
         tags: [matchedTopic.tag, ...matchedTopic.terms],
-        previewUrl: type === 'video' 
+        previewUrl: type === 'video'
           ? `https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4?asset=${assetId}`
           : `https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=800&fit=crop&asset=${assetId}`,
         thumbnailUrl: `https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=640&fit=crop&asset=${assetId}`,

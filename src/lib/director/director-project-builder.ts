@@ -38,6 +38,7 @@ import { compileMotionGraphicsDocument } from '@/lib/motion-graphics/compiler';
 import { BrandIdentityResolver } from './brand-identity-resolver';
 import { BrandConsistencyGuard } from './brand-consistency-guard';
 import { AudioContinuityValidator } from '@/server/ai/director/AudioContinuityValidator';
+import { normalizeSceneDirectorPlan } from '@/lib/creative-plan-contract';
 
 export interface BuiltDirectorProjectResult {
   readonly timelineItems: TimelineItem[];
@@ -956,15 +957,29 @@ export class DirectorProjectBuilder {
       throw new Error(`Director plan validation failed: ${validation.errors.join('; ')}`);
     }
 
+    const validatedScenes = validation.sanitizedScenes || finalScenes;
+    const creativePlanContract = normalizeSceneDirectorPlan(plan, {
+      timelineItems: finalItems,
+      timelineScenes: validatedScenes.map((scene) => ({
+        sceneId: scene.sceneId,
+        timelineItemIds: scene.timelineItemIds || scene.linkedClipIds,
+        start: scene.start,
+        duration: scene.duration,
+      })),
+    });
+
     return {
       timelineItems: finalItems,
       layers: finalLayers,
       manualLayerCount: Math.max(finalLayers.length, 4),
-      scenes: validation.sanitizedScenes || finalScenes,
+      scenes: validatedScenes,
       assetSlots: validation.sanitizedSlots || finalSlots,
       cards: finalCards,
       styleTokens: validation.sanitizedTokens || plan.styleTokens,
-      aiMetadata: plan.aiMetadata,
+      aiMetadata: {
+        ...plan.aiMetadata,
+        creativePlanContract,
+      },
       activePresetId,
     };
   }

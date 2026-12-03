@@ -11,6 +11,7 @@ import {
 import toast from 'react-hot-toast';
 import { useAuth } from '@/contexts/AuthContext';
 import { emitProjectEvent } from '@/lib/project-events';
+import { uploadFileDirectToWasabi } from '@/lib/direct-upload-client';
 
 export interface TranscriptWord {
   word: string;
@@ -342,172 +343,222 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     toast.success('تم إلغاء عملية التفريغ.');
   }, []);
 
-  // Main Submit Handler (Hardened against duplicate submissions & with Pro state machine)
-  const handleStartTranscription = useCallback(async (file: File, assetUrl?: string) => {
-    if (status === 'uploading') {
-      toast.error('هناك عملية تفريغ قيد المعالجة بالفعل.');
-      return;
-    }
-
-    if (userLimits && userLimits.remaining <= 0) {
-      toast.error('لقد استنفذت الحد الأقصى المسموح به للتفريغ الصوتي (3 مرات).');
-      return;
-    }
-
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    setStatus('uploading');
-    setError(null);
-    setProElapsedTime(0);
-    setProStage('preparing');
-
-    const startTime = Date.now();
-    proTimerRef.current = setInterval(() => {
-      const secs = Math.floor((Date.now() - startTime) / 1000);
-      setProElapsedTime(secs);
-
-      if (secs >= 1.5 && secs < 15) {
-        setProStage('starting_engine');
-      } else if (secs >= 15) {
-        setProStage('transcribing');
-      }
-    }, 1000);
-
-    const toastId = toast.loading('جاري تفريغ الصوت واستخراج النصوص...');
-
-    try {
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append('mode', 'pro');
-      if (language !== 'auto') {
-        formData.append('language', language);
-      }
-      if (projectId) {
-        formData.append('projectId', projectId);
-      }
-
-      if (onAddVideo && assetUrl) {
-        const isAlreadyInTimeline = videoTrackItems?.some(item => item.url === assetUrl);
-        if (!isAlreadyInTimeline) {
-          onAddVideo({ url: assetUrl, type: file.type });
-        }
-      }
-
-      const res = await fetch('/api/transcript', {
-        method: 'POST',
-        body: formData,
-        signal: controller.signal,
-      });
-
-      if (proTimerRef.current) {
-        clearInterval(proTimerRef.current);
-        proTimerRef.current = null;
-      }
-
-      setProStage('finalizing');
-      setProgress(100);
-
-      if (!res.ok) {
-        const errJson = await res.json().catch(() => ({ error: 'Transcription failed' }));
-        if (res.status === 403) {
-          fetchLimits();
-        }
-        throw new Error(errJson.message || errJson.detail || errJson.error || `Server error ${res.status}`);
-      }
-
-      const data = await res.json();
-
-      const newResult: TranscriptResult = {
-        uploadId: data.uploadId || data.jobId,
-        url: data.url || assetUrl || '',
-        size: data.size || file.size,
-        duration: data.duration || 'Unknown',
-        fileName: data.fileName || file.name,
-        uploadedAt: new Date().toISOString(),
-        transcriptStatus: data.transcript ? 'done' : 'processing',
-        transcriptText: data.transcript || undefined,
-        transcriptSegments: data.segments?.length ? data.segments : undefined,
-        mode: 'pro',
-        language: language,
-      };
-
-      setResults(prev => [newResult, ...prev]);
-
-      // Direct Sync Return
-      if (data.transcript && data.segments?.length) {
-        toast.success('تم استخراج نصوص التفريغ بنجاح!', { id: toastId, duration: 5000 });
-        if (onAddSubtitles) onAddSubtitles(data.segments);
-      } else {
-        // Fallback Async Polling if queued
-        startPolling(data.jobId || data.uploadId, data.uploadId || data.jobId);
-        toast.success('تم إرسال الملف للمعالجة...', { id: toastId });
-      }
-
-      setStatus('success');
-      setProStage('idle');
-      fetchLimits();
-    } catch (err: any) {
-      if (proTimerRef.current) {
-        clearInterval(proTimerRef.current);
-        proTimerRef.current = null;
-      }
-      setProgress(0);
-      setProStage('idle');
-
-      if (err.name === 'AbortError') {
-        setError('تم إلغاء عملية التفريغ.');
-        setStatus('idle');
+  // Main Submit Handler (Direct-to-Wasabi + Verified-Asset Transcription; hardened against duplicate submissions)
+  const handleStartTranscription = useCallback(
+    async (sourceInput: { file?: File; existingAsset?: ProjectAsset }) => {
+      if (status === 'uploading') {
+        toast.error('هناك عملية تفريغ قيد المعالجة بالفعل.');
         return;
       }
 
-      // Safe Error Normalization (No Cloudflare HTML, URLs, secrets, or raw server traces)
-      let cleanErrorMsg = 'حدث خطأ أثناء تفريغ الصوت. حاول مرة أخرى.';
-      const rawMessage = String(err.message || '').toLowerCase();
-
-      if (rawMessage.includes('502') || rawMessage.includes('503') || rawMessage.includes('504') || rawMessage.includes('unavailable')) {
-        cleanErrorMsg = 'خدمة التفريغ غير متاحة مؤقتًا. حاول مرة أخرى.';
-      } else if (rawMessage.includes('timeout') || rawMessage.includes('timed out')) {
-        cleanErrorMsg = 'انتهت مهلة التفريغ. حاول مرة أخرى.';
-      } else if (rawMessage.includes('rate limit') || rawMessage.includes('429')) {
-        cleanErrorMsg = 'خدمة التفريغ مشغولة حاليًا. حاول مرة أخرى بعد قليل.';
-      } else if (rawMessage.includes('large') || rawMessage.includes('413')) {
-        cleanErrorMsg = 'حجم ملف الوسائط كبير جدًا.';
-      } else if (err.message && !err.message.includes('http') && !err.message.includes('fetch') && !err.message.includes('<html>') && !err.message.includes('runpod')) {
-        cleanErrorMsg = err.message;
+      if (!sourceInput.file && !sourceInput.existingAsset) {
+        return;
       }
 
-      setError(cleanErrorMsg);
-      setStatus('error');
-      toast.error(cleanErrorMsg, { id: toastId });
-    } finally {
-      if (proTimerRef.current) {
-        clearInterval(proTimerRef.current);
-        proTimerRef.current = null;
+      if (userLimits && userLimits.remaining <= 0) {
+        toast.error('لقد استنفذت الحد الأقصى المسموح به للتفريغ الصوتي (3 مرات).');
+        return;
       }
-      abortControllerRef.current = null;
-    }
-  }, [status, mode, language, projectId, onAddVideo, onAddSubtitles, videoTrackItems, startPolling, userLimits, fetchLimits]);
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      setStatus('uploading');
+      setProgress(0);
+      setError(null);
+      setProElapsedTime(0);
+      setProStage('preparing');
+
+      const startTime = Date.now();
+      proTimerRef.current = setInterval(() => {
+        const secs = Math.floor((Date.now() - startTime) / 1000);
+        setProElapsedTime(secs);
+
+        if (secs >= 1.5 && secs < 15) {
+          setProStage('starting_engine');
+        } else if (secs >= 15) {
+          setProStage('transcribing');
+        }
+      }, 1000);
+
+      const toastId = toast.loading('جاري تفريغ الصوت واستخراج النصوص...');
+
+      try {
+        let requestPayload: Record<string, any>;
+        let fallbackUrl = '';
+        let fallbackSize = 0;
+        let fallbackName = 'media.mp4';
+
+        if (sourceInput.file) {
+          const file = sourceInput.file;
+          fallbackSize = file.size;
+          fallbackName = file.name;
+
+          const uploaded = await uploadFileDirectToWasabi({
+            file,
+            projectId: projectId || 'temp',
+            token,
+            signal: controller.signal,
+            onProgress: (loaded, total) => {
+              const pct = Math.round((loaded / Math.max(1, total)) * 55);
+              setProgress(Math.min(55, Math.max(0, pct)));
+            },
+          });
+
+          fallbackUrl = uploaded.url || '';
+          setProgress(60);
+
+          requestPayload = {
+            ...(uploaded.uploadSessionId ? { uploadSessionId: uploaded.uploadSessionId } : {}),
+            ...(projectId ? { projectId } : {}),
+            ...(uploaded.id ? { assetId: uploaded.id } : {}),
+            ...(uploaded.contentHash ? { contentHash: uploaded.contentHash } : {}),
+            mode: 'pro',
+            ...(language !== 'auto' ? { language } : {}),
+          };
+        } else {
+          const asset = sourceInput.existingAsset!;
+          if (!projectId || !asset.id) {
+            throw new Error('تعذر التحقق من معرّف المشروع أو الملف المختار.');
+          }
+          fallbackUrl = asset.url || '';
+          fallbackSize = asset.size || 0;
+          fallbackName = asset.name || 'video.mp4';
+
+          if (onAddVideo && asset.url) {
+            const isAlreadyInTimeline = videoTrackItems?.some((item) => item.url === asset.url);
+            if (!isAlreadyInTimeline) {
+              onAddVideo({ url: asset.url, type: asset.type || 'video/mp4' });
+            }
+          }
+
+          setProgress(40);
+          requestPayload = {
+            projectId,
+            assetId: asset.id,
+            mode: 'pro',
+            ...(language !== 'auto' ? { language } : {}),
+          };
+        }
+
+        const authToken =
+          token ?? (typeof window !== 'undefined' ? window.localStorage?.getItem('token') : null);
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        if (authToken && authToken !== 'undefined' && authToken !== 'null') {
+          headers['Authorization'] = `Bearer ${authToken}`;
+        }
+
+        const res = await fetch('/api/transcript', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(requestPayload),
+          signal: controller.signal,
+        });
+
+        if (proTimerRef.current) {
+          clearInterval(proTimerRef.current);
+          proTimerRef.current = null;
+        }
+
+        setProStage('finalizing');
+        setProgress(100);
+
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({ error: 'Transcription failed' }));
+          if (res.status === 403) {
+            fetchLimits();
+          }
+          throw new Error(errJson.message || errJson.detail || errJson.error || `Server error ${res.status}`);
+        }
+
+        const data = await res.json();
+        const isSyncCompleted = typeof data.transcript === 'string';
+
+        const newResult: TranscriptResult = {
+          uploadId: data.uploadId || data.jobId,
+          url: data.url || fallbackUrl,
+          size: data.size || fallbackSize,
+          duration: data.duration || 'Unknown',
+          fileName: data.fileName || fallbackName,
+          uploadedAt: new Date().toISOString(),
+          transcriptStatus: isSyncCompleted ? 'done' : 'processing',
+          transcriptText: data.transcript || undefined,
+          transcriptSegments: data.segments?.length ? data.segments : undefined,
+          mode: 'pro',
+          language: language,
+        };
+
+        setResults((prev) => [newResult, ...prev]);
+
+        // Direct Sync Return
+        if (isSyncCompleted) {
+          toast.success('تم استخراج نصوص التفريغ بنجاح!', { id: toastId, duration: 5000 });
+          if (data.segments?.length && onAddSubtitles) {
+            onAddSubtitles(data.segments);
+          }
+        } else {
+          // Fallback Async Polling if queued
+          startPolling(data.jobId || data.uploadId, data.uploadId || data.jobId);
+          toast.success('تم إرسال الملف للمعالجة...', { id: toastId });
+        }
+
+        setStatus('success');
+        setProStage('idle');
+        fetchLimits();
+      } catch (err: any) {
+        if (proTimerRef.current) {
+          clearInterval(proTimerRef.current);
+          proTimerRef.current = null;
+        }
+        setProgress(0);
+        setProStage('idle');
+
+        if (err.name === 'AbortError') {
+          toast.dismiss(toastId);
+          setError('تم إلغاء عملية التفريغ.');
+          setStatus('idle');
+          return;
+        }
+
+        // Safe Error Normalization (No Cloudflare HTML, URLs, secrets, or raw server traces)
+        let cleanErrorMsg = 'حدث خطأ أثناء تفريغ الصوت. حاول مرة أخرى.';
+        const rawMessage = String(err.message || '').toLowerCase();
+
+        if (rawMessage.includes('502') || rawMessage.includes('503') || rawMessage.includes('504') || rawMessage.includes('unavailable')) {
+          cleanErrorMsg = 'خدمة التفريغ غير متاحة مؤقتًا. حاول مرة أخرى.';
+        } else if (rawMessage.includes('timeout') || rawMessage.includes('timed out')) {
+          cleanErrorMsg = 'انتهت مهلة التفريغ. حاول مرة أخرى.';
+        } else if (rawMessage.includes('rate limit') || rawMessage.includes('429')) {
+          cleanErrorMsg = 'خدمة التفريغ مشغولة حاليًا. حاول مرة أخرى بعد قليل.';
+        } else if (rawMessage.includes('large') || rawMessage.includes('413')) {
+          cleanErrorMsg = 'حجم ملف الوسائط كبير جدًا.';
+        } else if (err.message && !err.message.includes('http') && !err.message.includes('fetch') && !err.message.includes('<html>') && !err.message.includes('runpod')) {
+          cleanErrorMsg = err.message;
+        }
+
+        setError(cleanErrorMsg);
+        setStatus('error');
+        toast.error(cleanErrorMsg, { id: toastId });
+      } finally {
+        if (proTimerRef.current) {
+          clearInterval(proTimerRef.current);
+          proTimerRef.current = null;
+        }
+        abortControllerRef.current = null;
+      }
+    },
+    [status, mode, language, projectId, token, onAddVideo, onAddSubtitles, videoTrackItems, startPolling, userLimits, fetchLimits]
+  );
 
   const handleUploadFile = (file: File) => {
-    handleStartTranscription(file);
+    handleStartTranscription({ file });
   };
 
   const handleTranscribeSelectedAsset = async () => {
-    if (!selectedAsset?.url || status === 'uploading') return;
-
-    const toastId = toast.loading(`Loading asset media...`);
-    try {
-      const proxyUrl = `/api/asset-proxy?url=${encodeURIComponent(selectedAsset.url)}`;
-      const videoRes = await fetch(proxyUrl);
-      const blob = await videoRes.blob();
-      const fileName = selectedAsset.name || 'video.mp4';
-      const file = new File([blob], fileName, { type: selectedAsset.type || 'video/mp4' });
-      toast.dismiss(toastId);
-      handleStartTranscription(file, selectedAsset.url);
-    } catch (err: any) {
-      toast.error('Failed to load selected asset', { id: toastId });
-    }
+    if (!selectedAsset?.id || !selectedAsset?.url || status === 'uploading') return;
+    await handleStartTranscription({ existingAsset: selectedAsset });
   };
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {

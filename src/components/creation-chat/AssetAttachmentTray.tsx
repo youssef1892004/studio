@@ -7,6 +7,7 @@ import {
   ClipboardPaste,
   FileText,
   Film,
+  FolderOpen,
   Image as ImageIcon,
   Loader2,
   Music,
@@ -32,6 +33,7 @@ export interface AssetAttachmentTrayProps {
   onRetryAttachment?: (attachmentId: string) => void;
   onClipboardPasteClick?: () => void;
   onPreviewMedia?: (attachment: CreationChatAttachment) => void;
+  onOpenProjectAssets?: () => void;
 }
 
 const ROLE_OPTIONS: Array<{ value: CreationChatAttachmentRole; ar: string; en: string }> = [
@@ -120,6 +122,7 @@ export const AssetAttachmentTray: React.FC<AssetAttachmentTrayProps> = ({
   onRetryAttachment,
   onClipboardPasteClick,
   onPreviewMedia,
+  onOpenProjectAssets,
 }) => {
   const isAr = uiLocale === 'ar';
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -178,6 +181,14 @@ export const AssetAttachmentTray: React.FC<AssetAttachmentTrayProps> = ({
                     <span className="text-xs font-semibold text-white truncate" title={att.name} dir="auto">
                       {att.name}
                     </span>
+                    {att.sourceOrigin === 'project_library' && (
+                      <span
+                        title={isAr ? 'مُعاد استخدامه من أصول المشروع' : 'Reused from Project Asset Library'}
+                        className="text-[9px] px-1 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/25 shrink-0"
+                      >
+                        {isAr ? 'من المشروع' : 'Library'}
+                      </span>
+                    )}
                     {att.sizeBytes ? (
                       <span className="text-[10px] text-gray-400 font-mono shrink-0">
                         {formatBytes(att.sizeBytes)}
@@ -353,6 +364,20 @@ export const AssetAttachmentTray: React.FC<AssetAttachmentTrayProps> = ({
           disabled={disabled}
           onRecorded={(file) => onSelectFiles([file], 'voiceover')}
         />
+
+        {onOpenProjectAssets && (
+          <button
+            type="button"
+            data-testid="open-project-assets-btn"
+            disabled={disabled}
+            onClick={onOpenProjectAssets}
+            title={isAr ? 'استعراض وإعادة استخدام أصول المشروع المحفوظة' : 'Browse & reuse saved project assets'}
+            className="px-2.5 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-400/25 text-cyan-200 text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-40"
+          >
+            <FolderOpen className="w-3.5 h-3.5 text-cyan-300" />
+            <span>{isAr ? 'أصول المشروع' : 'Project Assets'}</span>
+          </button>
+        )}
       </div>
     </div>
   );

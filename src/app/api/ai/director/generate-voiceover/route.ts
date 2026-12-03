@@ -1,31 +1,40 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getUserId } from '@/lib/server-auth';
 import { SceneDirectorService } from '@/server/ai/director/SceneDirectorService';
+import {
+  calculateVoiceGenerationCredits,
+  normalizeTextForCreditCalculation,
+} from '@/server/credits/credits.pricing';
+import { calculateVoiceoverCostUsd } from '@/lib/creation-chat/cost-accounting';
+import {
+  acquireSynchronousCreditGuard,
+  authenticateAndAuthorizeSyncAiRequest,
+  type SynchronousCreditGuard,
+} from '@/server/credits/synchronous-ai-billing';
 
 /**
  * POST /api/ai/director/generate-voiceover
  *
  * Generates speech audio for an AI Director scene narration using ElevenLabs.
  * Persists the resulting audio to Wasabi S3 and database via AudioAssetService.
- *
- * Invariants:
- * 1. Strictly server-side: ElevenLabs credentials never leak to client.
- * 2. Explicit provider availability check: transparent 503 if API key missing.
- * 3. Graceful per-scene error reporting: partial failure returns details without crashing.
- * 4. Deduplication: does not duplicate assets when retried.
  */
 export async function POST(req: NextRequest) {
+  let creditGuard: SynchronousCreditGuard | null = null;
+  let verifiedCreditsIncurred = 0;
+  let verifiedCharacters = 0;
+
   try {
-    // 1. Authentication check
-    const userId = getUserId(req);
-    if (!userId && process.env.NODE_ENV === 'production') {
-      return NextResponse.json(
-        { success: false, error: 'Unauthorized: Authentication required.' },
-        { status: 401 }
-      );
+    // 1. Parse request body
+    const body = await req.json();
+
+    // 2. Authenticate & verify project ownership (if projectId provided)
+    const auth = await authenticateAndAuthorizeSyncAiRequest(req, {
+      projectId: body?.projectId,
+    });
+    if (!auth.ok) {
+      return auth.response;
     }
 
-    // 2. Provider credential check
+    // 3. Provider credential check before reserving credits
     const apiKey = process.env.ELEVENLABS_API_KEY || '';
     if (!apiKey || apiKey === 'dummy' || apiKey.length < 5) {
       return NextResponse.json(
@@ -38,11 +47,34 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 3. Parse request body
-    const body = await req.json();
-
-    // Check if batch request (multiple scenes) or single scene
+    // 4. Batch request (multiple scenes)
     if (Array.isArray(body.scenes)) {
+      const nonEmptyScenes = body.scenes.filter(
+        (s: any) => typeof s?.text === 'string' && normalizeTextForCreditCalculation(s.text).length > 0
+      );
+      if (nonEmptyScenes.length === 0) {
+        return NextResponse.json(
+          { success: false, error: 'At least one scene with non-empty text is required.' },
+          { status: 400 }
+        );
+      }
+
+      const requiredCredits = nonEmptyScenes.reduce(
+        (sum: number, s: any) => sum + calculateVoiceGenerationCredits(s.text),
+        0
+      );
+
+      const guardRes = await acquireSynchronousCreditGuard({
+        userId: auth.userId,
+        operation: 'voice_generation',
+        requiredCredits,
+        referenceId: auth.projectId || null,
+      });
+      if (!guardRes.ok) {
+        return guardRes.response;
+      }
+      creditGuard = guardRes.guard;
+
       const results: Array<{
         sceneId: string;
         success: boolean;
@@ -53,10 +85,18 @@ export async function POST(req: NextRequest) {
         error?: string;
       }> = [];
 
+      let scenesSucceeded = 0;
+      let scenesFailed = 0;
+
       for (const scene of body.scenes) {
-        if (!scene.text || !scene.text.trim()) {
+        if (req.signal?.aborted) {
+          break;
+        }
+        const rawText = typeof scene?.text === 'string' ? scene.text : '';
+        const normText = normalizeTextForCreditCalculation(rawText);
+        if (!normText) {
           results.push({
-            sceneId: scene.sceneId,
+            sceneId: scene?.sceneId,
             success: false,
             error: 'Empty text content.',
           });
@@ -65,11 +105,21 @@ export async function POST(req: NextRequest) {
 
         try {
           const res = await SceneDirectorService.generateVoiceoverForScene({
-            text: scene.text,
+            text: rawText,
             voiceId: scene.voiceId || body.voiceId,
             voiceName: scene.voiceName || body.voiceName,
-            projectId: body.projectId,
+            publicOwnerId: scene.publicOwnerId || body.publicOwnerId,
+            narrationControls: scene.narrationControls || body.narrationControls,
+            projectId: auth.projectId || body.projectId,
+            signal: req.signal,
           });
+
+          if (!res.reused) {
+            const sceneCredits = calculateVoiceGenerationCredits(normText);
+            verifiedCreditsIncurred += sceneCredits;
+            verifiedCharacters += normText.length;
+          }
+          scenesSucceeded += 1;
 
           results.push({
             sceneId: scene.sceneId,
@@ -80,14 +130,32 @@ export async function POST(req: NextRequest) {
             duration: res.duration,
           });
         } catch (sceneErr: any) {
-          console.warn(`[API /api/ai/director/generate-voiceover] Failed for scene ${scene.sceneId}:`, sceneErr);
+          if (req.signal?.aborted || sceneErr?.name === 'AbortError' || sceneErr?.message === 'JOB_CANCELLED') {
+            break;
+          }
+          scenesFailed += 1;
+          console.warn(`[API /api/ai/director/generate-voiceover] Failed for scene ${scene?.sceneId}:`, sceneErr);
           results.push({
-            sceneId: scene.sceneId,
+            sceneId: scene?.sceneId,
             success: false,
             error: sceneErr?.message || 'Voiceover generation failed.',
           });
         }
       }
+
+      // Settle ONLY verified succeeded scene syntheses; auto-release unused credits for failed/aborted scenes
+      await creditGuard.settleVerifiedOnce(
+        verifiedCreditsIncurred,
+        {
+          billingBasis: 'character_metered_credits',
+          mode: 'batch',
+          scenesSucceeded,
+          scenesFailed,
+          verifiedCharacters,
+          estimatedCostUsd: calculateVoiceoverCostUsd(verifiedCharacters),
+        },
+        req.signal?.aborted ? 'voiceover_batch_cancelled' : 'voiceover_batch_all_failed'
+      );
 
       return NextResponse.json({
         success: true,
@@ -95,20 +163,47 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Single scene voiceover generation
+    // 5. Single scene voiceover generation
     const text = (body.text || '').trim();
-    if (!text) {
+    const normalizedSingle = normalizeTextForCreditCalculation(text);
+    if (!normalizedSingle) {
       return NextResponse.json(
         { success: false, error: 'Text content cannot be empty.' },
         { status: 400 }
       );
     }
 
+    const requiredCredits = calculateVoiceGenerationCredits(normalizedSingle);
+    const guardRes = await acquireSynchronousCreditGuard({
+      userId: auth.userId,
+      operation: 'voice_generation',
+      requiredCredits,
+      referenceId: auth.projectId || null,
+    });
+    if (!guardRes.ok) {
+      return guardRes.response;
+    }
+    creditGuard = guardRes.guard;
+
     const result = await SceneDirectorService.generateVoiceoverForScene({
       text,
       voiceId: body.voiceId,
       voiceName: body.voiceName,
-      projectId: body.projectId,
+      publicOwnerId: body.publicOwnerId,
+      narrationControls: body.narrationControls,
+      projectId: auth.projectId || body.projectId,
+      signal: req.signal,
+    });
+
+    verifiedCreditsIncurred = requiredCredits;
+    verifiedCharacters = normalizedSingle.length;
+
+    await creditGuard.settleVerifiedOnce(requiredCredits, {
+      billingBasis: 'character_metered_credits',
+      mode: 'single',
+      verifiedCharacters,
+      durationSec: result.duration,
+      estimatedCostUsd: calculateVoiceoverCostUsd(verifiedCharacters),
     });
 
     return NextResponse.json({
@@ -120,6 +215,18 @@ export async function POST(req: NextRequest) {
       duration: result.duration,
     });
   } catch (error: any) {
+    if (creditGuard && !creditGuard.isFinalized()) {
+      await creditGuard.settleVerifiedOnce(
+        verifiedCreditsIncurred,
+        {
+          billingBasis: 'character_metered_credits',
+          partialFailure: true,
+          verifiedCharacters,
+          estimatedCostUsd: calculateVoiceoverCostUsd(verifiedCharacters),
+        },
+        req.signal?.aborted ? 'request_cancelled' : 'voiceover_generation_failed'
+      );
+    }
     console.error('[API /api/ai/director/generate-voiceover] Error:', error);
     return NextResponse.json(
       {

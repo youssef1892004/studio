@@ -85,25 +85,37 @@ function resolveTransitionFxSpec(
   const pattern = mapTransitionPattern(scene.transitionToNext);
   const orig = scene.transitionToNext?.type || 'cross_dissolve';
   const combined = `${orig} ${scene.transitionToNext?.visualBridgeDescription || ''}`.toLowerCase();
-  const durationSec = clamp(Number(scene.transitionToNext?.durationSec) || 0.45, 0.18, 1.2);
+  const durationSec = clamp(Number(scene.transitionToNext?.durationSec) || 0.45, 0.25, 1.0);
 
   let fxStyle: TransitionFxStyle = 'crossfade';
-  if (/glitch|fracture|shard/i.test(combined)) {
+  if (/\b(glitch|fracture|shard)\b/i.test(combined)) {
     fxStyle = 'glitch_morph';
-  } else if (/flash|emerald.*bloom|flash cut/i.test(combined)) {
+  } else if (/\b(fade\s*to\s*black|fades\s*to\s*black)\b/i.test(combined)) {
+    fxStyle = 'fade_to_black';
+  } else if (/\b(iris|converg|collapses\s*into)\b/i.test(combined)) {
+    fxStyle = 'iris_portal';
+  } else if (/\b(thermal|overheat|heat\s*glow|match\s*cut|light\s*burst|flares?)\b/i.test(combined)) {
+    fxStyle = 'light_burst';
+  } else if (/\b(glow|bloom|energy|cyan|coolant|liquid|fog|expand|horizon|cloud)\b/i.test(combined)) {
+    fxStyle = 'glow_bloom';
+  } else if (/\b(flash\s*cut|flash)\b/i.test(combined)) {
     fxStyle = 'flash_cut';
-  } else if (/zoom.*out|rack expansion|pull.*back|cluster expands/i.test(combined)) {
+  } else if (/\b(zoom\s*out|pull\s*back|pullback)\b/i.test(combined)) {
     fxStyle = 'zoom_pullback';
-  } else if (/grid|horizon|wipe/i.test(combined)) {
+  } else if (/\b(grid|wipe|sweep)\b/i.test(combined)) {
     fxStyle = 'grid_wipe';
   }
 
   const accentHex =
     fxStyle === 'glitch_morph'
-      ? '#FB7185'
-      : /emerald|green/i.test(combined)
-        ? palette.accent || '#10B981'
-        : palette.primary || '#00B4D8';
+      ? '#EF4444'
+      : fxStyle === 'light_burst'
+        ? /\b(red|crimson|heat|thermal|overheat|orange)\b/i.test(combined)
+          ? '#EF4444'
+          : palette.primary || '#06B6D4'
+        : /\b(emerald|green)\b/i.test(combined)
+          ? palette.accent || '#10B981'
+          : palette.primary || '#06B6D4';
 
   return {
     pattern,
@@ -120,46 +132,105 @@ function buildSceneCameraRig(
   timeOffset: number,
   audioCues: AudioSyncCue[],
   transitionFx: TransitionFxSpec
-): { rig: CinematicCameraRig; summary: string } {
+): { rig: CinematicCameraRig; summary: string; cameraDirectives: string[] } {
   const cam = scene.cameraMovement;
-  const desc = `${cam.movementType} ${cam.motionPathDescription}`.toLowerCase();
+  const desc = `${cam.movementType} ${cam.motionPathDescription} ${cam.framing || ''} ${cam.cameraStyle || ''}`.toLowerCase();
   const speedCurve = cam.speedCurve || '';
   const easing = mapEasingFeelToType(speedCurve, 'easeInOutCubic');
+  const directives: string[] = [];
 
-  // Parse explicit scales from motionPathDescription (e.g. "from 1.05 scale to 1.12 scale")
+  const isTrackingPan =
+    cam.cameraStyle === 'tracking_pan' ||
+    /\b(tracking|lateral\s*pan|left\s*to\s*right|panning\s*along|manifold)\b/i.test(desc);
+  const isOrbital = cam.cameraStyle === 'orbital_shift' || /\b(orbit|orbital|arc|around)\b/i.test(desc);
+  const isAerialPull =
+    cam.cameraStyle === 'crane_aerial' ||
+    cam.cameraStyle === 'dolly_pull' ||
+    /\b(crane|aerial|pull-?back|pull\s*back|zoom\s*out|recede)\b/i.test(desc);
+  const isHandheldTension =
+    cam.cameraStyle === 'handheld_tension' || /\b(handheld|micro-?\s*shake|unstable|tension|strain)\b/i.test(desc);
+  const isLockOffReveal =
+    cam.cameraStyle === 'controlled_reveal' || /\b(static\s*lock-?off|controlled\s*reveal|end\s*card)\b/i.test(desc);
+
   let startScale = 1.0;
-  let endScale = 1.05;
+  let endScale = 1.22;
+  let startXPercent = 0;
+  let endXPercent = 0;
+  let startYPercent = 0;
+  let endYPercent = 0;
+  let startRotateXDeg = 0;
+  let endRotateXDeg = 0;
+  let startRotateYDeg = 0;
+  let endRotateYDeg = 0;
+  let handheldAmpPx = 0;
+  let handheldFreqHz = 2.2;
+
   const scalePairMatch = desc.match(/from\s*(\d+(?:\.\d+)?)\s*(?:scale|x)?\s*to\s*(\d+(?:\.\d+)?)\s*(?:scale|x)?/i);
   if (scalePairMatch) {
-    startScale = clamp(Number(scalePairMatch[1]), 0.92, 1.25);
-    endScale = clamp(Number(scalePairMatch[2]), 0.9, 1.25);
+    startScale = clamp(Number(scalePairMatch[1]), 0.92, 1.32);
+    endScale = clamp(Number(scalePairMatch[2]), 0.92, 1.32);
+  } else if (isAerialPull) {
+    startScale = 1.24;
+    endScale = 1.03;
+    startYPercent = 3.0;
+    endYPercent = -3.2;
+    startRotateXDeg = Number(cam.perspectiveTiltDeg ?? 4.2);
+    endRotateXDeg = 0.6;
+    directives.push('camera:crane_aerial_sweep');
+  } else if (isLockOffReveal) {
+    startScale = 1.0;
+    endScale = 1.06;
+    startRotateXDeg = Number(cam.perspectiveTiltDeg ?? 1.0);
+    endRotateXDeg = 0;
+    directives.push('camera:controlled_reveal');
+  } else if (isHandheldTension) {
+    startScale = 1.04;
+    endScale = 1.22;
+    endXPercent = /right/i.test(desc) ? 2.8 : -2.8;
+    handheldAmpPx = cam.intensity === 'dynamic' ? 3.2 : 2.6;
+    handheldFreqHz = 2.6;
+    directives.push('camera:macro_handheld_tension');
+  } else if (isOrbital) {
+    startScale = 1.02;
+    endScale = 1.18;
+    startRotateYDeg = -4.2;
+    endRotateYDeg = 2.4;
+    startRotateXDeg = 1.8;
+    endRotateXDeg = 0;
+    startXPercent = -2.5;
+    endXPercent = 2.0;
+    directives.push('camera:orbital_shift');
+  } else if (isTrackingPan) {
+    startScale = 1.08;
+    endScale = 1.20;
+    startXPercent = /\bright\s*to\s*left\b/i.test(desc) ? 4.2 : -4.2;
+    endXPercent = /\bright\s*to\s*left\b/i.test(desc) ? -4.2 : 4.2;
+    startYPercent = 1.2;
+    endYPercent = -1.0;
+    directives.push('camera:tracking_pan');
   } else {
-    const pctCloser = desc.match(/(\d+(?:\.\d+)?)\s*%\s*closer/i);
-    if (pctCloser) {
-      endScale = round3(1.0 + clamp(Number(pctCloser[1]) * 0.014, 0.03, 0.14));
-    } else if (/pull-?back|zoom out|recede/i.test(desc)) {
-      startScale = cam.intensity === 'dynamic' ? 1.12 : 1.07;
-      endScale = 0.98;
-    } else {
-      endScale = cam.intensity === 'dynamic' ? 1.1 : cam.intensity === 'moderate' ? 1.065 : 1.045;
-    }
+    // Enterprise data-center / hardware dolly push-in
+    startScale = 1.0;
+    endScale = cam.intensity === 'dynamic' ? 1.26 : 1.24;
+    startRotateXDeg = Number(cam.perspectiveTiltDeg ?? 2.0);
+    endRotateXDeg = 0;
+    directives.push('camera:dolly_push');
   }
 
-  // Parse explicit lateral drift / rise
-  let endXPercent = 0;
-  let endYPercent = 0;
+  // Explicit directional modifiers when not already overridden cleanly
   const driftLeftMatch = desc.match(/(\d+(?:\.\d+)?)\s*%\s*left|drift(?:ing|s)?\s*(\d+(?:\.\d+)?)\s*%\s*left/i);
   const driftRightMatch = desc.match(/(\d+(?:\.\d+)?)\s*%\s*right|drift(?:ing|s)?\s*(\d+(?:\.\d+)?)\s*%\s*right/i);
   if (driftLeftMatch) {
-    endXPercent = -clamp(Number(driftLeftMatch[1] || driftLeftMatch[2] || 2.5), 1, 4.5);
+    endXPercent = -clamp(Number(driftLeftMatch[1] || driftLeftMatch[2] || 3.0), 1.5, 4.8);
   } else if (driftRightMatch) {
-    endXPercent = clamp(Number(driftRightMatch[1] || driftRightMatch[2] || 2.5), 1, 4.5);
-  } else if (/lateral drift|parallax/i.test(desc)) {
-    endXPercent = /right/i.test(desc) ? 2.2 : -2.2;
+    endXPercent = clamp(Number(driftRightMatch[1] || driftRightMatch[2] || 3.0), 1.5, 4.8);
+  } else if (endXPercent === 0 && /lateral\s*drift|tracking|pan/i.test(desc)) {
+    endXPercent = /right/i.test(desc) ? 3.0 : -3.0;
   }
-  if (/vertical rise|rises/i.test(desc)) {
+  if (/vertical rise|rises|rising slightly/i.test(desc) && endYPercent === 0) {
     const risePct = desc.match(/rises?\s*(\d+(?:\.\d+)?)\s*%/i);
-    endYPercent = -clamp(risePct ? Number(risePct[1]) * 0.35 : 2.0, 1, 3.5);
+    startYPercent = 1.0;
+    endYPercent = -clamp(risePct ? Number(risePct[1]) * 0.4 : 2.2, 1.4, 3.6);
   }
 
   const beats = scene.animationInstructions?.timingBeats || [];
@@ -169,39 +240,40 @@ function buildSceneCameraRig(
       ? Math.max(effectiveDurationSec * 0.65, effectiveDurationSec - transitionFx.durationSec - 0.15)
       : effectiveDurationSec;
 
-  const isLockedHoldThenSnap = /hold|locked/i.test(desc) && /then|push|snap/i.test(desc);
-  if (isLockedHoldThenSnap) {
-    const camBeat = beats.find((b) => /camera/i.test(b.target) && b.offsetSec > 0.5);
-    const snapAtRel = clamp(camBeat ? camBeat.offsetSec : mainEndRel * 0.72, 1.0, mainEndRel - 0.35);
-    const midAtRel = clamp(snapAtRel * 0.52, 0.6, snapAtRel - 0.25);
-
+  const isLockedHoldThenSnap = /initial\s*hold|hold|locked/i.test(`${desc} ${speedCurve}`) && /push|snap|rise/i.test(`${desc} ${beats.map((b) => b.action).join(' ')}`);
+  if (isLockedHoldThenSnap && !isLockOffReveal) {
+    const camBeat = beats.find((b) => /camera/i.test(b.target) && b.offsetSec >= 0.25);
+    const holdEnd = clamp(camBeat ? camBeat.offsetSec : 0.45, 0.25, Math.min(1.2, mainEndRel * 0.3));
     segments.push(
       {
         startSec: round3(timeOffset),
-        endSec: round3(timeOffset + midAtRel),
+        endSec: round3(timeOffset + holdEnd),
         startScale,
-        endScale: round3(startScale + (endScale - startScale) * 0.14),
-        startXPercent: 0,
-        endXPercent: round3(endXPercent * 0.15),
+        endScale: round3(startScale + (endScale - startScale) * 0.08),
+        startXPercent,
+        endXPercent: round3(startXPercent + (endXPercent - startXPercent) * 0.08),
+        startYPercent,
+        endYPercent: round3(startYPercent + (endYPercent - startYPercent) * 0.08),
+        startRotateXDeg,
+        endRotateXDeg: round3(startRotateXDeg + (endRotateXDeg - startRotateXDeg) * 0.1),
+        startRotateYDeg,
+        endRotateYDeg: round3(startRotateYDeg + (endRotateYDeg - startRotateYDeg) * 0.1),
         easing: 'linear',
       },
       {
-        startSec: round3(timeOffset + midAtRel),
-        endSec: round3(timeOffset + snapAtRel),
-        startScale: round3(startScale + (endScale - startScale) * 0.14),
-        endScale: round3(startScale + (endScale - startScale) * 0.48),
-        startXPercent: round3(endXPercent * 0.15),
-        endXPercent: round3(endXPercent * 0.5),
-        easing: 'easeInOutQuad',
-      },
-      {
-        startSec: round3(timeOffset + snapAtRel),
+        startSec: round3(timeOffset + holdEnd),
         endSec: round3(timeOffset + mainEndRel),
-        startScale: round3(startScale + (endScale - startScale) * 0.48),
+        startScale: round3(startScale + (endScale - startScale) * 0.08),
         endScale,
-        startXPercent: round3(endXPercent * 0.5),
+        startXPercent: round3(startXPercent + (endXPercent - startXPercent) * 0.08),
         endXPercent,
-        easing: 'easeOutCubic',
+        startYPercent: round3(startYPercent + (endYPercent - startYPercent) * 0.08),
+        endYPercent,
+        startRotateXDeg: round3(startRotateXDeg + (endRotateXDeg - startRotateXDeg) * 0.1),
+        endRotateXDeg,
+        startRotateYDeg: round3(startRotateYDeg + (endRotateYDeg - startRotateYDeg) * 0.1),
+        endRotateYDeg,
+        easing,
       }
     );
   } else {
@@ -210,10 +282,14 @@ function buildSceneCameraRig(
       endSec: round3(timeOffset + mainEndRel),
       startScale,
       endScale,
-      startXPercent: 0,
+      startXPercent,
       endXPercent,
-      startYPercent: 0,
+      startYPercent,
       endYPercent,
+      startRotateXDeg,
+      endRotateXDeg,
+      startRotateYDeg,
+      endRotateYDeg,
       easing,
     });
   }
@@ -228,6 +304,10 @@ function buildSceneCameraRig(
       endXPercent: 0,
       startYPercent: endYPercent,
       endYPercent: 0,
+      startRotateXDeg: endRotateXDeg,
+      endRotateXDeg: 0,
+      startRotateYDeg: endRotateYDeg,
+      endRotateYDeg: 0,
       easing: 'easeOutCubic',
     });
   }
@@ -236,23 +316,23 @@ function buildSceneCameraRig(
   const pulses: CameraPulseBeat[] = [];
   for (const beat of beats) {
     const txt = `${beat.target} ${beat.action}`.toLowerCase();
-    const isGlitchImpact = /error|glitch|flash|rack|scramble|snap/i.test(txt);
-    const isMetricPulse = /pulse|bloom|overshoot|380ms|metric|elastic|scale/i.test(txt);
+    const isGlitchImpact = /error|glitch|flash|rack|scramble|snap|flex|overload/i.test(txt);
+    const isMetricPulse = /pulse|bloom|overshoot|380ms|metric|elastic|glow\s*pulse|explosion|surge/i.test(txt);
 
-    if (isGlitchImpact && beat.offsetSec > 0.25 && beat.offsetSec < effectiveDurationSec - 0.2) {
+    if (isGlitchImpact && beat.offsetSec >= 0.2 && beat.offsetSec < effectiveDurationSec - 0.2) {
       pulses.push({
         startSec: round3(timeOffset + beat.offsetSec),
-        durationSec: clamp(beat.durationSec || 0.35, 0.22, 0.5),
-        scaleDelta: 0.024,
+        durationSec: clamp(beat.durationSec || 0.4, 0.22, 0.65),
+        scaleDelta: 0.028,
         jitterPx: 7.5,
         easing: 'easeOutCubic',
       });
     } else if (isMetricPulse && beat.offsetSec >= 0.4 && beat.offsetSec < effectiveDurationSec - 0.25) {
       pulses.push({
         startSec: round3(timeOffset + beat.offsetSec),
-        durationSec: clamp(beat.durationSec || 0.55, 0.35, 0.75),
+        durationSec: clamp(beat.durationSec || 0.6, 0.35, 0.85),
         scaleDelta: 0.028,
-        xDeltaPercent: -0.55,
+        xDeltaPercent: -0.45,
         easing: 'easeOutBack',
       });
     }
@@ -265,7 +345,7 @@ function buildSceneCameraRig(
       pulses.push({
         startSec: round3(timeOffset + strongSfx.timeSec),
         durationSec: 0.42,
-        scaleDelta: 0.022,
+        scaleDelta: 0.024,
         easing: 'easeOutBack',
       });
     }
@@ -275,20 +355,27 @@ function buildSceneCameraRig(
     enabled: true,
     startScale,
     endScale: transitionFx.fxStyle === 'zoom_pullback' ? 0.96 : endScale,
-    startXPercent: 0,
+    startXPercent,
     endXPercent,
-    startYPercent: 0,
+    startYPercent,
     endYPercent,
+    startRotateXDeg,
+    endRotateXDeg,
+    startRotateYDeg,
+    endRotateYDeg,
+    perspectivePx: 1350,
+    handheldAmpPx: handheldAmpPx > 0 ? handheldAmpPx : undefined,
+    handheldFreqHz: handheldAmpPx > 0 ? handheldFreqHz : undefined,
     easing,
-    originXPercent: /left/i.test(desc) ? 46 : /right/i.test(desc) ? 54 : 50,
-    originYPercent: 50,
+    originXPercent: /left/i.test(desc) ? 45 : /right/i.test(desc) ? 55 : 50,
+    originYPercent: 48,
     parallaxByLayer: true,
     segments,
     pulses,
   };
 
-  const summary = `${cam.movementType} [scale ${startScale.toFixed(2)}->${(rig.endScale ?? endScale).toFixed(2)}, dx 0%->${endXPercent}%, pulses=${pulses.length}]`;
-  return { rig, summary };
+  const summary = `${cam.movementType} [scale ${startScale.toFixed(2)}->${(rig.endScale ?? endScale).toFixed(2)}, dx ${startXPercent}%->${endXPercent}%, dy ${startYPercent}%->${endYPercent}%, tiltX ${startRotateXDeg}->${endRotateXDeg}, orbitY ${startRotateYDeg}->${endRotateYDeg}, hh=${handheldAmpPx}px, pulses=${pulses.length}]`;
+  return { rig, summary, cameraDirectives: directives };
 }
 
 function findMatchingBeats(
@@ -310,10 +397,309 @@ function appendKeyframes(el: MotionElement, added: MotionKeyframe[]): void {
   el.keyframes = [...existing, ...added].sort((a, b) => a.time - b.time);
 }
 
+function detectUnsupportedMotionInstructions(scene: CreativeScenePlan): Array<{
+  source: string;
+  instruction: string;
+  reason: string;
+}> {
+  const unsupported: Array<{ source: string; instruction: string; reason: string }> = [];
+  const checks: Array<{ source: string; text: string }> = [
+    { source: 'visualConcept', text: scene.visualConcept || '' },
+    { source: 'environmentSetting', text: scene.artDirection?.environmentSetting || '' },
+    { source: 'motionPathDescription', text: scene.cameraMovement?.motionPathDescription || '' },
+    { source: 'choreographyConcept', text: scene.animationInstructions?.choreographyConcept || '' },
+    ...(scene.layeringAndDepth?.layers || []).map((l) => ({
+      source: `layer:${l.layerName}`,
+      text: `${l.treatment} ${l.layerRole}`,
+    })),
+  ];
+
+  const seen = new Set<string>();
+  for (const entry of checks) {
+    if (
+      /metal\s*casing\s*(?:bending|flexing)|chassis\s*flexing|3d\s*mesh\s*deform/i.test(entry.text) &&
+      !seen.has('mesh_flex')
+    ) {
+      seen.add('mesh_flex');
+      unsupported.push({
+        source: entry.source,
+        instruction: entry.text.slice(0, 140),
+        reason:
+          '2D/2.5D Remotion canvas cannot bend physical 3D metal geometry in-mesh; approximated using keyframed micro-scale/shear tension + pulsing circuitry.',
+      });
+    }
+    if (
+      /refractive\s*distortion|optical\s*refraction\s*shader/i.test(entry.text) &&
+      !seen.has('refraction_shader')
+    ) {
+      seen.add('refraction_shader');
+      unsupported.push({
+        source: entry.source,
+        instruction: entry.text.slice(0, 140),
+        reason:
+          'Pixel-displacement refraction shaders are unsupported by WebCodecs DOM rasterizer; represented with animated additive heat-shimmer bands.',
+      });
+    }
+    if (/360\s*(?:deg|degree)?\s*orbit|full\s*3d\s*fly/i.test(entry.text) && !seen.has('orbit_360')) {
+      seen.add('orbit_360');
+      unsupported.push({
+        source: entry.source,
+        instruction: entry.text.slice(0, 140),
+        reason:
+          'Full 360-degree 3D camera geometry rotation is unsupported; executed via perspective tilt + lateral multi-plane orbital parallax.',
+      });
+    }
+  }
+  return unsupported;
+}
+
+function depthToZAndParallax(depth: string): { zIndex: number; depthFactor: number } {
+  switch (depth) {
+    case 'background':
+      return { zIndex: 4, depthFactor: 0.9 };
+    case 'midground':
+      return { zIndex: 7, depthFactor: 1.28 };
+    case 'foreground':
+      return { zIndex: 11, depthFactor: 1.62 };
+    case 'overlay':
+    default:
+      return { zIndex: 12, depthFactor: 1.72 };
+  }
+}
+
+function buildProceduralFxLayers(params: {
+  scene: CreativeScenePlan;
+  palette: CreativeColorPaletteSpec;
+  canvasW: number;
+  canvasH: number;
+  timeOffset: number;
+  effectiveDurationSec: number;
+  idPrefix: string;
+  isErrorScene: boolean;
+}): { fxElements: MotionElement[]; appliedDirectives: string[]; effectNames: string[] } {
+  const { scene, palette, canvasW, canvasH, timeOffset, effectiveDurationSec, idPrefix, isErrorScene } = params;
+  const fxElements: MotionElement[] = [];
+  const appliedDirectives: string[] = [];
+  const effectNames: string[] = [];
+
+  const isBrandReveal =
+    scene.artDirection?.compositionRole === 'brand_reveal' ||
+    /\b(brand\s*reveal|end\s*card|ghaymah\s*logo|logo\s*reveal)\b/i.test(
+      `${scene.title} ${scene.narrativeRole} ${scene.visualConcept}`
+    );
+
+  const explicitPrimitives = scene.animationInstructions?.motionPrimitives;
+  if (Array.isArray(explicitPrimitives) && explicitPrimitives.length > 0) {
+    const filteredPrims = explicitPrimitives
+      .filter((d) => !(isBrandReveal && d.primitive === 'particle_field'))
+      .slice(0, 2);
+    filteredPrims.forEach((dir, idx) => {
+      const { zIndex, depthFactor } = depthToZAndParallax(dir.layerDepth);
+      const startOffset = clamp(Number(dir.startSec) || 0, 0, Math.max(0, effectiveDurationSec - 0.5));
+      const endOffset = dir.endSec !== undefined
+        ? clamp(Number(dir.endSec), startOffset + 0.4, effectiveDurationSec)
+        : effectiveDurationSec;
+      const elId = `${idPrefix}fx_prim_${scene.sceneId}_${idx}_${dir.primitive}`;
+      fxElements.push({
+        id: elId,
+        type: 'procedural_fx',
+        name: `Motion Primitive: ${dir.primitive}`,
+        groupId: 'background',
+        x: 0,
+        y: 0,
+        width: canvasW,
+        height: canvasH,
+        coordinateSpace: 'px',
+        opacity: dir.primitive === 'volumetric_light_rays' ? 0.48 : 0.88,
+        zIndex,
+        startTime: round3(timeOffset + startOffset),
+        duration: round3(endOffset - startOffset),
+        mixBlendMode: 'screen',
+        depthFactor,
+        fxKind: dir.primitive,
+        fxConfig: {
+          seedId: `${scene.sceneId}_${idx}_${dir.primitive}`,
+          intensity: dir.intensity ?? 1.0,
+          direction: dir.direction || 'upward',
+          primaryColor: dir.primaryColor || palette.primary,
+          secondaryColor: dir.secondaryColor || palette.secondary,
+          accentColor: palette.accent,
+        },
+        fillColor: dir.primaryColor || palette.primary,
+        strokeColor: dir.secondaryColor || palette.secondary,
+        highlightColor: palette.accent,
+      });
+      appliedDirectives.push(`primitive:${dir.primitive}@${dir.layerDepth}`);
+      effectNames.push(dir.primitive);
+    });
+    return { fxElements, appliedDirectives, effectNames };
+  }
+
+  // Infer strictly targeted, non-cluttered procedural motion layers (max 2 per scene, ZERO confetti fallbacks)
+  const semanticHay = [
+    scene.title,
+    scene.narrativeRole,
+    scene.visualConcept,
+    scene.artDirection?.environmentSetting,
+    scene.artDirection?.visualMetaphor,
+    scene.artDirection?.compositionRole,
+    scene.animationInstructions?.choreographyConcept,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  const pushLayer = (spec: {
+    suffix: string;
+    fxKind: string;
+    zIndex: number;
+    depthFactor: number;
+    opacity?: number;
+    fxConfig?: Record<string, any>;
+    directiveLabel: string;
+  }) => {
+    if (fxElements.length >= 2) return;
+    const id = `${idPrefix}fx_${spec.suffix}_${scene.sceneId}`;
+    fxElements.push({
+      id,
+      type: 'procedural_fx',
+      name: `AI Motion: ${spec.fxKind}`,
+      x: 0,
+      y: 0,
+      width: canvasW,
+      height: canvasH,
+      coordinateSpace: 'px',
+      opacity: spec.opacity ?? 0.88,
+      zIndex: spec.zIndex,
+      startTime: round3(timeOffset),
+      duration: effectiveDurationSec,
+      mixBlendMode: 'screen',
+      depthFactor: spec.depthFactor,
+      fxKind: spec.fxKind,
+      fxConfig: {
+        seedId: `${scene.sceneId}_${spec.suffix}`,
+        primaryColor: palette.primary,
+        secondaryColor: palette.secondary,
+        accentColor: palette.accent,
+        intensity: 1.0,
+        ...(spec.fxConfig || {}),
+      },
+      fillColor: palette.primary,
+      strokeColor: palette.secondary,
+      highlightColor: palette.accent,
+    });
+    appliedDirectives.push(spec.directiveLabel);
+    effectNames.push(spec.fxKind);
+  };
+
+  const hasStormTransform = /\b(chaos|storm|shards|coalesc|turn\s+chaos|chaos\s+to\s+clarity)\b/i.test(semanticHay);
+  const hasHeatOverload =
+    !hasStormTransform &&
+    (isErrorScene || /\b(heat\s*(ripple|distortion|indicator|buildup)?|thermal|overheat|strain|overload|under\s+pressure|processor)\b/i.test(semanticHay));
+  const hasCoolantStreams =
+    !hasHeatOverload &&
+    !hasStormTransform &&
+    /\b(liquid[- ]cool|coolant|manifold|laminar|cooling\s+and\s+performance)\b/i.test(semanticHay);
+  const hasCityExpansion =
+    !hasHeatOverload &&
+    !hasStormTransform &&
+    !hasCoolantStreams &&
+    /\b(connected\s+cloud|cloud\s*city|aerial|horizon|network\s+nodes|data\s+packets|connected\s+horizon|expand\w*)\b/i.test(semanticHay);
+  const hasServerHallLights =
+    !hasHeatOverload &&
+    !hasStormTransform &&
+    !hasCoolantStreams &&
+    !hasCityExpansion &&
+    /\b(server\s*(hall|cabinet|rack|aisle|corridor|infrastructure)|corridor|data\s*center|datacenter)\b/i.test(semanticHay);
+
+  if (isBrandReveal) {
+    pushLayer({
+      suffix: 'logo_stage',
+      fxKind: 'logo_reveal_stage',
+      zIndex: 6,
+      depthFactor: 0.35,
+      opacity: 0.9,
+      directiveLabel: 'semantic:logo_reveal_stage(brand)',
+    });
+    if ((scene.textAndTypography?.calloutElements?.length || 0) > 0 || scene.textAndTypography?.subtext?.text) {
+      pushLayer({
+        suffix: 'cta_underline',
+        fxKind: 'kinetic_underline_sweep',
+        zIndex: 12,
+        depthFactor: 0,
+        opacity: 0.88,
+        fxConfig: { delaySec: Math.max(0.8, Math.min(1.8, effectiveDurationSec * 0.25)) },
+        directiveLabel: 'semantic:kinetic_underline_sweep(overlay)',
+      });
+    }
+    return { fxElements, appliedDirectives, effectNames };
+  }
+
+  if (hasHeatOverload) {
+    pushLayer({
+      suffix: 'heat_stress',
+      fxKind: 'heat_stress_pulse',
+      zIndex: 7,
+      depthFactor: 1.28,
+      opacity: 0.88,
+      fxConfig: { stressColor: '#EF4444', amberColor: '#F59E0B', intensity: 1.05 },
+      directiveLabel: 'semantic:heat_stress_pulse(midground)',
+    });
+  } else if (hasStormTransform) {
+    pushLayer({
+      suffix: 'storm_transform',
+      fxKind: 'energy_storm_transform',
+      zIndex: 7,
+      depthFactor: 1.26,
+      opacity: 0.92,
+      directiveLabel: 'semantic:energy_storm_transform(midground)',
+    });
+  } else if (hasCoolantStreams) {
+    pushLayer({
+      suffix: 'coolant_streams',
+      fxKind: 'data_streams',
+      zIndex: 7,
+      depthFactor: 1.32,
+      opacity: 0.9,
+      directiveLabel: 'semantic:data_streams(midground)',
+    });
+  } else if (hasCityExpansion) {
+    pushLayer({
+      suffix: 'network_expand',
+      fxKind: 'network_expansion',
+      zIndex: 7,
+      depthFactor: 1.25,
+      opacity: 0.9,
+      directiveLabel: 'semantic:network_expansion(midground)',
+    });
+  } else if (hasServerHallLights) {
+    pushLayer({
+      suffix: 'rack_lights',
+      fxKind: 'server_rack_lights',
+      zIndex: 7,
+      depthFactor: 1.28,
+      opacity: 0.9,
+      directiveLabel: 'semantic:server_rack_lights(midground)',
+    });
+    if (/\b(volumetric|light\s*ray|ray|god\s*ray)\b/i.test(semanticHay)) {
+      pushLayer({
+        suffix: 'light_rays',
+        fxKind: 'volumetric_light_rays',
+        zIndex: 10,
+        depthFactor: 1.45,
+        opacity: 0.48,
+        directiveLabel: 'semantic:volumetric_light_rays(foreground)',
+      });
+    }
+  }
+
+  return { fxElements, appliedDirectives, effectNames };
+}
+
 export class AIMotionDirectorEngine {
   /**
-   * Directs scene-level camera motion, keyframe choreography, layer depth parallax,
-   * beat-synced continuous ambiance, and transition FX directly from V4 Pro instructions.
+   * Directs scene-level camera motion, multi-plane procedural visual motion layers,
+   * keyframe choreography, beat-synced continuous ambiance, and transition FX.
    */
   public static directScene(params: DirectSceneMotionParams): AIMotionDirectorResult {
     const {
@@ -339,13 +725,13 @@ export class AIMotionDirectorEngine {
 
     const audioCues = extractAudioSyncCues(scene, effectiveDurationSec);
     const transitionFx = resolveTransitionFxSpec(scene, palette);
-    const { rig: cameraRig, summary: cameraTrajectorySummary } = buildSceneCameraRig(
-      scene,
-      effectiveDurationSec,
-      timeOffset,
-      audioCues,
-      transitionFx
-    );
+    const {
+      rig: cameraRig,
+      summary: cameraTrajectorySummary,
+      cameraDirectives,
+    } = buildSceneCameraRig(scene, effectiveDurationSec, timeOffset, audioCues, transitionFx);
+    const executedDirectives: string[] = [...cameraDirectives];
+    const unsupportedMotionInstructions = detectUnsupportedMotionInstructions(scene);
 
     const isRtl =
       /[\u0600-\u06FF]/.test(`${scene.title || ''} ${scene.textAndTypography?.headline?.text || ''}`) ||
@@ -358,6 +744,10 @@ export class AIMotionDirectorEngine {
     const glitchBeatTimesAbs = beats
       .filter((b) => /glitch|scramble|error|flash/i.test(`${b.target} ${b.action}`))
       .map((b) => round3(timeOffset + clamp(b.offsetSec, 0.2, effectiveDurationSec - 0.3)));
+
+    const isRackFlexScene = /flex|bending|pressure/i.test(
+      `${scene.visualConcept} ${beatSummaryOrEmpty(beats)}`
+    );
 
     // Normalize opening presence: ensure at least the atmospheric video & primary visual shell establish on frame 0
     const zoneElements = cloned.filter((e) => e.id.startsWith(`${idPrefix}zone_`));
@@ -388,11 +778,11 @@ export class AIMotionDirectorEngine {
         antiBlackOpeningApplied = true;
       }
 
-      if (id.startsWith(`${idPrefix}scrim_`)) {
+      if (id.startsWith(`${idPrefix}scrim_`) || id.startsWith(`${idPrefix}zone_scrim_`)) {
         (el as any).role = 'canvas_backdrop';
       }
 
-      if (id.startsWith(`${idPrefix}broll_media_`) || (id.startsWith(`${idPrefix}zone_`) && el.type === 'video')) {
+      if (id.startsWith(`${idPrefix}broll_media_`) || id.startsWith(`${idPrefix}motion_vid_`) || (id.startsWith(`${idPrefix}zone_`) && el.type === 'video')) {
         el.startTime = round3(timeOffset);
         el.duration = effectiveDurationSec;
         el.animation = {
@@ -401,10 +791,45 @@ export class AIMotionDirectorEngine {
             startTime: 0,
             duration: 0.45,
             easing: 'easeOutCubic',
-            initialOpacity: 0.58,
+            initialOpacity: 0.65,
           },
         };
         antiBlackOpeningApplied = true;
+        if (el.type === 'video') {
+          executedDirectives.push(`video_layer:${id}`);
+        }
+        continue;
+      }
+
+      // A2. Choreographed Brand Logo Hero Reveal & Glow Pulse
+      const isLogo =
+        (el as any).role === 'brand_logo_hero' ||
+        (el.type === 'image' && /logo|شعار|brand_logo/i.test(`${el.name || ''} ${el.slotId || ''}`));
+      if (isLogo) {
+        (el as any).role = 'brand_logo_hero';
+        const logoBeat = beats.find((b) => /logo/i.test(`${b.target} ${b.action}`));
+        const revealOffset = clamp(logoBeat ? Math.min(logoBeat.offsetSec, 0.9) : 0.25, 0, Math.max(0, effectiveDurationSec - 0.8));
+        el.startTime = round3(timeOffset + revealOffset);
+        el.duration = round3(Math.max(0.6, effectiveDurationSec - revealOffset));
+        el.animation = {
+          entrance: {
+            type: /accretion|particle|materialize/i.test(logoBeat?.action || '') ? 'overshoot_in' : 'pop_in',
+            startTime: 0,
+            duration: clamp(logoBeat?.durationSec || 0.75, 0.45, 1.35),
+            easing: 'easeOutBack',
+            scaleStart: 0.84,
+            initialOpacity: 0.15,
+          },
+        };
+        const glowPulseBeat = beats.find((b) => /glow\s*pulse|focus/i.test(`${b.target} ${b.action}`));
+        const pulseStart = round3(timeOffset + clamp(glowPulseBeat?.offsetSec ?? revealOffset + 0.85, 0.6, Math.max(0.8, effectiveDurationSec - 0.9)));
+        appendKeyframes(el, [
+          { id: `${id}_logo_p0`, time: pulseStart, properties: { scale: 1.0, opacity: 0.96 } },
+          { id: `${id}_logo_p1`, time: round3(pulseStart + 0.55), properties: { scale: 1.06, opacity: 1.0 }, easing: 'easeOutBack' },
+          { id: `${id}_logo_p2`, time: round3(pulseStart + 1.25), properties: { scale: 1.0, opacity: 0.98 }, easing: 'easeInOutCubic' },
+        ]);
+        keyframedElementIds.add(id);
+        executedDirectives.push('subject:brand_logo_materialization_and_glow_pulse');
         continue;
       }
 
@@ -433,6 +858,20 @@ export class AIMotionDirectorEngine {
             },
           };
           antiBlackOpeningApplied = true;
+        }
+
+        // Physical pressure rack-flex tension keyframes on Scene 2 style plates
+        if (el.type === 'image' && isRackFlexScene) {
+          const flexBeat = beats.find((b) => /flex|snap|rack/i.test(`${b.target} ${b.action}`));
+          const fT = round3(timeOffset + clamp(flexBeat?.offsetSec ?? 0.2, 0.1, effectiveDurationSec - 1.2));
+          appendKeyframes(el, [
+            { id: `${id}_flx0`, time: fT, properties: { scaleX: 1.0, scaleY: 1.0, dx: 0 } },
+            { id: `${id}_flx1`, time: round3(fT + 0.28), properties: { scaleX: 0.985, scaleY: 1.015, dx: -10 }, easing: 'easeOutBack' },
+            { id: `${id}_flx2`, time: round3(fT + 0.85), properties: { scaleX: 1.008, scaleY: 0.994, dx: 6 }, easing: 'easeInOutQuad' },
+            { id: `${id}_flx3`, time: round3(Math.min(timeOffset + effectiveDurationSec - 0.15, fT + 2.2)), properties: { scaleX: 0.992, scaleY: 1.01, dx: -4 }, easing: 'easeInOutQuad' },
+          ]);
+          keyframedElementIds.add(id);
+          executedDirectives.push('subject:rack_pressure_tension_keyframes');
         }
 
         // Scroll reveal for sidebar / dashboard curves
@@ -480,14 +919,15 @@ export class AIMotionDirectorEngine {
         }
       }
 
-      // C. Headlines & Terminal Typography Beats (typewriter, glitch jitter, proof overshoot pulse)
-      if (id.startsWith(`${idPrefix}headline_`)) {
+      // C. Headlines & Subtext Kinetic Typography Choreography
+      if (id.startsWith(`${idPrefix}headline_`) || id.startsWith(`${idPrefix}subtext_`)) {
+        const isHeadline = id.startsWith(`${idPrefix}headline_`);
         const typeBeat = beats.find(
           (b) =>
             /typewriter|types\s*['"]|cursor|mechanical linear/i.test(`${b.action} ${b.easingFeel}`) &&
             (containsMatchingWord(el.text || '', b.action) || /terminal|headline/i.test(b.target))
         );
-        if (typeBeat) {
+        if (typeBeat && isHeadline) {
           el.startTime = round3(timeOffset + Math.min(0.25, typeBeat.offsetSec));
           el.duration = Math.max(0.5, round3(effectiveDurationSec - (el.startTime - timeOffset)));
           el.animation = {
@@ -502,20 +942,34 @@ export class AIMotionDirectorEngine {
             },
           };
           keyframedElementIds.add(id);
+          executedDirectives.push(`typography:typewriter_${id}`);
         } else {
-          // Non-typewriter headlines appear smoothly inside first 0.25s without black hole
+          // Kinetic reveal instead of plain opacity fade (wipe / directional slide)
+          const currentType = el.animation?.entrance?.type;
+          const kineticEntranceType =
+            currentType && currentType !== 'fade_in' && currentType !== 'fade'
+              ? currentType
+              : isHeadline
+                ? isRtl
+                  ? 'slide_in_left'
+                  : 'slide_in_up'
+                : 'slide_in_up';
           el.animation = {
             ...(el.animation || {}),
             entrance: {
               ...(el.animation?.entrance || {}),
+              type: kineticEntranceType,
               easing: el.animation?.entrance?.easing || 'easeOutCubic',
-              initialOpacity: 0.25,
+              duration: clamp(el.animation?.entrance?.duration || 0.55, 0.35, 0.9),
+              distance: isHeadline ? 52 : 34,
+              initialOpacity: 0.08,
             },
           };
+          executedDirectives.push(`typography:${kineticEntranceType}_${id}`);
         }
 
         // Glitch jitter / scramble keyframes on terminal headlines
-        if (glitchBeatTimesAbs.length > 0 && (isErrorScene || /terminal/i.test(elDescriptor))) {
+        if (isHeadline && glitchBeatTimesAbs.length > 0 && (isErrorScene || /terminal/i.test(elDescriptor))) {
           for (let gi = 0; gi < glitchBeatTimesAbs.length; gi++) {
             const gt = glitchBeatTimesAbs[gi];
             appendKeyframes(el, [
@@ -540,18 +994,20 @@ export class AIMotionDirectorEngine {
         }
 
         // Metric proof pulse synced to beat + audio VO/SFX
-        const proofBeat = beats.find(
-          (b) =>
-            b.offsetSec >= 0.6 &&
-            /pulse|bloom|overshoot|metric/i.test(`${b.target} ${b.action} ${b.easingFeel}`) &&
-            !/node/i.test(b.target)
-        );
+        const proofBeat = isHeadline
+          ? beats.find(
+              (b) =>
+                b.offsetSec >= 0.6 &&
+                /pulse|bloom|overshoot|metric/i.test(`${b.target} ${b.action} ${b.easingFeel}`) &&
+                !/node|logo/i.test(b.target)
+            )
+          : undefined;
         if (proofBeat) {
           const pt = round3(timeOffset + proofBeat.offsetSec);
           const pd = clamp(proofBeat.durationSec || 0.6, 0.35, 0.9);
           appendKeyframes(el, [
             { id: `${id}_pr0`, time: round3(pt - 0.05), properties: { scale: 1.0 } },
-            { id: `${id}_pr1`, time: round3(pt + pd * 0.34), properties: { scale: 1.11 }, easing: 'easeOutBack' },
+            { id: `${id}_pr1`, time: round3(pt + pd * 0.34), properties: { scale: 1.09 }, easing: 'easeOutBack' },
             { id: `${id}_pr2`, time: round3(pt + pd * 0.72), properties: { scale: 0.985 }, easing: 'easeOutQuad' },
             { id: `${id}_pr3`, time: round3(pt + pd), properties: { scale: 1.0 }, easing: 'easeOutCubic' },
           ]);
@@ -569,10 +1025,10 @@ export class AIMotionDirectorEngine {
         const idxMatch = id.match(/_(\d+)$/);
         const cardIdx = Math.max(0, Number(idxMatch?.[1] || 1) - 1);
         const calloutBeat = beats.find((b) =>
-          /callout|counter|cost|pricing|metric|badge/i.test(`${b.target} ${b.action}`)
+          /callout|counter|cost|pricing|metric|badge|url/i.test(`${b.target} ${b.action}`)
         );
-        const baseStartRel = calloutBeat ? clamp(calloutBeat.offsetSec, 0.2, effectiveDurationSec - 1.2) : 0.55;
-        const staggerStartRel = round3(Math.min(effectiveDurationSec - 0.9, baseStartRel + cardIdx * 0.22));
+        const baseStartRel = calloutBeat ? clamp(calloutBeat.offsetSec, 0.25, effectiveDurationSec - 1.0) : 0.55;
+        const staggerStartRel = round3(Math.min(effectiveDurationSec - 0.85, baseStartRel + cardIdx * 0.22));
         const choreo = id.includes('callout_badge_')
           ? MotionPresetEngine.getBadgeChoreography('snappy')
           : MotionPresetEngine.getCardChoreography(Math.min(cardIdx, calloutTotal), 'editorial', false);
@@ -584,7 +1040,7 @@ export class AIMotionDirectorEngine {
           entrance: {
             ...(choreo.entrance || { type: 'slide_in_up' }),
             startTime: 0,
-            duration: 0.42,
+            duration: 0.45,
             easing: mapEasingFeelToType(calloutBeat?.easingFeel, 'easeOutCubic'),
           },
         };
@@ -630,7 +1086,23 @@ export class AIMotionDirectorEngine {
       }
     }
 
-    // 2. Synthesize Dedicated AI-Directed Specialty FX Layers (Strictly when instructed by AI plan)
+    // 2. Inject Multi-Plane Procedural Animated Scene Primitives
+    const { fxElements, appliedDirectives, effectNames } = buildProceduralFxLayers({
+      scene,
+      palette,
+      canvasW,
+      canvasH,
+      timeOffset,
+      effectiveDurationSec,
+      idPrefix,
+      isErrorScene,
+    });
+    for (const fxEl of fxElements) {
+      cloned.push(fxEl);
+    }
+    for (const d of appliedDirectives) executedDirectives.push(d);
+    for (const eName of effectNames) continuousEffectsApplied.add(eName);
+
     // 2B. Error Flash & Horizontal Scanline Overlay (e.g. "red error overlay flashes full-frame")
     const errorFlashBeat = beats.find((b) => /error overlay|flashes full-frame/i.test(`${b.target} ${b.action}`));
     if (errorFlashBeat) {
@@ -738,13 +1210,12 @@ export class AIMotionDirectorEngine {
     }
 
     // 3. Apply Closing Scene Transition Choreography & Bridge FX
-    const transDur = Math.min(transitionFx.durationSec, Math.max(0.18, effectiveDurationSec * 0.25));
+    const transDur = Math.min(transitionFx.durationSec, Math.max(0.22, effectiveDurationSec * 0.25));
     const transStartRel = round3(Math.max(0.2, effectiveDurationSec - transDur));
     const transStartAbs = round3(timeOffset + transStartRel);
     const transEndAbs = round3(timeOffset + effectiveDurationSec);
 
     if (transitionFx.fxStyle === 'glitch_morph') {
-      // Foreground cards & text fracture smoothly into closing glitch morph
       for (const el of cloned) {
         if (el.zIndex !== undefined && el.zIndex >= 14 && (el as any).role !== 'fx_overlay') {
           el.animation = {
@@ -753,7 +1224,6 @@ export class AIMotionDirectorEngine {
           };
         }
       }
-      // Cyan/crimson shard fracture wipe bar
       const shardId = `${idPrefix}fx_trans_glitch_${scene.sceneId}`;
       cloned.push({
         id: shardId,
@@ -783,21 +1253,18 @@ export class AIMotionDirectorEngine {
         ],
       } as MotionElement);
       keyframedElementIds.add(shardId);
-    } else if (transitionFx.fxStyle === 'flash_cut') {
-      // Emerald flash bloom wash (visible inside frame before cut, preserving clean ending silhouette)
-      for (const el of cloned) {
-        if (el.zIndex !== undefined && el.zIndex >= 14 && (el as any).role !== 'fx_overlay') {
-          el.animation = {
-            ...(el.animation || {}),
-            exit: { type: 'zoom_out', duration: transDur, easing: 'easeInOutQuad' },
-          };
-        }
-      }
-      const flashOutId = `${idPrefix}fx_trans_flash_${scene.sceneId}`;
+    } else if (
+      transitionFx.fxStyle === 'flash_cut' ||
+      transitionFx.fxStyle === 'light_burst' ||
+      transitionFx.fxStyle === 'glow_bloom'
+    ) {
+      const burstId = `${idPrefix}fx_trans_burst_${scene.sceneId}`;
+      const isBurst = transitionFx.fxStyle === 'light_burst';
+      const maxOp = isBurst ? 0.88 : 0.72;
       cloned.push({
-        id: flashOutId,
+        id: burstId,
         type: 'shape',
-        shapeKind: 'rectangle',
+        shapeKind: 'circle',
         name: `AI Transition: ${transitionFx.originalType}`,
         x: 0,
         y: 0,
@@ -806,24 +1273,80 @@ export class AIMotionDirectorEngine {
         coordinateSpace: 'px',
         opacity: 0,
         zIndex: 25,
+        mixBlendMode: 'screen',
         startTime: transStartAbs,
         duration: round3(transDur + 0.04),
         ...({
           role: 'fx_overlay',
-          background: `radial-gradient(circle, ${hexToRgba(transitionFx.accentHex, 0.78)} 0%, ${hexToRgba(
-            transitionFx.accentHex,
-            0.34
-          )} 70%, transparent 100%)`,
+          background: `radial-gradient(circle at 50% 45%, ${hexToRgba(
+            isBurst ? '#FFFFFF' : transitionFx.accentHex,
+            0.9
+          )} 0%, ${hexToRgba(transitionFx.accentHex, 0.42)} 52%, transparent 88%)`,
         } as Record<string, unknown>),
         keyframes: [
-          { id: `${flashOutId}_0`, time: transStartAbs, properties: { opacity: 0, scale: 0.92 } },
-          { id: `${flashOutId}_1`, time: round3(transStartAbs + transDur * 0.65), properties: { opacity: 0.74, scale: 1.06 }, easing: 'easeOutCubic' },
-          { id: `${flashOutId}_2`, time: transEndAbs, properties: { opacity: 0.42, scale: 1.1 }, easing: 'easeOutQuad' },
+          { id: `${burstId}_0`, time: transStartAbs, properties: { opacity: 0, scale: 0.78 } },
+          { id: `${burstId}_1`, time: round3(transStartAbs + transDur * 0.65), properties: { opacity: maxOp, scale: 1.18 }, easing: 'easeOutCubic' },
+          { id: `${burstId}_2`, time: transEndAbs, properties: { opacity: maxOp * 0.58, scale: 1.32 }, easing: 'easeOutQuad' },
         ],
       } as MotionElement);
-      keyframedElementIds.add(flashOutId);
+      keyframedElementIds.add(burstId);
+      executedDirectives.push(`transition:${transitionFx.fxStyle}`);
+    } else if (transitionFx.fxStyle === 'iris_portal') {
+      const irisId = `${idPrefix}fx_trans_iris_${scene.sceneId}`;
+      cloned.push({
+        id: irisId,
+        type: 'shape',
+        shapeKind: 'circle',
+        name: 'AI Transition: Iris Portal Resolve',
+        x: Math.round(canvasW * 0.25),
+        y: Math.round(canvasH * 0.15),
+        width: Math.round(canvasW * 0.5),
+        height: Math.round(canvasH * 0.7),
+        coordinateSpace: 'px',
+        opacity: 0,
+        zIndex: 25,
+        mixBlendMode: 'screen',
+        startTime: transStartAbs,
+        duration: round3(transDur + 0.04),
+        ...({
+          role: 'fx_overlay',
+          background: `radial-gradient(circle, ${hexToRgba('#E0F7FA', 0.92)} 0%, ${hexToRgba(palette.primary, 0.48)} 48%, transparent 78%)`,
+        } as Record<string, unknown>),
+        keyframes: [
+          { id: `${irisId}_0`, time: transStartAbs, properties: { opacity: 0, scale: 1.55 } },
+          { id: `${irisId}_1`, time: round3(transStartAbs + transDur * 0.55), properties: { opacity: 0.85, scale: 0.45 }, easing: 'easeInOutCubic' },
+          { id: `${irisId}_2`, time: transEndAbs, properties: { opacity: 0.9, scale: 1.35 }, easing: 'easeOutCubic' },
+        ],
+      } as MotionElement);
+      keyframedElementIds.add(irisId);
+      executedDirectives.push('transition:iris_portal');
+    } else if (transitionFx.fxStyle === 'fade_to_black') {
+      const fadeBlackId = `${idPrefix}fx_trans_black_${scene.sceneId}`;
+      cloned.push({
+        id: fadeBlackId,
+        type: 'shape',
+        shapeKind: 'rectangle',
+        name: 'AI Transition: Closing Fade To Black',
+        x: 0,
+        y: 0,
+        width: canvasW,
+        height: canvasH,
+        coordinateSpace: 'px',
+        opacity: 0,
+        zIndex: 26,
+        fillColor: '#000000',
+        backgroundColor: '#000000',
+        startTime: round3(Math.max(timeOffset, transEndAbs - transDur)),
+        duration: round3(transDur + 0.04),
+        ...({ role: 'fx_overlay' } as Record<string, unknown>),
+        keyframes: [
+          { id: `${fadeBlackId}_0`, time: round3(Math.max(timeOffset, transEndAbs - transDur)), properties: { opacity: 0 } },
+          { id: `${fadeBlackId}_1`, time: transEndAbs, properties: { opacity: 0.96 }, easing: 'easeInOutQuad' },
+        ],
+      } as MotionElement);
+      keyframedElementIds.add(fadeBlackId);
+      executedDirectives.push('transition:fade_to_black');
     } else if (transitionFx.fxStyle === 'zoom_pullback') {
-      // Subtle atmospheric radial vignette bridge during camera pullback (no geometric wireframe SVG)
       const vignetteId = `${idPrefix}fx_trans_pullback_${scene.sceneId}`;
       cloned.push({
         id: vignetteId,
@@ -858,8 +1381,13 @@ export class AIMotionDirectorEngine {
           };
         }
       }
-    } else if (!isStandaloneScene) {
-      // Graceful exit dissolve inside stitched master sequence
+    } else if (
+      !isStandaloneScene &&
+      !/hold|end\s*card|no\s*further/i.test(
+        `${transitionFx.originalType} ${scene.transitionToNext?.visualBridgeDescription || ''}`
+      )
+    ) {
+      // Graceful exit dissolve inside stitched master sequence (never fade out final end-card frame)
       for (const el of cloned) {
         if ((el as any).role !== 'canvas_backdrop' && (el as any).role !== 'fx_overlay' && el.zIndex !== 0) {
           el.animation = {
@@ -869,6 +1397,18 @@ export class AIMotionDirectorEngine {
         }
       }
     }
+
+    const motionRichnessScore = Math.min(
+      100,
+      Math.round(
+        22 +
+          fxElements.length * 18 +
+          Math.min(20, keyframedElementIds.size * 6) +
+          (cloned.some((e) => e.type === 'video') ? 16 : 0) +
+          (Math.abs((cameraRig.endScale ?? 1) - (cameraRig.startScale ?? 1)) >= 0.05 ? 12 : 6) +
+          (cameraRig.handheldAmpPx || Math.abs(cameraRig.startRotateYDeg ?? 0) > 0.5 ? 8 : 0)
+      )
+    );
 
     const report: SceneMotionReport = {
       sceneId: scene.sceneId,
@@ -885,6 +1425,9 @@ export class AIMotionDirectorEngine {
       transitionFx,
       continuousEffectsApplied: Array.from(continuousEffectsApplied),
       antiBlackOpeningApplied,
+      executedMotionDirectives: executedDirectives,
+      unsupportedMotionInstructions,
+      motionRichnessScore,
     };
 
     return {
@@ -894,6 +1437,10 @@ export class AIMotionDirectorEngine {
       report,
     };
   }
+}
+
+function beatSummaryOrEmpty(beats: SceneAnimationBeat[]): string {
+  return (beats || []).map((b) => `${b.target} ${b.action}`).join(' ');
 }
 
 function containsMatchingWord(text: string, action: string): boolean {

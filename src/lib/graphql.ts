@@ -101,10 +101,15 @@ async function fetchGraphQL<T>(query: string, variables: Record<string, any>, cu
   while (attempts < maxAttempts) {
     attempts++;
     try {
+      const serverSignal =
+        !isClient && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(attempts === 1 ? 2500 : attempts === 2 ? 4500 : 10000)
+          : undefined;
       const response = await fetch(targetUrl, {
         method: 'POST',
         headers,
         body: JSON.stringify({ query, variables }),
+        ...(serverSignal ? { signal: serverSignal } : {}),
       });
 
       if (!response.ok) {
@@ -142,7 +147,7 @@ async function fetchGraphQL<T>(query: string, variables: Record<string, any>, cu
       if (attempts >= maxAttempts) {
         throw err;
       }
-      await new Promise((r) => setTimeout(r, attempts * 600));
+      await new Promise((r) => setTimeout(r, attempts * (!isClient ? 200 : 600)));
     }
   }
 
@@ -204,10 +209,15 @@ export async function executeGraphQL<T>({ query, variables, headers = {} }: Exec
 
   let response: Response | undefined;
   let attempts = 0;
-  const maxAttempts = 2;
+  const isServer = typeof window === 'undefined';
+  const maxAttempts = isServer ? 3 : 2;
 
   while (attempts < maxAttempts) {
     try {
+      const serverSignal =
+        isServer && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(attempts === 0 ? 4000 : 7000)
+          : undefined;
       response = await fetch(HASURA_GRAPHQL_URL, {
         method: 'POST',
         headers: {
@@ -215,11 +225,12 @@ export async function executeGraphQL<T>({ query, variables, headers = {} }: Exec
           ...headers,
         },
         body: JSON.stringify({ query, variables }),
+        ...(serverSignal ? { signal: serverSignal } : {}),
       });
       break;
     } catch (err: any) {
       attempts++;
-      if (typeof window !== 'undefined') {
+      if (!isServer) {
         try {
           const proxyRes = await fetch('/api/graphql', {
             method: 'POST',
@@ -237,7 +248,7 @@ export async function executeGraphQL<T>({ query, variables, headers = {} }: Exec
       }
       if (attempts >= maxAttempts) throw err;
       console.warn(`[GraphQL Fetch] Retrying Hasura connection (attempt ${attempts + 1})...`, err?.message || err);
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await new Promise((resolve) => setTimeout(resolve, isServer ? 250 : 1000));
     }
   }
 
@@ -411,6 +422,12 @@ export const insertProject = async (name: string, description: string, userId: s
   return response.data!.insert_Voice_Studio_projects.returning[0];
 };
 
+/**
+ * @deprecated DO NOT USE directly: blind `_set: { blocks_json }` overwrites concurrent
+ * Timeline revisions, `aiMetadata`, and `projectAssetRegistry`.
+ * Use `/api/project/save-timeline` (optimistic CAS) or `/api/projects/update-blocks` (`patch`)
+ * backed by `src/server/project/project-blocks-persistence.ts`.
+ */
 export const UPDATE_PROJECT_BLOCKS = `
   mutation UpdateProjectBlocks($id: uuid!, $blocks_json: jsonb!) {
     update_Voice_Studio_projects_by_pk(

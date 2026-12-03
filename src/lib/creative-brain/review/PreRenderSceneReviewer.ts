@@ -84,8 +84,13 @@ export class PreRenderSceneReviewer {
   public static review(params: {
     compiledProject: CompiledCreativeProject;
     plan?: CreativeProductionPlan | null;
+    requestedDurationSec?: number;
     expectedBrandLogoUrl?: string;
     requireBrandLogoInClosingScene?: boolean;
+    sceneVisualAudits?: Record<
+      string,
+      { passed: boolean; hasBakedInText?: boolean; reason?: string; score?: number }
+    >;
   }): PreRenderReviewReport {
     const { compiledProject, plan } = params;
     const blockingIssues: PreRenderSceneIssue[] = [];
@@ -95,7 +100,11 @@ export class PreRenderSceneReviewer {
     const audioReport = auditCompiledAudioComposition({
       compiledProject,
       plan,
-      maxDurationDeviationSec: 1.05,
+      requestedDurationSec:
+        params.requestedDurationSec ??
+        compiledProject.requestedDurationSec ??
+        plan?.requestedDurationSec,
+      maxDurationDeviationSec: 1.0,
       requireAllPlannedVoiceovers: true,
     });
 
@@ -219,6 +228,27 @@ export class PreRenderSceneReviewer {
             recommendedAction: 'fix_logo_integration',
           });
         }
+      }
+
+      // Check scene visual plate vision audit results (if vision inspection ran)
+      const plateAudit = params.sceneVisualAudits?.[sc.sceneId];
+      if (
+        plateAudit &&
+        (!plateAudit.passed ||
+          plateAudit.hasBakedInText ||
+          (typeof plateAudit.score === 'number' && plateAudit.score < 6))
+      ) {
+        blockingIssues.push({
+          sceneNumber: sc.sceneNumber,
+          sceneId: sc.sceneId,
+          code: 'VISUAL_DEFECT_POLLUTED_PLATE',
+          severity: 'error',
+          message:
+            plateAudit.reason ||
+            `Scene #${sc.sceneNumber} visual plate failed quality inspection (baked-in text/blur or off-brief visual).`,
+          recommendedAction: 'regenerate_scene_visual',
+          elementIds: mediaEls.map((e) => e.id),
+        });
       }
     }
 

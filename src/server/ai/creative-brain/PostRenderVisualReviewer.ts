@@ -19,6 +19,16 @@ import type { PreRenderRepairAction } from '@/lib/creative-brain/review/PreRende
 import type { CreativeProductionPlan } from '@/lib/creative-brain/types';
 import { resolveFfmpegExecutable } from '@/server/audio/ProceduralAudioSynth';
 import { DeepInfraVisionProvider } from '@/server/providers/vision/DeepInfraVisionProvider';
+import type { CreativePlanContract } from '@/lib/creative-plan-contract';
+import {
+  buildApprovedTextRepairProposal,
+  buildDeterministicBlackFrameFinding,
+  localizePostRenderFinding,
+  type PostRenderFinding,
+  type PostRenderFrameEvidence,
+  type PostRenderReviewResult,
+  type PostRenderRepairProposal,
+} from '@/lib/post-render-quality';
 
 const execFileAsync = promisify(execFile);
 
@@ -54,6 +64,12 @@ export interface PostRenderVisualReviewReport {
   passed: boolean;
   visionExecuted: boolean;
   visionError?: string;
+  visionUsage?: {
+    calls: number;
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+  };
   technicalTelemetry: FfmpegVideoAudioTelemetry;
   contactSheetPath?: string;
   contactSheetDataUri?: string;
@@ -121,6 +137,130 @@ function parseEbur128Summary(stderr: string): { integratedLufs: number | null; t
 }
 
 export class PostRenderVisualReviewer {
+  /** Reviews frames sampled from the exact browser-exported Blob. */
+  public static async reviewFrameSamples(params: {
+    contactSheetDataUri: string;
+    durationSec?: number;
+    samples: Array<PostRenderFrameEvidence & { sceneId: string | null }>;
+    contract?: CreativePlanContract;
+    timelineItems?: Array<{ id: string; type: string; locked?: boolean; textStyle?: { fontSize?: number } }>;
+    skipVisionModel?: boolean;
+    visionProvider?: Pick<DeepInfraVisionProvider, 'reviewRenderedStoryboardFrames'>;
+    attempts?: number;
+    maxAttempts?: number;
+    triedFindingIds?: string[];
+    coverageComplete?: boolean;
+    omittedSceneIds?: string[];
+  }): Promise<PostRenderReviewResult> {
+    const attempts = Math.max(0, Math.min(2, Math.floor(params.attempts || 0)));
+    const maxAttempts = Math.max(0, Math.min(2, Math.floor(params.maxAttempts ?? 2)));
+    const findings: PostRenderFinding[] = [];
+    const mappedSceneIds = (params.contract?.scenes || [])
+      .filter((scene) => scene.timelineMapping?.items.length)
+      .map((scene) => scene.sceneId);
+    const sampledSceneIds = new Set(params.samples.map((sample) => sample.sceneId).filter((id): id is string => Boolean(id)));
+    const coverageComplete = params.coverageComplete ?? (mappedSceneIds.length > 0 && mappedSceneIds.every((id) => sampledSceneIds.has(id)));
+    const omittedSceneIds = params.omittedSceneIds || mappedSceneIds.filter((id) => !sampledSceneIds.has(id));
+    for (const sample of params.samples) {
+      const finding = buildDeterministicBlackFrameFinding(sample, params.contract);
+      if (finding) findings.push(finding);
+    }
+
+    const hasVision = !params.skipVisionModel && Boolean(
+      params.visionProvider || (process.env.DEEPINFRA_API_KEY && process.env.DEEPINFRA_API_KEY.length > 5)
+    );
+    let reason: string | undefined;
+    let visionCompleted = false;
+    if (hasVision && params.samples.length) {
+      try {
+        const provider = params.visionProvider || new DeepInfraVisionProvider();
+        const sceneSampleCounts = new Map<string, number>();
+        for (const sample of params.samples) {
+          if (sample.sceneId) sceneSampleCounts.set(sample.sceneId, (sceneSampleCounts.get(sample.sceneId) || 0) + 1);
+        }
+        const sceneSpecs = params.samples.map((sample, index) => {
+          const scene = sample.sceneId
+            ? params.contract?.scenes.find((entry) => entry.sceneId === sample.sceneId)
+            : undefined;
+          const sourceSceneId = scene?.sceneId || null;
+          const specSceneId = sourceSceneId && sceneSampleCounts.get(sourceSceneId) === 1
+            ? sourceSceneId
+            : `${sourceSceneId || 'unmapped'}__${sample.frameId}`;
+          return {
+            sceneNumber: index + 1,
+            sceneId: specSceneId,
+            sourceSceneId,
+            visualConcept: scene?.visualConcept || `Rendered frame at ${sample.timestampSec.toFixed(2)} seconds; no reliable scene instruction is mapped.`,
+            headlineText: undefined,
+            spokenScript: scene?.coreMessage || undefined,
+            hasBrandLogo: Boolean(scene?.assetDecisionIds.some((id) => /logo|brand/i.test(id))),
+            timestampSec: sample.timestampSec,
+          };
+        });
+        const vision = await provider.reviewRenderedStoryboardFrames({
+          contactSheetDataUri: params.contactSheetDataUri,
+          targetDurationSec: params.durationSec,
+          scenesSpec: sceneSpecs,
+        });
+        visionCompleted = Array.isArray(vision.sceneReviews) && vision.sceneReviews.length > 0;
+        if (!visionCompleted) reason = 'vision_returned_no_scene_reviews';
+        const allowed = new Map(sceneSpecs.map((spec, index) => [spec.sceneId, { sample: params.samples[index], spec }]));
+        for (const review of vision.sceneReviews || []) {
+          const context = allowed.get(review.sceneId);
+          if (!context) continue;
+          const { sample, spec } = context;
+          const categories: Array<{ active: boolean; category: PostRenderFinding['category']; severity: PostRenderFinding['severity']; explanation: string; observed: boolean }> = [
+            { active: review.blackOrEmptyFrame, category: 'black_frame', severity: 'critical', explanation: review.defectSummary || 'Rendered frame appears black or empty.', observed: true },
+            { active: review.clippedOrOverlappingText, category: 'text_clipping', severity: 'high', explanation: review.defectSummary || 'Rendered text is clipped or overlaps other content.', observed: true },
+            { active: review.logoIssue !== 'none', category: 'logo_issue', severity: 'high', explanation: `${review.logoIssue} logo issue: ${review.defectSummary || 'logo differs from the scene instruction.'}`, observed: true },
+            { active: review.irrelevantOrPollutedVisual, category: 'visual_mismatch', severity: 'medium', explanation: review.defectSummary || 'Rendered visual conflicts with the scene instruction.', observed: true },
+            { active: review.narrativeMismatch, category: 'visual_mismatch', severity: 'medium', explanation: review.defectSummary || 'Rendered frame does not clearly match its scene instruction.', observed: true },
+            { active: review.repetitiveMotifWithPreviousScene, category: 'creative_suggestion', severity: 'info', explanation: review.defectSummary || 'Adjacent scenes repeat a visual motif; this is a creative suggestion.', observed: false },
+          ];
+          for (const item of categories) {
+            if (!item.active) continue;
+            const finding = localizePostRenderFinding({
+              category: item.category,
+              severity: item.severity,
+              explanation: item.explanation,
+              confidence: Math.max(0.5, Math.min(0.95, (Number(review.visualQualityScore) || 5) / 10)),
+              sample,
+              contract: params.contract,
+              sceneId: spec.sourceSceneId,
+              observedDefect: item.observed,
+            });
+            if (!findings.some((existing) =>
+              existing.findingId === finding.findingId ||
+              (existing.category === finding.category && existing.sceneId === finding.sceneId && Math.abs(existing.timestampSec - finding.timestampSec) < 0.02)
+            )) findings.push(finding);
+          }
+        }
+      } catch (error: any) {
+        reason = error?.message || 'vision_review_failed';
+      }
+    } else {
+      reason = params.skipVisionModel ? 'vision_review_disabled' : 'vision_provider_unavailable';
+    }
+
+    const tried = new Set(params.triedFindingIds || []);
+    const repairProposals: PostRenderRepairProposal[] = findings
+      .filter((finding) => !tried.has(finding.findingId))
+      .map((finding) => buildApprovedTextRepairProposal(finding, (params.timelineItems || []) as any))
+      .filter((proposal): proposal is PostRenderRepairProposal => Boolean(proposal));
+    if (visionCompleted && !coverageComplete && !reason) reason = mappedSceneIds.length ? 'bounded_sample_omitted_scenes' : 'no_reliable_scene_mapping';
+    const status: PostRenderReviewResult['status'] = visionCompleted && coverageComplete ? 'reviewed' : 'partial';
+    return {
+      status,
+      reason,
+      visionExecuted: visionCompleted,
+      findings,
+      repairProposals: attempts >= maxAttempts ? [] : repairProposals.slice(0, maxAttempts - attempts),
+      omittedSceneIds,
+      attempts,
+      maxAttempts,
+    };
+  }
+
   public static async inspectAudioAndStreamTelemetry(
     videoPath: string,
     targetDurationSec?: number
@@ -147,23 +287,31 @@ export class PostRenderVisualReviewer {
     const technicalWarnings: string[] = [];
     if (!vStream.hasVideo) technicalWarnings.push('Rendered MP4 is missing a video stream.');
     if (!hasAudioStream) technicalWarnings.push('Rendered MP4 has no audio track.');
-    if (integratedLufs !== null && integratedLufs < -36) {
-      technicalWarnings.push(`Audio loudness too quiet (${integratedLufs} LUFS).`);
-    }
-    if (truePeakDbTp !== null && truePeakDbTp > -0.1) {
-      technicalWarnings.push(`Audio true peak approaches clipping (${truePeakDbTp} dBFS).`);
-    }
-    if (targetDurationSec && durationSec > 0 && Math.abs(durationSec - targetDurationSec) > 1.2) {
+    if (integratedLufs !== null && integratedLufs < -28) {
+      technicalWarnings.push(`Audio loudness too quiet (${integratedLufs} LUFS; minimum gate -28 LUFS).`);
+    } else if (integratedLufs !== null && (integratedLufs < -20.5 || integratedLufs > -12.0)) {
       technicalWarnings.push(
-        `MP4 duration (${durationSec.toFixed(2)}s) deviates from plan target (${targetDurationSec.toFixed(2)}s).`
+        `Audio mix loudness (${integratedLufs} LUFS) outside ideal -14 to -20 LUFS range (target -16 LUFS).`
+      );
+    }
+    if (truePeakDbTp !== null && truePeakDbTp > -0.5) {
+      technicalWarnings.push(`Audio true peak approaches clipping (${truePeakDbTp} dBFS; limit -0.5 dBTP).`);
+    }
+    const durationOutOfRange = Boolean(
+      targetDurationSec && durationSec > 0 && Math.abs(durationSec - targetDurationSec) > 1.0
+    );
+    if (durationOutOfRange && targetDurationSec) {
+      technicalWarnings.push(
+        `MP4 duration (${durationSec.toFixed(2)}s) deviates from requested target (${targetDurationSec.toFixed(2)}s) by ${Math.abs(durationSec - targetDurationSec).toFixed(2)}s.`
       );
     }
 
     const passedAudioTechnicalGate =
       vStream.hasVideo &&
       hasAudioStream &&
-      (integratedLufs === null || integratedLufs > -36) &&
-      (truePeakDbTp === null || truePeakDbTp <= 0.0);
+      !durationOutOfRange &&
+      (integratedLufs === null || integratedLufs >= -28) &&
+      (truePeakDbTp === null || truePeakDbTp <= -0.5);
 
     return {
       durationSec,
@@ -183,13 +331,21 @@ export class PostRenderVisualReviewer {
     videoPath: string;
     plan: CreativeProductionPlan;
     compiledProject?: CompiledCreativeProject | null;
+    requestedDurationSec?: number;
     outputContactSheetPath?: string;
     brandName?: string;
     skipVisionModel?: boolean;
   }): Promise<PostRenderVisualReviewReport> {
+    const targetDurationSec = Number(
+      params.requestedDurationSec ??
+        params.compiledProject?.requestedDurationSec ??
+        params.plan.requestedDurationSec ??
+        params.plan.totalDurationSec ??
+        30
+    );
     const technicalTelemetry = await this.inspectAudioAndStreamTelemetry(
       params.videoPath,
-      params.plan.totalDurationSec
+      targetDurationSec
     );
 
     const compiledScenes = params.compiledProject?.scenes || [];
@@ -306,7 +462,7 @@ export class PostRenderVisualReviewer {
       const review = await vision.reviewRenderedStoryboardFrames({
         contactSheetDataUri,
         brandName: params.brandName || params.plan.title,
-        targetDurationSec: params.plan.totalDurationSec,
+        targetDurationSec,
         scenesSpec: planScenes.map((s) => ({
           sceneNumber: s.sceneNumber,
           sceneId: s.sceneId,
@@ -338,16 +494,36 @@ export class PostRenderVisualReviewer {
       const failingSceneIds: string[] = [];
       const recommendedRepairsByScene: Record<string, PreRenderRepairAction> = {};
       for (const finding of sceneReviews) {
-        if (!finding.passed || finding.blackOrEmptyFrame || finding.logoIssue !== 'none' || finding.clippedOrOverlappingText) {
+        const defectText = finding.defectSummary || '';
+        const hasBakedInPollution =
+          finding.irrelevantOrPollutedVisual ||
+          finding.blackOrEmptyFrame ||
+          /hallucinat|gibberish|lorem|baked.?in|placeholder|blurred text|illegible|visual pollution|corrupt/i.test(
+            defectText
+          );
+        if (hasBakedInPollution && finding.recommendedAction !== 'regenerate_scene_visual') {
+          finding.recommendedAction = 'regenerate_scene_visual';
+        }
+        if (
+          !finding.passed ||
+          finding.blackOrEmptyFrame ||
+          finding.logoIssue !== 'none' ||
+          finding.clippedOrOverlappingText ||
+          finding.irrelevantOrPollutedVisual ||
+          hasBakedInPollution
+        ) {
+          finding.passed = false;
           failingSceneIds.push(finding.sceneId);
           recommendedRepairsByScene[finding.sceneId] =
-            finding.recommendedAction && finding.recommendedAction !== 'none'
-              ? finding.recommendedAction
-              : finding.logoIssue !== 'none'
-                ? 'fix_logo_integration'
-                : finding.clippedOrOverlappingText
-                  ? 'adjust_layout_typography'
-                  : 'regenerate_scene_visual';
+            hasBakedInPollution
+              ? 'regenerate_scene_visual'
+              : finding.recommendedAction && finding.recommendedAction !== 'none'
+                ? finding.recommendedAction
+                : finding.logoIssue !== 'none'
+                  ? 'fix_logo_integration'
+                  : finding.clippedOrOverlappingText
+                    ? 'adjust_layout_typography'
+                    : 'regenerate_scene_visual';
         }
       }
 
@@ -359,6 +535,7 @@ export class PostRenderVisualReviewer {
       return {
         passed: overallPassed,
         visionExecuted: true,
+        visionUsage: vision.getUsageStats(),
         technicalTelemetry,
         contactSheetPath: params.outputContactSheetPath ? sheetPath : undefined,
         contactSheetDataUri,

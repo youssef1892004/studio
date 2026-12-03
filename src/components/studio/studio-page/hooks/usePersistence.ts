@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { StudioBlock, TimelineItem } from "@/lib/types";
 import { structureTimelineData } from "@/lib/timeline-adapters";
+import { computeAiMetadataDelta } from "@/lib/timeline-revision";
+import { getProjectById } from "@/lib/graphql";
+import { parseConflictReconciliationState } from "../utils/projectLoading";
 import toast from "react-hot-toast";
 import type { StudioState } from "./useStudioState";
 
@@ -21,8 +24,13 @@ export function usePersistence(state: StudioState) {
   const {
     cards,
     videoTrackItems,
+    setVideoTrackItems,
+    videoRef,
     activePresetId,
+    setActivePresetId,
     manualLayerCount,
+    setManualLayerCount,
+    manualLayerCountRef,
     layersState,
     setLayersState,
     projectId,
@@ -32,17 +40,25 @@ export function usePersistence(state: StudioState) {
     lastSavedTimelineState,
     token,
     scenes,
+    setScenes,
     scenesRef,
     assetSlots,
+    setAssetSlots,
     assetSlotsRef,
     styleTokens,
+    setStyleTokens,
     styleTokensRef,
     aiMetadata,
+    setAiMetadata,
     aiMetadataRef,
+    setSchemaRevision,
     schemaRevisionRef,
+    timelineRevisionRef,
+    baselineAiMetadataRef,
   } = state;
 
   const [saveStatus, setSaveStatus] = useState<ProjectSaveStatus>("saved");
+  const timelineSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const getAuthToken = useCallback(() => {
     return token || (typeof window !== "undefined" ? localStorage.getItem("token") : null);
@@ -99,118 +115,242 @@ export function usePersistence(state: StudioState) {
     [projectId, getAuthToken, lastSavedCardsState],
   );
 
-  // 2. Timeline Persistence (videoTrackItems -> projects.blocks_json)
+  const reconcileConflictFromServer = useCallback(
+    async (conflictBody: { currentRevision?: number; latestBlocksJson?: any }) => {
+      let latestBlocksJson = conflictBody?.latestBlocksJson;
+      let currentRevision = conflictBody?.currentRevision;
+
+      if (!latestBlocksJson && projectId) {
+        const freshProject = await getProjectById(projectId).catch(() => null);
+        if (freshProject?.blocks_json) {
+          latestBlocksJson = freshProject.blocks_json;
+        }
+      }
+
+      if (!latestBlocksJson) return;
+
+      const reconciled = parseConflictReconciliationState({
+        currentRevision,
+        latestBlocksJson,
+      });
+
+      timelineRevisionRef.current = reconciled.timelineRevision;
+      baselineAiMetadataRef.current = reconciled.aiMetadata
+        ? JSON.parse(JSON.stringify(reconciled.aiMetadata))
+        : undefined;
+
+      videoRef.current = reconciled.items;
+      layersStateRef.current = reconciled.layers;
+      manualLayerCountRef.current = reconciled.layerCount;
+      scenesRef.current = reconciled.scenes || [];
+      assetSlotsRef.current = reconciled.assetSlots || {};
+      styleTokensRef.current = reconciled.styleTokens;
+      aiMetadataRef.current = reconciled.aiMetadata;
+      schemaRevisionRef.current = reconciled.schemaRevision || "2.0";
+
+      if (reconciled.activePresetId) {
+        setActivePresetId(reconciled.activePresetId);
+      }
+      setVideoTrackItems(reconciled.items);
+      setLayersState(reconciled.layers);
+      setManualLayerCount(reconciled.layerCount);
+      setScenes(reconciled.scenes || []);
+      setAssetSlots(reconciled.assetSlots || {});
+      setStyleTokens(reconciled.styleTokens);
+      setAiMetadata(reconciled.aiMetadata);
+      setSchemaRevision(reconciled.schemaRevision || "2.0");
+
+      lastSavedTimelineState.current = JSON.stringify({
+        items: reconciled.items,
+        layers: (reconciled.layers || []).map((l) => ({
+          id: l.id,
+          name: l.name,
+          type: l.type,
+          order: l.order,
+          isLocked: l.isLocked,
+          isVisible: l.isVisible,
+          isMuted: l.isMuted,
+        })),
+        scenes: reconciled.scenes || [],
+        assetSlots: reconciled.assetSlots || {},
+        styleTokens: reconciled.styleTokens,
+        aiMetadata: reconciled.aiMetadata,
+      });
+
+      setSaveStatus("saved");
+      toast.error(
+        "تم تحديث التايم لاين بأحدث نسخة محفوظة على الخادم لمنع الكتابة فوق تعديلات أحدث.",
+      );
+    },
+    [
+      projectId,
+      timelineRevisionRef,
+      baselineAiMetadataRef,
+      videoRef,
+      layersStateRef,
+      manualLayerCountRef,
+      scenesRef,
+      assetSlotsRef,
+      styleTokensRef,
+      aiMetadataRef,
+      schemaRevisionRef,
+      setActivePresetId,
+      setVideoTrackItems,
+      setLayersState,
+      setManualLayerCount,
+      setScenes,
+      setAssetSlots,
+      setStyleTokens,
+      setAiMetadata,
+      setSchemaRevision,
+      lastSavedTimelineState,
+    ],
+  );
+
+  // 2. Timeline Persistence (videoTrackItems -> projects.blocks_json with optimistic CAS)
   const saveTimeline = useCallback(
     async (
       itemsToSave: TimelineItem[],
       opts?: SaveTimelineOptions,
     ) => {
-      // [Safety Guard] Prevent Empty Saves (Wipe Protection) unless forced
-      const force = !!opts?.force;
-      const hasAnalyzedAssets =
-        Boolean(aiMetadataRef.current?.assetAnalyses) &&
-        Object.keys(aiMetadataRef.current?.assetAnalyses || {}).length > 0;
-      const hasCreativeBrainOrChat = Boolean(
-        aiMetadataRef.current?.creativeProductionPlan ||
-          aiMetadataRef.current?.compiledCreativeProject ||
-          aiMetadataRef.current?.classicDirectorPlan ||
-          aiMetadataRef.current?.classicDirectorProduction ||
-          aiMetadataRef.current?.creationChat
-      );
-      if (
-        !force &&
-        !itemsToSave.length &&
-        layersStateRef.current.length === 0 &&
-        (!scenesRef.current || scenesRef.current.length === 0) &&
-        !hasAnalyzedAssets &&
-        !hasCreativeBrainOrChat
-      ) {
-        console.warn(
-          "[Timeline Save] Skipped empty timeline save (Safety Guard)",
+      const runSingleSave = async () => {
+        // [Safety Guard] Prevent Empty Saves (Wipe Protection) unless forced
+        const force = !!opts?.force;
+        const hasAnalyzedAssets =
+          Boolean(aiMetadataRef.current?.assetAnalyses) &&
+          Object.keys(aiMetadataRef.current?.assetAnalyses || {}).length > 0;
+        const hasCreativeBrainOrChat = Boolean(
+          aiMetadataRef.current?.creativeProductionPlan ||
+            aiMetadataRef.current?.compiledCreativeProject ||
+            aiMetadataRef.current?.classicDirectorPlan ||
+            aiMetadataRef.current?.classicDirectorProduction ||
+            aiMetadataRef.current?.creationChat,
         );
-        return;
-      }
+        if (
+          !force &&
+          !itemsToSave.length &&
+          layersStateRef.current.length === 0 &&
+          (!scenesRef.current || scenesRef.current.length === 0) &&
+          !hasAnalyzedAssets &&
+          !hasCreativeBrainOrChat
+        ) {
+          console.warn(
+            "[Timeline Save] Skipped empty timeline save (Safety Guard)",
+          );
+          return;
+        }
 
-      // V2 / V2.1: Structure Data
-      const structuredData = structureTimelineData(
-        itemsToSave,
-        manualLayerCount,
-        activePresetId,
-        layersStateRef.current,
-        {
-          scenes: scenesRef.current,
-          assetSlots: assetSlotsRef.current,
-          styleTokens: styleTokensRef.current,
-          aiMetadata: aiMetadataRef.current,
-          schemaRevision: schemaRevisionRef.current,
-        },
-      );
-
-      // [Safety Guard] Schema Assertion
-      if (
-        structuredData.kind !== "projectData" ||
-        structuredData.version !== 2 ||
-        !Array.isArray(structuredData.layers)
-      ) {
-        setSaveStatus("error");
-        console.warn(
-          "[Timeline Save] Invalid timeline schema generated. Save aborted.",
-          structuredData,
-        );
-        if (opts?.silent) return;
-        throw new Error("Invalid timeline schema assertion failed");
-      }
-
-      console.log(
-        `[Persistence] Saving Timeline V2 (${structuredData.layers.length} layers, ${itemsToSave.length} clips, ${structuredData.scenes?.length || 0} scenes, ${Object.keys(structuredData.assetSlots || {}).length} slots)`,
-      );
-
-      // Sync back generated IDs/Layers to state so we permit them next time
-      const hasChanges =
-        structuredData.layers.length !== layersStateRef.current.length ||
-        structuredData.layers.some(
-          (l, i) => l.id !== layersStateRef.current[i]?.id,
+        // V2 / V2.1: Structure Data (omit full aiMetadata; send only changed delta keys)
+        const structuredData = structureTimelineData(
+          itemsToSave,
+          manualLayerCount,
+          activePresetId,
+          layersStateRef.current,
+          {
+            scenes: scenesRef.current,
+            assetSlots: assetSlotsRef.current,
+            styleTokens: styleTokensRef.current,
+            schemaRevision: schemaRevisionRef.current,
+          },
         );
 
-      if (hasChanges) {
-        setTimeout(() => setLayersState(structuredData.layers), 0);
-      }
-
-      const currentToken = getAuthToken();
-      const payloadString = JSON.stringify({
-        projectId: projectId,
-        blocksJson: structuredData,
-      });
-
-      // Browsers impose a strict 64KB limit on fetch requests with keepalive: true.
-      // If the payload exceeds 64KB, fetch immediately throws "TypeError: Failed to fetch".
-      // Therefore, keepalive is ONLY enabled when explicitly requested during unload AND payload <= 60KB.
-      const shouldKeepalive = Boolean(opts?.keepalive && payloadString.length < 60_000);
-
-      const fetchOptions: RequestInit = {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(currentToken ? { Authorization: `Bearer ${currentToken}` } : {}),
-        },
-        body: payloadString,
-      };
-
-      if (shouldKeepalive) {
-        fetchOptions.keepalive = true;
-      }
-
-      try {
-        setSaveStatus("saving");
-        const res = await fetch(`/api/project/save-timeline`, fetchOptions);
-
-        if (!res.ok) {
+        // [Safety Guard] Schema Assertion
+        if (
+          structuredData.kind !== "projectData" ||
+          structuredData.version !== 2 ||
+          !Array.isArray(structuredData.layers)
+        ) {
           setSaveStatus("error");
-          const errData = await res.json().catch(() => ({}));
-          console.warn("[Persistence] Timeline save failed:", res.status, errData);
+          console.warn(
+            "[Timeline Save] Invalid timeline schema generated. Save aborted.",
+            structuredData,
+          );
           if (opts?.silent) return;
-          throw new Error(errData.error || `HTTP ${res.status}`);
-        } else {
+          throw new Error("Invalid timeline schema assertion failed");
+        }
+
+        const expectedRevision = timelineRevisionRef.current;
+        const aiMetadataDelta = computeAiMetadataDelta(
+          baselineAiMetadataRef.current,
+          aiMetadataRef.current,
+        );
+
+        console.log(
+          `[Persistence] Saving Timeline V2 rev=${expectedRevision} (${structuredData.layers.length} layers, ${itemsToSave.length} clips, ${structuredData.scenes?.length || 0} scenes, ${Object.keys(structuredData.assetSlots || {}).length} slots)`,
+        );
+
+        // Sync back generated IDs/Layers to state so we permit them next time
+        const hasChanges =
+          structuredData.layers.length !== layersStateRef.current.length ||
+          structuredData.layers.some(
+            (l, i) => l.id !== layersStateRef.current[i]?.id,
+          );
+
+        if (hasChanges) {
+          setTimeout(() => setLayersState(structuredData.layers), 0);
+        }
+
+        const currentToken = getAuthToken();
+        const payloadString = JSON.stringify({
+          projectId: projectId,
+          blocksJson: structuredData,
+          expectedRevision,
+          ...(aiMetadataDelta ? { aiMetadataDelta } : {}),
+        });
+
+        const shouldKeepalive = Boolean(opts?.keepalive && payloadString.length < 60_000);
+
+        const fetchOptions: RequestInit = {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(currentToken ? { Authorization: `Bearer ${currentToken}` } : {}),
+          },
+          body: payloadString,
+        };
+
+        if (shouldKeepalive) {
+          fetchOptions.keepalive = true;
+        }
+
+        try {
+          setSaveStatus("saving");
+          const res = await fetch(`/api/project/save-timeline`, fetchOptions);
+
+          if (res.status === 409) {
+            const conflictData = await res.json().catch(() => ({}));
+            console.warn(
+              "[Persistence] Timeline revision conflict (409) — reconciling with latest server state:",
+              conflictData?.currentRevision,
+            );
+            await reconcileConflictFromServer(conflictData);
+            if (opts?.silent) return;
+            throw new Error("Timeline updated from newer server version (409 conflict reconciled).");
+          }
+
+          if (!res.ok) {
+            setSaveStatus("error");
+            const errData = await res.json().catch(() => ({}));
+            console.warn("[Persistence] Timeline save failed:", res.status, errData);
+            if (opts?.silent) return;
+            throw new Error(errData.error || `HTTP ${res.status}`);
+          }
+
+          const savedBody = await res.json().catch(() => ({}));
+          if (typeof savedBody?.revision === "number" && savedBody.revision >= 0) {
+            timelineRevisionRef.current = savedBody.revision;
+          } else {
+            timelineRevisionRef.current = expectedRevision + 1;
+          }
+
+          const nextBaselineMeta =
+            savedBody?.aiMetadata && typeof savedBody.aiMetadata === "object"
+              ? savedBody.aiMetadata
+              : aiMetadataRef.current;
+          baselineAiMetadataRef.current = nextBaselineMeta
+            ? JSON.parse(JSON.stringify(nextBaselineMeta))
+            : undefined;
+
           lastSavedTimelineState.current = JSON.stringify({
             items: itemsToSave,
             layers: structuredData.layers.map((l) => ({
@@ -228,20 +368,30 @@ export function usePersistence(state: StudioState) {
             aiMetadata: aiMetadataRef.current,
           });
           setSaveStatus("saved");
-          console.log("[Persistence] Timeline saved successfully!");
+          console.log(
+            `[Persistence] Timeline saved successfully! New rev=${timelineRevisionRef.current}`,
+          );
+        } catch (err: any) {
+          if (!String(err?.message || "").includes("409 conflict reconciled")) {
+            setSaveStatus("error");
+          }
+          console.warn("[Persistence] Timeline save transient failure:", err?.message || err);
+          if (opts?.silent) return;
+          throw err;
         }
-      } catch (err: any) {
-        setSaveStatus("error");
-        console.warn("[Persistence] Timeline save transient failure:", err?.message || err);
-        if (opts?.silent) return;
-        throw err;
-      }
+      };
+
+      // Serialize in-flight timeline saves in this tab so sequential edits/Undo/Redo pick up the latest revision
+      const queued = timelineSaveQueueRef.current.then(runSingleSave, runSingleSave);
+      timelineSaveQueueRef.current = queued.catch(() => {});
+      return queued;
     },
     [
       projectId,
       activePresetId,
       manualLayerCount,
       getAuthToken,
+      reconcileConflictFromServer,
       lastSavedTimelineState,
       layersStateRef,
       scenesRef,
@@ -249,6 +399,8 @@ export function usePersistence(state: StudioState) {
       styleTokensRef,
       aiMetadataRef,
       schemaRevisionRef,
+      timelineRevisionRef,
+      baselineAiMetadataRef,
       setLayersState,
     ],
   );

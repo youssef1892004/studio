@@ -15,6 +15,7 @@ export interface ImageGenerationOptions {
   width?: number;
   height?: number;
   n?: number;
+  signal?: AbortSignal;
 }
 
 export interface GeneratedImageResult {

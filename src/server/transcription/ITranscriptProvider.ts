@@ -41,11 +41,13 @@ export interface JobStatusResult {
 }
 
 export interface TranscribeOptions {
+  filePath?: string;
   fileBuffer?: Buffer;
   fileName?: string;
   mimeType?: string;
   language?: string;
   profile?: string;
+  signal?: AbortSignal;
 }
 
 export interface ITranscriptProvider {

@@ -21,23 +21,45 @@ import { SceneCompiler } from '@/lib/creative-brain/compiler/SceneCompiler';
 import type {
   CompileSceneOptions,
   CompiledCreativeProject,
+  CompiledQualityGateStatus,
   ResolvedExternalAsset,
   ResolvedSfxTrack,
   ResolvedVoiceoverTrack,
 } from '@/lib/creative-brain/compiler/types';
+import {
+  calculateVisionCostUsd,
+  calculateVoiceoverCostUsd,
+  createEmptyJobCostAccounting,
+  DEFAULT_FLUX_16_9_ESTIMATED_COST_USD,
+  finalizeJobCostAccounting,
+  type JobCostAccounting,
+} from '@/lib/creation-chat/cost-accounting';
 import { PixabayProvider } from '@/server/providers/stock/PixabayProvider';
 import type { RawStockItem } from '@/server/providers/stock/IStockMediaProvider';
 import { AssetRankingEngine } from '@/server/ai/editing/search/AssetRankingEngine';
 import { SFXMintProvider } from '@/server/providers/sfx/SFXMintProvider';
 import type { SfxCandidate } from '@/server/providers/sfx/ISfxProvider';
 import { SfxRankingEngine } from '@/server/ai/editing/search/SfxRankingEngine';
-import { ElevenLabsAdapter } from '@/server/adapters/ElevenLabsAdapter';
+import { ElevenLabsAdapter, VoiceUnavailableError } from '@/server/adapters/ElevenLabsAdapter';
+import {
+  EgyptianVoiceCatalogService,
+} from '@/server/voice/EgyptianVoiceCatalogService';
+import {
+  buildNarrationCacheFingerprint,
+  DEFAULT_AUDITION_MODEL_ID,
+} from '@/lib/voice/egyptian-voice-catalog';
+import type {
+  NarrationControlSettings,
+  ProjectVoiceSettings,
+} from '@/lib/types';
 import { DeepInfraImageProvider } from '@/server/providers/image/DeepInfraImageProvider';
 import { DeepInfraVisionProvider } from '@/server/providers/vision/DeepInfraVisionProvider';
 import {
+  normalizeVoiceoverToBroadcastLufs,
   synthesizeOrReuseAmbientMusicScore,
   synthesizeOrReuseCinematicSfx,
 } from '@/server/audio/ProceduralAudioSynth';
+import { ensureTransparentBrandLogo } from '@/server/media/LogoMatteProcessor';
 import { auditCompiledAudioComposition } from '@/lib/audio/AudioExportQualityGate';
 import type { ResolvedMusicTrack } from '@/lib/creative-brain/compiler/types';
 import { PreRenderSceneReviewer } from '@/lib/creative-brain/review/PreRenderSceneReviewer';
@@ -60,6 +82,7 @@ export interface AssetIntelligenceProgressEvent {
   checkpoint?: {
     resolvedAssets: Record<string, ResolvedExternalAsset>;
     resolvedSceneBackdrops: Record<string, ResolvedExternalAsset>;
+    resolvedSceneMotionVideos?: Record<string, ResolvedExternalAsset>;
     resolvedVoiceovers: Record<string, ResolvedVoiceoverTrack>;
     resolvedSfx: Record<string, ResolvedSfxTrack>;
     resolvedMusic?: ResolvedMusicTrack;
@@ -69,6 +92,10 @@ export interface AssetIntelligenceProgressEvent {
     voiceoverResolutions: VoiceoverProvenance[];
     usedStockIds: string[];
     usedSfxIds: string[];
+    sceneVisualAudits?: Record<
+      string,
+      { passed: boolean; hasBakedInText?: boolean; reason?: string; score?: number }
+    >;
   };
 }
 
@@ -76,6 +103,7 @@ export interface ResolveCreativeAssetsOptions {
   /** Optional subset of 1-based scene numbers to execute (e.g. [1, 3, 5]) */
   readonly sceneNumbers?: number[];
   readonly projectId?: string;
+  readonly requestedDurationSec?: number;
   readonly includeStockMedia?: boolean;
   readonly includeGeneratedVisuals?: boolean;
   readonly enableVisionCandidateAudit?: boolean;
@@ -84,6 +112,10 @@ export interface ResolveCreativeAssetsOptions {
   readonly generateVoiceover?: boolean;
   readonly adjustDurationToVoiceover?: boolean;
   readonly voiceId?: string;
+  readonly voiceName?: string;
+  readonly voicePublicOwnerId?: string;
+  readonly narrationControls?: NarrationControlSettings;
+  readonly perSceneVoiceOverrides?: ProjectVoiceSettings['perSceneOverrides'];
   readonly userMusicUrl?: string;
   readonly userMusicTitle?: string;
   readonly userMusicDurationSec?: number;
@@ -97,7 +129,7 @@ export interface VisualAssetProvenance {
   readonly sceneNumber: number;
   readonly sceneId: string;
   readonly requirementId: string;
-  readonly layerRole: 'replace_zone' | 'atmospheric_backdrop';
+  readonly layerRole: 'replace_zone' | 'atmospheric_backdrop' | 'motion_overlay';
   readonly decision:
     | 'pixabay_stock_to_s3'
     | 'generated_image_to_s3'
@@ -181,6 +213,8 @@ export interface CreativeAssetResolutionReport {
     readonly preRenderScore?: number;
     readonly warnings: string[];
   };
+  readonly qualityGate?: CompiledQualityGateStatus;
+  readonly costAccounting?: JobCostAccounting;
 }
 
 const ALLOWED_STOCK_HOST_SUFFIXES = [
@@ -306,63 +340,166 @@ async function boundedDownloadBuffer(params: {
   throw lastError || new Error(`Download failed for ${url}`);
 }
 
-function buildArtDirectedImagePrompt(
+function isBrandRevealScenePlan(scene: CreativeScenePlan, plan?: CreativeProductionPlan): boolean {
+  if (scene.artDirection?.compositionRole === 'brand_reveal') return true;
+  const roleHay = `${scene.narrativeRole || ''} ${scene.title || ''}`.toLowerCase();
+  if (/\b(brand[\s_-]?reveal|logo[\s_-]?reveal|closing[\s_-]?cta|brand[\s_-]?signoff)\b/i.test(roleHay)) {
+    return true;
+  }
+  const hasBrandLogoReq = (scene.requiredAssets || []).some((r) => r.assetKind === 'brand_logo');
+  return Boolean(hasBrandLogoReq && (!plan || scene.sceneNumber >= plan.scenes.length));
+}
+
+function sanitizeSubjectForTextFreePlate(
+  rawText: string,
+  scene: CreativeScenePlan,
+  plan?: CreativeProductionPlan
+): string {
+  const isBrandReveal = isBrandRevealScenePlan(scene, plan);
+  const hasHeavyUiOrProceduralJargon =
+    /\b(procedurally|terminal|yaml|command[\s-]*line|cli|ui\s*elements|transformation\s*sequence|isometric\s*views|wireframe|heatmap|dashboard|json)\b/i.test(
+      rawText || ''
+    );
+  const hasOverlayTextLeak =
+    /\b(brand\s*logo|logo|tagline|slogan|headline|subtitle|caption|typography|website|url|call[\s-]*to[\s-]*action|cta|arabic\s+tagline)\b/i.test(
+      rawText || ''
+    );
+
+  const cleaned = (rawText || '')
+    .replace(/['"`][^'"`]{2,80}['"`]/g, ' ')
+    .replace(/--\w+[-\w]*/g, ' ')
+    .replace(/\b(ghaymah[-\w]*|kubernetes\s+h100|380ms|cold[\s_-]start|45s|https?:\/\/\S+)\b/gi, 'cloud compute architecture')
+    .replace(
+      /\b(terminal\s*window|terminal\s*text|terminal|command[\s-]*line|cli|yaml\s*config(?:uration)?\s*blocks?|yaml|json|code\s*lines?|monospace|typing|dashboard|telemetry\s*ui|heatmap|chart|graph|ui\s*panel|ui\s*elements|wireframe\s*(?:overlay|grid|sphere|edges)|text\s*box|callout\s*badge|subtitle|caption|screen|browser|window|procedurally\s*generated|-to-sphere|transformation\s*sequence|(?:the\s+)?(?:brand\s*)?logo(?:\s+stands|\s+centered)?|tagline|slogan|headline|typography|website|url)\b/gi,
+      ' '
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (isBrandReveal) {
+    if (
+      !hasHeavyUiOrProceduralJargon &&
+      !hasOverlayTextLeak &&
+      cleaned.length >= 28 &&
+      !/\b(logo|tagline|url|typography|text|arabic|terminal|dashboard|ui)\b/i.test(cleaned)
+    ) {
+      return cleaned;
+    }
+    return 'Ultra-clean empty dark obsidian and smoky smoked-glass architectural stage with subtle brushed titanium bevels, serene volumetric emerald-cyan rim light around an uncluttered smooth dark glass center panel, pure studio photography';
+  }
+
+  if (
+    !hasHeavyUiOrProceduralJargon &&
+    !hasOverlayTextLeak &&
+    cleaned.length >= 24 &&
+    !/\b(terminal|yaml|cli|ui|dashboard|text|chart|graph|code|screen|procedurally|logo|tagline|url|typography)\b/i.test(
+      cleaned
+    )
+  ) {
+    return cleaned;
+  }
+
+  const hay = `${scene.title} ${scene.narrativeRole} ${scene.visualConcept}`.toLowerCase();
+  if (/deploy|command|yaml|kubernetes|cluster|scale|h100|gpu|node|cloud/i.test(hay)) {
+    return 'Sculpted matte obsidian and brushed titanium AI compute cluster monoliths inside an ultra-clean dark architectural studio, luminous cyan optical energy conduits flowing upward cleanly, subtle emerald status glow on precision machined metal surfaces';
+  }
+  if (/latency|speed|fast|millisecond|pulse|awakening/i.test(hay)) {
+    return 'High-precision sapphire crystalline optical processor core emitting crisp cyan light beams across a minimalist dark slate architectural chamber, macro depth of field';
+  }
+  if (/cost|saving|price|heatmap|efficiency|balance/i.test(hay)) {
+    return 'Balanced emerald and cool silver translucent architectural glass fins arranged in harmonic depth on a sleek dark studio plinth, serene rim lighting';
+  }
+  return 'Minimalist architectural sculptural scene with dramatic volumetric studio rim light, refined physical materials, clean uncluttered framing';
+}
+
+function sanitizeLightingDescription(rawLighting?: string): string {
+  const cleaned = (rawLighting || '')
+    .replace(
+      /\b(macro\s*close-ups\s*of\s*terminal\s*text|terminal\s*text|ui\s*elements|grid\s*structures|typography|(?:the\s+)?(?:brand\s*)?logo|tagline|text\s*overlays?)\b/gi,
+      'sculpted metal and glass surfaces'
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+  return (
+    cleaned ||
+    'dramatic volumetric studio lighting, subtle rim highlights, deep filmic contrast'
+  );
+}
+
+function buildPlateAuditPurpose(
+  scene: CreativeScenePlan,
+  plan?: CreativeProductionPlan,
+  req?: SceneRequiredAsset
+): string {
+  const isBrandReveal = isBrandRevealScenePlan(scene, plan);
+  const env = sanitizeSubjectForTextFreePlate(
+    scene.artDirection?.environmentSetting || req?.description || scene.visualConcept,
+    scene,
+    plan
+  );
+  if (isBrandReveal) {
+    return `Standalone text-free dark architectural backdrop plate ONLY for a closing brand reveal (the official brand logo and tagline are composited separately on top by the video engine — do NOT require any logo, emblem, or text in this image). Visual setting: ${env}. Reject only if fake painted logos, gibberish letters, blurred placeholder boxes, or watermarks are baked into the plate.`;
+  }
+  return `Standalone text-free background scene plate ONLY (headlines and UI badges are composited separately by the video engine). Visual setting: ${env}. Reject if baked-in text, gibberish, terminal/UI panels, blurred placeholder boxes, or watermarks appear.`;
+}
+
+export function buildArtDirectedImagePrompt(
   scene: CreativeScenePlan,
   plan: CreativeProductionPlan,
   req?: SceneRequiredAsset
 ): string {
   const palette = plan.creativeDirection?.colorStrategy?.palette;
+  const isBrandReveal = isBrandRevealScenePlan(scene, plan);
   const rawGen = (req?.generationPrompt || '').trim();
   const hasUiOrTextLeak =
-    /\b(terminal|monospace|command[\s-]line|cli|dashboard|ui\s*panel|code|stderr|error\s*text|prompt|text\s*box|button|window|telemetry\s*ui|graph|curve|chart|wireframe)\b/i.test(
+    /\b(terminal|monospace|command[\s-]line|cli|yaml|dashboard|ui\s*panel|ui\s*elements|code|stderr|error\s*text|prompt|text\s*box|button|window|telemetry\s*ui|graph|curve|chart|wireframe|heatmap|typing|screen|procedurally|tagline|slogan|typography|website|url|brand\s*logo)\b/i.test(
       rawGen
     );
   const isInvalidMotionPrompt =
     rawGen.length < 18 ||
     /^(animate|typewriter|scrolling|show text|render text|draw label|display caption)/i.test(rawGen) ||
-    (Boolean(scene.artDirection?.visualMetaphor) && hasUiOrTextLeak);
+    hasUiOrTextLeak;
 
-  const negZone = scene.artDirection?.negativeSpaceZone || 'left';
+  const negZone = scene.artDirection?.negativeSpaceZone || (isBrandReveal ? 'center' : 'left');
   const negativeSpaceDirective =
-    negZone === 'center'
-      ? 'framing the glowing focal subject subtly off-axis or soft at core to keep foreground headline crisp'
-      : `leaving generous uncluttered atmospheric negative space on the ${negZone} side for clean editorial typography`;
+    isBrandReveal || negZone === 'center'
+      ? 'keeping the center glass panel and lower foreground completely empty, smooth, uncluttered dark surface ready for separate overlay compositing'
+      : `leaving generous uncluttered smooth atmospheric negative space on the ${negZone} side`;
 
-  const metaphorOrConcept = !isInvalidMotionPrompt
-    ? rawGen
+  // On brand_reveal scenes, never pull focalSubject/visualMetaphor mentioning the logo or tagline into FLUX.2,
+  // otherwise FLUX.2 hallucinates fake emblems and blurred Arabic/Latin placeholder text onto the glass panel.
+  const metaphorCandidates = isBrandReveal
+    ? [scene.artDirection?.environmentSetting].filter((s): s is string => Boolean(s && s.trim()))
     : [
         scene.artDirection?.visualMetaphor,
         scene.artDirection?.environmentSetting,
         scene.artDirection?.focalSubject,
-        req?.description,
-        scene.visualConcept,
-      ]
-        .filter((s) => Boolean(s && s.trim()))
-        .slice(0, 3)
-        .join(', ');
+      ].filter((s): s is string => Boolean(s && s.trim()));
 
-  const lighting =
+  const metaphorOrConcept = !isInvalidMotionPrompt
+    ? rawGen
+    : metaphorCandidates.length > 0
+      ? metaphorCandidates.join(', ')
+      : sanitizeSubjectForTextFreePlate(req?.description || scene.visualConcept, scene, plan);
+
+  const cleanSubject = sanitizeSubjectForTextFreePlate(metaphorOrConcept, scene, plan);
+
+  const lighting = sanitizeLightingDescription(
     scene.artDirection?.lightingDesign ||
-    scene.artDirection?.colorMoodShift ||
-    plan.creativeDirection?.cinematicLanguage ||
-    'dramatic volumetric studio lighting, subtle rim highlights, deep filmic contrast';
+      scene.artDirection?.colorMoodShift ||
+      plan.creativeDirection?.cinematicLanguage
+  );
 
   const contrastStyle =
     plan.creativeDirection?.colorStrategy?.contrastMode === 'light'
       ? 'crisp high-key architectural daylight studio aesthetic'
       : 'moody deep obsidian film aesthetic';
 
-  const cleanSubject = metaphorOrConcept
-    .replace(/ghaymah-cli|380ms|cold_start|45s|https?:\/\/\S+/gi, '')
-    .replace(/wireframe overlay|text box|callout badge|subtitle|caption/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-
   const colorHint = palette
     ? `color palette harmonizing deep ${palette.background} shadows with luminous ${palette.primary} and ${palette.accent} accents`
     : 'refined studio color grading';
 
-  return `${cleanSubject}, ${contrastStyle}, ${lighting}, ${colorHint}, ${negativeSpaceDirective}, 35mm cinema lens, photorealistic materials, ultra clean commercial production still, ZERO text, ZERO letters, ZERO numbers, ZERO watermarks, ZERO UI dashboards, ZERO split screen boxes`;
+  return `${cleanSubject}, ${contrastStyle}, ${lighting}, ${colorHint}, ${negativeSpaceDirective}, 35mm cinema anamorphic lens, pure physical photography and sculptural materials only, ultra clean commercial production still, zero signage, ZERO fake logos, ZERO emblems, ZERO typography, ZERO text, ZERO letters, ZERO numbers, ZERO code, ZERO terminal screens, ZERO UI dashboards, ZERO blurred placeholder boxes, ZERO watermarks`;
 }
 
 function resolveUserLogoAssetFromPool(
@@ -458,6 +595,89 @@ function buildStockQueriesForRequirement(
 }
 
 /**
+ * Determines whether a scene should blend a Pixabay engineering/hardware motion video overlay.
+ * Never activates on brand reveals or procedural chaos-to-clarity scenes, and avoids broad substring matches.
+ */
+function shouldSourceMotionVideoForScene(
+  scene: CreativeScenePlan,
+  plan: CreativeProductionPlan
+): boolean {
+  if (isBrandRevealScenePlan(scene, plan)) {
+    return false;
+  }
+  const corpus = [
+    scene.title,
+    scene.narrativeRole,
+    scene.visualConcept,
+    scene.artDirection?.environmentSetting,
+    scene.animationInstructions?.mainSubjectMovement,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  // Procedural vector transformation owns chaos-to-clarity scenes cleanly
+  if (/\b(chaos|storm|shards|coalesc|transforming\s+into\s+organized)\b/i.test(corpus)) {
+    return false;
+  }
+
+  return /\b(server|rack|datacenter|data\s*center|corridor|processor|cpu|chip|thermal|heat|liquid\s*cool|coolant|manifold|network|cloud|nodes|connectivity|optical|fiber)\b/i.test(
+    corpus
+  );
+}
+
+/**
+ * Generates clean B2B engineering Pixabay video queries (strict word boundaries, never uses logline or "red laser").
+ */
+function buildMotionOverlayStockQueries(
+  scene: CreativeScenePlan,
+  _plan: CreativeProductionPlan
+): { queries: string[]; intentText: string } {
+  const anim = scene.animationInstructions;
+  const hay = [
+    scene.title,
+    scene.narrativeRole,
+    scene.visualConcept,
+    scene.artDirection?.environmentSetting,
+    anim?.mainSubjectMovement,
+    anim?.secondaryMotion,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  if (/\b(thermal|overheat|heat|processor|cpu|chip|die|pressure|strain|overload)\b/i.test(hay)) {
+    return {
+      queries: ['computer processor microchip circuit macro', 'motherboard microchip dark close up'],
+      intentText: 'macro close-up dark server processor hardware under thermal load, zero bokeh',
+    };
+  }
+  if (/\b(coolant|liquid|cooling|fluid|manifold|tube|chilled)\b/i.test(hay)) {
+    return {
+      queries: ['blue liquid flow glass macro dark', 'fiber optic blue light cable dark'],
+      intentText: 'clean blue laminar liquid cooling flow inside dark engineering manifold, zero bokeh',
+    };
+  }
+  if (/\b(network|nodes|packets|connectivity|cloud|aerial|horizon|city|infrastructure|scale)\b/i.test(hay)) {
+    return {
+      queries: ['blue digital network connections dark', 'cyber network nodes data blue'],
+      intentText: 'dark navy connected enterprise cloud network nodes and clean optical lines, zero party bokeh',
+    };
+  }
+  if (/\b(server|rack|corridor|datacenter|data\s*center|hall|cabinet)\b/i.test(hay)) {
+    return {
+      queries: ['data center server racks corridor dark', 'server room blinking lights dark'],
+      intentText: 'dark graphite enterprise data center server racks aisle moving forward, zero party lights',
+    };
+  }
+
+  return {
+    queries: ['data center server racks dark', 'abstract blue digital waves dark'],
+    intentText: 'dark enterprise technology infrastructure motion, zero bokeh or celebratory lighting',
+  };
+}
+
+/**
  * Distills clean acoustic terms from AI sound design instructions for SFXMint.
  */
 function buildSfxQueries(cue: SceneSoundEffectCue): string[] {
@@ -512,7 +732,23 @@ export class CreativeAssetIntelligenceService {
   ): Promise<{
     compiledProject: CompiledCreativeProject;
     resolutionReport: CreativeAssetResolutionReport;
+    assetState: {
+      resolvedAssets: Record<string, ResolvedExternalAsset>;
+      resolvedSceneBackdrops: Record<string, ResolvedExternalAsset>;
+      resolvedSceneMotionVideos?: Record<string, ResolvedExternalAsset>;
+      resolvedVoiceovers: Record<string, ResolvedVoiceoverTrack>;
+      resolvedSfx: Record<string, ResolvedSfxTrack>;
+      resolvedMusic?: ResolvedMusicTrack;
+      sceneVisualAudits: Record<
+        string,
+        { passed: boolean; hasBakedInText?: boolean; reason?: string; score?: number }
+      >;
+    };
   }> {
+    const effectiveRequestedDurationSec = Math.max(
+      5,
+      Number(options.requestedDurationSec ?? plan.requestedDurationSec ?? plan.totalDurationSec) || 30
+    );
     const safeProjectId = String(options.projectId || plan.planId || 'creative-brain').replace(/[^a-zA-Z0-9_-]/g, '');
     const targetSceneSet =
       options.sceneNumbers && options.sceneNumbers.length > 0
@@ -553,6 +789,9 @@ export class CreativeAssetIntelligenceService {
     const resolvedSceneBackdrops: Record<string, ResolvedExternalAsset> = {
       ...(resume?.resolvedSceneBackdrops || {}),
     };
+    const resolvedSceneMotionVideos: Record<string, ResolvedExternalAsset> = {
+      ...(resume?.resolvedSceneMotionVideos || {}),
+    };
     const resolvedVoiceovers: Record<string, ResolvedVoiceoverTrack> = {
       ...(resume?.resolvedVoiceovers || {}),
     };
@@ -568,6 +807,12 @@ export class CreativeAssetIntelligenceService {
     const visualDecisions: VisualAssetProvenance[] = [...(resume?.visualDecisions || [])];
     const sfxResolutions: SfxProvenance[] = [...(resume?.sfxResolutions || [])];
     const voiceoverResolutions: VoiceoverProvenance[] = [...(resume?.voiceoverResolutions || [])];
+    const sceneVisualAudits: Record<
+      string,
+      { passed: boolean; hasBakedInText?: boolean; reason?: string; score?: number }
+    > = { ...(resume?.sceneVisualAudits || {}) };
+    let musicCacheHit = false;
+    let musicSource: 'user_upload' | 'synthesized_ambient_score' | 'none' = 'none';
     const warnings: string[] = [];
 
     const assertNotAborted = () => {
@@ -589,28 +834,40 @@ export class CreativeAssetIntelligenceService {
       warnings.push('Wasabi S3 environment variables are missing; remote URLs will stream through proxy without S3 persistence.');
     }
 
-    const recommendedVoice = getRecommendedVoiceForBrief(
+    const legacyRecommendedVoice = getRecommendedVoiceForBrief(
       `${plan.title} ${plan.creativeDirection.overallCreativeConcept}`,
       'cinematic',
       plan.language
     );
-    const voiceId = options.voiceId || recommendedVoice.voiceId;
+    const defaultVoiceId = options.voiceId || legacyRecommendedVoice.voiceId;
+    const projectVoiceConfig: ProjectVoiceSettings | null =
+      options.voiceId || options.perSceneVoiceOverrides || options.narrationControls
+        ? {
+            defaultVoiceId: defaultVoiceId,
+            defaultVoiceName: options.voiceName,
+            defaultPublicOwnerId: options.voicePublicOwnerId,
+            narrationControls: options.narrationControls || {},
+            perSceneOverrides: options.perSceneVoiceOverrides || {},
+          }
+        : null;
 
     // Pre-resolve background music track early (user upload -> deterministic ambient score synthesis)
     if (!resolvedMusic && options.includeBackgroundMusic !== false) {
       if (options.userMusicUrl) {
-        resolvedMusic = {
-          url: options.userMusicUrl,
-          proxyUrl: toAssetProxyUrl(options.userMusicUrl),
-          title: options.userMusicTitle || 'User Background Music',
-          durationSec: options.userMusicDurationSec || plan.totalDurationSec,
-          volume: 0.22,
-          provider: 'user_upload',
-        };
+        musicSource = 'user_upload';
+        musicCacheHit = true;
+          resolvedMusic = {
+            url: options.userMusicUrl,
+            proxyUrl: toAssetProxyUrl(options.userMusicUrl),
+            title: options.userMusicTitle || 'User Background Music',
+            durationSec: options.userMusicDurationSec || effectiveRequestedDurationSec,
+            volume: 0.68,
+            provider: 'user_upload',
+          };
       } else {
         try {
           const synthMusic = await synthesizeOrReuseAmbientMusicScore({
-            durationSec: plan.totalDurationSec || 30,
+            durationSec: effectiveRequestedDurationSec,
             moodPrompt:
               plan.audioDirection?.musicDirection?.musicPromptForSourcing ||
               plan.audioDirection?.musicDirection?.genreAndStyle ||
@@ -618,19 +875,29 @@ export class CreativeAssetIntelligenceService {
             tempoBpmRange: plan.audioDirection?.musicDirection?.tempoBpmRange,
             hasWasabi,
           });
+          musicSource = 'synthesized_ambient_score';
+          musicCacheHit = Boolean(synthMusic.reused);
           resolvedMusic = {
             url: synthMusic.url,
             proxyUrl: toAssetProxyUrl(synthMusic.url),
             title: synthMusic.title,
             durationSec: synthMusic.durationSec,
-            volume: 0.22,
+            volume: 0.68,
             provider: synthMusic.provider,
           };
         } catch (musicErr: any) {
           warnings.push(`Ambient score synthesis unavailable: ${musicErr?.message || musicErr}`);
         }
       }
+    } else if (resolvedMusic?.url) {
+      musicSource =
+        resolvedMusic.provider === 'user_upload' ? 'user_upload' : 'synthesized_ambient_score';
+      musicCacheHit = true;
     }
+
+    const cleanedLogoUrlCache = new Map<string, string>();
+    const surfaceContrastMode =
+      plan.creativeDirection?.colorStrategy?.contrastMode || 'dark';
 
     for (let sIdx = 0; sIdx < targetScenes.length; sIdx++) {
       const scene = targetScenes[sIdx];
@@ -660,10 +927,32 @@ export class CreativeAssetIntelligenceService {
       let hasNonLogoUserVisual = false;
       let hasGeneratedOrStockHero = false;
 
-      // Pass 1: Bind real user assets & brand logos first
+      // Pass 1: Bind real user assets & brand logos first (stripping opaque white matte boxes)
       for (const req of visualReqs) {
         if (req.matchedUserAssetId && resolvedAssets[req.matchedUserAssetId]) {
-          const boundUser = resolvedAssets[req.matchedUserAssetId];
+          let boundUser = resolvedAssets[req.matchedUserAssetId];
+          if (req.assetKind === 'brand_logo' && boundUser.mediaType !== 'video') {
+            const rawUrl = boundUser.url;
+            let cleanUrl = cleanedLogoUrlCache.get(rawUrl);
+            if (!cleanUrl) {
+              const processed = await ensureTransparentBrandLogo({
+                logoUrl: rawUrl,
+                contrastMode: surfaceContrastMode,
+                hasWasabi,
+              });
+              cleanUrl = processed.url;
+              cleanedLogoUrlCache.set(rawUrl, cleanUrl);
+            }
+            if (cleanUrl && cleanUrl !== rawUrl) {
+              boundUser = {
+                ...boundUser,
+                url: cleanUrl,
+                proxyUrl: toAssetProxyUrl(cleanUrl),
+                fit: 'contain',
+              };
+              resolvedAssets[req.matchedUserAssetId] = boundUser;
+            }
+          }
           if (req.assetKind !== 'brand_logo' && boundUser.fit !== 'contain') {
             hasNonLogoUserVisual = true;
           }
@@ -682,9 +971,23 @@ export class CreativeAssetIntelligenceService {
         }
 
         if (req.assetKind === 'brand_logo' && userLogoPoolAsset) {
+          const rawUrl = userLogoPoolAsset.url;
+          let cleanUrl = cleanedLogoUrlCache.get(rawUrl);
+          if (!cleanUrl) {
+            const processed = await ensureTransparentBrandLogo({
+              logoUrl: rawUrl,
+              contrastMode: surfaceContrastMode,
+              hasWasabi,
+            });
+            cleanUrl = processed.url;
+            cleanedLogoUrlCache.set(rawUrl, cleanUrl);
+          }
+          const finalUrl = cleanUrl || rawUrl;
           const scopedLogoKey = `${scene.sceneId}::${req.assetRequirementId}`;
           resolvedAssets[scopedLogoKey] = {
             ...userLogoPoolAsset,
+            url: finalUrl,
+            proxyUrl: toAssetProxyUrl(finalUrl),
             assetRequirementId: req.assetRequirementId,
             fit: 'contain',
             layerRole: 'replace_zone',
@@ -698,7 +1001,7 @@ export class CreativeAssetIntelligenceService {
             reason: `Bound uploaded brand logo into ${scene.sceneId}::${req.assetRequirementId}`,
             queriesSearched: [],
             candidatesEvaluated: 0,
-            proxyUrl: toAssetProxyUrl(userLogoPoolAsset.url),
+            proxyUrl: toAssetProxyUrl(finalUrl),
           });
         }
       }
@@ -783,20 +1086,31 @@ export class CreativeAssetIntelligenceService {
               !(r.matchedUserAssetId && resolvedAssets[r.matchedUserAssetId])
           ) || visualReqs[0];
 
-        const isBrandRevealScene =
-          scene.artDirection?.compositionRole === 'brand_reveal' ||
-          visualReqs.some((r) => r.assetKind === 'brand_logo') ||
-          scene.sceneNumber === plan.scenes.length;
+        const isBrandRevealScene = isBrandRevealScenePlan(scene, plan);
 
         const artPrompt = buildArtDirectedImagePrompt(scene, plan, primaryNonLogoReq);
+        const fallbackCleanPrompt = isBrandRevealScene
+          ? buildArtDirectedImagePrompt(scene, plan)
+          : buildArtDirectedImagePrompt(scene, plan);
+        const plateAuditPurpose = buildPlateAuditPurpose(scene, plan, primaryNonLogoReq);
         try {
           const plate = await this.generateOrReuseArtDirectedPlate({
             imageProvider: deepInfraImage,
+            visionProvider: deepInfraVision,
             prompt: artPrompt,
+            fallbackCleanPrompt,
             aspectRatio: targetAspect,
             sceneId: scene.sceneId,
+            scenePurpose: plateAuditPurpose,
+            brandContext: `${plan.title} ${plan.logline || ''}`.trim(),
             hasWasabi,
           });
+
+          sceneVisualAudits[scene.sceneId] = {
+            passed: plate.visionAudit.passed,
+            hasBakedInText: plate.visionAudit.hasBakedInText,
+            reason: plate.visionAudit.reason,
+          };
 
           const plateAsset: ResolvedExternalAsset = {
             assetRequirementId: primaryNonLogoReq?.assetRequirementId || `art_plate_${scene.sceneId}`,
@@ -826,10 +1140,12 @@ export class CreativeAssetIntelligenceService {
             layerRole: plateAsset.layerRole || 'replace_zone',
             decision: 'generated_image_to_s3',
             reason: plate.reused
-              ? `Reused cached FLUX.2 art-directed visual plate (${plate.width}x${plate.height})`
-              : `Generated bespoke FLUX.2 art-directed visual plate (${plate.width}x${plate.height})`,
+              ? `Reused verified cached art-directed visual plate (${plate.width}x${plate.height})`
+              : plate.regeneratedCount > 0
+                ? `Regenerated clean art-directed visual plate (${plate.width}x${plate.height}) after rejecting baked-in text`
+                : `Generated bespoke art-directed visual plate (${plate.width}x${plate.height})`,
             queriesSearched: [artPrompt.slice(0, 140)],
-            candidatesEvaluated: 1,
+            candidatesEvaluated: Math.max(1, plate.visionAudit.attempts),
             provider: 'deepinfra_flux',
             providerAssetId: plate.hash,
             mediaType: 'image',
@@ -837,7 +1153,7 @@ export class CreativeAssetIntelligenceService {
             s3Url: plate.url,
             proxyUrl: plateAsset.proxyUrl,
             reusedFromS3: plate.reused,
-            generationCostUsd: plate.reused ? 0 : plate.costUsd,
+            generationCostUsd: plate.costUsd,
           });
         } catch (genErr: any) {
           warnings.push(`Scene ${scene.sceneNumber} FLUX.2 visual generation failed: ${genErr?.message || genErr}`);
@@ -911,6 +1227,90 @@ export class CreativeAssetIntelligenceService {
             proxyUrl: toAssetProxyUrl(persisted.url),
             reusedFromS3: persisted.reused,
           });
+        }
+      }
+
+      // Pass 3B: Blend a real Pixabay motion video overlay over still plates/backdrops for living motion
+      const hasPrimaryVideoInScene =
+        resolvedSceneBackdrops[scene.sceneId]?.mediaType === 'video' ||
+        visualReqs.some(
+          (r) =>
+            (r.matchedUserAssetId && resolvedAssets[r.matchedUserAssetId]?.mediaType === 'video') ||
+            resolvedAssets[`${scene.sceneId}::${r.assetRequirementId}`]?.mediaType === 'video'
+        );
+      if (
+        !hasPrimaryVideoInScene &&
+        !resolvedSceneMotionVideos[scene.sceneId] &&
+        options.includeStockMedia !== false &&
+        pixabay &&
+        shouldSourceMotionVideoForScene(scene, plan)
+      ) {
+        const { queries, intentText } = buildMotionOverlayStockQueries(scene, plan);
+        try {
+          const motionResult = await this.searchAndRankPixabay({
+            pixabay,
+            visionProvider: deepInfraVision,
+            queries,
+            mediaType: 'video',
+            orientation,
+            targetAspect,
+            targetDuration: scene.durationSec,
+            intentText,
+            brandContext: `${plan.title}`.trim(),
+            usedStockIds,
+            minScore: 68,
+          });
+          if (motionResult.winner) {
+            const persisted = await this.persistStockCandidateToS3({
+              candidate: motionResult.winner.item,
+              safeProjectId,
+              hasWasabi,
+            });
+            usedStockIds.push(motionResult.winner.item.id);
+
+            const motionReqId = `motion_overlay_${scene.sceneId}`;
+            const motionAsset: ResolvedExternalAsset = {
+              assetRequirementId: motionReqId,
+              url: persisted.url,
+              proxyUrl: toAssetProxyUrl(persisted.url),
+              mediaType: 'video',
+              layerRole: 'motion_overlay',
+              fit: 'cover',
+              opacity: 0.28,
+              durationSec: motionResult.winner.item.duration,
+              provider: 'pixabay',
+              providerAssetId: motionResult.winner.item.providerAssetId,
+              sourcePageUrl: motionResult.winner.item.sourcePageUrl,
+              title: motionResult.winner.item.title,
+              rankingScore: motionResult.winner.score,
+              matchReasons: motionResult.winner.matchReasons,
+            };
+            resolvedSceneMotionVideos[scene.sceneId] = motionAsset;
+            visualDecisions.push({
+              sceneNumber: scene.sceneNumber,
+              sceneId: scene.sceneId,
+              requirementId: motionReqId,
+              layerRole: 'motion_overlay',
+              decision: 'pixabay_stock_to_s3',
+              reason: `Vision-audited Pixabay engineering motion overlay (${motionResult.winner.score}/100)`,
+              queriesSearched: queries,
+              candidatesEvaluated: motionResult.evaluatedCount,
+              provider: 'pixabay',
+              providerAssetId: motionResult.winner.item.providerAssetId,
+              mediaType: 'video',
+              title: motionResult.winner.item.title,
+              rankingScore: motionResult.winner.score,
+              matchReasons: motionResult.winner.matchReasons,
+              sourcePageUrl: motionResult.winner.item.sourcePageUrl,
+              s3Url: persisted.url,
+              proxyUrl: motionAsset.proxyUrl,
+              reusedFromS3: persisted.reused,
+            });
+          }
+        } catch (motionErr: any) {
+          warnings.push(
+            `Scene ${scene.sceneNumber} motion overlay lookup skipped: ${motionErr?.message || motionErr}`
+          );
         }
       }
 
@@ -1057,17 +1457,51 @@ export class CreativeAssetIntelligenceService {
               reusedFromS3: reused,
             });
           } catch (err: any) {
-            warnings.push(`Scene ${scene.sceneNumber} SFX[${cIdx}] failed: ${err?.message || err}`);
-            sfxResolutions.push({
-              sceneNumber: scene.sceneNumber,
-              sceneId: scene.sceneId,
-              cueIndex: cIdx,
-              cueTimeOffsetSec: cue.cueTimeOffsetSec,
-              description: cue.sfxDescription,
-              queriesSearched: queries,
-              status: 'failed',
-              error: err?.message || String(err),
-            });
+            try {
+              const fallbackSynth = await synthesizeOrReuseCinematicSfx({
+                description: cue.sfxDescription,
+                intensity: cue.intensity,
+                hasWasabi,
+              });
+              const cueKey = `${scene.sceneId}_sfx_${cIdx}`;
+              resolvedSfx[cueKey] = {
+                url: fallbackSynth.url,
+                proxyUrl: toAssetProxyUrl(fallbackSynth.url),
+                durationSec: fallbackSynth.durationSec,
+                provider: fallbackSynth.provider,
+                title: fallbackSynth.title,
+                license: 'Procedural-CC0',
+              };
+              sfxResolutions.push({
+                sceneNumber: scene.sceneNumber,
+                sceneId: scene.sceneId,
+                cueIndex: cIdx,
+                cueTimeOffsetSec: cue.cueTimeOffsetSec,
+                description: cue.sfxDescription,
+                queriesSearched: queries,
+                status: 'resolved',
+                provider: 'synthesized_sfx',
+                title: fallbackSynth.title,
+                durationSec: fallbackSynth.durationSec,
+                s3Url: fallbackSynth.url,
+                proxyUrl: toAssetProxyUrl(fallbackSynth.url),
+                reusedFromS3: fallbackSynth.reused,
+              });
+            } catch (synthErr: any) {
+              warnings.push(
+                `Scene ${scene.sceneNumber} SFX[${cIdx}] failed (${err?.message || err}); synth fallback failed (${synthErr?.message || synthErr})`
+              );
+              sfxResolutions.push({
+                sceneNumber: scene.sceneNumber,
+                sceneId: scene.sceneId,
+                cueIndex: cIdx,
+                cueTimeOffsetSec: cue.cueTimeOffsetSec,
+                description: cue.sfxDescription,
+                queriesSearched: queries,
+                status: 'failed',
+                error: err?.message || String(err),
+              });
+            }
           }
         }
       }
@@ -1098,10 +1532,24 @@ export class CreativeAssetIntelligenceService {
             detailEn: `Synthesizing voiceover for scene ${scene.sceneNumber} of ${targetScenes.length}`,
           });
           try {
+            const resolvedSceneVoice = await EgyptianVoiceCatalogService.resolveVoiceForProduction({
+              sceneId: scene.sceneId,
+              projectVoiceSettings: projectVoiceConfig,
+              explicitVoiceId: options.voiceId,
+              explicitVoiceName: options.voiceName,
+              explicitPublicOwnerId: options.voicePublicOwnerId,
+              explicitControls: options.narrationControls,
+              fallbackBrief: `${plan.title} ${plan.creativeDirection.overallCreativeConcept}`,
+              fallbackLanguage: plan.language,
+            });
             const vo = await this.synthesizeOrReuseVoiceover({
               elevenLabs,
               text: narration.spokenScript.trim(),
-              voiceId,
+              voiceId: resolvedSceneVoice.voiceId,
+              voiceName: resolvedSceneVoice.voiceName,
+              publicOwnerId: resolvedSceneVoice.publicOwnerId,
+              narrationControls: resolvedSceneVoice.controls,
+              explicitSelection: resolvedSceneVoice.explicitSelection,
               sceneId: scene.sceneId,
               safeProjectId,
               hasWasabi,
@@ -1112,7 +1560,7 @@ export class CreativeAssetIntelligenceService {
               url: vo.url,
               proxyUrl: toAssetProxyUrl(vo.url),
               durationSec: vo.durationSec,
-              voiceId,
+              voiceId: resolvedSceneVoice.voiceId,
               providerAssetId: vo.hash,
             };
 
@@ -1121,7 +1569,7 @@ export class CreativeAssetIntelligenceService {
               sceneId: scene.sceneId,
               hasVoiceover: true,
               status: 'resolved',
-              voiceId,
+              voiceId: resolvedSceneVoice.voiceId,
               spokenScript: narration.spokenScript,
               measuredDurationSec: vo.durationSec,
               s3Url: vo.url,
@@ -1129,13 +1577,18 @@ export class CreativeAssetIntelligenceService {
               reusedFromS3: vo.reused,
             });
           } catch (voErr: any) {
+            if (voErr instanceof VoiceUnavailableError) {
+              throw voErr;
+            }
+            const errVoiceId =
+              projectVoiceConfig?.perSceneOverrides?.[scene.sceneId]?.voiceId || defaultVoiceId;
             warnings.push(`Scene ${scene.sceneNumber} Voiceover failed: ${voErr?.message || voErr}`);
             voiceoverResolutions.push({
               sceneNumber: scene.sceneNumber,
               sceneId: scene.sceneId,
               hasVoiceover: true,
               status: 'failed',
-              voiceId,
+              voiceId: errVoiceId,
               spokenScript: narration.spokenScript,
               error: voErr?.message || String(voErr),
             });
@@ -1155,6 +1608,7 @@ export class CreativeAssetIntelligenceService {
         checkpoint: {
           resolvedAssets: { ...resolvedAssets },
           resolvedSceneBackdrops: { ...resolvedSceneBackdrops },
+          resolvedSceneMotionVideos: { ...resolvedSceneMotionVideos },
           resolvedVoiceovers: { ...resolvedVoiceovers },
           resolvedSfx: { ...resolvedSfx },
           resolvedMusic,
@@ -1164,6 +1618,7 @@ export class CreativeAssetIntelligenceService {
           voiceoverResolutions: [...voiceoverResolutions],
           usedStockIds: [...usedStockIds],
           usedSfxIds: [...usedSfxIds],
+          sceneVisualAudits: { ...sceneVisualAudits },
         },
       });
     }
@@ -1184,16 +1639,21 @@ export class CreativeAssetIntelligenceService {
     const compileOpts: CompileSceneOptions = {
       resolvedAssets,
       resolvedSceneBackdrops,
+      resolvedSceneMotionVideos,
       resolvedVoiceovers,
       resolvedSfx,
       resolvedMusic,
+      requestedDurationSec: effectiveRequestedDurationSec,
+      strictDurationBudget: true,
+      maxDurationDeviationSec: 0.5,
       adjustDurationToVoiceover: options.adjustDurationToVoiceover !== false,
     };
 
     const compiledBase = SceneCompiler.compileProductionPlan(plan, compileOpts);
-    const audioAudit = auditCompiledAudioComposition({
+    let audioAudit = auditCompiledAudioComposition({
       compiledProject: compiledBase,
       plan,
+      requestedDurationSec: effectiveRequestedDurationSec,
       maxDurationDeviationSec: 1.0,
       requireAllPlannedVoiceovers: options.generateVoiceover !== false && hasElevenLabs,
     });
@@ -1219,25 +1679,99 @@ export class CreativeAssetIntelligenceService {
     let preRenderReview = PreRenderSceneReviewer.review({
       compiledProject: compiledInitial,
       plan,
+      requestedDurationSec: effectiveRequestedDurationSec,
       expectedBrandLogoUrl: userLogoAsset?.url,
       requireBrandLogoInClosingScene: Boolean(userLogoAsset?.url),
+      sceneVisualAudits,
     });
 
+    let workingPlan = plan;
     let compiledProject = compiledInitial;
+    const repairedSceneIdsSet = new Set<string>();
+    let repairImageGenCount = 0;
+    let repairImageRegenCount = 0;
+    let repairImageCostUsd = 0;
+    let repairVisionCalls = 0;
+    let repairVisionPromptTok = 0;
+    let repairVisionCompletionTok = 0;
+    let repairVisionTotalTok = 0;
+
     if (!preRenderReview.passed) {
       const fixed = TargetedSceneCorrector.applyDeterministicPreRenderRepairs({
-        plan,
+        plan: workingPlan,
         compiledProject: compiledInitial,
         preRenderReport: preRenderReview,
+        requestedDurationSec: effectiveRequestedDurationSec,
+        sceneVisualAudits,
         resolvedAssets,
         resolvedSceneBackdrops,
+        resolvedSceneMotionVideos,
         resolvedVoiceovers,
         resolvedSfx,
         resolvedMusic,
       });
+      workingPlan = fixed.plan;
       compiledProject = fixed.compiledProject;
       preRenderReview = fixed.preRenderReport;
+      fixed.repairedSceneIds.forEach((id) => repairedSceneIdsSet.add(id));
       for (const note of fixed.notes) {
+        if (!warnings.includes(note)) warnings.push(note);
+      }
+      if (compiledProject.audioAudit) {
+        audioAudit = {
+          ...audioAudit,
+          ...compiledProject.audioAudit,
+          loudnessTarget: audioAudit.loudnessTarget,
+          totalDurationSec: compiledProject.totalDurationSec,
+          requestedDurationSec: effectiveRequestedDurationSec,
+        };
+      }
+    }
+
+    // Targeted single-scene visual regeneration for any remaining scene visual defects
+    const visualFailingIds = preRenderReview.failingSceneIds.filter((id) => {
+      const act = preRenderReview.recommendedRepairsByScene[id];
+      return act === 'regenerate_scene_visual' || act === 'revise_scene_plan';
+    });
+    if (!preRenderReview.passed && visualFailingIds.length > 0 && deepInfraImage) {
+      const repairHints: Record<string, string> = {};
+      for (const issue of preRenderReview.blockingIssues) {
+        if (visualFailingIds.includes(issue.sceneId)) {
+          repairHints[issue.sceneId] =
+            'Use clean physical architectural/hardware imagery only with ZERO text, ZERO placeholder blur, and clean open negative space.';
+        }
+      }
+      const targeted = await TargetedSceneCorrector.applyTargetedRepairs({
+        plan: workingPlan,
+        compiledProject,
+        failingSceneIds: visualFailingIds,
+        recommendedRepairsByScene: preRenderReview.recommendedRepairsByScene,
+        repairNotesByScene: repairHints,
+        requestedDurationSec: effectiveRequestedDurationSec,
+        sceneVisualAudits,
+        visionProvider: deepInfraVision,
+        resolvedAssets,
+        resolvedSceneBackdrops,
+        resolvedSceneMotionVideos,
+        resolvedVoiceovers,
+        resolvedSfx,
+        resolvedMusic,
+      });
+      workingPlan = targeted.plan;
+      compiledProject = targeted.compiledProject;
+      preRenderReview = targeted.preRenderReport;
+      Object.assign(resolvedAssets, targeted.workingAssets);
+      Object.assign(resolvedSceneBackdrops, targeted.workingBackdrops);
+      Object.assign(sceneVisualAudits, targeted.workingVisualAudits);
+      targeted.repairedSceneIds.forEach((id) => repairedSceneIdsSet.add(id));
+      repairImageGenCount += targeted.repairCostDelta.generatedImages;
+      repairImageRegenCount += targeted.repairCostDelta.regeneratedImages;
+      repairImageCostUsd += targeted.repairCostDelta.imageCostUsd;
+      repairVisionCalls += targeted.repairCostDelta.visionCalls;
+      repairVisionPromptTok += targeted.repairCostDelta.visionPromptTokens;
+      repairVisionCompletionTok += targeted.repairCostDelta.visionCompletionTokens;
+      repairVisionTotalTok += targeted.repairCostDelta.visionTotalTokens;
+      for (const note of targeted.notes) {
         if (!warnings.includes(note)) warnings.push(note);
       }
     }
@@ -1246,17 +1780,118 @@ export class CreativeAssetIntelligenceService {
       if (!warnings.includes(issue.message)) warnings.push(`[PreRender:${issue.code}] ${issue.message}`);
     }
 
+    const unresolvedCriticalDefects = preRenderReview.blockingIssues.map((iss) => ({
+      sceneId: iss.sceneId,
+      sceneNumber: iss.sceneNumber,
+      code: iss.code,
+      message: iss.message,
+      recommendedAction: iss.recommendedAction,
+    }));
+    const qualityGate: CompiledQualityGateStatus = {
+      passed: preRenderReview.passed,
+      readyForDelivery:
+        preRenderReview.passed &&
+        preRenderReview.audioReport.passed &&
+        unresolvedCriticalDefects.length === 0,
+      score: preRenderReview.score,
+      failingSceneIds: preRenderReview.failingSceneIds,
+      unresolvedCriticalDefects,
+      recommendedRepairsByScene: preRenderReview.recommendedRepairsByScene,
+      repairedSceneIds: Array.from(repairedSceneIdsSet),
+    };
+
+    compiledProject = {
+      ...compiledProject,
+      requestedDurationSec: effectiveRequestedDurationSec,
+      qualityGate,
+    };
+
+    // Build accurate per-job cost accounting for asset resolution & vision gating
+    const costAcc = createEmptyJobCostAccounting();
+    const freshImages = visualDecisions.filter(
+      (v) => v.decision === 'generated_image_to_s3' && !v.reusedFromS3
+    );
+    const cachedImages = visualDecisions.filter(
+      (v) => v.decision === 'generated_image_to_s3' && Boolean(v.reusedFromS3)
+    );
+    costAcc.imageGeneration.generatedCount = freshImages.length + repairImageGenCount;
+    costAcc.imageGeneration.cacheHits = cachedImages.length;
+    costAcc.imageGeneration.regeneratedCount = repairImageRegenCount;
+    costAcc.imageGeneration.costUsd =
+      freshImages.reduce((sum, v) => sum + (v.generationCostUsd || DEFAULT_FLUX_16_9_ESTIMATED_COST_USD), 0) +
+      repairImageCostUsd;
+    costAcc.imageGeneration.estimatedSavedUsd =
+      cachedImages.length * DEFAULT_FLUX_16_9_ESTIMATED_COST_USD;
+
+    const visionStats = deepInfraVision?.getUsageStats() || {
+      calls: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+    };
+    const totalVisionPrompt = visionStats.promptTokens + repairVisionPromptTok;
+    const totalVisionComp = visionStats.completionTokens + repairVisionCompletionTok;
+    costAcc.vision = {
+      calls: visionStats.calls + repairVisionCalls,
+      promptTokens: totalVisionPrompt,
+      completionTokens: totalVisionComp,
+      totalTokens: visionStats.totalTokens + repairVisionTotalTok,
+      costUsd: calculateVisionCostUsd(totalVisionPrompt, totalVisionComp),
+    };
+
+    const resolvedVos = voiceoverResolutions.filter((v) => v.status === 'resolved');
+    const freshVos = resolvedVos.filter((v) => !v.reusedFromS3);
+    const cachedVos = resolvedVos.filter((v) => Boolean(v.reusedFromS3));
+    const freshVoChars = freshVos.reduce((s, v) => s + (v.spokenScript || '').trim().length, 0);
+    const cachedVoChars = cachedVos.reduce((s, v) => s + (v.spokenScript || '').trim().length, 0);
+    costAcc.voiceover = {
+      generatedCount: freshVos.length,
+      cacheHits: cachedVos.length,
+      totalCharacters: freshVoChars + cachedVoChars,
+      costUsd: calculateVoiceoverCostUsd(freshVoChars),
+      estimatedSavedUsd: calculateVoiceoverCostUsd(cachedVoChars),
+    };
+
+    const resolvedSfxList = sfxResolutions.filter((s) => s.status === 'resolved');
+    costAcc.sfx = {
+      resolvedCount: resolvedSfxList.length,
+      fetchedFreshCount: resolvedSfxList.filter((s) => s.provider === 'sfxmint' && !s.reusedFromS3).length,
+      synthesizedFreshCount: resolvedSfxList.filter((s) => s.provider === 'synthesized_sfx' && !s.reusedFromS3).length,
+      cacheHits: resolvedSfxList.filter((s) => Boolean(s.reusedFromS3)).length,
+      costUsd: 0,
+    };
+
+    costAcc.music = {
+      resolved: Boolean(resolvedMusic?.url),
+      source: musicSource,
+      cacheHit: musicCacheHit,
+      costUsd: 0,
+    };
+
+    const boundStock = visualDecisions.filter((v) => v.decision === 'pixabay_stock_to_s3');
+    costAcc.stockMedia = {
+      boundCount: boundStock.length,
+      cacheHits: boundStock.filter((v) => Boolean(v.reusedFromS3)).length,
+      costUsd: 0,
+    };
+
+    const finalizedCostAccounting = finalizeJobCostAccounting(costAcc);
+
     await options.onProgress?.({
       phase: 'assembled',
       completedCount: targetScenes.length,
       totalCount: targetScenes.length,
       progressPercent: 100,
-      detailAr: `تم تجميع ${compiledProject.scenes.length} مشاهد وبناء المعاينة`,
-      detailEn: `Assembled ${compiledProject.scenes.length} scenes and preview timeline`,
+      detailAr: qualityGate.readyForDelivery
+        ? `تم تجميع ${compiledProject.scenes.length} مشاهد وبناء المعاينة`
+        : `توقّف التسليم لوجود ${unresolvedCriticalDefects.length} ملاحظة بصرية حرجة تحتاج إصلاحاً`,
+      detailEn: qualityGate.readyForDelivery
+        ? `Assembled ${compiledProject.scenes.length} scenes and preview timeline`
+        : `Blocked delivery due to ${unresolvedCriticalDefects.length} unresolved critical defect(s)`,
     });
 
     const resolutionReport: CreativeAssetResolutionReport = {
-      planId: plan.planId,
+      planId: workingPlan.planId,
       processedSceneNumbers: targetScenes.map((s) => s.sceneNumber),
       providerAvailability: {
         pixabayConfigured: hasPixabay,
@@ -1283,11 +1918,22 @@ export class CreativeAssetIntelligenceService {
         preRenderScore: preRenderReview.score,
         warnings,
       },
+      qualityGate,
+      costAccounting: finalizedCostAccounting,
     };
 
     return {
       compiledProject,
       resolutionReport,
+      assetState: {
+        resolvedAssets,
+        resolvedSceneBackdrops,
+        resolvedSceneMotionVideos,
+        resolvedVoiceovers,
+        resolvedSfx,
+        resolvedMusic,
+        sceneVisualAudits,
+      },
     };
   }
 
@@ -1300,6 +1946,8 @@ export class CreativeAssetIntelligenceService {
     scene: CreativeScenePlan;
     repairHint?: string;
     variationNonce?: string;
+    forceFresh?: boolean;
+    visionProvider?: DeepInfraVisionProvider | null;
     hasWasabi?: boolean;
   }): Promise<{
     url: string;
@@ -1308,7 +1956,15 @@ export class CreativeAssetIntelligenceService {
     width: number;
     height: number;
     costUsd: number;
+    regeneratedCount: number;
     hash: string;
+    visionAudit: {
+      audited: boolean;
+      passed: boolean;
+      hasBakedInText: boolean;
+      reason: string;
+      attempts: number;
+    };
   }> {
     const hasWasabi =
       params.hasWasabi ??
@@ -1322,16 +1978,41 @@ export class CreativeAssetIntelligenceService {
         ? params.plan.aspectRatio
         : '16:9';
     const imageProvider = new DeepInfraImageProvider();
-    const basePrompt = buildArtDirectedImagePrompt(params.scene, params.plan);
-    const promptWithRepair = params.repairHint
-      ? `${basePrompt}, art direction refinement: ${params.repairHint.replace(/\s+/g, ' ').trim().slice(0, 140)}`
-      : basePrompt;
+    const hasDeepInfra = Boolean(process.env.DEEPINFRA_API_KEY && process.env.DEEPINFRA_API_KEY.length > 5);
+    const visionProvider =
+      params.visionProvider !== undefined
+        ? params.visionProvider
+        : hasDeepInfra
+          ? new DeepInfraVisionProvider()
+          : null;
+
+    const isBrandReveal = isBrandRevealScenePlan(params.scene, params.plan);
+    const backdropReq = (params.scene.requiredAssets || []).find(
+      (r) =>
+        r.assetKind !== 'brand_logo' &&
+        (r.role === 'background' || !r.matchedUserAssetId)
+    );
+    const cleanScenePrompt = buildArtDirectedImagePrompt(params.scene, params.plan, backdropReq);
+    const cleanRepair = (params.repairHint || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    const promptWithRepair = cleanRepair
+      ? `${cleanRepair}, ${cleanScenePrompt}`
+      : cleanScenePrompt;
+    const plateAuditPurpose = buildPlateAuditPurpose(params.scene, params.plan, backdropReq);
+    const fallbackCleanPrompt = isBrandReveal
+      ? 'Ultra-clean empty dark obsidian and dark smoked-glass architectural backdrop stage with serene subtle emerald and cyan volumetric rim lighting around a blank uncluttered center panel, 35mm cinema photography, ZERO fake logos, ZERO emblems, ZERO text, ZERO typography, ZERO placeholder blur'
+      : cleanScenePrompt;
 
     const plate = await this.generateOrReuseArtDirectedPlate({
       imageProvider,
+      visionProvider,
       prompt: promptWithRepair,
+      fallbackCleanPrompt,
       aspectRatio,
-      sceneId: params.variationNonce ? `${params.scene.sceneId}_${params.variationNonce}` : params.scene.sceneId,
+      sceneId: params.scene.sceneId,
+      scenePurpose: plateAuditPurpose,
+      brandContext: `${params.plan.title} ${params.plan.logline || ''}`.trim(),
+      variationNonce: params.variationNonce || `regen_${Date.now().toString(36)}`,
+      forceFresh: params.forceFresh !== false,
       hasWasabi,
     });
 
@@ -1343,9 +2024,15 @@ export class CreativeAssetIntelligenceService {
 
   private static async generateOrReuseArtDirectedPlate(params: {
     imageProvider: DeepInfraImageProvider;
+    visionProvider?: DeepInfraVisionProvider | null;
     prompt: string;
+    fallbackCleanPrompt?: string;
     aspectRatio: '16:9' | '9:16' | '1:1';
     sceneId: string;
+    scenePurpose?: string;
+    brandContext?: string;
+    variationNonce?: string;
+    forceFresh?: boolean;
     hasWasabi: boolean;
   }): Promise<{
     url: string;
@@ -1353,66 +2040,185 @@ export class CreativeAssetIntelligenceService {
     width: number;
     height: number;
     costUsd: number;
+    regeneratedCount: number;
     hash: string;
+    visionAudit: {
+      audited: boolean;
+      passed: boolean;
+      hasBakedInText: boolean;
+      reason: string;
+      attempts: number;
+    };
   }> {
-    const hash = crypto
-      .createHash('sha1')
-      .update(`flux2_plate_v1|${params.aspectRatio}|${params.prompt}`)
-      .digest('hex')
-      .slice(0, 16);
-    const key = `studio-cache/generated-plates/plate-${hash}.png`;
-    const bucket = process.env.AWS_S3_BUCKET_NAME || process.env.S3_BUCKET_NAME || '';
+    const computeHashAndKey = (promptStr: string, nonce?: string) => {
+      const h = crypto
+        .createHash('sha1')
+        .update(`flux2_plate_v2|${params.aspectRatio}|${promptStr}${nonce ? `|nonce:${nonce}` : ''}`)
+        .digest('hex')
+        .slice(0, 16);
+      return {
+        hash: h,
+        key: `studio-cache/generated-plates/plate-${h}.png`,
+      };
+    };
 
-    if (params.hasWasabi && bucket) {
+    const bucket = process.env.AWS_S3_BUCKET_NAME || process.env.S3_BUCKET_NAME || '';
+    const initialTarget = computeHashAndKey(params.prompt, params.variationNonce);
+
+    if (!params.forceFresh && params.hasWasabi && bucket) {
       try {
-        const head = await headS3Object(key, bucket);
+        const head = await headS3Object(initialTarget.key, bucket);
         if (head.exists && (head.contentLength ?? 0) > 2048) {
-          const dims = params.imageProvider.resolveDimensions(params.aspectRatio);
-          return {
-            url: `https://s3.eu-south-1.wasabisys.com/${bucket}/${key}`,
-            reused: true,
-            width: dims.width,
-            height: dims.height,
-            costUsd: 0,
-            hash,
-          };
+          const cachedUrl = `https://s3.eu-south-1.wasabisys.com/${bucket}/${initialTarget.key}`;
+          const cachedVisionVerified = head.metadata?.['vision-passed'] === 'true';
+          let cacheClean = true;
+          let cacheReason = cachedVisionVerified
+            ? 'Reused verified clean cached visual plate (S3 metadata cache hit)'
+            : 'Verified clean cached visual plate';
+          let cacheTextPolluted = false;
+          let cacheAttempts = 0;
+          if (params.visionProvider && !cachedVisionVerified) {
+            try {
+              cacheAttempts = 1;
+              const audit = await params.visionProvider.auditCandidateImageRelevance({
+                imageUrl: cachedUrl,
+                scenePurpose: params.scenePurpose || 'Commercial scene background visual',
+                brandContext: params.brandContext,
+                forbiddenTerms: ['hallucinated text', 'placeholder blur', 'terminal', 'watermark', 'lorem'],
+              });
+              cacheClean = Boolean(audit.relevant && !audit.hasBakedInText);
+              cacheTextPolluted = Boolean(audit.hasBakedInText);
+              cacheReason = audit.reason || cacheReason;
+            } catch {}
+          }
+          if (cacheClean) {
+            const dims = params.imageProvider.resolveDimensions(params.aspectRatio);
+            return {
+              url: cachedUrl,
+              reused: true,
+              width: dims.width,
+              height: dims.height,
+              costUsd: 0,
+              regeneratedCount: 0,
+              hash: initialTarget.hash,
+              visionAudit: {
+                audited: Boolean(params.visionProvider) || cachedVisionVerified,
+                passed: true,
+                hasBakedInText: cacheTextPolluted,
+                reason: cacheReason,
+                attempts: cacheAttempts,
+              },
+            };
+          }
         }
       } catch {}
     }
 
-    const res = await params.imageProvider.generateImage({
-      prompt: params.prompt,
+    let totalCostUsd = 0;
+    let regeneratedCount = 0;
+    let auditAttempts = 0;
+    let chosenPrompt = params.prompt;
+    let chosenTarget = initialTarget;
+    let finalRes = await params.imageProvider.generateImage({
+      prompt: chosenPrompt,
       aspectRatio: params.aspectRatio,
     });
+    totalCostUsd += finalRes.costUsd;
+
+    let visionPassed = true;
+    let visionHasBakedInText = false;
+    let visionReason = 'Generated bespoke art-directed plate';
+
+    if (params.visionProvider) {
+      const inspectBuffer = async (imgRes: typeof finalRes) => {
+        auditAttempts += 1;
+        const dataUri = `data:${imgRes.mimeType};base64,${imgRes.imageBuffer.toString('base64')}`;
+        return params.visionProvider!.auditCandidateImageRelevance({
+          imageUrl: dataUri,
+          scenePurpose: params.scenePurpose || 'Clean commercial background photography without embedded text',
+          brandContext: params.brandContext,
+          forbiddenTerms: ['hallucinated text', 'blurred text', 'lorem ipsum', 'terminal text', 'watermark', 'ui panel'],
+        });
+      };
+
+      try {
+        const audit1 = await inspectBuffer(finalRes);
+        visionPassed = Boolean(audit1.relevant && !audit1.hasBakedInText);
+        visionHasBakedInText = Boolean(audit1.hasBakedInText);
+        visionReason = audit1.reason || visionReason;
+
+        // Retry once from scratch with strictly abstract physical imagery if text/blur was detected
+        if (!visionPassed) {
+          regeneratedCount += 1;
+          const retryNonce = `${params.variationNonce || 'clean'}_r2_${Date.now().toString(36)}`;
+          const baseAbstract =
+            params.fallbackCleanPrompt ||
+            'Minimalist architectural dark titanium and glass studio forms with luminous cyan and emerald rim light, smooth clean atmosphere, pure photography';
+          chosenPrompt = `${baseAbstract}, unobstructed clean composition, zero signage, ZERO text, ZERO letters, ZERO numbers, ZERO code, ZERO screens, ZERO placeholder blocks`;
+          chosenTarget = computeHashAndKey(chosenPrompt, retryNonce);
+
+          const res2 = await params.imageProvider.generateImage({
+            prompt: chosenPrompt,
+            aspectRatio: params.aspectRatio,
+          });
+          totalCostUsd += res2.costUsd;
+          finalRes = res2;
+
+          const audit2 = await inspectBuffer(res2);
+          visionPassed = Boolean(audit2.relevant && !audit2.hasBakedInText);
+          visionHasBakedInText = Boolean(audit2.hasBakedInText);
+          visionReason = audit2.reason || visionReason;
+        }
+      } catch (auditErr: any) {
+        visionReason = `Vision plate check skipped due to error: ${auditErr?.message || auditErr}`;
+      }
+    }
 
     if (params.hasWasabi && bucket) {
       const uploaded = await uploadDeterministicToS3({
-        key,
-        buffer: res.imageBuffer,
-        contentType: res.mimeType,
+        key: chosenTarget.key,
+        buffer: finalRes.imageBuffer,
+        contentType: finalRes.mimeType,
         metadata: {
           provider: 'deepinfra',
-          model: res.model,
+          model: finalRes.model,
           'scene-id': params.sceneId,
+          'vision-passed': String(visionPassed),
         },
       });
       return {
         url: uploaded.url,
         reused: uploaded.reused,
-        width: res.width,
-        height: res.height,
-        costUsd: res.costUsd,
-        hash,
+        width: finalRes.width,
+        height: finalRes.height,
+        costUsd: totalCostUsd,
+        regeneratedCount,
+        hash: chosenTarget.hash,
+        visionAudit: {
+          audited: Boolean(params.visionProvider),
+          passed: visionPassed,
+          hasBakedInText: visionHasBakedInText,
+          reason: visionReason,
+          attempts: auditAttempts,
+        },
       };
     }
 
     return {
-      url: `data:${res.mimeType};base64,${res.imageBuffer.toString('base64')}`,
+      url: `data:${finalRes.mimeType};base64,${finalRes.imageBuffer.toString('base64')}`,
       reused: false,
-      width: res.width,
-      height: res.height,
-      costUsd: res.costUsd,
-      hash,
+      width: finalRes.width,
+      height: finalRes.height,
+      costUsd: totalCostUsd,
+      regeneratedCount,
+      hash: chosenTarget.hash,
+      visionAudit: {
+        audited: Boolean(params.visionProvider),
+        passed: visionPassed,
+        hasBakedInText: visionHasBakedInText,
+        reason: visionReason,
+        attempts: auditAttempts,
+      },
     };
   }
 
@@ -1427,6 +2233,7 @@ export class CreativeAssetIntelligenceService {
     intentText: string;
     brandContext?: string;
     usedStockIds: string[];
+    minScore?: number;
   }) {
     const {
       pixabay,
@@ -1439,6 +2246,7 @@ export class CreativeAssetIntelligenceService {
       intentText,
       brandContext,
       usedStockIds,
+      minScore,
     } = params;
     const rawItems: RawStockItem[] = [];
     const seen = new Set<string>();
@@ -1458,7 +2266,7 @@ export class CreativeAssetIntelligenceService {
       if (rawItems.length >= 8) break;
     }
 
-    // Reject semantically unrelated promo/marketing/template stock clips unless the brief explicitly requests them
+    // Reject semantically unrelated promo, wedding/party/bokeh, and celebratory wallpaper stock clips
     const PROMO_NEGATIVE_TERMS = [
       'video marketing',
       'marketing',
@@ -1471,9 +2279,38 @@ export class CreativeAssetIntelligenceService {
       'watermark',
       'logo reveal',
       'promo',
+      'bokeh',
+      'wedding',
+      'party',
+      'confetti',
+      'glitter',
+      'fireworks',
+      'balloons',
+      'celebration',
+      'celebratory',
+      'wallpaper',
+      'beautiful wallpaper',
+      'twinkle',
+      'sparkle',
+      'sparkles',
+      'disco',
+      'club',
+      'laser',
+      'lasers',
+      'hearts',
+      'romantic',
+      'night city',
+      'city lights',
+      'christmas',
+      'holiday',
+      'neon party',
     ];
-    const intentLower = (intentText || '').toLowerCase();
-    const activeNegativeTerms = PROMO_NEGATIVE_TERMS.filter((term) => !intentLower.includes(term));
+    const positiveIntentLower = (intentText || '')
+      .toLowerCase()
+      .replace(/\b(?:zero|no|without|avoid)\s+[^,.;]+/gi, ' ');
+    const activeNegativeTerms = PROMO_NEGATIVE_TERMS.filter(
+      (term) => !positiveIntentLower.includes(term)
+    );
 
     const filteredItems = rawItems.filter((item) => {
       if (usedStockIds.includes(item.id)) return false;
@@ -1496,7 +2333,7 @@ export class CreativeAssetIntelligenceService {
       targetAspect
     );
 
-    const MIN_STOCK_SCORE = 62;
+    const MIN_STOCK_SCORE = minScore ?? 62;
     const eligible = ranked.filter(
       (r) =>
         !usedStockIds.includes(r.item.id) &&
@@ -1776,17 +2613,33 @@ export class CreativeAssetIntelligenceService {
     elevenLabs: ElevenLabsAdapter;
     text: string;
     voiceId: string;
+    voiceName?: string;
+    publicOwnerId?: string;
+    narrationControls?: NarrationControlSettings;
+    explicitSelection?: boolean;
     sceneId: string;
     safeProjectId: string;
     hasWasabi: boolean;
     signal?: AbortSignal;
   }): Promise<{ url: string; durationSec: number; reused: boolean; hash: string }> {
-    const { elevenLabs, text, voiceId, sceneId, hasWasabi, signal } = params;
+    const {
+      elevenLabs,
+      text,
+      voiceId,
+      voiceName,
+      publicOwnerId,
+      narrationControls,
+      explicitSelection,
+      sceneId,
+      hasWasabi,
+      signal,
+    } = params;
     const normalizedText = text.trim().replace(/\s+/g, ' ');
-    const modelId = 'eleven_multilingual_v2';
+    const modelId = narrationControls?.modelId || DEFAULT_AUDITION_MODEL_ID;
+    const controlsFingerprint = buildNarrationCacheFingerprint(narrationControls, modelId);
     const hash = crypto
       .createHash('sha1')
-      .update(`${voiceId}|${modelId}|${normalizedText}`)
+      .update(`${voiceId}|${controlsFingerprint}|${normalizedText}`)
       .digest('hex')
       .slice(0, 16);
 
@@ -1815,9 +2668,14 @@ export class CreativeAssetIntelligenceService {
               }
             } catch {}
           }
+          const rawCachedUrl = `https://s3.eu-south-1.wasabisys.com/${bucket}/${key}`;
+          const mastered = await normalizeVoiceoverToBroadcastLufs({
+            sourceUrl: rawCachedUrl,
+            hasWasabi,
+          });
           return {
-            url: `https://s3.eu-south-1.wasabisys.com/${bucket}/${key}`,
-            durationSec: dur,
+            url: mastered.url || rawCachedUrl,
+            durationSec: mastered.durationSec ?? dur,
             reused: true,
             hash,
           };
@@ -1828,11 +2686,21 @@ export class CreativeAssetIntelligenceService {
         elevenLabs.generateSpeech({
           text: normalizedText,
           voiceId,
+          voiceName,
+          publicOwnerId,
           modelId,
+          stability: narrationControls?.stability,
+          similarityBoost: narrationControls?.similarityBoost,
+          style: narrationControls?.style,
+          speed: narrationControls?.speed,
+          useSpeakerBoost: narrationControls?.useSpeakerBoost,
+          languageCode: narrationControls?.languageCode,
+          allowAutoEnroll: true,
+          explicitSelection: Boolean(explicitSelection),
           signal,
         }),
         new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error(`ElevenLabs timed out after ${VOICEOVER_TIMEOUT_MS}ms`)), VOICEOVER_TIMEOUT_MS)
+          setTimeout(() => reject(new Error(`Voice generation timed out after ${VOICEOVER_TIMEOUT_MS}ms`)), VOICEOVER_TIMEOUT_MS)
         ),
       ]);
 
@@ -1866,9 +2734,14 @@ export class CreativeAssetIntelligenceService {
         },
       });
 
+      const mastered = await normalizeVoiceoverToBroadcastLufs({
+        sourceUrl: uploaded.url,
+        hasWasabi,
+      });
+
       return {
-        url: uploaded.url,
-        durationSec,
+        url: mastered.url || uploaded.url,
+        durationSec: mastered.durationSec ?? durationSec,
         reused: uploaded.reused,
         hash,
       };

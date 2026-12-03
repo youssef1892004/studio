@@ -13,6 +13,7 @@ export interface SceneAnalysisDiagnostics {
   windowsProcessed: number;
   failedWindows: number;
   isFullCoverage: boolean;
+  usedLlm?: boolean;
 }
 
 /**
@@ -59,6 +60,7 @@ export class SceneAnalyzer {
             windowsProcessed,
             failedWindows,
             isFullCoverage: failedWindows === 0,
+            usedLlm: windowsProcessed > 0,
           };
         }
       } catch (err) {

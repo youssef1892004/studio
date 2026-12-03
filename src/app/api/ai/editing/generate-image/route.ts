@@ -2,9 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import crypto from 'crypto';
 import { executeGraphQL, INSERT_ASSET } from '@/lib/graphql';
-import { verifyProjectOwnership } from '@/lib/project-auth';
 import { DeepInfraImageProvider, ASPECT_RATIO_PRESETS } from '@/server/providers/image/DeepInfraImageProvider';
 import { ImagePromptBuilder } from '@/server/ai/editing/prompt/ImagePromptBuilder';
+import { calculateOperationCredits } from '@/server/credits/credits.pricing';
+import {
+  acquireSynchronousCreditGuard,
+  authenticateAndAuthorizeSyncAiRequest,
+  type SynchronousCreditGuard,
+} from '@/server/credits/synchronous-ai-billing';
 
 export const runtime = 'nodejs';
 export const maxDuration = 120;
@@ -53,6 +58,7 @@ export async function GET(req: NextRequest) {
  * Prompt Builder -> DeepInfra FLUX.2 Klein 4B -> Decode/Validate -> Wasabi S3 -> Hasura Voice_Studio_Asset
  */
 export async function POST(req: NextRequest) {
+  let creditGuard: SynchronousCreditGuard | null = null;
   try {
     const body = await req.json();
     const {
@@ -78,16 +84,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 1. Verify Project Authorization
-    const ownership = await verifyProjectOwnership(req, projectId);
-    if (!ownership.authorized) {
-      return NextResponse.json(
-        { success: false, error: ownership.error },
-        { status: ownership.status }
-      );
+    // 1. Verify Project Authorization & User Identity
+    const auth = await authenticateAndAuthorizeSyncAiRequest(req, {
+      projectId,
+      requireProjectId: true,
+    });
+    if (!auth.ok) {
+      return auth.response;
     }
 
-    // 2. Storage Credentials Gate
+    // 2. Storage & Provider Credentials Gate BEFORE reserving credits
     const bucket = process.env.AWS_S3_BUCKET_NAME;
     const accessKeyId = process.env.AWS_ACCESS_KEY_ID;
     const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY;
@@ -97,15 +103,34 @@ export async function POST(req: NextRequest) {
         { status: 500 }
       );
     }
+    if (!process.env.DEEPINFRA_API_KEY || !process.env.DEEPINFRA_API_KEY.trim()) {
+      return NextResponse.json(
+        { success: false, error: 'DEEPINFRA_API_KEY is not configured on the server.', code: 'PROVIDER_NOT_CONFIGURED' },
+        { status: 503 }
+      );
+    }
 
-    // 3. Prompt Builder
+    // 3. Reserve credits BEFORE FLUX.2 provider call
+    const requiredCredits = calculateOperationCredits('generate_image');
+    const guardRes = await acquireSynchronousCreditGuard({
+      userId: auth.userId,
+      operation: 'generate_image',
+      requiredCredits,
+      referenceId: auth.projectId || null,
+    });
+    if (!guardRes.ok) {
+      return guardRes.response;
+    }
+    creditGuard = guardRes.guard;
+
+    // 4. Prompt Builder
     const enhancedPrompt = ImagePromptBuilder.buildPrompt({
       userPrompt: prompt,
       style,
       aspectRatio,
     });
 
-    // 4. Generate Image via DeepInfra Provider
+    // 5. Generate Image via DeepInfra Provider
     const imageProvider = new DeepInfraImageProvider();
     const generationResult = await imageProvider.generateImage({
       prompt: enhancedPrompt,
@@ -114,8 +139,9 @@ export async function POST(req: NextRequest) {
       height,
     });
 
-    // 5. Validate Image Buffer
+    // 6. Validate Image Buffer
     if (!generationResult.imageBuffer || generationResult.imageBuffer.length === 0) {
+      await creditGuard.releaseOnce('empty_image_buffer');
       return NextResponse.json(
         { success: false, error: 'Provider returned empty image buffer.' },
         { status: 502 }
@@ -123,13 +149,14 @@ export async function POST(req: NextRequest) {
     }
 
     if (generationResult.imageBuffer.length > MAX_IMAGE_SIZE) {
+      await creditGuard.releaseOnce('image_exceeds_size_limit');
       return NextResponse.json(
         { success: false, error: `Generated image exceeds size limit of ${MAX_IMAGE_SIZE / (1024 * 1024)}MB.` },
         { status: 413 }
       );
     }
 
-    // 6. Upload to Wasabi S3
+    // 7. Upload to Wasabi S3
     const safeProject = String(projectId).replace(/[^a-zA-Z0-9_-]/g, '');
     const ext = generationResult.mimeType === 'image/jpeg' ? 'jpg' : generationResult.mimeType === 'image/webp' ? 'webp' : 'png';
     const objectKey = `studio-uploads/${safeProject}/generated/flux2-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
@@ -160,7 +187,7 @@ export async function POST(req: NextRequest) {
 
     const wasabiUrl = `${WASABI_ENDPOINT}/${bucket}/${objectKey}`;
 
-    // 7. Register in Project Assets (Hasura Voice_Studio_Asset)
+    // 8. Register in Project Assets (Hasura Voice_Studio_Asset)
     let assetId: string | null = null;
     const dbRes = await executeGraphQL<any>({
       query: INSERT_ASSET,
@@ -173,6 +200,7 @@ export async function POST(req: NextRequest) {
     });
 
     if (dbRes.errors) {
+      await creditGuard.releaseOnce('storage_persistence_failed');
       console.error('[generate-image] DB asset insertion error:', JSON.stringify(dbRes.errors));
       return NextResponse.json(
         {
@@ -185,6 +213,16 @@ export async function POST(req: NextRequest) {
     }
 
     assetId = dbRes.data?.insert_Voice_Studio_Asset?.returning?.[0]?.id || null;
+
+    await creditGuard.settleVerifiedOnce(requiredCredits, {
+      billingBasis: 'fixed_operation_credits',
+      provider: generationResult.provider,
+      model: generationResult.model,
+      width: generationResult.width,
+      height: generationResult.height,
+      aspectRatio: generationResult.aspectRatio,
+      observedCostUsd: generationResult.costUsd,
+    });
 
     return NextResponse.json({
       success: true,
@@ -204,6 +242,11 @@ export async function POST(req: NextRequest) {
       enhancedPrompt,
     });
   } catch (err: any) {
+    if (creditGuard && !creditGuard.isFinalized()) {
+      await creditGuard.releaseOnce(
+        req.signal?.aborted ? 'request_cancelled' : 'generate_image_failed'
+      );
+    }
     console.error('[generate-image] Error:', err?.message || err);
     return NextResponse.json(
       {

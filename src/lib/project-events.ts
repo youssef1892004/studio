@@ -1,4 +1,3 @@
-import { executeGraphQL, UPDATE_PROJECT_BLOCKS } from '@/lib/graphql';
 import { AIArtifact, ArtifactType, CurrentSelections, AIUsageEvent } from './ai-artifacts';
 
 export type WorkflowEventType =
@@ -169,15 +168,45 @@ export async function emitProjectEvent(
   // Mutate local project object instantly for reactive UI
   project.blocks_json = nextBlocksJson;
 
-  // 4. Persist to DB
-  if (token) {
+  // 4. Persist partial paths atomically to DB without overwriting concurrent timeline edits or aiMetadata
+  const rewriteStatusUpdate =
+    type === 'rewrite_approved' && payload?.rewriteId
+      ? { rewriteId: payload.rewriteId, status: 'approved', approvedAt: newEvent.timestamp }
+      : type === 'rewrite_rejected' && payload?.rewriteId
+        ? { rewriteId: payload.rewriteId, status: 'rejected' }
+        : undefined;
+
+  const patch = {
+    appendActivity: newEvent,
+    workflow: nextWorkflowState,
+    ...(type === 'transcript_generated' && updatedTranscript ? { transcript: updatedTranscript } : {}),
+    ...(rewriteStatusUpdate ? { rewriteStatusUpdate } : {}),
+  };
+
+  if (typeof window === 'undefined') {
     try {
-      await executeGraphQL({
-        query: UPDATE_PROJECT_BLOCKS,
-        variables: { id: project.id, blocks_json: nextBlocksJson },
-        headers: { Authorization: `Bearer ${token}` }
+      const { mergeProjectPartialBlocksAtomic } = await import(
+        '@/server/project/project-blocks-persistence'
+      );
+      await mergeProjectPartialBlocksAtomic({ projectId: project.id, patch });
+    } catch (dbError) {
+      console.error(`[Project Event] Failed server-side persist for ${type}:`, dbError);
+    }
+  } else if (token) {
+    try {
+      const res = await fetch('/api/projects/update-blocks', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ projectId: project.id, patch }),
       });
-      console.log(`[Project Event] ${type} persisted successfully.`);
+      if (!res.ok) {
+        console.error(`[Project Event] Server returned ${res.status} persisting ${type}`);
+      } else {
+        console.log(`[Project Event] ${type} persisted atomically.`);
+      }
     } catch (dbError) {
       console.error(`[Project Event] Failed to persist ${type}:`, dbError);
     }

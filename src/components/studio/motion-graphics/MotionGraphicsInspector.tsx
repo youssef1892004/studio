@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { TimelineItem } from '@/lib/types';
+import { uploadFileDirectToWasabi } from '@/lib/direct-upload-client';
 import {
   MotionGraphicsDocument,
   MotionElement,
@@ -480,21 +481,13 @@ export const MotionGraphicsInspector: React.FC<MotionGraphicsInspectorProps> = (
     setIsUploading(true);
     const toastId = toast.loading('جاري رفع الصورة...');
     try {
-      const formData = new FormData();
-      formData.append('file', file);
-      if (projectId) {
-        formData.append('project_id', projectId);
-      }
       const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: formData,
+      const data = await uploadFileDirectToWasabi({
+        file,
+        projectId: projectId || 'temp',
+        token,
       });
-      if (!res.ok) throw new Error('فشل رفع الصورة إلى الخادم');
-      const data = await res.json();
+      if (!data?.url) throw new Error('فشل رفع الصورة إلى الخادم');
       const uploadedUrl = data.url;
 
       if (target === 'element' && selectedElement) {

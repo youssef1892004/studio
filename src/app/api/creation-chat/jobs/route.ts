@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyProjectOwnership } from '@/lib/project-auth';
 import {
@@ -5,18 +6,27 @@ import {
 } from '@/lib/creation-chat/job-steps';
 import {
   createOrGetIdempotentCreationJob,
+  findExistingActiveOrIdempotentCreationJob,
   listCreationJobsForProject,
   mergeProjectAiMetadataAtomic,
   readProjectBlocksRawSql,
 } from '@/server/creation-chat/creation-jobs-db';
 import { CreationJobRunner } from '@/server/creation-chat/CreationJobRunner';
 import { resolveCreativeBrainModel } from '@/server/ai/creative-brain/CreativeBrainService';
+import {
+  BillingServiceUnavailableError,
+  calculateCreationJobRequiredCredits,
+  InsufficientCreditsForJobError,
+  reserveCreditsForNewCreationJob,
+} from '@/server/credits/background-job-billing';
+import { releaseCredits } from '@/server/credits/credits.service';
 import type {
   CreationAIEngine,
   CreationChatAttachment,
   CreationChatMessage,
   CreationChatState,
   CreationProductionJobType,
+  ProjectVoiceSettings,
 } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -31,7 +41,8 @@ export async function GET(req: NextRequest) {
     }
 
     CreationJobRunner.ensureStarted();
-    const jobs = await listCreationJobsForProject(projectId);
+    const allJobs = await listCreationJobsForProject(projectId);
+    const jobs = allJobs.filter((j) => j.jobType !== 'studio_director_generation');
     return NextResponse.json({ jobs });
   } catch (err: any) {
     console.error('[API /creation-chat/jobs GET] Error:', err);
@@ -80,119 +91,214 @@ export async function POST(req: NextRequest) {
       ? body.attachments
       : [];
 
-    const plan = body?.plan || null;
-    const classicPlan = body?.classicPlan || null;
+    const existingBlocksForValidation =
+      jobType === 'video_production' ? await readProjectBlocksRawSql(projectId) : null;
+    const effectivePlan =
+      body?.plan || existingBlocksForValidation?.aiMetadata?.creativeProductionPlan || null;
+    const effectiveClassicPlan =
+      body?.classicPlan || existingBlocksForValidation?.aiMetadata?.classicDirectorPlan || null;
+
     if (jobType === 'video_production') {
-      if (engine === 'classic_director' && !classicPlan) {
-        const existingBlocks = await readProjectBlocksRawSql(projectId);
-        if (!existingBlocks?.aiMetadata?.classicDirectorPlan) {
-          return NextResponse.json(
-            { error: 'Missing storyboard draft to run classic director video production.' },
-            { status: 400 }
-          );
-        }
-      } else if (engine === 'creative_brain' && !plan) {
-        const existingBlocks = await readProjectBlocksRawSql(projectId);
-        if (!existingBlocks?.aiMetadata?.creativeProductionPlan) {
-          return NextResponse.json(
-            { error: 'Missing CreativeProductionPlan to run video production.' },
-            { status: 400 }
-          );
-        }
+      if (engine === 'classic_director' && !effectiveClassicPlan) {
+        return NextResponse.json(
+          { error: 'Missing storyboard draft to run classic director video production.' },
+          { status: 400 }
+        );
+      } else if (engine === 'creative_brain' && !effectivePlan) {
+        return NextResponse.json(
+          { error: 'Missing CreativeProductionPlan to run video production.' },
+          { status: 400 }
+        );
       }
+    }
+
+    const idempotencyKey =
+      typeof body?.idempotencyKey === 'string' ? body.idempotencyKey : undefined;
+
+    // Fast read-only deduplication check before reserving credits
+    const existingActiveOrIdem = await findExistingActiveOrIdempotentCreationJob({
+      projectId,
+      jobType,
+      idempotencyKey,
+    });
+    if (existingActiveOrIdem) {
+      return NextResponse.json(
+        { job: existingActiveOrIdem, deduplicated: true },
+        { status: 200 }
+      );
     }
 
     const steps = buildInitialJobSteps(jobType, {
       engine,
       hasAttachments: attachments.length > 0,
-      plan,
-      classicPlan,
+      plan: effectivePlan,
+      classicPlan: effectiveClassicPlan,
       includeStockMedia: body?.includeStockMedia !== false,
       includeSfx: body?.includeSfx !== false,
       generateVoiceover: body?.generateVoiceover !== false,
     });
 
-    const inputPayload = {
-      engine,
-      projectTitle: body?.projectTitle || undefined,
-      uiLocale: body?.uiLocale === 'en' ? 'en' : 'ar',
-      briefInput: body?.briefInput || undefined,
-      isRevision: Boolean(body?.isRevision),
-      forceRegenerate: Boolean(body?.forceRegenerate),
-      previousPlan: body?.previousPlan || undefined,
-      previousClassicPlan: body?.previousClassicPlan || undefined,
-      revisionFeedback: typeof body?.revisionFeedback === 'string' ? body.revisionFeedback : undefined,
-      attachments,
-      plan,
-      classicPlan,
-      existingResolvedAssets: body?.existingResolvedAssets || undefined,
-      includeStockMedia: body?.includeStockMedia !== false,
-      includeSfx: body?.includeSfx !== false,
-      generateVoiceover: body?.generateVoiceover !== false,
-    };
+    const incomingVoiceSettings =
+      body?.voiceSettings && typeof body.voiceSettings === 'object'
+        ? (body.voiceSettings as ProjectVoiceSettings)
+        : undefined;
+    const effectiveVoiceSettings: ProjectVoiceSettings | undefined =
+      incomingVoiceSettings ||
+      (existingBlocksForValidation?.aiMetadata?.voiceSettings as ProjectVoiceSettings | undefined);
 
-    const { job, deduplicated } = await createOrGetIdempotentCreationJob({
-      projectId,
-      userId: ownership.userId,
+    const repairSceneIds = Array.isArray(body?.repairSceneIds) ? body.repairSceneIds : undefined;
+    const generateVoiceover = body?.generateVoiceover !== false;
+
+    // Phase 2: Calculate required credits using existing pricing rules & reserve BEFORE job insert/dispatch
+    const candidateJobId = crypto.randomUUID();
+    const creditBreakdown = calculateCreationJobRequiredCredits({
       jobType,
-      idempotencyKey: typeof body?.idempotencyKey === 'string' ? body.idempotencyKey : undefined,
-      steps,
-      inputPayload,
-      currentStepKey: steps[0]?.key || null,
+      engine,
+      plan: effectivePlan,
+      classicPlan: effectiveClassicPlan,
+      generateVoiceover,
+      repairSceneIds,
     });
 
-    if (!deduplicated) {
-      // Immediately persist the user's message, active attachments, and activeJobId
-      // in Voice_Studio.projects BEFORE returning so closing the tab immediately keeps all context.
-      const existingBlocks = (await readProjectBlocksRawSql(projectId)) || {};
-      const existingChat: CreationChatState = existingBlocks?.aiMetadata?.creationChat || {
-        version: '1.0',
-        stage: jobType === 'creative_analysis' ? 'analyzing' : 'producing',
-        attachments: [],
-        messages: [],
+    const billingRecord = await reserveCreditsForNewCreationJob({
+      userId: ownership.userId,
+      candidateJobId,
+      jobType,
+      breakdown: creditBreakdown,
+    });
+
+    let jobPersisted = false;
+    try {
+      const inputPayload = {
+        engine,
+        projectTitle: body?.projectTitle || undefined,
+        uiLocale: body?.uiLocale === 'en' ? 'en' : 'ar',
+        briefInput: body?.briefInput || undefined,
+        isRevision: Boolean(body?.isRevision),
+        forceRegenerate: Boolean(body?.forceRegenerate),
+        previousPlan: body?.previousPlan || undefined,
+        previousClassicPlan: body?.previousClassicPlan || undefined,
+        revisionFeedback: typeof body?.revisionFeedback === 'string' ? body.revisionFeedback : undefined,
+        attachments,
+        plan: body?.plan || null,
+        classicPlan: body?.classicPlan || null,
+        existingResolvedAssets: body?.existingResolvedAssets || undefined,
+        voiceSettings: effectiveVoiceSettings,
+        requestedDurationSec:
+          typeof body?.requestedDurationSec === 'number' ? body.requestedDurationSec : undefined,
+        repairSceneIds,
+        repairHintsByScene:
+          body?.repairHintsByScene && typeof body.repairHintsByScene === 'object'
+            ? body.repairHintsByScene
+            : undefined,
+        includeStockMedia: body?.includeStockMedia !== false,
+        includeSfx: body?.includeSfx !== false,
+        generateVoiceover,
+        billing: billingRecord,
       };
 
-      const incomingUserMsg: CreationChatMessage | undefined = body?.userMessage;
-      const mergedMessages = [...(existingChat.messages || [])];
-      if (incomingUserMsg && !mergedMessages.some((m) => m.id === incomingUserMsg.id)) {
-        mergedMessages.push({
-          ...incomingUserMsg,
-          engine,
-          jobId: job.id,
-        });
-      }
-
-      const nextAttachments = attachments.length > 0 ? attachments : existingChat.attachments;
-      const approvedId = plan?.planId || classicPlan?.planId;
-      const updatedChat: CreationChatState = {
-        ...existingChat,
-        selectedEngine: engine,
-        stage: jobType === 'creative_analysis' ? 'analyzing' : 'producing',
-        activeJobId: job.id,
-        lastJobId: job.id,
-        activeBrief: body?.activeBrief || existingChat.activeBrief,
-        draftBrief: undefined,
-        attachments: jobType === 'creative_analysis' ? [] : nextAttachments,
-        messages: mergedMessages,
-        ...(jobType === 'video_production' && approvedId
-          ? { approvedPlanId: approvedId, approvedAt: existingChat.approvedAt || new Date().toISOString() }
-          : {}),
-      };
-
-      await mergeProjectAiMetadataAtomic(projectId, {
-        activeCreationEngine: engine,
-        creationChat: updatedChat,
-        ...(body?.assetAnalyses ? { assetAnalyses: body.assetAnalyses } : {}),
+      const { job, deduplicated } = await createOrGetIdempotentCreationJob({
+        id: candidateJobId,
+        projectId,
+        userId: ownership.userId,
+        jobType,
+        idempotencyKey,
+        steps,
+        inputPayload,
+        currentStepKey: steps[0]?.key || null,
       });
 
-      CreationJobRunner.kickJob(job.id);
-    }
+      if (deduplicated) {
+        // Another concurrent request won the advisory lock; immediately release our provisional reservation
+        await releaseCredits(billingRecord.reservationId, 'deduplicated_concurrent_enqueue');
+        return NextResponse.json({ job, deduplicated: true }, { status: 200 });
+      }
 
-    return NextResponse.json(
-      { job, deduplicated },
-      { status: deduplicated ? 200 : 202 }
-    );
+      jobPersisted = true;
+
+      // Immediately persist the user's message, active attachments, and activeJobId
+      // in Voice_Studio.projects BEFORE returning so closing the tab immediately keeps all context.
+      try {
+        const existingBlocks = existingBlocksForValidation || (await readProjectBlocksRawSql(projectId)) || {};
+        const existingChat: CreationChatState = existingBlocks?.aiMetadata?.creationChat || {
+          version: '1.0',
+          stage: jobType === 'creative_analysis' ? 'analyzing' : 'producing',
+          attachments: [],
+          messages: [],
+        };
+
+        const incomingUserMsg: CreationChatMessage | undefined = body?.userMessage;
+        const mergedMessages = [...(existingChat.messages || [])];
+        if (incomingUserMsg && !mergedMessages.some((m) => m.id === incomingUserMsg.id)) {
+          mergedMessages.push({
+            ...incomingUserMsg,
+            engine,
+            jobId: job.id,
+          });
+        }
+
+        const nextAttachments = attachments.length > 0 ? attachments : existingChat.attachments;
+        const approvedId = effectivePlan?.planId || effectiveClassicPlan?.planId;
+        const updatedChat: CreationChatState = {
+          ...existingChat,
+          selectedEngine: engine,
+          stage: jobType === 'creative_analysis' ? 'analyzing' : 'producing',
+          activeJobId: job.id,
+          lastJobId: job.id,
+          activeBrief: body?.activeBrief || existingChat.activeBrief,
+          draftBrief: undefined,
+          attachments: jobType === 'creative_analysis' ? [] : nextAttachments,
+          messages: mergedMessages,
+          ...(jobType === 'video_production' && approvedId
+            ? { approvedPlanId: approvedId, approvedAt: existingChat.approvedAt || new Date().toISOString() }
+            : {}),
+        };
+
+        await mergeProjectAiMetadataAtomic(projectId, {
+          activeCreationEngine: engine,
+          creationChat: updatedChat,
+          ...(incomingVoiceSettings ? { voiceSettings: incomingVoiceSettings } : {}),
+          ...(body?.assetAnalyses ? { assetAnalyses: body.assetAnalyses } : {}),
+        });
+      } catch (metaErr) {
+        console.warn('[API /creation-chat/jobs POST] Non-fatal project chat metadata sync warning:', metaErr);
+      }
+
+      CreationJobRunner.kickJob(job.id);
+
+      return NextResponse.json(
+        { job, deduplicated: false },
+        { status: 202 }
+      );
+    } catch (innerErr) {
+      if (!jobPersisted) {
+        await releaseCredits(billingRecord.reservationId, 'job_creation_failed');
+      }
+      throw innerErr;
+    }
   } catch (err: any) {
+    if (err instanceof InsufficientCreditsForJobError) {
+      return NextResponse.json(
+        {
+          error: 'CREDITS_LIMIT_REACHED',
+          code: 'CREDITS_LIMIT_REACHED',
+          message: err.message,
+          requiredCredits: err.requiredCredits,
+          usage: err.walletStatus,
+        },
+        { status: 429 }
+      );
+    }
+    if (err instanceof BillingServiceUnavailableError) {
+      return NextResponse.json(
+        {
+          error: err.message,
+          code: err.code,
+          retryable: true,
+        },
+        { status: 503, headers: { 'Retry-After': '30' } }
+      );
+    }
     console.error('[API /creation-chat/jobs POST] Error:', err);
     return NextResponse.json(
       { error: err?.message || 'Failed to enqueue background creation job' },

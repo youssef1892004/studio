@@ -3,14 +3,15 @@ import {
   CuratedVoiceProfile,
   defaultMaleArabicVoice,
   defaultFemaleArabicVoice,
-  alternativeMaleArabicVoice,
-  alternativeFemaleArabicVoice,
   CURATED_ARABIC_VOICE_PROFILES,
   getRecommendedVoiceForBrief,
 } from '../../../lib/director/voice-profiles';
+import { listCatalogRows } from '../../voice/voice-catalog-db';
+import type { EgyptianCatalogVoice } from '../../../lib/voice/egyptian-voice-catalog';
 
 export interface VoiceDiscoveryResult {
   readonly curatedArabicVoices: CuratedVoiceProfile[];
+  readonly egyptianCatalogVoices: EgyptianCatalogVoice[];
   readonly recommendedMale: CuratedVoiceProfile;
   readonly recommendedFemale: CuratedVoiceProfile;
   readonly aiRecommendedVoice: CuratedVoiceProfile;
@@ -24,44 +25,45 @@ export interface VoiceDiscoveryResult {
 
 export class VoiceDiscoveryService {
   /**
-   * Retrieves and ranks voices accessible from ElevenLabs.
-   * Prioritizes verified Arabic voices for Arabic video production.
+   * Retrieves and ranks voices accessible from the configured voice provider
+   * alongside the curated Egyptian Arabic catalog.
    */
   public static async discoverVoices(params?: {
     creativeBrief?: string;
     stylePreset?: string;
   }): Promise<VoiceDiscoveryResult> {
     const curated = [...CURATED_ARABIC_VOICE_PROFILES];
-    let allAccountVoices: Array<{
-      voiceId: string;
-      name: string;
-      previewUrl?: string;
-      isArabicSupported: boolean;
-    }> = [];
+    const [egyptianCatalogVoices, accountResult] = await Promise.all([
+      listCatalogRows().catch(() => [] as EgyptianCatalogVoice[]),
+      (async () => {
+        if (!process.env.ELEVENLABS_API_KEY) return [];
+        try {
+          const adapter = new ElevenLabsAdapter();
+          return await adapter.getVoices();
+        } catch (err) {
+          console.warn('[VoiceDiscoveryService] Failed to fetch live account voices:', err);
+          return [];
+        }
+      })(),
+    ]);
 
-    try {
-      if (process.env.ELEVENLABS_API_KEY) {
-        const adapter = new ElevenLabsAdapter();
-        const rawVoices = await adapter.getVoices();
+    const arabicVoiceIdSet = new Set([
+      ...curated.map((v) => v.voiceId),
+      ...egyptianCatalogVoices.map((v) => v.voiceId),
+    ]);
 
-        const arabicVoiceIdSet = new Set(curated.map((v) => v.voiceId));
+    const allAccountVoices = accountResult.map((v) => ({
+      voiceId: v.voiceId,
+      name: v.name,
+      previewUrl: v.previewUrl,
+      isArabicSupported: arabicVoiceIdSet.has(v.voiceId),
+    }));
 
-        allAccountVoices = rawVoices.map((v) => ({
-          voiceId: v.voiceId,
-          name: v.name,
-          previewUrl: v.previewUrl,
-          isArabicSupported: arabicVoiceIdSet.has(v.voiceId),
-        }));
-      }
-    } catch (err) {
-      console.warn('[VoiceDiscoveryService] Failed to fetch live account voices, falling back to curated profiles:', err);
-    }
-
-    // Determine AI recommendation based on brief & style
     const aiRecommended = getRecommendedVoiceForBrief(params?.creativeBrief, params?.stylePreset);
 
     return {
       curatedArabicVoices: curated,
+      egyptianCatalogVoices,
       recommendedMale: defaultMaleArabicVoice,
       recommendedFemale: defaultFemaleArabicVoice,
       aiRecommendedVoice: aiRecommended,

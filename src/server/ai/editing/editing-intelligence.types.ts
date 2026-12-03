@@ -2,6 +2,7 @@ import { Segment, TranscriptWord } from '../../transcription/ITranscriptProvider
 import { ProjectCreativeContext } from '../director-types';
 import type { TimelineActionCommand } from '../execution/TimelineExecutionService';
 import type { GapClassificationOptions } from './signals/SilenceClassifier';
+import type { CreativePlanContract } from '@/lib/creative-plan-contract';
 
 export type { Segment as TranscriptSegment, TranscriptWord };
 export type { TimelineActionCommand, GapClassificationOptions };
@@ -155,6 +156,18 @@ export interface SuggestionEvidence {
   end: number;
   text: string;
   matchedConcept: string;
+  visualObservations?: Array<{
+    id: string;
+    assetId: string;
+    sourceUrl: string;
+    sourceTime: number;
+    timestampBasis: 'ffmpeg_seek_target';
+    timelineTime: number;
+    description: string;
+    objects: string[];
+    tags: string[];
+    confidence: number;
+  }>;
 }
 
 export interface EditSuggestion {
@@ -243,6 +256,8 @@ export interface EditPlan {
   suggestions: EditSuggestion[];
   coverageReport?: AnalysisCoverageReport;
   temporalConceptMap?: TemporalConcept[];
+  visualAnalysis?: { status: 'analyzed' | 'transcript_only' | 'disabled'; reason?: string; observations: SuggestionEvidence['visualObservations'] };
+  creativePlanContract?: CreativePlanContract;
   summary: {
     totalSuggestions: number;
     brollCount: number;
@@ -265,6 +280,7 @@ export interface AnalyzePlanRequest {
   transcriptText?: string;
   transcriptSegments?: any[];
   transcriptWords?: TranscriptWord[];
+  includeVisualEvidence?: boolean;
 }
 
 export interface AnalyzePlanResponse {

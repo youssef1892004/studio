@@ -17,11 +17,21 @@ import { emitProjectEvent } from "@/lib/project-events";
 import { useCredits } from "@/hooks/useCredits";
 import CreditsLimitModal from "@/components/studio/CreditsLimitModal";
 import { calculateVoiceGenerationCredits } from "@/server/credits/credits.pricing";
+import { EgyptianVoiceLibraryPanel } from "@/components/voice/EgyptianVoiceLibrary";
+import {
+  toVoicePreviewProxyUrl,
+  type EgyptianCatalogVoice,
+} from "@/lib/voice/egyptian-voice-catalog";
+import type {
+  NarrationControlSettings,
+  ProjectVoiceSettings,
+} from "@/lib/types";
 
 interface Voice {
   voiceId: string;
   name: string;
   previewUrl?: string;
+  publicOwnerId?: string;
 }
 
 interface VoiceStudioPanelProps {
@@ -46,12 +56,22 @@ export default function VoiceStudioPanel({
 }: VoiceStudioPanelProps) {
   const { token } = useAuth();
   const { remainingCredits, refreshCredits } = useCredits();
-  const [activeTab, setActiveTab] = useState<"generate" | "history">(
-    "generate",
-  );
+  const [activeTab, setActiveTab] = useState<
+    "generate" | "egyptian_library" | "history"
+  >("generate");
   const [text, setText] = useState("");
   const [voices, setVoices] = useState<Voice[]>([]);
   const [selectedVoice, setSelectedVoice] = useState<string>("");
+  const [selectedPublicOwnerId, setSelectedPublicOwnerId] = useState<
+    string | undefined
+  >(project?.blocks_json?.aiMetadata?.voiceSettings?.defaultPublicOwnerId);
+  const [narrationControls, setNarrationControls] = useState<
+    NarrationControlSettings | undefined
+  >(project?.blocks_json?.aiMetadata?.voiceSettings?.narrationControls);
+  const [voiceSettings, setVoiceSettings] =
+    useState<ProjectVoiceSettings | null>(
+      project?.blocks_json?.aiMetadata?.voiceSettings || null,
+    );
   const [isLoadingVoices, setIsLoadingVoices] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isLimitModalOpen, setIsLimitModalOpen] = useState(false);
@@ -102,12 +122,24 @@ export default function VoiceStudioPanel({
   const fetchVoices = async () => {
     setIsLoadingVoices(true);
     try {
-      const res = await fetch("/api/voice/library");
+      const res = await fetch(
+        `/api/voice/library?projectId=${encodeURIComponent(projectId)}`,
+        {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        },
+      );
       const data = await res.json();
+      if (data.projectVoiceSettings) {
+        const pvs = data.projectVoiceSettings as ProjectVoiceSettings;
+        setVoiceSettings(pvs);
+        if (pvs.defaultVoiceId) setSelectedVoice(pvs.defaultVoiceId);
+        if (pvs.defaultPublicOwnerId) setSelectedPublicOwnerId(pvs.defaultPublicOwnerId);
+        if (pvs.narrationControls) setNarrationControls(pvs.narrationControls);
+      }
       if (data.voices) {
         setVoices(data.voices);
-        if (data.voices.length > 0) {
-          setSelectedVoice(data.voices[0].voiceId);
+        if (!data.projectVoiceSettings?.defaultVoiceId && data.voices.length > 0) {
+          setSelectedVoice((prev) => prev || data.voices[0].voiceId);
         }
       } else {
         toast.error("Failed to load voices");
@@ -159,11 +191,21 @@ export default function VoiceStudioPanel({
 
       const res = await fetch("/api/voice/generate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           text,
           voiceId: selectedVoice,
-          voiceName: voiceObj?.name,
+          voiceName: voiceObj?.name || voiceSettings?.defaultVoiceName,
+          publicOwnerId:
+            selectedPublicOwnerId ||
+            voiceObj?.publicOwnerId ||
+            (voiceSettings?.defaultVoiceId === selectedVoice
+              ? voiceSettings?.defaultPublicOwnerId
+              : undefined),
+          narrationControls,
           projectId,
         }),
       });
@@ -175,7 +217,7 @@ export default function VoiceStudioPanel({
         return;
       }
 
-      if (data.success) {
+      if (res.ok && data.success) {
         const audio = new Audio(data.url);
         audio.addEventListener("loadedmetadata", () => {
           setGeneratedAsset({
@@ -183,7 +225,7 @@ export default function VoiceStudioPanel({
             generationId: data.generationId,
             url: data.url,
             duration: audio.duration || (text.split(" ").length / 150) * 60,
-            voiceName: voiceObj?.name,
+            voiceName: voiceObj?.name || voiceSettings?.defaultVoiceName,
           });
           fetchHistory();
         });
@@ -193,7 +235,7 @@ export default function VoiceStudioPanel({
             generationId: data.generationId,
             url: data.url,
             duration: (text.split(" ").length / 150) * 60,
-            voiceName: voiceObj?.name,
+            voiceName: voiceObj?.name || voiceSettings?.defaultVoiceName,
           });
           fetchHistory();
         });
@@ -212,7 +254,9 @@ export default function VoiceStudioPanel({
 
         toast.success("Voice generated!");
       } else {
-        toast.error(data.error || "Failed to generate voice");
+        toast.error(
+          data.messageAr || data.messageEn || data.error || "Failed to generate voice",
+        );
       }
     } catch (err) {
       toast.error("Error generating voice");
@@ -228,9 +272,12 @@ export default function VoiceStudioPanel({
       audioRef.current.pause();
       setPlayingUrl(null);
     } else {
-      const proxiedUrl = url.startsWith("http")
-        ? `/api/asset-proxy?url=${encodeURIComponent(url)}`
-        : url;
+      const proxiedUrl =
+        url.includes("elevenlabs.io") || url.includes("eleven-public-prod")
+          ? toVoicePreviewProxyUrl(url)
+          : url.startsWith("http")
+            ? `/api/asset-proxy?url=${encodeURIComponent(url)}`
+            : url;
 
       audioRef.current.src = proxiedUrl;
       audioRef.current.play().catch((e) => console.error("Playback error:", e));
@@ -319,44 +366,96 @@ export default function VoiceStudioPanel({
 
       <div className="px-4 pt-4 pb-3 border-b border-studio-ui-border/30">
         <div className="flex gap-1 p-1 rounded-lg">
-          {(["generate", "history"] as const).map((tab) => (
+          {(["generate", "egyptian_library", "history"] as const).map((tab) => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
               className={[
-                "flex-1 py-1.5 text-[16px] font-semibold rounded-lg transition-all",
+                "flex-1 py-1.5 text-xs sm:text-sm font-semibold rounded-lg transition-all",
                 activeTab === tab
                   ? "bg-studio-bg text-white"
                   : "bg-transparent border border-transparent text-white/40 hover:text-white/70",
               ].join(" ")}
             >
-              {tab === "generate" ? "Generate" : "Library"}
+              {tab === "generate"
+                ? "Generate"
+                : tab === "egyptian_library"
+                  ? "أصوات مصرية"
+                  : "Library"}
             </button>
           ))}
         </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4">
-        {activeTab === "generate" ? (
+        {activeTab === "egyptian_library" ? (
+          <EgyptianVoiceLibraryPanel
+            compact
+            projectId={projectId}
+            uiLocale="ar"
+            authToken={token}
+            initialVoiceSettings={voiceSettings}
+            selectedVoiceId={selectedVoice}
+            onVoiceSelected={(voice: EgyptianCatalogVoice, nextSettings: ProjectVoiceSettings) => {
+              setVoiceSettings(nextSettings);
+              setSelectedVoice(voice.voiceId);
+              setSelectedPublicOwnerId(voice.publicOwnerId);
+              setNarrationControls(nextSettings.narrationControls);
+              setVoices((prev) =>
+                prev.some((v) => v.voiceId === voice.voiceId)
+                  ? prev
+                  : [
+                      {
+                        voiceId: voice.voiceId,
+                        name: voice.displayNameAr || voice.displayNameEn,
+                        previewUrl: voice.auditionAudioUrl || voice.previewUrl,
+                        publicOwnerId: voice.publicOwnerId,
+                      },
+                      ...prev,
+                    ],
+              );
+              setActiveTab("generate");
+              toast.success(`تم اختيار الصوت: ${voice.displayNameAr}`);
+            }}
+            onVoiceSettingsSaved={(nextSettings) => {
+              setVoiceSettings(nextSettings);
+              setNarrationControls(nextSettings.narrationControls);
+            }}
+          />
+        ) : activeTab === "generate" ? (
           <div className="space-y-6">
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-medium text-gray-400">
                   Select Voice
                 </label>
-                <button
-                  onClick={fetchVoices}
-                  disabled={isLoadingVoices}
-                  className="text-gray-500 hover:text-white"
-                >
-                  <RefreshCw
-                    className={`w-3 h-3 ${isLoadingVoices ? "animate-spin" : ""}`}
-                  />
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("egyptian_library")}
+                    className="text-[11px] font-semibold text-cyan-300 hover:text-cyan-200"
+                  >
+                    المكتبة المصرية →
+                  </button>
+                  <button
+                    onClick={fetchVoices}
+                    disabled={isLoadingVoices}
+                    className="text-gray-500 hover:text-white"
+                  >
+                    <RefreshCw
+                      className={`w-3 h-3 ${isLoadingVoices ? "animate-spin" : ""}`}
+                    />
+                  </button>
+                </div>
               </div>
               <select
                 value={selectedVoice}
-                onChange={(e) => setSelectedVoice(e.target.value)}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  const found = voices.find((v) => v.voiceId === id);
+                  setSelectedVoice(id);
+                  setSelectedPublicOwnerId(found?.publicOwnerId);
+                }}
                 disabled={isLoadingVoices || isGenerating}
                 className="w-full bg-studio-bg border border-[#3A3A3A] text-sm rounded-md p-2 focus:border-[#8B5CF6] focus:outline-none focus:ring-1 focus:ring-[#8B5CF6] disabled:opacity-50"
               >

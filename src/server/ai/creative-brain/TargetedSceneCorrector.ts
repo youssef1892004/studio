@@ -6,9 +6,11 @@
  * unaffected scenes, cached voiceovers, SFX, music scores, and healthy visual plates.
  */
 
+import { auditCompiledAudioComposition } from '@/lib/audio/AudioExportQualityGate';
 import { SceneCompiler } from '@/lib/creative-brain/compiler/SceneCompiler';
 import type {
   CompiledCreativeProject,
+  CompiledQualityGateStatus,
   ResolvedExternalAsset,
   ResolvedMusicTrack,
   ResolvedSfxTrack,
@@ -25,6 +27,15 @@ import type {
   CreativeScenePlan,
 } from '@/lib/creative-brain/types';
 import { CreativeBrainService } from '@/server/ai/creative-brain/CreativeBrainService';
+import { DeepInfraVisionProvider } from '@/server/providers/vision/DeepInfraVisionProvider';
+import { calculateVisionCostUsd } from '@/lib/creation-chat/cost-accounting';
+import { validateCreativePlanContract, type CreativePlanContract } from '@/lib/creative-plan-contract';
+import {
+  applyApprovedTextRepair,
+  type PostRenderFinding,
+  type PostRenderRepairProposal,
+} from '@/lib/post-render-quality';
+import type { TimelineItem } from '@/lib/types';
 
 const NEGATIVE_SPACE_CYCLE: Array<NonNullable<CreativeScenePlan['artDirection']>['negativeSpaceZone']> = [
   'left',
@@ -38,6 +49,22 @@ export interface TargetedSceneCorrectionResult {
   compiledProject: CompiledCreativeProject;
   preRenderReport: PreRenderReviewReport;
   repairedSceneIds: string[];
+  workingAssets: Record<string, ResolvedExternalAsset>;
+  workingBackdrops: Record<string, ResolvedExternalAsset>;
+  workingVisualAudits: Record<
+    string,
+    { passed: boolean; hasBakedInText?: boolean; reason?: string; score?: number }
+  >;
+  repairCostDelta: {
+    generatedImages: number;
+    regeneratedImages: number;
+    imageCostUsd: number;
+    visionCalls: number;
+    visionPromptTokens: number;
+    visionCompletionTokens: number;
+    visionTotalTokens: number;
+    visionCostUsd: number;
+  };
   actionsApplied: Array<{
     sceneId: string;
     sceneNumber: number;
@@ -45,6 +72,31 @@ export interface TargetedSceneCorrectionResult {
     note: string;
   }>;
   notes: string[];
+}
+
+function buildQualityGateStatusFromReview(
+  report: PreRenderReviewReport,
+  audioPassed: boolean,
+  repairedSceneIds: string[]
+): CompiledQualityGateStatus {
+  const unresolvedCriticalDefects = report.blockingIssues.map((iss) => ({
+    sceneId: iss.sceneId,
+    sceneNumber: iss.sceneNumber,
+    code: iss.code,
+    message: iss.message,
+    recommendedAction: iss.recommendedAction,
+  }));
+  const readyForDelivery =
+    report.passed && audioPassed && unresolvedCriticalDefects.length === 0;
+  return {
+    passed: report.passed,
+    readyForDelivery,
+    score: report.score,
+    failingSceneIds: report.failingSceneIds,
+    unresolvedCriticalDefects,
+    recommendedRepairsByScene: report.recommendedRepairsByScene,
+    repairedSceneIds,
+  };
 }
 
 function findBestLogoAssetFromMap(
@@ -165,6 +217,29 @@ function fixSceneLogoDeterministically(params: {
 }
 
 export class TargetedSceneCorrector {
+  /** Applies an approved, reversible repair to only contract-mapped Native Timeline text items. */
+  public static applyApprovedNativeTimelineRepair(params: {
+    finding: PostRenderFinding;
+    contract: CreativePlanContract;
+    timelineItems: TimelineItem[];
+    proposal: PostRenderRepairProposal;
+  }): TimelineItem[] | null {
+    const { finding, contract, timelineItems, proposal } = params;
+    if (!validateCreativePlanContract(contract).valid) return null;
+    if (!finding.observedDefect || !finding.requiresApproval || finding.unresolved || finding.category !== 'text_clipping') return null;
+    if (finding.findingId !== proposal.findingId || finding.sceneId !== proposal.sceneId) return null;
+    const scene = contract.scenes.find((candidate) => candidate.sceneId === finding.sceneId);
+    if (!scene?.timelineMapping || !scene.timelineMapping.items.length) return null;
+    const mappedIds = new Set(scene.timelineMapping.items.map((item) => item.timelineItemId));
+    const findingItemIds = new Set(finding.timelineItemIds);
+    if (proposal.itemChanges.some((change) => !mappedIds.has(change.itemId) || !findingItemIds.has(change.itemId))) return null;
+    const timestampMapped = scene.timelineMapping.items.some((item) =>
+      finding.timestampSec >= item.startSec && finding.timestampSec <= item.startSec + item.durationSec
+    );
+    if (!timestampMapped) return null;
+    return applyApprovedTextRepair(timelineItems, proposal);
+  }
+
   /**
    * Zero-cost deterministic repair pass runnable during initial compilation
    * to fix layout collisions, collapsed backdrop opacities, duplicate adjacent
@@ -174,8 +249,14 @@ export class TargetedSceneCorrector {
     plan: CreativeProductionPlan;
     compiledProject: CompiledCreativeProject;
     preRenderReport: PreRenderReviewReport;
+    requestedDurationSec?: number;
+    sceneVisualAudits?: Record<
+      string,
+      { passed: boolean; hasBakedInText?: boolean; reason?: string; score?: number }
+    >;
     resolvedAssets: Record<string, ResolvedExternalAsset>;
     resolvedSceneBackdrops: Record<string, ResolvedExternalAsset>;
+    resolvedSceneMotionVideos?: Record<string, ResolvedExternalAsset>;
     resolvedVoiceovers?: Record<string, ResolvedVoiceoverTrack>;
     resolvedSfx?: Record<string, ResolvedSfxTrack>;
     resolvedMusic?: ResolvedMusicTrack;
@@ -183,9 +264,15 @@ export class TargetedSceneCorrector {
     const workingPlan = structuredClone(params.plan);
     const workingAssets = { ...params.resolvedAssets };
     const workingBackdrops = { ...params.resolvedSceneBackdrops };
+    const workingMotionVideos = params.resolvedSceneMotionVideos
+      ? { ...params.resolvedSceneMotionVideos }
+      : undefined;
+    const workingVisualAudits = { ...(params.sceneVisualAudits || {}) };
     const repairedSceneIds: string[] = [];
     const actionsApplied: TargetedSceneCorrectionResult['actionsApplied'] = [];
     const notes: string[] = [];
+    const effectiveRequestedDur =
+      params.requestedDurationSec ?? workingPlan.requestedDurationSec ?? workingPlan.totalDurationSec;
 
     for (const sceneId of params.preRenderReport.failingSceneIds) {
       const action = params.preRenderReport.recommendedRepairsByScene[sceneId];
@@ -229,31 +316,73 @@ export class TargetedSceneCorrector {
         ? SceneCompiler.compileProductionPlan(workingPlan, {
             resolvedAssets: workingAssets,
             resolvedSceneBackdrops: workingBackdrops,
+            resolvedSceneMotionVideos: workingMotionVideos,
             resolvedVoiceovers: params.resolvedVoiceovers,
             resolvedSfx: params.resolvedSfx,
             resolvedMusic: params.resolvedMusic,
+            requestedDurationSec: effectiveRequestedDur,
+            strictDurationBudget: true,
+            maxDurationDeviationSec: 0.5,
             adjustDurationToVoiceover: true,
           })
         : params.compiledProject;
 
-    const finalCompiled: CompiledCreativeProject = {
-      ...recompiled,
-      audioAudit: params.compiledProject.audioAudit,
-    };
+    const freshAudioAudit = auditCompiledAudioComposition({
+      compiledProject: recompiled,
+      plan: workingPlan,
+      requestedDurationSec: effectiveRequestedDur,
+      maxDurationDeviationSec: 1.0,
+    });
 
     const userLogo = findBestLogoAssetFromMap(workingAssets);
     const updatedReport = PreRenderSceneReviewer.review({
-      compiledProject: finalCompiled,
+      compiledProject: recompiled,
       plan: workingPlan,
+      requestedDurationSec: effectiveRequestedDur,
       expectedBrandLogoUrl: userLogo?.url,
       requireBrandLogoInClosingScene: Boolean(userLogo?.url),
+      sceneVisualAudits: workingVisualAudits,
     });
+
+    const finalCompiled: CompiledCreativeProject = {
+      ...recompiled,
+      requestedDurationSec: effectiveRequestedDur,
+      audioAudit: {
+        passed: freshAudioAudit.passed,
+        expectedVoiceovers: freshAudioAudit.expectedVoiceovers,
+        boundVoiceovers: freshAudioAudit.boundVoiceovers,
+        boundSfx: freshAudioAudit.boundSfx,
+        hasBackgroundMusic: freshAudioAudit.hasBackgroundMusic,
+        voiceoverCoveragePercent: freshAudioAudit.voiceoverCoveragePercent,
+        durationDeviationSec: freshAudioAudit.durationDeviationSec,
+        fatalErrors: freshAudioAudit.fatalErrors,
+        warnings: freshAudioAudit.warnings,
+      },
+      qualityGate: buildQualityGateStatusFromReview(
+        updatedReport,
+        freshAudioAudit.passed,
+        repairedSceneIds
+      ),
+    };
 
     return {
       plan: workingPlan,
       compiledProject: finalCompiled,
       preRenderReport: updatedReport,
       repairedSceneIds,
+      workingAssets,
+      workingBackdrops,
+      workingVisualAudits,
+      repairCostDelta: {
+        generatedImages: 0,
+        regeneratedImages: 0,
+        imageCostUsd: 0,
+        visionCalls: 0,
+        visionPromptTokens: 0,
+        visionCompletionTokens: 0,
+        visionTotalTokens: 0,
+        visionCostUsd: 0,
+      },
       actionsApplied,
       notes,
     };
@@ -269,8 +398,15 @@ export class TargetedSceneCorrector {
     failingSceneIds: string[];
     recommendedRepairsByScene: Record<string, PreRenderRepairAction>;
     repairNotesByScene?: Record<string, string>;
+    requestedDurationSec?: number;
+    sceneVisualAudits?: Record<
+      string,
+      { passed: boolean; hasBakedInText?: boolean; reason?: string; score?: number }
+    >;
+    visionProvider?: DeepInfraVisionProvider | null;
     resolvedAssets: Record<string, ResolvedExternalAsset>;
     resolvedSceneBackdrops: Record<string, ResolvedExternalAsset>;
+    resolvedSceneMotionVideos?: Record<string, ResolvedExternalAsset>;
     resolvedVoiceovers?: Record<string, ResolvedVoiceoverTrack>;
     resolvedSfx?: Record<string, ResolvedSfxTrack>;
     resolvedMusic?: ResolvedMusicTrack;
@@ -279,9 +415,19 @@ export class TargetedSceneCorrector {
     let workingPlan = structuredClone(params.plan);
     const workingAssets = { ...params.resolvedAssets };
     const workingBackdrops = { ...params.resolvedSceneBackdrops };
+    const workingMotionVideos = params.resolvedSceneMotionVideos
+      ? { ...params.resolvedSceneMotionVideos }
+      : undefined;
+    const workingVisualAudits = { ...(params.sceneVisualAudits || {}) };
     const repairedSceneIds: string[] = [];
     const actionsApplied: TargetedSceneCorrectionResult['actionsApplied'] = [];
     const notes: string[] = [];
+    const effectiveRequestedDur =
+      params.requestedDurationSec ?? workingPlan.requestedDurationSec ?? workingPlan.totalDurationSec;
+
+    let generatedImages = 0;
+    let regeneratedImages = 0;
+    let imageCostUsd = 0;
 
     const { CreativeAssetIntelligenceService } = await import(
       './CreativeAssetIntelligenceService'
@@ -292,6 +438,19 @@ export class TargetedSceneCorrector {
         process.env.AWS_SECRET_ACCESS_KEY &&
         (process.env.AWS_S3_BUCKET_NAME || process.env.S3_BUCKET_NAME)
     );
+    const hasDeepInfra = Boolean(process.env.DEEPINFRA_API_KEY && process.env.DEEPINFRA_API_KEY.length > 5);
+    const ownedVision =
+      params.visionProvider !== undefined
+        ? params.visionProvider
+        : hasDeepInfra
+          ? new DeepInfraVisionProvider()
+          : null;
+    const beforeVision = ownedVision?.getUsageStats() || {
+      calls: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+    };
 
     const uniqueFailingIds = Array.from(new Set(params.failingSceneIds)).filter(Boolean);
 
@@ -300,7 +459,7 @@ export class TargetedSceneCorrector {
       if (idx < 0) continue;
 
       let scene = workingPlan.scenes[idx];
-      const action = params.recommendedRepairsByScene[sceneId] || 'adjust_layout_typography';
+      const action = params.recommendedRepairsByScene[sceneId] || 'regenerate_scene_visual';
       const repairHint = params.repairNotesByScene?.[sceneId];
 
       if (action === 'fix_logo_integration') {
@@ -341,15 +500,31 @@ export class TargetedSceneCorrector {
         scene = workingPlan.scenes[idx];
       }
 
-      // Regenerate ONLY this failing scene's visual plate via FLUX.2 Klein 4B
+      // Regenerate ONLY this failing scene's visual plate via FLUX.2 Klein 4B from scratch
       try {
         const regen = await CreativeAssetIntelligenceService.regenerateArtDirectedVisualForScene({
           plan: workingPlan,
           scene,
           repairHint,
           variationNonce: `repair_${Date.now().toString(36)}_${scene.sceneNumber}`,
+          forceFresh: true,
+          visionProvider: ownedVision,
           hasWasabi,
         });
+
+        generatedImages += 1;
+        regeneratedImages += regen.regeneratedCount;
+        imageCostUsd += regen.costUsd;
+
+        workingVisualAudits[scene.sceneId] = {
+          passed: regen.visionAudit.passed,
+          hasBakedInText: regen.visionAudit.hasBakedInText,
+          reason: regen.visionAudit.reason,
+        };
+
+        const isBrandReveal =
+          scene.artDirection?.compositionRole === 'brand_reveal' ||
+          scene.sceneNumber === workingPlan.scenes.length;
 
         workingBackdrops[scene.sceneId] = {
           assetRequirementId: `repaired_plate_${scene.sceneId}`,
@@ -358,8 +533,9 @@ export class TargetedSceneCorrector {
           mediaType: 'image',
           layerRole: 'atmospheric_backdrop',
           fit: 'cover',
-          opacity: 0.94,
+          opacity: isBrandReveal ? 0.72 : 0.94,
           provider: 'deepinfra_flux',
+          providerAssetId: regen.hash,
           title: `Art-directed visual (${scene.narrativeRole})`,
         };
         for (const req of scene.requiredAssets || []) {
@@ -368,22 +544,23 @@ export class TargetedSceneCorrector {
             delete workingAssets[req.assetRequirementId];
           }
         }
-        const msg = `Scene #${scene.sceneNumber} regenerated visual plate cleanly (${regen.reused ? 'reused cache' : 'fresh FLUX.2 render'}).`;
+        const msg = regen.visionAudit.passed
+          ? `Scene #${scene.sceneNumber} regenerated visual plate from scratch and passed quality review.`
+          : `Scene #${scene.sceneNumber} regenerated visual plate, but quality defect persisted: ${regen.visionAudit.reason}`;
         repairedSceneIds.push(sceneId);
         actionsApplied.push({ sceneId, sceneNumber: scene.sceneNumber, action, note: msg });
         notes.push(msg);
       } catch (err: any) {
-        const fallbackRes = adjustSceneLayoutDeterministically(
-          scene,
-          idx > 0 ? workingPlan.scenes[idx - 1] : undefined
-        );
-        workingPlan.scenes[idx] = fallbackRes.scene;
-        const msg = `Scene #${scene.sceneNumber} image regeneration failed (${err?.message || err}); applied layout adjustment fallback.`;
-        repairedSceneIds.push(sceneId);
+        workingVisualAudits[scene.sceneId] = {
+          passed: false,
+          hasBakedInText: true,
+          reason: `Scene #${scene.sceneNumber} visual regeneration failed: ${err?.message || err}`,
+        };
+        const msg = `Scene #${scene.sceneNumber} image regeneration failed (${err?.message || err}); defect remains unresolved.`;
         actionsApplied.push({
           sceneId,
           sceneNumber: scene.sceneNumber,
-          action: 'adjust_layout_typography',
+          action: 'regenerate_scene_visual',
           note: msg,
         });
         notes.push(msg);
@@ -393,30 +570,78 @@ export class TargetedSceneCorrector {
     const recompiled = SceneCompiler.compileProductionPlan(workingPlan, {
       resolvedAssets: workingAssets,
       resolvedSceneBackdrops: workingBackdrops,
+      resolvedSceneMotionVideos: workingMotionVideos,
       resolvedVoiceovers: params.resolvedVoiceovers,
       resolvedSfx: params.resolvedSfx,
       resolvedMusic: params.resolvedMusic,
+      requestedDurationSec: effectiveRequestedDur,
+      strictDurationBudget: true,
+      maxDurationDeviationSec: 0.5,
       adjustDurationToVoiceover: true,
     });
 
-    const finalCompiled: CompiledCreativeProject = {
-      ...recompiled,
-      audioAudit: params.compiledProject.audioAudit,
-    };
+    const freshAudioAudit = auditCompiledAudioComposition({
+      compiledProject: recompiled,
+      plan: workingPlan,
+      requestedDurationSec: effectiveRequestedDur,
+      maxDurationDeviationSec: 1.0,
+    });
 
     const userLogo = findBestLogoAssetFromMap(workingAssets);
     const updatedReport = PreRenderSceneReviewer.review({
-      compiledProject: finalCompiled,
+      compiledProject: recompiled,
       plan: workingPlan,
+      requestedDurationSec: effectiveRequestedDur,
       expectedBrandLogoUrl: userLogo?.url,
       requireBrandLogoInClosingScene: Boolean(userLogo?.url),
+      sceneVisualAudits: workingVisualAudits,
     });
+
+    const afterVision = ownedVision?.getUsageStats() || beforeVision;
+    const deltaCalls = Math.max(0, afterVision.calls - beforeVision.calls);
+    const deltaPromptTok = Math.max(0, afterVision.promptTokens - beforeVision.promptTokens);
+    const deltaCompTok = Math.max(0, afterVision.completionTokens - beforeVision.completionTokens);
+    const deltaTotalTok = Math.max(0, afterVision.totalTokens - beforeVision.totalTokens);
+
+    const finalCompiled: CompiledCreativeProject = {
+      ...recompiled,
+      requestedDurationSec: effectiveRequestedDur,
+      audioAudit: {
+        passed: freshAudioAudit.passed,
+        expectedVoiceovers: freshAudioAudit.expectedVoiceovers,
+        boundVoiceovers: freshAudioAudit.boundVoiceovers,
+        boundSfx: freshAudioAudit.boundSfx,
+        hasBackgroundMusic: freshAudioAudit.hasBackgroundMusic,
+        voiceoverCoveragePercent: freshAudioAudit.voiceoverCoveragePercent,
+        durationDeviationSec: freshAudioAudit.durationDeviationSec,
+        fatalErrors: freshAudioAudit.fatalErrors,
+        warnings: freshAudioAudit.warnings,
+      },
+      qualityGate: buildQualityGateStatusFromReview(
+        updatedReport,
+        freshAudioAudit.passed,
+        repairedSceneIds
+      ),
+    };
 
     return {
       plan: workingPlan,
       compiledProject: finalCompiled,
       preRenderReport: updatedReport,
       repairedSceneIds,
+      workingAssets,
+      workingBackdrops,
+      workingVisualAudits,
+      repairCostDelta: {
+        generatedImages,
+        regeneratedImages,
+        imageCostUsd,
+        visionCalls: deltaCalls,
+        visionPromptTokens: deltaPromptTok,
+        visionCompletionTokens: deltaCompTok,
+        visionTotalTokens: deltaTotalTok,
+        visionCostUsd: calculateVisionCostUsd(deltaPromptTok, deltaCompTok),
+      },
       actionsApplied,
       notes,
     };

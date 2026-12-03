@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { OpenAI } from 'openai';
-import { getUserId } from '@/lib/server-auth';
+import { calculateDeepSeekCost, recordAIUsage } from '@/server/ai/usage';
+import { calculateOperationCredits } from '@/server/credits/credits.pricing';
+import {
+  acquireSynchronousCreditGuard,
+  authenticateAndAuthorizeSyncAiRequest,
+  type SynchronousCreditGuard,
+} from '@/server/credits/synchronous-ai-billing';
 import {
   ThumbnailCreativeBrief,
   CompositionLayout,
@@ -10,14 +16,6 @@ import {
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
-
-// Initialize DeepSeek client if available
-const openai = process.env.DEEPSEEK_API_KEY
-  ? new OpenAI({
-      apiKey: process.env.DEEPSEEK_API_KEY,
-      baseURL: 'https://api.deepseek.com/v1',
-    })
-  : null;
 
 /**
  * Generates 3 distinct, high-impact creative directions inspired by
@@ -262,22 +260,46 @@ function generateContextualBriefFallback(
 }
 
 export async function POST(req: NextRequest) {
-  const userId = getUserId(req);
-  if (!userId) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
-
+  let creditGuard: SynchronousCreditGuard | null = null;
   try {
     const body = await req.json();
     const { projectId, projectTitle = '', transcriptText = '', auditFeedback } = body || {};
 
-    if (!projectId) {
+    if (!projectId || typeof projectId !== 'string' || !projectId.trim()) {
       return NextResponse.json({ error: 'Missing projectId' }, { status: 400 });
     }
 
-    // Attempt OpenAI/DeepSeek analysis if available
-    if (openai && (transcriptText || projectTitle)) {
+    // 1. Authenticate caller & verify project ownership BEFORE reserving credits or calling DeepSeek
+    const auth = await authenticateAndAuthorizeSyncAiRequest(req, {
+      projectId,
+      requireProjectId: true,
+    });
+    if (!auth.ok) {
+      return auth.response;
+    }
+
+    const deepseekKey = process.env.DEEPSEEK_API_KEY?.trim();
+
+    // 2. Attempt OpenAI/DeepSeek analysis if configured and context is non-empty
+    if (deepseekKey && (transcriptText || projectTitle)) {
+      const requiredCredits = calculateOperationCredits('thumbnail_brief');
+      const guardRes = await acquireSynchronousCreditGuard({
+        userId: auth.userId,
+        operation: 'thumbnail_brief',
+        requiredCredits,
+        referenceId: auth.projectId || null,
+      });
+      if (!guardRes.ok) {
+        return guardRes.response;
+      }
+      creditGuard = guardRes.guard;
+
       try {
+        const openai = new OpenAI({
+          apiKey: deepseekKey,
+          baseURL: 'https://api.deepseek.com/v1',
+        });
+
         const promptContent = `You are an elite YouTube thumbnail creative director and art director specializing in high-CTR Arabic thumbnails (like MrBeast, Vox, and top Arabic creators).
 Analyze the video title and transcript below:
 
@@ -353,6 +375,23 @@ Strict Rules:
             rationale: defaultArt.rationale,
           };
 
+          const cost = calculateDeepSeekCost(completion.usage);
+          await creditGuard.settleVerifiedOnce(requiredCredits, {
+            billingBasis: 'fixed_operation_credits',
+            model: 'deepseek-chat',
+            promptTokens: completion.usage?.prompt_tokens ?? 0,
+            completionTokens: completion.usage?.completion_tokens ?? 0,
+            totalTokens: completion.usage?.total_tokens ?? 0,
+            observedCostUsd: cost.totalCost,
+          });
+          void recordAIUsage({
+            userId: auth.userId,
+            projectId: auth.projectId,
+            operation: 'thumbnail_brief',
+            model: 'deepseek-chat',
+            usage: completion.usage,
+          });
+
           return NextResponse.json({
             success: true,
             creativeBrief: {
@@ -385,12 +424,18 @@ Strict Rules:
             source: 'deepseek-intelligence',
           });
         }
+
+        // Empty completion content -> release reservation before heuristic fallback
+        await creditGuard.releaseOnce('deepseek_empty_fallback_to_heuristic');
       } catch (aiErr: any) {
+        if (creditGuard && !creditGuard.isFinalized()) {
+          await creditGuard.releaseOnce('deepseek_error_fallback_to_heuristic');
+        }
         console.warn('[ThumbnailBrief] DeepSeek API call failed or timed out, falling back to analytical extractor:', aiErr.message);
       }
     }
 
-    // Fallback: Resilient Analytical Heuristic Engine
+    // Fallback: Resilient Analytical Heuristic Engine (zero paid provider usage)
     const { brief, headlines } = generateContextualBriefFallback(projectTitle, transcriptText, auditFeedback);
 
     return NextResponse.json({
@@ -400,6 +445,11 @@ Strict Rules:
       source: 'contextual-heuristic-engine',
     });
   } catch (err: any) {
+    if (creditGuard && !creditGuard.isFinalized()) {
+      await creditGuard.releaseOnce(
+        req.signal?.aborted ? 'request_cancelled' : 'thumbnail_brief_failed'
+      );
+    }
     console.error('[ThumbnailBrief] Handler error:', err);
     return NextResponse.json({ error: err.message || 'Internal error' }, { status: 500 });
   }

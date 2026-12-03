@@ -1,9 +1,41 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { getUserId } from '@/lib/server-auth';
+import { checkRateLimit } from '@/lib/rate-limiter';
+import { calculateOperationCredits } from '@/server/credits/credits.pricing';
+import { reserveCredits, settleCredits, releaseCredits } from '@/server/credits/credits.service';
+import { recordAIUsage } from '@/server/ai/usage';
 
 // Define the Kimi AI endpoint (Moonshot AI compatible URL fallback)
 const KIMI_API_URL = process.env.KIMI_API_URL || 'https://api.moonshot.cn/v1/chat/completions';
+const KIMI_MODEL = 'moonshot-v1-8k';
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
+  const userId = getUserId(request);
+  if (!userId) {
+    return NextResponse.json(
+      { error: 'Unauthorized: Authentication required.' },
+      { status: 401 }
+    );
+  }
+
+  const rateLimit = checkRateLimit(`kimi:${userId}`, {
+    windowMs: 60 * 1000,
+    max: 10,
+  });
+  if (!rateLimit.success) {
+    const retryAfterSec = Math.max(1, Math.ceil((rateLimit.resetTime - Date.now()) / 1000));
+    return NextResponse.json(
+      { error: 'Too many requests. Please wait before trying again.' },
+      {
+        status: 429,
+        headers: { 'Retry-After': String(retryAfterSec) },
+      }
+    );
+  }
+
+  const requiredCredits = calculateOperationCredits('analyze_transcript');
+  let reservationId: string | undefined = undefined;
+
   try {
     // Attempt to parse the JSON body
     const body = await request.json().catch(() => null);
@@ -21,7 +53,7 @@ export async function POST(request: Request) {
     // Securely read the API key from environment variables
     const apiKey = process.env.KIMI_API_KEY;
 
-    // Handle missing API key to prevent exposing server errors to the client
+    // Handle missing API key before reserving credits; never expose secrets to the client
     if (!apiKey) {
       console.error('CRITICAL: Missing KIMI_API_KEY environment variable. Ensure it is set in .env.local');
       return NextResponse.json(
@@ -29,6 +61,20 @@ export async function POST(request: Request) {
         { status: 500 }
       );
     }
+
+    // Pre-flight Atomic Credit Reservation Guard (same pattern as protected AI routes)
+    const reservation = await reserveCredits(userId, 'analyze_transcript', requiredCredits);
+    if (!reservation.allowed) {
+      return NextResponse.json(
+        {
+          error: 'CREDITS_LIMIT_REACHED',
+          message: 'You have reached your monthly credit limit.',
+          usage: reservation.status,
+        },
+        { status: 429 }
+      );
+    }
+    reservationId = reservation.reservationId;
 
     // Initialize an AbortController to gracefully handle AI provider timeouts (60 seconds)
     const controller = new AbortController();
@@ -43,7 +89,7 @@ export async function POST(request: Request) {
           'Authorization': `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
-          model: 'moonshot-v1-8k', // Standard Kimi AI model
+          model: KIMI_MODEL, // Standard Kimi AI model
           messages: [
             {
               role: 'system',
@@ -64,22 +110,50 @@ export async function POST(request: Request) {
 
       // Handle bad HTTP statuses returned by the AI provider
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        console.error('Kimi API provider error:', response.status, errorData);
+        if (reservationId) {
+          await releaseCredits(reservationId, 'kimi_provider_error');
+          reservationId = undefined;
+        }
+        console.error('Kimi API provider error:', response.status);
         return NextResponse.json(
-          { error: `Kimi API responded with status: ${response.status}`, details: errorData },
+          { error: `Kimi API responded with status: ${response.status}` },
           { status: response.status >= 500 ? 502 : response.status } 
         );
       }
 
       // Parse the successful AI response
       const data = await response.json();
+
+      if (reservationId) {
+        await settleCredits(reservationId, requiredCredits, {
+          operation: 'analyze_transcript',
+          provider: 'kimi',
+          model: KIMI_MODEL,
+        });
+        reservationId = undefined;
+      }
+
+      recordAIUsage({
+        userId,
+        projectId: typeof body.projectId === 'string' ? body.projectId : null,
+        operation: 'analyze_transcript',
+        model: KIMI_MODEL,
+        usage: data?.usage || null,
+      });
       
       // Return the structured AI response to the frontend client
       return NextResponse.json(data, { status: 200 });
 
     } catch (fetchError: any) {
       clearTimeout(timeoutId);
+
+      if (reservationId) {
+        await releaseCredits(
+          reservationId,
+          fetchError?.name === 'AbortError' ? 'kimi_timeout' : 'kimi_fetch_failed'
+        );
+        reservationId = undefined;
+      }
       
       // Explicitly catch and handle timeout aborts
       if (fetchError.name === 'AbortError') {
@@ -94,6 +168,10 @@ export async function POST(request: Request) {
       throw fetchError;
     }
   } catch (error) {
+    if (reservationId) {
+      await releaseCredits(reservationId, 'kimi_internal_error');
+      reservationId = undefined;
+    }
     console.error('Internal Server Error in Kimi API route:', error);
     return NextResponse.json(
       { error: 'An unexpected internal server error occurred while processing the request.' },

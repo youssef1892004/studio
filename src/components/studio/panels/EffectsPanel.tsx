@@ -5,6 +5,7 @@ import {
     Layers, RefreshCw
 } from 'lucide-react';
 import { executeGraphQL, GET_EFFECTS, INSERT_EFFECTS_MUTATION } from '../../../lib/graphql';
+import { uploadFileDirectToWasabi } from '@/lib/direct-upload-client';
 import toast from 'react-hot-toast';
 
 interface EffectAsset {
@@ -203,19 +204,12 @@ export default function EffectsPanel({ onAddToTimeline }: EffectsPanelProps) {
                     audio.onerror = () => resolve(3000);
                 });
 
-                const formData = new FormData();
-                formData.append('file', file);
-                formData.append('project_id', 'global_effects');
-
                 const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-                const uploadRes = await fetch('/api/upload', {
-                    method: 'POST',
-                    headers: token ? { Authorization: `Bearer ${token}` } : {},
-                    body: formData
+                const uploadData = await uploadFileDirectToWasabi({
+                    file,
+                    projectId: 'global_effects',
+                    token,
                 });
-
-                if (!uploadRes.ok) throw new Error('Upload failed');
-                const uploadData = await uploadRes.json();
 
                 const variables = {
                     name: file.name.replace(/\.[^/.]+$/, ""),

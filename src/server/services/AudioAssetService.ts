@@ -1,4 +1,4 @@
-import { uploadToS3 } from "@/lib/s3-server";
+import { uploadDeterministicToS3, uploadToS3 } from "@/lib/s3-server";
 import { executeGraphQL } from "@/lib/graphql";
 
 export interface SaveGenerationInput {
@@ -9,21 +9,68 @@ export interface SaveGenerationInput {
   voiceName?: string;
   audioBuffer: Buffer;
   duration?: number;
+  deterministicKey?: string;
+  metadata?: Record<string, string>;
+  signal?: AbortSignal;
 }
 
 export class AudioAssetService {
   /**
    * Uploads the generated audio to Wasabi S3 and creates records in DB.
-   * Returns the Wasabi URL and the DB IDs.
+   * Returns the Wasabi URL, S3 key, reuse status, and the DB IDs.
    */
-  async saveGeneratedAudio(input: SaveGenerationInput) {
-    const { projectId, userId, textContent, voiceId, voiceName, audioBuffer, duration } = input;
+  async saveGeneratedAudio(input: SaveGenerationInput): Promise<{
+    assetId: string;
+    generationId: string;
+    url: string;
+    key?: string;
+    reused?: boolean;
+  }> {
+    const {
+      projectId,
+      textContent,
+      voiceId,
+      voiceName,
+      audioBuffer,
+      duration,
+      deterministicKey,
+      metadata,
+      signal,
+    } = input;
+
+    if (signal?.aborted) {
+      const abortErr = new Error("JOB_CANCELLED");
+      abortErr.name = "AbortError";
+      throw abortErr;
+    }
 
     // Use a placeholder or generic project if none provided
     const effectiveProjectId = projectId || '00000000-0000-0000-0000-000000000000';
 
-    // 1. Upload to S3
-    const s3Url = await uploadToS3(audioBuffer, "audio/mpeg", effectiveProjectId, "mp3");
+    // 1. Upload to S3 (deterministic content-sensitive key when provided)
+    let s3Url: string;
+    let s3Key: string | undefined;
+    let reused: boolean | undefined;
+    if (deterministicKey) {
+      const uploaded = await uploadDeterministicToS3({
+        key: deterministicKey,
+        buffer: audioBuffer,
+        contentType: "audio/mpeg",
+        metadata,
+        signal,
+      });
+      s3Url = uploaded.url;
+      s3Key = uploaded.key;
+      reused = uploaded.reused;
+    } else {
+      s3Url = await uploadToS3(audioBuffer, "audio/mpeg", effectiveProjectId, "mp3", signal);
+    }
+
+    if (signal?.aborted) {
+      const abortErr = new Error("JOB_CANCELLED");
+      abortErr.name = "AbortError";
+      throw abortErr;
+    }
 
     // 2. Insert into audio_assets
     const insertAssetMutation = `
@@ -87,7 +134,9 @@ export class AudioAssetService {
     return {
       assetId,
       generationId: genRes.data.insert_Voice_Studio_voice_generations_one.id,
-      url: s3Url
+      url: s3Url,
+      key: s3Key,
+      reused,
     };
   }
 }

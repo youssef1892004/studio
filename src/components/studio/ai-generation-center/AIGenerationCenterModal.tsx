@@ -81,7 +81,7 @@ export default function AIGenerationCenterModal({
   // Filter jobs by active tab and search query
   const filteredJobs = jobs.filter((job) => {
     if (activeTab === 'running') {
-      if (job.status !== 'queued' && job.status !== 'running' && job.status !== 'waiting_provider' && job.status !== 'saving') {
+      if (job.status !== 'queued' && job.status !== 'running' && job.status !== 'waiting_provider' && job.status !== 'saving' && job.status !== 'cancel_requested') {
         return false;
       }
     } else if (activeTab === 'completed') {

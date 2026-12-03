@@ -1,15 +1,25 @@
 import { NextResponse } from "next/server";
 import { ElevenLabsAdapter } from "@/server/adapters/ElevenLabsAdapter";
 import { CURATED_ARABIC_VOICE_PROFILES } from "@/lib/director/voice-profiles";
+import { EgyptianVoiceCatalogService } from "@/server/voice/EgyptianVoiceCatalogService";
+import { getUserId } from "@/lib/server-auth";
 
 export async function GET(request: Request) {
   try {
-    const adapter = new ElevenLabsAdapter();
-    const rawVoices = await adapter.getVoices();
+    const userId = getUserId(request);
+    const { searchParams } = new URL(request.url);
+    const projectId = searchParams.get("projectId") || undefined;
+
+    const [catalogPayload, rawVoices] = await Promise.all([
+      EgyptianVoiceCatalogService.getVoiceLibraryPayload({
+        userId,
+        projectId,
+        includeLiveDiscovery: false,
+      }).catch(() => null),
+      new ElevenLabsAdapter().getVoices().catch(() => []),
+    ]);
 
     const curatedIds = new Set(CURATED_ARABIC_VOICE_PROFILES.map((c) => c.voiceId));
-
-    // Sort voices so verified Arabic curated voices appear at the top
     const voices = [...rawVoices].sort((a, b) => {
       const aCurated = curatedIds.has(a.voiceId);
       const bCurated = curatedIds.has(b.voiceId);
@@ -21,10 +31,12 @@ export async function GET(request: Request) {
     return NextResponse.json({
       voices,
       curatedArabicVoices: CURATED_ARABIC_VOICE_PROFILES,
+      egyptianVoices: catalogPayload?.curatedVoices || [],
+      favoriteIds: catalogPayload?.favoriteIds || [],
+      projectVoiceSettings: catalogPayload?.projectVoiceSettings || null,
     });
   } catch (error: any) {
     console.error("[API] Voice library error:", error);
-    // Fall back to returning curated voices even if provider call fails
     return NextResponse.json({
       voices: CURATED_ARABIC_VOICE_PROFILES.map((v) => ({
         voiceId: v.voiceId,
@@ -32,6 +44,7 @@ export async function GET(request: Request) {
         previewUrl: v.previewUrl,
       })),
       curatedArabicVoices: CURATED_ARABIC_VOICE_PROFILES,
+      egyptianVoices: [],
     });
   }
 }

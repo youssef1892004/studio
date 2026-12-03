@@ -3,6 +3,7 @@ import { MAX_TIMELINE_DURATION } from "@/lib/constants";
 import toast from "react-hot-toast";
 import { v4 as uuidv4 } from "uuid";
 import { TimelineItem } from "@/lib/types";
+import { uploadFileDirectToWasabi } from "@/lib/direct-upload-client";
 import type { StudioState } from "./useStudioState";
 import type { AddTimelineItems } from "./useAddTimelineItems";
 
@@ -57,169 +58,190 @@ export function useQuickUpload(state: StudioState, addItems: AddTimelineItems) {
         `${type === "video" ? "Video" : "Image"} added to timeline`,
       );
 
-      // Auto-upload to Wasabi S3 to ensure persistence across reloads
+      if (type === "video") {
+        toast("AI Transcription started in background...", { icon: "🤖" });
+      }
+
+      // Single Direct-to-Wasabi upload, followed by verified-asset transcription for videos
       (async () => {
+        let uploadedAsset: Awaited<ReturnType<typeof uploadFileDirectToWasabi>> | null = null;
+        const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+
         try {
-          const uploadFormData = new FormData();
-          uploadFormData.append("file", file);
-          if (state.projectId) {
-            uploadFormData.append("project_id", state.projectId);
-          }
-          const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-          const uploadRes = await fetch("/api/upload", {
-            method: "POST",
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
-            body: uploadFormData,
+          uploadedAsset = await uploadFileDirectToWasabi({
+            file,
+            projectId: state.projectId || "temp",
+            token,
           });
-          if (uploadRes.ok) {
-            const data = await uploadRes.json();
-            if (data.url) {
-              setVideoTrackItems((prev) =>
-                prev.map((item) =>
-                  item.id === newItemId
-                    ? {
-                        ...item,
-                        content: data.url,
-                        url: data.url,
-                        uploadStatus: "done",
-                      }
-                    : item,
-                ),
-              );
-              try { URL.revokeObjectURL(url); } catch {}
-            }
+          if (uploadedAsset?.url) {
+            setVideoTrackItems((prev) =>
+              prev.map((item) =>
+                item.id === newItemId
+                  ? {
+                      ...item,
+                      content: uploadedAsset!.url,
+                      url: uploadedAsset!.url,
+                      uploadStatus: "done",
+                    }
+                  : item,
+              ),
+            );
+            try {
+              URL.revokeObjectURL(url);
+            } catch {}
           } else {
             setVideoTrackItems((prev) =>
               prev.map((item) =>
                 item.id === newItemId
-                  ? { ...item, uploadStatus: "error" }
+                  ? {
+                      ...item,
+                      uploadStatus: "error",
+                      ...(type === "video" ? { transcriptStatus: "error" } : {}),
+                    }
                   : item,
               ),
             );
             toast.error(`فشل حفظ "${file.name}" في السحابة — لن يبقى بعد إعادة التحميل`);
+            return;
           }
         } catch (uploadErr) {
           console.error("[useQuickUpload] S3 upload error:", uploadErr);
           setVideoTrackItems((prev) =>
             prev.map((item) =>
               item.id === newItemId
-                ? { ...item, uploadStatus: "error" }
+                ? {
+                    ...item,
+                    uploadStatus: "error",
+                    ...(type === "video" ? { transcriptStatus: "error" } : {}),
+                  }
+                : item,
+            ),
+          );
+          return;
+        }
+
+        if (type !== "video" || !uploadedAsset) {
+          return;
+        }
+
+        try {
+          const headers: Record<string, string> = {
+            "Content-Type": "application/json",
+          };
+          if (token && token !== "undefined" && token !== "null") {
+            headers["Authorization"] = `Bearer ${token}`;
+          }
+
+          const uploadRes = await fetch("/api/transcript", {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              ...(uploadedAsset.uploadSessionId
+                ? { uploadSessionId: uploadedAsset.uploadSessionId }
+                : {}),
+              ...(state.projectId ? { projectId: state.projectId } : {}),
+              ...(uploadedAsset.id ? { assetId: uploadedAsset.id } : {}),
+              ...(uploadedAsset.contentHash ? { contentHash: uploadedAsset.contentHash } : {}),
+              mode: "pro",
+            }),
+          });
+
+          if (!uploadRes.ok) throw new Error("Transcription request failed");
+          const uploadData = await uploadRes.json();
+
+          // Synchronous completion (RunPod Pro mode)
+          if (typeof uploadData.transcript === "string") {
+            setVideoTrackItems((prev) =>
+              prev.map((item) =>
+                item.id === newItemId
+                  ? {
+                      ...item,
+                      transcript: uploadData.transcript,
+                      transcriptSegments: uploadData.segments || [],
+                      transcriptStatus: "done",
+                    }
+                  : item,
+              ),
+            );
+            if (uploadData.transcript.length > 0) {
+              toast.success("AI Transcript is ready!", { icon: "📝" });
+            }
+            return;
+          }
+
+          const uploadId = uploadData.uploadId;
+          if (!uploadId) throw new Error("No upload ID returned");
+
+          // Save the ID so it persists across refreshes
+          setVideoTrackItems((prev) =>
+            prev.map((item) =>
+              item.id === newItemId
+                ? {
+                    ...item,
+                    transcriptJobId: uploadId,
+                  }
+                : item,
+            ),
+          );
+
+          // Polling loop
+          const pollInterval = setInterval(async () => {
+            try {
+              const pollRes = await fetch(
+                `/api/transcript/result/${encodeURIComponent(uploadId)}`,
+              );
+              if (!pollRes.ok) return; // Keep trying if 404/500 temporarily
+              const pollData = await pollRes.json();
+
+              if (pollData.status === "done") {
+                clearInterval(pollInterval);
+                setVideoTrackItems((prev) =>
+                  prev.map((item) =>
+                    item.id === newItemId
+                      ? {
+                          ...item,
+                          transcript: pollData.text,
+                          transcriptSegments: pollData.segments,
+                          transcriptStatus: "done",
+                        }
+                      : item,
+                  ),
+                );
+                toast.success("AI Transcript is ready!", { icon: "📝" });
+              } else if (pollData.status === "error") {
+                clearInterval(pollInterval);
+                setVideoTrackItems((prev) =>
+                  prev.map((item) =>
+                    item.id === newItemId
+                      ? { ...item, transcriptStatus: "error" }
+                      : item,
+                  ),
+                );
+                toast.error("Transcription failed.");
+              }
+            } catch (err) {
+              console.error("Polling error:", err);
+            }
+          }, 5000); // Check every 5 seconds
+
+          // Stop polling after 5 minutes to prevent infinite loops
+          setTimeout(() => clearInterval(pollInterval), 5 * 60 * 1000);
+        } catch (err) {
+          console.error("Transcription background task error:", err);
+          setVideoTrackItems((prev) =>
+            prev.map((item) =>
+              item.id === newItemId
+                ? { ...item, transcriptStatus: "error" }
                 : item,
             ),
           );
         }
       })();
 
-      // If it's a video, kick off transcription in the background!
-      if (type === "video") {
-        const formData = new FormData();
-        formData.append("file", file);
-
-        toast("AI Transcription started in background...", { icon: "🤖" });
-
-        // Launch background async task without blocking UI
-        (async () => {
-          try {
-            const uploadRes = await fetch("/api/transcript", {
-              method: "POST",
-              body: formData,
-            });
-
-            if (!uploadRes.ok) throw new Error("Upload to API failed");
-            const uploadData = await uploadRes.json();
-
-            // Sometimes it's instant:
-            if (uploadData.transcript) {
-              setVideoTrackItems((prev) =>
-                prev.map((item) =>
-                  item.id === newItemId
-                    ? {
-                        ...item,
-                        transcript: uploadData.transcript,
-                        transcriptSegments: uploadData.segments,
-                        transcriptStatus: "done",
-                      }
-                    : item,
-                ),
-              );
-              toast.success("AI Transcript is ready!", { icon: "📝" });
-              return;
-            }
-
-            const uploadId = uploadData.uploadId;
-            if (!uploadId) throw new Error("No upload ID returned");
-
-            // Save the ID so it persists across refreshes
-            setVideoTrackItems((prev) =>
-              prev.map((item) =>
-                item.id === newItemId
-                  ? {
-                      ...item,
-                      transcriptJobId: uploadId,
-                    }
-                  : item,
-              ),
-            );
-
-            // Polling loop
-            const pollInterval = setInterval(async () => {
-              try {
-                const pollRes = await fetch(
-                  `/api/transcript/result/${encodeURIComponent(uploadId)}`,
-                );
-                if (!pollRes.ok) return; // Keep trying if 404/500 temporarily
-                const pollData = await pollRes.json();
-
-                if (pollData.status === "done") {
-                  clearInterval(pollInterval);
-                  setVideoTrackItems((prev) =>
-                    prev.map((item) =>
-                      item.id === newItemId
-                        ? {
-                            ...item,
-                            transcript: pollData.text,
-                            transcriptSegments: pollData.segments,
-                            transcriptStatus: "done",
-                          }
-                        : item,
-                    ),
-                  );
-                  toast.success("AI Transcript is ready!", { icon: "📝" });
-                } else if (pollData.status === "error") {
-                  clearInterval(pollInterval);
-                  setVideoTrackItems((prev) =>
-                    prev.map((item) =>
-                      item.id === newItemId
-                        ? { ...item, transcriptStatus: "error" }
-                        : item,
-                    ),
-                  );
-                  toast.error("Transcription failed.");
-                }
-              } catch (err) {
-                console.error("Polling error:", err);
-              }
-            }, 5000); // Check every 5 seconds
-
-            // Stop polling after 5 minutes to prevent infinite loops
-            setTimeout(() => clearInterval(pollInterval), 5 * 60 * 1000);
-          } catch (err) {
-            console.error("Transcription background task error:", err);
-            setVideoTrackItems((prev) =>
-              prev.map((item) =>
-                item.id === newItemId
-                  ? { ...item, transcriptStatus: "error" }
-                  : item,
-              ),
-            );
-          }
-        })();
-      }
-
       // Reset input
       if (fileInputRef.current) fileInputRef.current.value = "";
     },
-    [currentTime, layersState, resolveTargetLayer],
+    [currentTime, layersState, resolveTargetLayer, state.projectId, setVideoTrackItems, fileInputRef],
   );
 
   return {

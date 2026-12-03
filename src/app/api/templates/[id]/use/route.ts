@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getUserId } from '@/lib/server-auth';
 import { TemplateStorageService } from '@/server/templates/template-storage.service';
 import { instantiateNativeProjectFromTemplate } from '@/lib/templates/template-cloner';
-import { executeGraphQL, UPDATE_PROJECT_BLOCKS, UPSERT_PROJECT_BLOCKS } from '@/lib/graphql';
+import { executeGraphQL, UPSERT_PROJECT_BLOCKS } from '@/lib/graphql';
+import { materializeServerTimelineAtomic } from '@/server/project/project-blocks-persistence';
 
 export const runtime = 'nodejs';
 
@@ -107,21 +108,14 @@ export async function POST(req: NextRequest, context: RouteContext) {
       return NextResponse.json({ error: 'Failed to obtain created project ID.' }, { status: 500 });
     }
 
-    // 3. Persist the complete, structured timeline data into the new project's blocks_json
-    const updateBlocksRes = await executeGraphQL({
-      query: UPDATE_PROJECT_BLOCKS,
-      variables: {
-        id: newProject.id,
-        blocks_json: cloned.projectData,
-      },
-      headers: {
-        'x-hasura-admin-secret': adminSecret,
-      },
-    });
-
-    if (updateBlocksRes.errors && updateBlocksRes.errors.length > 0) {
-      console.error('[API /api/templates/[id]/use] Update blocks error:', updateBlocksRes.errors);
-      // We don't fail completely if project was inserted, but we log the error
+    // 3. Atomically materialize structured timeline data into the new project's blocks_json (timelineRevision = 1)
+    try {
+      await materializeServerTimelineAtomic({
+        projectId: newProject.id,
+        timelineBlocks: cloned.projectData as Record<string, any>,
+      });
+    } catch (updateBlocksErr) {
+      console.error('[API /api/templates/[id]/use] Update blocks error:', updateBlocksErr);
     }
 
     // 4. If voice blocks exist, upsert them for the new project

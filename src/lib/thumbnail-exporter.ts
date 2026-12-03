@@ -11,6 +11,7 @@ import {
   getEffectiveFontStack,
   preloadPrimaryFonts,
 } from '@/lib/thumbnail-fonts';
+import { uploadFileDirectToWasabi } from '@/lib/direct-upload-client';
 
 // In-memory image cache to avoid re-fetching repeated assets during render
 const imageElementCache = new Map<string, HTMLImageElement>();
@@ -716,20 +717,10 @@ export async function saveThumbnailAsProjectAsset(
     const blob = await exportThumbnailToBlob(scene, 'png');
     const file = new File([blob], `${fileName}.png`, { type: 'image/png' });
 
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('project_id', projectId);
-
-    const res = await fetch('/api/upload', {
-      method: 'POST',
-      body: formData,
+    const data = await uploadFileDirectToWasabi({
+      file,
+      projectId,
     });
-
-    if (!res.ok) {
-      throw new Error(`Upload failed with status ${res.status}`);
-    }
-
-    const data = await res.json();
     return {
       success: true,
       assetUrl: data.url,
