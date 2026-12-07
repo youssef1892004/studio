@@ -1,50 +1,5 @@
 // src/app/api/payments/paymob/route.ts
 import { NextResponse } from 'next/server';
-import * as jwt from 'jsonwebtoken';
-
-interface DecodedToken {
-    sub: string;
-    // Add other properties from your JWT payload here if needed
-}
-
-async function getUserIdFromSession(req: Request): Promise<string | null> {
-    try {
-        const authHeader = req.headers.get('authorization');
-        if (!authHeader || !authHeader.startsWith('Bearer ')) {
-            console.error("No authorization header or malformed header");
-            return null;
-        }
-
-        const token = authHeader.split(' ')[1];
-        if (!token) {
-            console.error("No token found in authorization header");
-            return null;
-        }
-
-        // CRITICAL FIX: Use the correct Hasura JWT secret for verification
-        const jwtSecret = JSON.parse(process.env.HASURA_GRAPHQL_JWT_SECRET!);
-        if (!jwtSecret || !jwtSecret.key) {
-            console.error("HASURA_GRAPHQL_JWT_SECRET is not configured correctly.");
-            return null;
-        }
-
-        const decoded = jwt.verify(token, jwtSecret.key) as any;
-        
-        const userId = decoded?.['https://hasura.io/jwt/claims']?.['x-hasura-user-id'];
-
-        if (!userId) {
-            console.error("Token is invalid or does not contain a Hasura user ID claim.");
-            return null;
-        }
-
-        return userId;
-
-    } catch (error) {
-        console.error("Error decoding JWT:", error);
-        return null;
-    }
-}
-
 
 import { PLANS } from "@/constants/plans";
 import { getUserId } from "@/lib/server-auth";
@@ -58,7 +13,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
 
-    const userId = getUserId(req) || await getUserIdFromSession(req);
+    const userId = getUserId(req);
     if (!userId) {
       return NextResponse.json({ error: 'User is not authenticated' }, { status: 401 });
     }

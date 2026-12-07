@@ -358,6 +358,7 @@ import { AuthContext } from '../../contexts/AuthContext'
 import toast from 'react-hot-toast'
 import posthog from 'posthog-js'
 import { useLanguage } from '@/contexts/LanguageContext'
+import QRCode from 'qrcode'
 
 type AuthMode = "login" | "signup"
 
@@ -430,6 +431,33 @@ const PasswordInput = ({
     )
 }
 
+function buildTotpQrData(uri: string): { total: number; svgPath: string; manualSecret: string } | null {
+    if (!uri) return null
+    try {
+        const qr = QRCode.create(uri, { errorCorrectionLevel: 'M' })
+        const size = qr.modules.size
+        const margin = 2
+        const total = size + margin * 2
+        let svgPath = ''
+        for (let y = 0; y < size; y++) {
+            for (let x = 0; x < size; x++) {
+                if (qr.modules.get(x, y)) {
+                    svgPath += `M${x + margin} ${y + margin}h1v1h-1z`
+                }
+            }
+        }
+        let manualSecret = ''
+        try {
+            manualSecret = new URL(uri).searchParams.get('secret') || ''
+        } catch {
+            manualSecret = ''
+        }
+        return { total, svgPath, manualSecret }
+    } catch {
+        return null
+    }
+}
+
 const AuthForm = ({ mode }: AuthFormProps) => {
 
     const isSignup = mode === "signup"
@@ -447,8 +475,11 @@ const AuthForm = ({ mode }: AuthFormProps) => {
     const [displayName, setDisplayName] = useState('')
     const [phoneNumber, setPhoneNumber] = useState('')
 
-    const [step, setStep] = useState<'form' | 'otp'>('form')
+    const [step, setStep] = useState<'form' | 'otp' | 'mfa'>('form')
     const [otp, setOtp] = useState('')
+    const [mfaCode, setMfaCode] = useState('')
+    const [mfaUri, setMfaUri] = useState('')
+    const [recoveryCodes, setRecoveryCodes] = useState<string[]>([])
     const [resendCooldown, setResendCooldown] = useState(0)
 
     const { t , locale } = useLanguage()
@@ -560,7 +591,12 @@ const AuthForm = ({ mode }: AuthFormProps) => {
                     throw new Error('AuthContext not available')
                 }
 
-                await authContext.login(email, password, rememberMe)
+                const loginResult = await authContext.login(email, password, rememberMe)
+                if (loginResult.mfaRequired) {
+                    setStep('mfa')
+                    if (loginResult.setupRequired) setMfaUri(await authContext.startMfaEnrollment())
+                    return
+                }
 
                 posthog.capture('user_logged_in', { email })
 
@@ -575,6 +611,26 @@ const AuthForm = ({ mode }: AuthFormProps) => {
 
         } finally {
 
+            setIsLoading(false)
+        }
+    }
+
+    const handleMfaSubmit = async (e: React.FormEvent) => {
+        e.preventDefault()
+        if (!authContext) return
+        setIsLoading(true)
+        try {
+            const codes = await authContext.completeMfaLogin(mfaCode)
+            if (codes.length) {
+                setRecoveryCodes(codes)
+                toast.success('تم تفعيل التحقق بخطوتين. احفظ رموز الاسترداد في مكان آمن.')
+                return
+            }
+            posthog.capture('user_logged_in', { email })
+            window.location.href = '/projects'
+        } catch (err: any) {
+            toast.error(err.message || 'تعذر التحقق من الرمز.')
+        } finally {
             setIsLoading(false)
         }
     }
@@ -680,6 +736,69 @@ const AuthForm = ({ mode }: AuthFormProps) => {
 
                     </div>
                 </form>
+            </div>
+        )
+    }
+
+    if (step === 'mfa') {
+        const qrData = mfaUri && !recoveryCodes.length ? buildTotpQrData(mfaUri) : null
+        return (
+            <div className="flex flex-col space-y-6 animate-in fade-in zoom-in duration-300">
+                <div className="text-center space-y-2">
+                    <h3 className="text-2xl font-bold">التحقق بخطوتين</h3>
+                    <p className="text-sm opacity-80">أدخل رمز تطبيق المصادقة لإكمال تسجيل الدخول.</p>
+                </div>
+                {qrData && (
+                    <div className="space-y-3">
+                        <p className="text-sm text-center font-medium">
+                            امسح رمز QR التالي بتطبيق المصادقة (Google Authenticator أو Microsoft Authenticator):
+                        </p>
+                        <div className="bg-white p-4 rounded-2xl shadow-md mx-auto w-fit border border-gray-200">
+                            <svg
+                                viewBox={`0 0 ${qrData.total} ${qrData.total}`}
+                                className="w-52 h-52 block"
+                                shapeRendering="crispEdges"
+                                role="img"
+                                aria-label="QR code for 2FA setup"
+                            >
+                                <rect width={qrData.total} height={qrData.total} fill="#FFFFFF" />
+                                <path d={qrData.svgPath} fill="#082D47" />
+                            </svg>
+                        </div>
+                        {qrData.manualSecret && (
+                            <details className="text-xs opacity-80 text-center">
+                                <summary className="cursor-pointer select-none hover:underline">
+                                    لا يمكنك مسح الرمز؟ عرض مفتاح الإعداد اليدوي
+                                </summary>
+                                <div className="mt-2 flex items-center justify-center gap-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-black/5 dark:bg-white/5 px-3 py-2">
+                                    <code className="font-mono select-all break-all" dir="ltr">
+                                        {qrData.manualSecret}
+                                    </code>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            navigator.clipboard.writeText(qrData.manualSecret)
+                                            toast.success('تم نسخ المفتاح')
+                                        }}
+                                        className="shrink-0 rounded-md bg-[#082D47] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#082D47]/90"
+                                    >
+                                        نسخ
+                                    </button>
+                                </div>
+                            </details>
+                        )}
+                    </div>
+                )}
+                {recoveryCodes.length ? <div className="space-y-4">
+                    <p className="text-sm">هذه الرموز تظهر مرة واحدة فقط. خزّنها بأمان.</p>
+                    <pre className="grid grid-cols-2 gap-2 rounded-lg bg-black/5 p-4 text-center">{recoveryCodes.join('\n')}</pre>
+                    <button type="button" onClick={() => { posthog.capture('user_logged_in', { email }); window.location.href = '/projects' }} className="w-full rounded-xl bg-[#082D47] py-3 font-bold text-white">متابعة</button>
+                </div> : <form className="space-y-5" onSubmit={handleMfaSubmit}>
+                    <GenericInput label="رمز التحقق أو رمز الاسترداد" value={mfaCode} onChange={setMfaCode} required />
+                    <button type="submit" disabled={isLoading} className="w-full rounded-xl bg-[#082D47] py-4 font-bold text-white disabled:opacity-50">
+                        {isLoading ? 'جارٍ التحقق…' : 'تأكيد تسجيل الدخول'}
+                    </button>
+                </form>}
             </div>
         )
     }

@@ -1,15 +1,26 @@
+ARG WASM_SOURCE=prebuilt
+
 # ==========================================
-# Stage 1: Rust Builder (WASM Compilation)
+# Stage 1A: Prebuilt WASM Artifacts
 # ==========================================
-FROM rust:slim-bookworm AS rust-builder
+FROM node:20-slim AS wasm-prebuilt
+WORKDIR /wasm-out
+COPY public/wasm ./wasm
+
+# ==========================================
+# Stage 1B: Rust Builder (Optional WASM Recompile)
+# ==========================================
+FROM rust:slim-bookworm AS wasm-compile
 WORKDIR /app
 
-# Install curl to download wasm-pack and build dependencies to prevent compilation hangs
-RUN apt-get update && apt-get install -y curl build-essential pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*
+# Install curl, CA certs, and build dependencies
+RUN apt-get update && apt-get install -y curl ca-certificates build-essential pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*
 
-# Install wasm-pack (follow redirects and verify binary so failed downloads are never cached)
 ENV PATH="/root/.cargo/bin:${PATH}"
-RUN curl -fsSL https://drager.github.io/wasm-pack/installer/init.sh | sh \
+RUN rustup target add wasm32-unknown-unknown \
+    && (curl -4fsSL --retry 5 --retry-delay 3 --retry-all-errors https://github.com/wasm-bindgen/wasm-pack/releases/download/v0.13.1/wasm-pack-v0.13.1-x86_64-unknown-linux-musl.tar.gz \
+        | tar -xz --strip-components=1 -C /usr/local/bin wasm-pack-v0.13.1-x86_64-unknown-linux-musl/wasm-pack \
+        || cargo install wasm-pack --locked) \
     && wasm-pack --version
 
 # Copy Rust Source
@@ -17,7 +28,9 @@ COPY media-engine ./media-engine
 
 # Build WASM
 WORKDIR /app/media-engine
-RUN wasm-pack build --target web --out-dir ../public/wasm --release
+RUN wasm-pack build --target web --out-dir /wasm-out/wasm --release
+
+FROM wasm-${WASM_SOURCE} AS wasm-selected
 
 # ==========================================
 # Stage 2: Node.js Builder (Next.js Build)
@@ -42,8 +55,9 @@ RUN --mount=type=cache,target=/root/.npm \
 # Copy Source Code
 COPY . .
 
-# Copy Built WASM from Rust Stage
-COPY --from=rust-builder /app/public/wasm ./public/wasm
+# Copy Built WASM from selected WASM Stage
+COPY --from=wasm-selected /wasm-out/wasm ./public/wasm
+RUN test -s ./public/wasm/media_engine_bg.wasm && test -s ./public/wasm/media_engine.js
 
 # Build Arguments
 ARG NEXT_PUBLIC_HASURA_GRAPHQL_URL
@@ -65,6 +79,7 @@ ENV NEXT_PUBLIC_AWS_REGION=$NEXT_PUBLIC_AWS_REGION
 ENV NEXT_PUBLIC_AWS_S3_ENDPOINT=$NEXT_PUBLIC_AWS_S3_ENDPOINT
 
 ENV NEXT_TELEMETRY_DISABLED=1
+ENV NODE_OPTIONS="--max-old-space-size=4096"
 
 # Copy FFmpeg UMD WASM from node_modules (not committed to git, must be copied at build time)
 RUN mkdir -p ./public/ffmpeg/st && \
@@ -82,6 +97,7 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
+ENV NODE_OPTIONS="--max-old-space-size=4096"
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 

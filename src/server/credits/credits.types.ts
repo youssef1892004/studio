@@ -10,6 +10,7 @@ export interface PlanCreditsConfig {
 export interface CreditWalletStatus {
   allowed: boolean;
   warning: boolean;
+  unlimited?: boolean;
   reason?: string;
   plan: {
     name: string;
@@ -35,6 +36,7 @@ export interface CreditReservationResult {
   warning: boolean;
   reason?: string;
   reservationId?: string;
+  entitlement?: boolean;
   requestedCredits: number;
   status: CreditWalletStatus;
 }

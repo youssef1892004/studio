@@ -19,6 +19,7 @@ export default function CreditsDashboard() {
     plan,
     period,
     warning,
+    unlimited,
     loading,
     error,
     refreshCredits,
@@ -111,7 +112,7 @@ export default function CreditsDashboard() {
                   الباقة الحالية: {plan.displayName}
                 </span>
                 <h3 className="text-3xl font-extrabold text-white mt-3 flex items-baseline gap-2">
-                  <span>{remainingCredits}</span>
+                  <span>{unlimited ? '∞' : remainingCredits}</span>
                   <span className="text-sm font-normal text-gray-400">رصيد متبقي</span>
                 </h3>
               </div>

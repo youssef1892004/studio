@@ -6,6 +6,7 @@ import { HasuraUser } from '@/lib/types';
 import { getEnv } from '@/lib/env';
 import { hasuraPost } from '@/server/hasura-http';
 import dns from 'node:dns';
+import { auditSuperAdminEvent, isSuperAdminIdentity, superAdminSql, SUPER_ADMIN_ID } from '@/server/auth/super-admin-mfa';
 
 try {
   dns.setDefaultResultOrder('ipv4first');
@@ -29,6 +30,7 @@ async function getUserByEmail(email: string): Promise<HasuraUser | undefined> {
         email
         avatar_url
         email_verified
+        disabled
         password_hash
         default_role
         metadata
@@ -73,6 +75,8 @@ async function getUserByEmail(email: string): Promise<HasuraUser | undefined> {
     email: rawUser.email,
     avatarUrl: rawUser.avatar_url || '',
     emailVerified: rawUser.email_verified,
+    disabled: rawUser.disabled,
+    defaultRole: rawUser.default_role,
     passwordHash: rawUser.password_hash,
     roles,
     onboarding_completed: rawUser.metadata?.onboarding_completed,
@@ -98,10 +102,11 @@ export async function POST(request: NextRequest) {
       return jsonResponse({ message: 'البريد الإلكتروني وكلمة المرور مطلوبان.' }, 400);
     }
 
-    const user = await getUserByEmail(email);
+    const user = await getUserByEmail(String(email).trim().toLowerCase());
     if (!user) {
       return jsonResponse({ message: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' }, 401);
     }
+    if (user.disabled) return jsonResponse({ message: 'هذا الحساب غير نشط.' }, 403);
 
     // 2. التحقق المفصل من بيانات المستخدم القادمة من قاعدة البيانات
     if (!user.id) {
@@ -115,7 +120,14 @@ export async function POST(request: NextRequest) {
 
     const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
     if (!isPasswordValid) {
+      if (user.id === SUPER_ADMIN_ID) await auditSuperAdminEvent('password_login', 'failure').catch(() => undefined);
       return jsonResponse({ message: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.' }, 401);
+    }
+
+    const isSuperAdmin = isSuperAdminIdentity(user);
+    if (user.id === SUPER_ADMIN_ID && !isSuperAdmin) {
+      await auditSuperAdminEvent('password_login', 'blocked').catch(() => undefined);
+      return jsonResponse({ message: 'تعذر التحقق من هوية حساب المشرف.' }, 403);
     }
 
     let jwtSecretObject;
@@ -131,9 +143,40 @@ export async function POST(request: NextRequest) {
       return jsonResponse({ message: "إعدادات JWT Secret بالخادم غير مكتملة." }, 500);
     }
 
-    const userRoles = Array.isArray(user.roles) ? user.roles.map(r => r.role) : [];
+    const userRoles = Array.isArray(user.roles)
+      ? user.roles.map(r => r.role).filter(role => role !== 'super_admin')
+      : [];
     const allowedRoles = ['user', ...userRoles];
-    const defaultRole = userRoles.length > 0 ? userRoles[0] : "user";
+    const defaultRole = isSuperAdmin
+      ? (user.defaultRole || 'admin')
+      : (userRoles.length > 0 ? userRoles[0] : 'user');
+
+    if (isSuperAdmin) {
+      const entitled = await superAdminSql(`SELECT auth.is_muejam_super_admin('${user.id}'::uuid)`);
+      if (entitled?.[0]?.[0] !== 't') {
+        return jsonResponse({ message: 'إعدادات أمان المشرف غير مفعلة بعد.' }, 503);
+      }
+      const mfaState = await superAdminSql(`SELECT enabled_at FROM auth.super_admin_mfa WHERE user_id='${user.id}'::uuid`);
+      const mfaSetupRequired = !mfaState[0]?.[0] || mfaState[0][0] === 'NULL';
+      const preAuthToken = jwt.sign({
+        purpose: 'super-admin-preauth',
+        adminId: user.id,
+        roles: allowedRoles,
+        defaultRole,
+        displayName: user.displayName,
+        email: user.email,
+        avatarUrl: user.avatarUrl,
+        emailVerified: user.emailVerified,
+        onboarding_completed: user.onboarding_completed,
+        profession: user.profession,
+      }, jwtSecretObject.key, { algorithm: 'HS256', expiresIn: '5m' });
+      const response = NextResponse.json({ mfaRequired: true, mfaSetupRequired });
+      response.cookies.set('super_admin_preauth', preAuthToken, {
+        httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/api/auth/mfa', maxAge: 300,
+      });
+      await auditSuperAdminEvent('password_login', 'success').catch(() => undefined);
+      return response;
+    }
 
     const claims = {
       "https://hasura.io/jwt/claims": {
@@ -146,7 +189,7 @@ export async function POST(request: NextRequest) {
 
     const token = jwt.sign(claims, jwtSecretObject.key, {
       algorithm: 'HS256',
-      expiresIn: rememberMe ? '7d' : '7d',
+      expiresIn: '7d',
     });
 
     const response = NextResponse.json({
@@ -161,13 +204,6 @@ export async function POST(request: NextRequest) {
         onboarding_completed: user.onboarding_completed,
         profession: user.profession
       },
-      debug: {
-        serverTime: new Date().toISOString(),
-        iat: claims.iat,
-        exp: Math.floor(Date.now() / 1000) + (60 * 60 * 24), // 1 day approx
-        env: process.env.NODE_ENV,
-        forwardedProto: request.headers.get('x-forwarded-proto'),
-      }
     }, { status: 200 });
 
     // Determine secure status robustly

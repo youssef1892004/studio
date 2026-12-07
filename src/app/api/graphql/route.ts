@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getUserId } from '@/lib/server-auth';
 
 export const runtime = 'nodejs';
 
 const HASURA_GRAPHQL_URL = process.env.HASURA_GRAPHQL_URL || 'https://graphql.muejam.com/v1/graphql';
-const HASURA_ADMIN_SECRET = process.env.HASURA_ADMIN_SECRET;
 
 /**
  * POST /api/graphql
@@ -33,9 +33,10 @@ export async function POST(req: NextRequest) {
     };
 
     if (authHeader) {
+      if (!getUserId(req)) {
+        return NextResponse.json({ errors: [{ message: 'Unauthorized: invalid or expired session.' }] }, { status: 401 });
+      }
       headers['Authorization'] = authHeader;
-    } else if (HASURA_ADMIN_SECRET) {
-      headers['x-hasura-admin-secret'] = HASURA_ADMIN_SECRET;
     }
 
     let response: Response | undefined;

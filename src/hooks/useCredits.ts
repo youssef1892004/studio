@@ -21,6 +21,7 @@ export interface UseCreditsReturn {
   };
   warning: boolean;
   allowed: boolean;
+  unlimited: boolean;
   loading: boolean;
   error: string | null;
   refreshCredits: () => Promise<void>;
@@ -68,6 +69,7 @@ export function useCredits(): UseCreditsReturn {
     period,
     warning: data?.warning ?? false,
     allowed: data?.allowed ?? true,
+    unlimited: Boolean(data?.unlimited),
     loading,
     error,
     refreshCredits: fetchCredits,

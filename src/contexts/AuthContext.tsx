@@ -11,7 +11,9 @@ interface AuthContextType {
   token: string | null;
   subscription: Subscription | null;
   isLoading: boolean;
-  login: (email: string, password: string, rememberMe?: boolean) => Promise<void>;
+  login: (email: string, password: string, rememberMe?: boolean) => Promise<{ mfaRequired: boolean; setupRequired?: boolean }>;
+  startMfaEnrollment: () => Promise<string>;
+  completeMfaLogin: (code: string) => Promise<string[]>;
   updateUser: (updatedFields: Partial<User>) => void;
   logout: () => void;
   refreshSubscription: (overrideToken?: string | null) => Promise<void>;
@@ -121,6 +123,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const storeLogin = useCallback(async (data: any) => {
+    const userData: User = data.user;
+    const userToken: string = data.accessToken;
+    localStorage.setItem('user', JSON.stringify(userData));
+    localStorage.setItem('token', userToken);
+    setUser(userData);
+    setToken(userToken);
+    void refreshSubscription(userToken);
+  }, [refreshSubscription]);
+
   const login = useCallback(async (email: string, password: string, rememberMe: boolean = false) => {
     const response = await fetch('/api/auth/token', {
       method: 'POST',
@@ -132,19 +144,27 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     if (!response.ok) {
       throw new Error(data.message || 'فشل تسجيل الدخول.');
     }
+    if (data.mfaRequired) return { mfaRequired: true, setupRequired: Boolean(data.mfaSetupRequired) };
+    await storeLogin(data);
+    return { mfaRequired: false };
+  }, [storeLogin]);
 
-    const userData: User = data.user;
-    const userToken: string = data.accessToken;
+  const startMfaEnrollment = useCallback(async () => {
+    const response = await fetch('/api/auth/mfa/enroll', { method: 'POST', credentials: 'include' });
+    const data = await response.json();
+    if (!response.ok || !data.success || !data.otpauthUri) throw new Error(data.message || 'تعذر إعداد التحقق بخطوتين.');
+    return String(data.otpauthUri);
+  }, []);
 
-    localStorage.setItem('user', JSON.stringify(userData));
-    localStorage.setItem('token', userToken);
-
-    setUser(userData);
-    setToken(userToken);
-
-    // Refresh subscription asynchronously so redirect happens immediately after login
-    void refreshSubscription(userToken);
-  }, [refreshSubscription]);
+  const completeMfaLogin = useCallback(async (code: string) => {
+    const response = await fetch('/api/auth/mfa/verify', {
+      method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+    });
+    const data = await response.json();
+    if (!response.ok || !data.accessToken || !data.user) throw new Error(data.message || 'رمز التحقق غير صحيح.');
+    await storeLogin(data);
+    return Array.isArray(data.recoveryCodes) ? data.recoveryCodes : [];
+  }, [storeLogin]);
 
   const router = useRouter();
 
@@ -169,10 +189,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     subscription,
     isLoading,
     login,
+    startMfaEnrollment,
+    completeMfaLogin,
     logout,
     updateUser,
     refreshSubscription
-  }), [user, token, subscription, isLoading, login, logout, updateUser, refreshSubscription]);
+  }), [user, token, subscription, isLoading, login, startMfaEnrollment, completeMfaLogin, logout, updateUser, refreshSubscription]);
 
   return (
     <AuthContext.Provider value={value}>

@@ -56,6 +56,7 @@ export interface User {
   avatarUrl?: string;
   phoneNumber?: string;
   emailVerified?: boolean;
+  disabled?: boolean;
   onboarding_completed?: boolean;
   profession?: string;
 }
@@ -66,9 +67,11 @@ export interface HasuraUser {
   email: string;
   passwordHash: string;
   roles: { role: string }[];
+  defaultRole?: string;
   avatarUrl?: string;
   phoneNumber?: string;
   emailVerified?: boolean;
+  disabled?: boolean;
   onboarding_completed?: boolean;
   profession?: string;
 }

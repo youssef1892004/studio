@@ -110,6 +110,7 @@ export default function ProjectHeader({
     percentageUsed,
     warning: creditWarning,
     plan: creditPlan,
+    unlimited: creditsUnlimited,
   } = useCredits();
 
   // ── Popover states ──
@@ -213,7 +214,7 @@ export default function ProjectHeader({
     compositionWidth
   );
 
-  const isCreditsDepleted = percentageUsed >= 100;
+  const isCreditsDepleted = !creditsUnlimited && percentageUsed >= 100;
   const charRemaining = subscription?.remaining_chars ?? 0;
   const charMax = subscription?.plan?.max_chars ?? 0;
   const charPercentRemaining =
@@ -579,7 +580,7 @@ export default function ProjectHeader({
               }`}
             />
             <span dir="ltr" className="font-mono text-[11px] font-semibold">
-              {remainingCredits.toLocaleString()}
+              {creditsUnlimited ? "∞" : remainingCredits.toLocaleString()}
             </span>
             <ChevronDown className="w-3 h-3 text-slate-500" />
           </button>
@@ -598,8 +599,8 @@ export default function ProjectHeader({
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono" dir="ltr">
-                  <span>{remainingCredits.toLocaleString()} left</span>
-                  <span>/ {monthlyCredits.toLocaleString()}</span>
+                  <span>{creditsUnlimited ? "Unlimited" : `${remainingCredits.toLocaleString()} left`}</span>
+                  {!creditsUnlimited && <span>/ {monthlyCredits.toLocaleString()}</span>}
                 </div>
                 <div className="w-full h-1.5 bg-[#0b0e14] rounded-full overflow-hidden border border-[#1e2636]">
                   <div
@@ -611,7 +612,7 @@ export default function ProjectHeader({
                           : "bg-sky-500"
                     }`}
                     style={{
-                      width: `${Math.max(0, Math.min(100, 100 - percentageUsed))}%`,
+                      width: `${creditsUnlimited ? 100 : Math.max(0, Math.min(100, 100 - percentageUsed))}%`,
                     }}
                   />
                 </div>

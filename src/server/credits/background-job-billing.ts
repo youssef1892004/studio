@@ -1315,7 +1315,7 @@ export async function enforceStudioDirectorQueuePreFlightGate(params: {
   const walletStatus = await getUserWalletStatus(params.userId);
   if (
     !walletStatus.allowed ||
-    walletStatus.wallet.remainingCredits < params.breakdown.totalRequiredCredits
+    (!walletStatus.unlimited && walletStatus.wallet.remainingCredits < params.breakdown.totalRequiredCredits)
   ) {
     throw new InsufficientCreditsForJobError(
       'You do not have enough credits for this AI Video Director generation.',
@@ -1397,7 +1397,10 @@ export async function enforceDirectorJobBillingGate(params: {
   });
 
   const walletStatus = await getUserWalletStatus(params.userId);
-  if (!walletStatus.allowed || walletStatus.wallet.remainingCredits < breakdown.totalRequiredCredits) {
+  if (
+    !walletStatus.allowed ||
+    (!walletStatus.unlimited && walletStatus.wallet.remainingCredits < breakdown.totalRequiredCredits)
+  ) {
     throw new InsufficientCreditsForJobError(
       'You do not have enough credits for this AI Video Director generation.',
       breakdown.totalRequiredCredits,

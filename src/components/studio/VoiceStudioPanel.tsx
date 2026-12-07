@@ -55,7 +55,7 @@ export default function VoiceStudioPanel({
   videoTrackItems = [],
 }: VoiceStudioPanelProps) {
   const { token } = useAuth();
-  const { remainingCredits, refreshCredits } = useCredits();
+  const { remainingCredits, unlimited, refreshCredits } = useCredits();
   const [activeTab, setActiveTab] = useState<
     "generate" | "egyptian_library" | "history"
   >("generate");
@@ -81,7 +81,7 @@ export default function VoiceStudioPanel({
   const [isDeleting, setIsDeleting] = useState<Record<string, boolean>>({});
 
   const requiredCredits = calculateVoiceGenerationCredits(text);
-  const isInsufficientCredits = remainingCredits < requiredCredits;
+  const isInsufficientCredits = !unlimited && remainingCredits < requiredCredits;
 
   const [generatedAsset, setGeneratedAsset] = useState<{
     assetId: string;

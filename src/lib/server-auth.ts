@@ -5,6 +5,7 @@ interface DecodedToken {
     'https://hasura.io/jwt/claims'?: {
         'x-hasura-user-id'?: string;
     };
+    'https://muejam.com/jwt/claims'?: { mfa?: boolean; mfa_method?: string; mfa_at?: number };
 }
 
 // Function to resolve user ID from cookies or Authorization header
@@ -43,25 +44,19 @@ export function getUserId(req: NextRequest | Request): string | null {
         const jwtSecret = JSON.parse(rawSecret);
         if (!jwtSecret?.key) return null;
 
-        // 1. Try strict verification first across all candidate tokens
+        // Verify signature and exp strictly. Expired sessions must never pass an auth helper.
         for (const token of candidateTokens) {
             try {
-                const decoded = jwt.verify(token, jwtSecret.key) as DecodedToken;
+                const decoded = jwt.verify(token, jwtSecret.key, { algorithms: ['HS256'] }) as DecodedToken;
                 const uid = decoded?.['https://hasura.io/jwt/claims']?.['x-hasura-user-id'];
-                if (uid) return uid;
+                if (!uid) continue;
+                if (uid === '1631a3d7-019c-4fd0-9afa-d7c846156954') {
+                    const assurance = decoded['https://muejam.com/jwt/claims'];
+                    if (assurance?.mfa !== true || assurance.mfa_method !== 'totp' || !assurance.mfa_at) continue;
+                }
+                return uid;
             } catch {
                 // Try next candidate
-            }
-        }
-
-        // 2. Fallback: verify signature while tolerating expired `exp` for active local/rememberMe sessions
-        for (const token of candidateTokens) {
-            try {
-                const decoded = jwt.verify(token, jwtSecret.key, { ignoreExpiration: true }) as DecodedToken;
-                const uid = decoded?.['https://hasura.io/jwt/claims']?.['x-hasura-user-id'];
-                if (uid) return uid;
-            } catch {
-                // Invalid signature or malformed token
             }
         }
 

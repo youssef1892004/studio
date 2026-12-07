@@ -83,6 +83,19 @@ function getCreditsSqlRunner(): CreditsSqlRunnerFn {
   return testOverrides?.sqlRunner || defaultCreditsSqlRunner;
 }
 
+async function hasUnlimitedCreditEntitlement(userId: string): Promise<boolean> {
+  if (String(userId || '').trim() !== '1631a3d7-019c-4fd0-9afa-d7c846156954' ||
+      !UUID_REGEX.test(String(userId || '').trim())) return false;
+  try {
+    const runner = getCreditsSqlRunner();
+    const result = await runner(`SELECT auth.is_muejam_super_admin('${userId}'::uuid);`, true);
+    const value = result.rows?.[0]?.[0];
+    return value === 't' || value === 'true';
+  } catch {
+    return false;
+  }
+}
+
 export interface PersistedCreditReservationRow {
   id: string;
   userId: string;
@@ -179,6 +192,17 @@ export async function getUserWalletStatus(userId: string): Promise<CreditWalletS
     return testOverrides.getWalletStatus(userId);
   }
 
+  if (await hasUnlimitedCreditEntitlement(userId)) {
+    return {
+      allowed: true,
+      warning: false,
+      unlimited: true,
+      plan: { name: 'super_admin', displayName: 'Super Admin', monthlyCredits: 0 },
+      wallet: { monthlyCredits: 0, usedCredits: 0, reservedCredits: 0, remainingCredits: 0, percentageUsed: 0 },
+      period: getPeriodBounds(),
+    };
+  }
+
   const period = getCurrentPeriodDateStr();
   const periodBounds = getPeriodBounds();
   const planConfig = await getUserPlanConfig(userId);
@@ -252,7 +276,7 @@ function buildStatusFromReservationPayload(
     payload?.remaining_credits ?? Math.max(0, monthlyCredits - effectiveTotal)
   );
   const percentageUsed =
-    monthlyCredits > 0 ? Math.min(100, Math.round((effectiveTotal / monthlyCredits) * 100)) : 100;
+    payload?.entitlement === true ? 0 : monthlyCredits > 0 ? Math.min(100, Math.round((effectiveTotal / monthlyCredits) * 100)) : 100;
   const warning =
     payload?.warning !== undefined
       ? Boolean(payload.warning)
@@ -265,6 +289,7 @@ function buildStatusFromReservationPayload(
   return {
     allowed,
     warning,
+    unlimited: payload?.entitlement === true,
     plan: {
       name: userIdPlan.name,
       displayName: userIdPlan.displayName,
@@ -383,6 +408,7 @@ export async function reserveCredits(
       warning: status.warning,
       reason: 'ALLOWED',
       reservationId: confirmedReservationId,
+      entitlement: resultObj.entitlement === true,
       requestedCredits: safeRequested,
       status,
     };

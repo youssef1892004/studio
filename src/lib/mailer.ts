@@ -1,11 +1,10 @@
 import nodemailer from 'nodemailer';
 
 export const transporter = nodemailer.createTransport({
-  host: "mail.ghaymah.cloud",
-  port: 465,
-  secure: true,
-  auth: {
-    user: "noreply@muejam.com", 
-    pass: "youssef#2004.1.1.Y" 
-  }
+  host: process.env.MAIL_HOST,
+  port: Number(process.env.MAIL_PORT || 465),
+  secure: process.env.MAIL_SECURE !== 'false',
+  auth: process.env.MAIL_USER && process.env.MAIL_PASSWORD
+    ? { user: process.env.MAIL_USER, pass: process.env.MAIL_PASSWORD }
+    : undefined,
 });
