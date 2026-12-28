@@ -1199,6 +1199,34 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           </div>
         </div>
 
+        {/* ALWAYS-VISIBLE ONE-CLICK FULL TIMELINE TRANSCRIPTION */}
+        <button
+          type="button"
+          onClick={handleTranscribeFullTimeline}
+          disabled={isInputDisabled || Boolean(batchProgress) || timelineBatchClips.length === 0}
+          className={`w-full py-2.5 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all ${
+            timelineBatchClips.length === 0 || isInputDisabled
+              ? 'bg-[#181c26] border border-[#252c3b] text-slate-500 cursor-not-allowed'
+              : 'bg-gradient-to-l from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white shadow-md shadow-sky-500/20 cursor-pointer'
+          }`}
+        >
+          {batchProgress ? (
+            <>
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              <span className="truncate">{batchProgress}</span>
+            </>
+          ) : (
+            <>
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {timelineBatchClips.length > 0
+                  ? `تفريغ التايم لاين بالكامل (${timelineBatchClips.length} مقطع)`
+                  : 'تفريغ التايم لاين بالكامل (لا توجد مقاطع)'}
+              </span>
+            </>
+          )}
+        </button>
+
         {/* INPUT SOURCE TABS */}
         <div className="space-y-2 pt-1">
           <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-[#1f242d] bg-[#0b0e14] p-1">
@@ -1284,26 +1312,6 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           {/* Library Picker (Videos + Audio + Local IndexedDB + Timeline Clips) */}
           {inputMode === 'library' && (
             <div className="space-y-2">
-              {timelineBatchClips.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleTranscribeFullTimeline}
-                  disabled={isInputDisabled || Boolean(batchProgress)}
-                  className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-l from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-md transition-all"
-                >
-                  {batchProgress ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                      <span className="truncate">{batchProgress}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                      <span>تفريغ التايم لاين بالكامل ({timelineBatchClips.length} مقطع)</span>
-                    </>
-                  )}
-                </button>
-              )}
               {loadingAssets ? (
                 <div className="flex items-center justify-center py-6 text-white/60 gap-2 text-xs">
                   <Loader2 className="w-4 h-4 animate-spin text-[#3b82f6]" /> تحميل ملفات الفيديو والصوت...
