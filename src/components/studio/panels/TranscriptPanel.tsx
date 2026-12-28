@@ -26,6 +26,7 @@ import {
   formatReadableMediaName,
   formatShortTimestamp,
 } from '@/lib/media/media-label';
+import { mixTimelineAudioToFile } from '@/lib/transcript/timeline-audio-mixdown';
 
 export interface TranscriptWord {
   word: string;
@@ -705,176 +706,93 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
   const handleTranscribeFullTimeline = async () => {
     if (timelineBatchClips.length === 0 || isInputDisabled || batchProgress) return;
-    const mergedSegments: Array<{ start: number; end: number; text: string }> = [];
-    const transcriptCache = new Map<string, { text: string; segments: Array<{ start: number; end: number; text: string }> }>();
-    const uniqueEntries: Array<{ key: string; clip: any; rawUrl: string; label: string }> = [];
-    const seenKeys = new Set<string>();
 
-    for (let i = 0; i < timelineBatchClips.length; i++) {
-      const clip: any = timelineBatchClips[i];
-      const rawUrl: string = clip.url || clip.audioUrl || '';
-      const key = clip.localMediaId ? `local:${clip.localMediaId}` : rawUrl;
-      if (!key || seenKeys.has(key)) continue;
-      seenKeys.add(key);
-      uniqueEntries.push({
-        key,
-        clip,
-        rawUrl,
-        label: formatReadableMediaName(clip.name || rawUrl, {
-          kind: clip.type === 'video' ? 'video' : 'audio',
-          index: uniqueEntries.length,
-        }),
-      });
-    }
-
-    let processed = 0;
-    let lastError = '';
     const headers: Record<string, string> = {};
     if (token) headers['Authorization'] = `Bearer ${token}`;
 
     try {
-      // 1. Transcribe each UNIQUE source file ONCE (never re-transcribe split slices of the same video!)
-      for (let i = 0; i < uniqueEntries.length; i++) {
-        const entry = uniqueEntries[i];
-        setBatchProgress(`جارٍ تفريغ ملف ${i + 1} من ${uniqueEntries.length}: ${entry.label}...`);
+      // 1. Mix ALL visible non-muted timeline clips into ONE single 16kHz Mono WAV file
+      //    so timing matches the final timeline to the millisecond and we send ONE STT call.
+      const { file, durationSec, mixedClipsCount } = await mixTimelineAudioToFile(
+        timelineBatchClips as any[],
+        { onProgress: (msg) => setBatchProgress(msg) }
+      );
 
-        let targetUrl = entry.rawUrl;
-        if (entry.clip.localMediaId) {
-          const rec = await getLocalMediaRecord(entry.clip.localMediaId);
-          if (!rec) {
-            lastError = `الملف المحلي غير متوفر: ${entry.label}`;
-            continue;
+      const formData = new FormData();
+      formData.append('mode', 'pro');
+      formData.append('language', language);
+      if (projectId) formData.append('projectId', projectId);
+
+      // Avoid HTTP 413 Payload Too Large: upload files > 3.5MB direct to Wasabi S3 first
+      if (file.size > 3.5 * 1024 * 1024) {
+        setBatchProgress(
+          `جارٍ رفع الصوت المدمج (${(file.size / 1024 / 1024).toFixed(1)}MB) للمعالجة...`
+        );
+        const uploaded = await uploadFileDirectToWasabi({
+          file,
+          projectId,
+          token,
+        });
+        formData.append('videoUrl', uploaded.url);
+      } else {
+        formData.append('file', file);
+      }
+
+      setBatchProgress('جارٍ تفريغ الصوت المدمج بالكامل...');
+      const res = await fetch('/api/transcript', { method: 'POST', headers, body: formData });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
+
+      let segs: Array<{ start: number; end: number; text: string }> = [];
+      let txt = '';
+
+      if (data.status === 'completed' || data.transcriptText) {
+        txt = String(data.transcriptText || data.text || '').trim();
+        segs = Array.isArray(data.segments) ? data.segments : [];
+      } else if (data.jobId) {
+        setBatchProgress('جارٍ استخراج النص ومزامنة التوقيتات...');
+        const startPoll = Date.now();
+        while (Date.now() - startPoll < 240_000) {
+          await new Promise((r) => setTimeout(r, 2500));
+          const sRes = await fetch(`/api/transcript/status/${data.jobId}`, { headers });
+          const sData = await sRes.json().catch(() => ({}));
+          if (sData.status === 'COMPLETED' || sData.status === 'completed') {
+            const rRes = await fetch(`/api/transcript/result/${data.jobId}`, { headers });
+            const rData = await rRes.json().catch(() => ({}));
+            txt = String(rData.transcriptText || rData.text || '').trim();
+            segs = Array.isArray(rData.segments) ? rData.segments : [];
+            break;
           }
-          const fileObj =
-            rec.blob instanceof File
-              ? rec.blob
-              : new File([rec.blob], rec.name || `${entry.label}.mp4`, {
-                  type: rec.type || 'video/mp4',
-                });
-          // Upload direct to Wasabi S3 to avoid HTTP 413 Payload Too Large on /api/transcript
-          setBatchProgress(`جارٍ رفع ${entry.label} للسحابة مؤقتاً (${i + 1}/${uniqueEntries.length})...`);
-          const uploaded = await uploadFileDirectToWasabi({
-            file: fileObj,
-            projectId,
-            token,
-          });
-          targetUrl = uploaded.url;
-        }
-
-        if (!targetUrl || targetUrl.startsWith('blob:')) {
-          lastError = `رابط غير مدعوم للملف: ${entry.label}`;
-          continue;
-        }
-
-        setBatchProgress(`جارٍ تفريغ ملف ${i + 1} من ${uniqueEntries.length}: ${entry.label}...`);
-        const formData = new FormData();
-        formData.append('mode', 'pro');
-        formData.append('language', language);
-        if (projectId) formData.append('projectId', projectId);
-        formData.append('videoUrl', targetUrl);
-
-        const res = await fetch('/api/transcript', { method: 'POST', headers, body: formData });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          lastError = data?.error || `HTTP ${res.status} (${entry.label})`;
-          continue;
-        }
-
-        let segs: Array<{ start: number; end: number; text: string }> = [];
-        let txt = '';
-
-        if (data.status === 'completed' || data.transcriptText) {
-          txt = String(data.transcriptText || data.text || '').trim();
-          segs = Array.isArray(data.segments) ? data.segments : [];
-        } else if (data.jobId) {
-          const startPoll = Date.now();
-          while (Date.now() - startPoll < 180_000) {
-            await new Promise((r) => setTimeout(r, 2500));
-            const sRes = await fetch(`/api/transcript/status/${data.jobId}`, { headers });
-            const sData = await sRes.json().catch(() => ({}));
-            if (sData.status === 'COMPLETED' || sData.status === 'completed') {
-              const rRes = await fetch(`/api/transcript/result/${data.jobId}`, { headers });
-              const rData = await rRes.json().catch(() => ({}));
-              txt = String(rData.transcriptText || rData.text || '').trim();
-              segs = Array.isArray(rData.segments) ? rData.segments : [];
-              break;
-            }
-            if (sData.status === 'FAILED' || sData.status === 'failed') {
-              lastError = sData.error || `فشل تفريغ ${entry.label}`;
-              break;
-            }
+          if (sData.status === 'FAILED' || sData.status === 'failed') {
+            throw new Error(sData.error || 'فشل تفريغ الصوت المدمج');
           }
-        }
-
-        if (segs.length > 0 || txt) {
-          transcriptCache.set(entry.key, { text: txt, segments: segs });
-          processed++;
         }
       }
 
-      // 2. Project & shift cached segments onto EVERY timeline clip slice accurately
-      const mergedTexts: string[] = [];
-      for (const clip of timelineBatchClips as any[]) {
-        const rawUrl: string = clip.url || clip.audioUrl || '';
-        const key = clip.localMediaId ? `local:${clip.localMediaId}` : rawUrl;
-        const cached = transcriptCache.get(key);
-        if (!cached) continue;
-
-        const clipStart = Number(clip.start) || 0;
-        const clipOffset = Number(clip.mediaStartOffset) || 0;
-        const clipDur = Number(clip.duration) || 0;
-        const clipEnd = clipStart + clipDur;
-
-        if (cached.segments.length > 0) {
-          for (const s of cached.segments) {
-            const shiftedStart = s.start - clipOffset + clipStart;
-            const shiftedEnd = s.end - clipOffset + clipStart;
-            if (shiftedEnd <= clipStart || (clipEnd > clipStart && shiftedStart >= clipEnd)) continue;
-            const clampedStart = Math.max(clipStart, shiftedStart);
-            const clampedEnd = clipEnd > clipStart ? Math.min(clipEnd, shiftedEnd) : shiftedEnd;
-            if (clampedEnd > clampedStart && s.text?.trim()) {
-              mergedSegments.push({
-                ...s,
-                start: Number(clampedStart.toFixed(3)),
-                end: Number(clampedEnd.toFixed(3)),
-              });
-              mergedTexts.push(s.text.trim());
-            }
-          }
-        } else if (cached.text) {
-          mergedSegments.push({
-            start: Number(clipStart.toFixed(3)),
-            end: Number(clipEnd.toFixed(3)),
-            text: cached.text,
-          });
-          mergedTexts.push(cached.text);
-        }
-      }
-
-      if (mergedSegments.length === 0) {
-        toast.error(lastError ? `تعذر التفريغ: ${lastError}` : 'تعذر استخراج أي نصوص من مقاطع التايم لاين');
+      if (!txt && segs.length === 0) {
+        toast.error('تعذر استخراج أي نصوص من صوت التايم لاين');
         return;
       }
 
-      mergedSegments.sort((a, b) => a.start - b.start);
-      const totalDur = mergedSegments[mergedSegments.length - 1]?.end || 0;
       const unified: TranscriptResult = {
-        uploadId: `timeline_merged_${Date.now()}`,
+        uploadId: `timeline_mix_${Date.now()}`,
         url: '',
-        size: 0,
-        duration: `${totalDur.toFixed(1)}s`,
-        fileName: `تفريغ_التايم_لاين_كامل (${processed} ملف / ${timelineBatchClips.length} مقطع)`,
+        size: file.size,
+        duration: `${durationSec.toFixed(1)}s`,
+        fileName: `تفريغ_التايم_لاين_كامل (${mixedClipsCount} مقطع)`,
         uploadedAt: new Date().toISOString(),
         transcriptStatus: 'done',
-        transcriptText: mergedTexts.join(' '),
-        transcriptSegments: mergedSegments,
+        transcriptText: txt || segs.map((s) => s.text).join(' '),
+        transcriptSegments: segs,
         mode: 'pro',
         language,
       };
       setResults((prev) => [unified, ...prev]);
-      toast.success(`تم تفريغ ${processed} ملف ودمج ${mergedSegments.length} مقطع متزامن بنجاح!`);
+      toast.success(`تم دمج وتفريغ ${mixedClipsCount} مقطع في طلب واحد بنجاح!`);
     } catch (err: any) {
-      toast.error(err?.message || 'حدث خطأ أثناء تفريغ التايم لاين');
+      toast.error(err?.message || 'حدث خطأ أثناء دمج وتفريغ التايم لاين');
     } finally {
       setBatchProgress(null);
     }
