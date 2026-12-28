@@ -140,7 +140,7 @@ export async function mixTimelineAudioToFile(
             decodedCache.set(key, null);
             continue;
           }
-          const res = await fetch(proxied);
+          const res = await fetch(proxied, { cache: 'no-store' });
           if (!res.ok) {
             decodedCache.set(key, null);
             continue;

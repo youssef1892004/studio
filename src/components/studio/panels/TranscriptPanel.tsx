@@ -723,20 +723,17 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       formData.append('language', language);
       if (projectId) formData.append('projectId', projectId);
 
-      // Avoid HTTP 413 Payload Too Large: upload files > 3.5MB direct to Wasabi S3 first
-      if (file.size > 3.5 * 1024 * 1024) {
-        setBatchProgress(
-          `جارٍ رفع الصوت المدمج (${(file.size / 1024 / 1024).toFixed(1)}MB) للمعالجة...`
-        );
-        const uploaded = await uploadFileDirectToWasabi({
-          file,
-          projectId,
-          token,
-        });
-        formData.append('videoUrl', uploaded.url);
-      } else {
-        formData.append('file', file);
-      }
+      // Always upload mixed WAV direct to Wasabi S3 first so /api/transcript only receives
+      // a tiny URL payload (~200 bytes) — completely eliminates HTTP 413 on any proxy limit.
+      setBatchProgress(
+        `جارٍ رفع الصوت المدمج (${(file.size / 1024 / 1024).toFixed(1)}MB) للمعالجة...`
+      );
+      const uploaded = await uploadFileDirectToWasabi({
+        file,
+        projectId,
+        token,
+      });
+      formData.append('videoUrl', uploaded.url);
 
       setBatchProgress('جارٍ تفريغ الصوت المدمج بالكامل...');
       const res = await fetch('/api/transcript', { method: 'POST', headers, body: formData });
