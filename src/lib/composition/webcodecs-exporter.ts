@@ -172,31 +172,34 @@ export class WebCodecsAcceleratedExporter {
         'prefer-software',
       ];
       const bitrateModes: Array<'variable' | undefined> = ['variable', undefined];
+      const latencyModes: Array<'quality' | 'realtime'> = ['quality', 'realtime'];
 
       for (const hw of accelPreferences) {
-        for (const codec of candidateStrings) {
-          for (const bitrateMode of bitrateModes) {
-            try {
-              const config: CodecCandidateConfig = {
-                codec,
-                width,
-                height,
-                bitrate: targetBitrate,
-                ...(bitrateMode ? { bitrateMode } : {}),
-                framerate: fps,
-                hardwareAcceleration: hw,
-                latencyMode: 'quality',
-              };
-              const res = await (globalThis as any).VideoEncoder.isConfigSupported(config);
-              if (res && res.supported) {
-                console.log('[AcceleratedExporter] VideoEncoder.isConfigSupported selected config:', {
-                  config,
-                  result: res,
-                });
-                return config;
+        for (const latencyMode of latencyModes) {
+          for (const codec of candidateStrings) {
+            for (const bitrateMode of bitrateModes) {
+              try {
+                const config: CodecCandidateConfig = {
+                  codec,
+                  width,
+                  height,
+                  bitrate: targetBitrate,
+                  ...(bitrateMode ? { bitrateMode } : {}),
+                  framerate: fps,
+                  hardwareAcceleration: hw,
+                  latencyMode,
+                };
+                const res = await (globalThis as any).VideoEncoder.isConfigSupported(config);
+                if (res && res.supported) {
+                  console.log('[AcceleratedExporter] VideoEncoder.isConfigSupported selected config:', {
+                    config,
+                    result: res,
+                  });
+                  return config;
+                }
+              } catch {
+                // Continue to next candidate
               }
-            } catch {
-              // Continue to next candidate
             }
           }
         }

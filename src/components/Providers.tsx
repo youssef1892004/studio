@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, type ReactElement } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { pageview } from '@/lib/meta-pixel';
 
-export function PageviewTracker(): JSX.Element {
+export function PageviewTracker(): ReactElement {
   const pathname = usePathname();
   const searchParams = useSearchParams();
 

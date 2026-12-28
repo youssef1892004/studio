@@ -4,7 +4,7 @@ import { calculateDropTime, getSnapItemsForTrack } from '../utils/snapEngine';
 
 interface UseTimelineDragProps {
     zoomLevel: number;
-    timelineScrollRef: React.RefObject<HTMLDivElement>;
+    timelineScrollRef: React.RefObject<HTMLDivElement | null>;
     scrollLeftRef: React.MutableRefObject<number>;
     currentTimeRef: React.MutableRefObject<number>;
     videoTrackItems: TimelineItem[];
