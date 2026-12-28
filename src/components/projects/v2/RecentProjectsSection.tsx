@@ -22,7 +22,29 @@ import {
   resolveExistingProjectHref,
   STUDIO_DESKTOP_MIN_WIDTH_PX,
 } from '@/lib/creation-chat/landing-helpers';
+import { isActualMediaUrl } from '@/lib/media-streaming';
 import type { ViewMode } from '../types';
+
+function resolvePreviewUrl(rawUrl?: string): string {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith('blob:')) return '';
+  if (trimmed.startsWith('data:') || trimmed.startsWith('/api/') || trimmed.startsWith('/')) {
+    return trimmed;
+  }
+  if (trimmed.includes('wasabisys.com') || trimmed.includes('amazonaws.com') || trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return `/api/asset-proxy?url=${encodeURIComponent(trimmed)}`;
+  }
+  if (
+    trimmed.startsWith('voicestudio/') ||
+    trimmed.startsWith('studio-uploads/') ||
+    trimmed.startsWith('uploads/')
+  ) {
+    const full = `https://s3.eu-south-1.wasabisys.com/voicestudio/${trimmed.replace(/^\/+/, '')}`;
+    return `/api/asset-proxy?url=${encodeURIComponent(full)}`;
+  }
+  return '';
+}
 
 export type ProjectFilterTab = 'all' | 'in_progress' | 'completed' | 'starred';
 
@@ -33,12 +55,112 @@ function deriveProjectStatus(project: Project): 'in_progress' | 'completed' {
   return 'in_progress';
 }
 
-function getProjectThumbnail(project: Project): string {
-  if (typeof project.image_url === 'string' && project.image_url.trim()) {
-    return project.image_url;
-  }
-  return '/assets/project_thumb.png';
+interface ProjectPreviewMedia {
+  url: string;
+  kind: 'image' | 'video';
 }
+
+function collectCandidateItems(raw: unknown): any[] {
+  if (!raw) return [];
+  if (typeof raw === 'string') {
+    try {
+      return collectCandidateItems(JSON.parse(raw));
+    } catch {
+      return [];
+    }
+  }
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'object') {
+    const obj = raw as Record<string, any>;
+    const lists: any[] = [];
+    for (const key of ['timelineItems', 'videoTrackItems', 'items', 'blocks', 'scenes', 'cards']) {
+      if (Array.isArray(obj[key])) lists.push(...obj[key]);
+    }
+    return lists;
+  }
+  return [];
+}
+
+function extractProjectMediaPreview(project: Project): ProjectPreviewMedia {
+  if (typeof project.image_url === 'string' && project.image_url.trim()) {
+    const resolved = resolvePreviewUrl(project.image_url) || project.image_url.trim();
+    return { url: resolved, kind: 'image' };
+  }
+
+  const candidates = collectCandidateItems((project as any).blocks_json);
+  const visuals = candidates
+    .filter((item) => item && typeof item === 'object')
+    .filter((item) => {
+      const t = String(item.type || '').toLowerCase();
+      return t === 'image' || t === 'video' || t === 'scene';
+    })
+    .sort((a, b) => (Number(a.start) || 0) - (Number(b.start) || 0));
+
+  for (const item of visuals) {
+    const rawUrl = item.thumbnailUrl || item.poster || item.url || item.src || (typeof item.content === 'string' ? item.content : '');
+    if (!rawUrl || typeof rawUrl !== 'string') continue;
+    // Skip ephemeral blob: URLs saved from another session/browser
+    if (rawUrl.startsWith('blob:')) continue;
+    if (!isActualMediaUrl(rawUrl) && !rawUrl.startsWith('/')) continue;
+
+    const cleanUrl = resolvePreviewUrl(rawUrl) || rawUrl;
+    const isVideoExt = /\.(mp4|webm|mov|mkv|m4v|avi)($|\?)/i.test(rawUrl.split('#')[0]);
+    const isImageThumb = Boolean(item.thumbnailUrl || item.poster) && !/\.(mp4|webm|mov|mkv|m4v|avi)($|\?)/i.test(String(item.thumbnailUrl || item.poster));
+    const kind: 'image' | 'video' =
+      isImageThumb ? 'image' : isVideoExt || item.type === 'video' ? 'video' : 'image';
+
+    return { url: cleanUrl, kind };
+  }
+
+  return { url: '/assets/project_thumb.png', kind: 'image' };
+}
+
+const ProjectThumbnail: React.FC<{ project: Project }> = ({ project }) => {
+  const preview = useMemo(() => extractProjectMediaPreview(project), [project]);
+  const [failed, setFailed] = useState(false);
+
+  if (failed || preview.url === '/assets/project_thumb.png') {
+    return (
+      <Image
+        fill
+        src="/assets/project_thumb.png"
+        alt={project.name}
+        className="object-cover opacity-90 group-hover:opacity-100 group-hover:scale-[1.03] transition duration-300"
+      />
+    );
+  }
+
+  if (preview.kind === 'video') {
+    return (
+      <video
+        src={`${preview.url}#t=0.2`}
+        muted
+        playsInline
+        preload="metadata"
+        onLoadedMetadata={(e) => {
+          try {
+            const v = e.currentTarget;
+            if (v.duration > 0.5 && v.currentTime === 0) {
+              v.currentTime = Math.min(0.5, v.duration * 0.1);
+            }
+          } catch {}
+        }}
+        onError={() => setFailed(true)}
+        className="w-full h-full object-cover opacity-90 group-hover:opacity-100 group-hover:scale-[1.03] transition duration-300"
+      />
+    );
+  }
+
+  return (
+    <img
+      src={preview.url}
+      alt={project.name}
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className="w-full h-full object-cover opacity-90 group-hover:opacity-100 group-hover:scale-[1.03] transition duration-300"
+    />
+  );
+};
 
 function formatDuration(raw: unknown): string | null {
   const sec = Number(raw);
@@ -151,10 +273,10 @@ export const RecentProjectsSection: React.FC<RecentProjectsSectionProps> = ({
         <button
           type="button"
           onClick={onCreateClick}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/25 bg-[#0B1F3A] hover:bg-[#112B4E] px-3 py-1.5 text-xs font-semibold text-cyan-200 transition"
+          className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-l from-[#0EA5E9] to-[#2563EB] hover:from-[#38BDF8] hover:to-[#3B82F6] px-5 py-2.5 text-sm font-bold text-white shadow-[0_6px_20px_rgba(14,165,233,0.35)] hover:shadow-[0_8px_26px_rgba(14,165,233,0.45)] hover:scale-[1.02] transition-all shrink-0"
         >
-          <Plus className="w-3.5 h-3.5" />
-          <span>{isAr ? 'مشروع جديد' : 'New Project'}</span>
+          <Plus className="w-4 h-4 stroke-[2.5]" />
+          <span>{isAr ? 'إنشاء مشروع جديد' : 'New Project'}</span>
         </button>
       </div>
 
@@ -276,13 +398,7 @@ export const RecentProjectsSection: React.FC<RecentProjectsSectionProps> = ({
                       : 'w-32 sm:w-44 aspect-video rounded-xl'
                   }`}
                 >
-                  <Image
-                    fill
-                    src={getProjectThumbnail(project)}
-                    alt={project.name}
-                    className="object-cover opacity-90 group-hover:opacity-100 group-hover:scale-[1.03] transition duration-300"
-                    unoptimized={getProjectThumbnail(project).startsWith('http')}
-                  />
+                  <ProjectThumbnail project={project} />
                   <div className="absolute inset-0 bg-gradient-to-t from-[#061224]/70 via-transparent to-transparent" />
                   {durationLabel && (
                     <span className="absolute bottom-2 end-2 rounded-md bg-black/75 border border-white/10 px-1.5 py-0.5 text-[10px] font-mono text-white tabular-nums">
