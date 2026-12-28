@@ -49,8 +49,8 @@ RUN npm config set fetch-retries 10 \
     && npm config set fetch-timeout 300000 \
     && npm config set maxsockets 5
 RUN --mount=type=cache,target=/root/.npm \
-    npm install --no-audit --no-fund || \
-    npm install --no-audit --no-fund
+    npm install --legacy-peer-deps --no-audit --no-fund || \
+    npm install --legacy-peer-deps --no-audit --no-fund
 
 # Copy Source Code
 COPY . .
