@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowLeft, Youtube, Mic, Video, Wand2, TrendingUp, DollarSign } from 'lucide-react';
+import { ArrowLeft, Mic, Video, Wand2, TrendingUp, DollarSign } from 'lucide-react';
+import { FaYoutube as Youtube } from 'react-icons/fa';
 
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }): Promise<Metadata> {
     const { locale } = await params;

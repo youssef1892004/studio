@@ -2,7 +2,8 @@
 
 import { useState, useContext, useEffect } from "react";
 import dynamic from 'next/dynamic';
-import { ArrowLeft, Mic, Code, Database, Shield, Download, DollarSign, Gift, Zap, Sparkles, Globe, Layers, Image as ImageIcon, Video, Clapperboard, Wand2, Cpu, Music, Settings, Rocket, Megaphone, Check, X, Youtube, Brain, Coins } from "lucide-react";
+import { ArrowLeft, Mic, Code, Database, Shield, Download, DollarSign, Gift, Zap, Sparkles, Globe, Layers, Image as ImageIcon, Video, Clapperboard, Wand2, Cpu, Music, Settings, Rocket, Megaphone, Check, X, Brain, Coins } from "lucide-react";
+import { FaYoutube as Youtube } from "react-icons/fa";
 import Link from 'next/link';
 import Image from 'next/image';
 import { AuthContext } from '@/contexts/AuthContext';

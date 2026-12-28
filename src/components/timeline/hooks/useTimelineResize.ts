@@ -5,7 +5,7 @@ import { MediaClassifier } from '@/lib/media/MediaClassifier';
 
 interface UseTimelineResizeProps {
     zoomLevel: number;
-    timelineScrollRef?: React.RefObject<HTMLDivElement>;
+    timelineScrollRef?: React.RefObject<HTMLDivElement | null>;
     scrollLeftRef?: React.MutableRefObject<number>;
     videoTrackItems: TimelineItem[];
     isItemLocked?: (item: TimelineItem) => boolean;

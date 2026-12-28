@@ -1,6 +1,13 @@
 'use client';
 import { useRouter } from 'next/navigation';
-import { Github, Twitter, Linkedin, Youtube, Instagram, Play } from 'lucide-react';
+import { Play } from 'lucide-react';
+import {
+    FaGithub as Github,
+    FaTwitter as Twitter,
+    FaLinkedin as Linkedin,
+    FaYoutube as Youtube,
+    FaInstagram as Instagram,
+} from 'react-icons/fa';
 
 export default function FluidCta() {
     const router = useRouter();

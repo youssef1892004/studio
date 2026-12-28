@@ -344,7 +344,12 @@ export class WebGPUCompositor {
 
         const track = await input.getPrimaryVideoTrack();
         if (!track) {
-          throw new Error(`No primary video track found in asset ${assetKey}`);
+          console.warn(
+            `[WebGPUCompositor] No primary video track found in asset ${assetKey} ` +
+            `(size=${blob.size} bytes, type='${blob.type || 'unknown'}', url=${resolvedUrl}). ` +
+            `Skipping visual draw for this layer so export can continue.`
+          );
+          return null;
         }
 
         const sink = new VideoSampleSink(track);
@@ -580,7 +585,18 @@ export class WebGPUCompositor {
           }
 
           if (!entry) {
-            throw new Error(`[WebGPUCompositor] Video asset could not be loaded for layer ${layer.id} (${layer.source?.url})`);
+            // Audio-only or unreadable video clip: skip drawing this layer once with a clear warning
+            // rather than crashing the entire GPU export mid-render.
+            if (!this.layersSkippedCount.has(layer.id)) {
+              this.layersSkippedCount.set(layer.id, { count: 1, reason: 'no primary video track (audio-only or unreadable)' });
+              console.warn(
+                `[WebGPUCompositor] Skipping video layer '${layer.id}' (${layer.source?.url}) — no primary video track found.`
+              );
+            } else {
+              this.layersSkippedCount.get(layer.id)!.count++;
+            }
+            this.ctx.restore();
+            continue;
           }
 
           const targetSec = Math.max(0, visual.sourceTimeSeconds);

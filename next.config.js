@@ -14,10 +14,6 @@ const nextConfig = {
   // Ensure client chunks resolve from the correct origin/port in dev
   // Use NEXT_PUBLIC_BASE_URL to avoid hardcoded localhost:3000 when dev server chooses another port
   assetPrefix: process.env.NEXT_PUBLIC_BASE_URL || '',
-  eslint: {
-    // Ignore ESLint during production build to avoid blocking on config mismatches
-    ignoreDuringBuilds: true,
-  },
   images: {
     remotePatterns: [
       { protocol: 'https', hostname: 'csspicker.dev' },
