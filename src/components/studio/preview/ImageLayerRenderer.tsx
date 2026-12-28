@@ -38,6 +38,10 @@ export const ImageLayerRenderer: React.FC<ImageLayerRendererProps> = ({ layer })
   }, [layer.adjustments]);
 
   if (!resolvedUrl || hasError) {
+    // AI Draft visual tracks pair with procedural Motion scenes; never expose technical placeholder copy in canvas
+    if (/^\[AI\s*#\d+\]/i.test(layer.name || '') || layer.id?.startsWith('aidraft_')) {
+      return null;
+    }
     return (
       <div className="w-full h-full flex flex-col items-center justify-center bg-gray-950/80 border border-gray-800 rounded-lg text-gray-400 p-3 text-center pointer-events-none">
         <ImageIcon className="w-6 h-6 mb-1 text-gray-500" />

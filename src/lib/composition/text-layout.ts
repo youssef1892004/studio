@@ -148,7 +148,7 @@ export class SharedTextLayoutEngine {
     const isSubtitle = !!options.isSubtitle;
 
     // 1. Format multi-line text
-    const displayLines = isSubtitle
+    let displayLines = isSubtitle
       ? formatSubtitleLinesWidthAware(content)
       : content.includes('\n')
       ? content.split('\n')
@@ -157,15 +157,15 @@ export class SharedTextLayoutEngine {
     // 2. Resolve typography & rebase scaling
     const rebaseFactor = options.rebaseFactor && options.rebaseFactor > 0 ? options.rebaseFactor : 1.0;
     const baseFontSize = options.fontSize || (isSubtitle ? 36 : 48);
-    const fontSize = Math.round(baseFontSize * rebaseFactor);
+    let fontSize = Math.round(baseFontSize * rebaseFactor);
     const fontFamily = options.fontFamily || 'Cairo, sans-serif';
     const fontWeight = options.fontWeight || 700;
     const fontStyle = options.fontStyle || 'normal';
     const lineHeightMultiplier = options.lineHeightMultiplier || 1.25;
-    const lineHeight = fontSize * lineHeightMultiplier;
+    let lineHeight = fontSize * lineHeightMultiplier;
     const letterSpacing = (options.letterSpacing || 0) * rebaseFactor;
 
-    const fontString = `${fontStyle} ${fontWeight} ${fontSize}px ${fontFamily}`;
+    let fontString = `${fontStyle} ${fontWeight} ${fontSize}px ${fontFamily}`;
 
     // 3. Direction resolution
     const isArabic = /[\u0600-\u06FF]/.test(content);
@@ -176,33 +176,7 @@ export class SharedTextLayoutEngine {
     // 4. Await Font Loading for real text
     const isFontReady = await this.ensureFontLoaded(fontString, displayLines);
 
-    // 5. Measure text with Canvas 2D
-    const ctx = customCtx || this.getMeasureContext();
-    let lineWidths: number[] = [];
-
-    if (ctx) {
-      ctx.save();
-      ctx.font = fontString;
-      if (typeof ctx.letterSpacing !== 'undefined') {
-        ctx.letterSpacing = `${letterSpacing}px`;
-      }
-      if (typeof ctx.direction !== 'undefined') {
-        ctx.direction = isRtl ? 'rtl' : 'ltr';
-      }
-
-      lineWidths = displayLines.map((line) => {
-        return Math.ceil(ctx.measureText(line).width);
-      });
-      ctx.restore();
-    } else {
-      // Fallback estimate if no canvas context available
-      lineWidths = displayLines.map((line) => Math.ceil(line.length * fontSize * 0.6));
-    }
-
-    const maxLineWidth = Math.max(...lineWidths, 0);
-    const totalTextHeight = displayLines.length * lineHeight;
-
-    // 6. Padding & Border Radius (emulating Tailwind px-4 py-2 rounded-lg / caption templates)
+    // 6a. Padding & Border Radius (needed early to enforce optional maxWidthPx)
     const basePaddingX =
       options.captionTemplate === 'caption_rounded'
         ? (options.templateConfig?.paddingX ?? 24)
@@ -219,6 +193,70 @@ export class SharedTextLayoutEngine {
     const paddingX = Math.round(basePaddingX * rebaseFactor);
     const paddingY = Math.round(basePaddingY * rebaseFactor);
     const borderRadius = Math.round(baseRadius * rebaseFactor);
+
+    // 5. Measure text with Canvas 2D (and re-wrap / clamp if maxWidthPx is explicitly requested)
+    const ctx = customCtx || this.getMeasureContext();
+    const measureLine = (textStr: string, curFont: string): number => {
+      if (ctx) {
+        ctx.save();
+        ctx.font = curFont;
+        if (typeof ctx.letterSpacing !== 'undefined') {
+          ctx.letterSpacing = `${letterSpacing}px`;
+        }
+        if (typeof ctx.direction !== 'undefined') {
+          ctx.direction = isRtl ? 'rtl' : 'ltr';
+        }
+        const w = Math.ceil(ctx.measureText(textStr).width);
+        ctx.restore();
+        return w;
+      }
+      return Math.ceil(textStr.length * fontSize * 0.6);
+    };
+
+    const optMaxBoxWidth =
+      typeof options.templateConfig?.maxWidthPx === 'number' &&
+      Number.isFinite(options.templateConfig.maxWidthPx) &&
+      options.templateConfig.maxWidthPx > paddingX * 2 + 40
+        ? Math.round(options.templateConfig.maxWidthPx * rebaseFactor)
+        : 0;
+
+    if (optMaxBoxWidth > 0) {
+      const maxTextWidth = optMaxBoxWidth - paddingX * 2;
+      const wrapped: string[] = [];
+      for (const rawLine of displayLines) {
+        if (measureLine(rawLine, fontString) <= maxTextWidth) {
+          wrapped.push(rawLine);
+          continue;
+        }
+        const words = rawLine.trim().split(/\s+/).filter(Boolean);
+        let cur = '';
+        for (const w of words) {
+          const candidate = cur ? `${cur} ${w}` : w;
+          if (cur && measureLine(candidate, fontString) > maxTextWidth) {
+            wrapped.push(cur);
+            cur = w;
+          } else {
+            cur = candidate;
+          }
+        }
+        if (cur) wrapped.push(cur);
+      }
+      if (wrapped.length > 0) {
+        displayLines = wrapped;
+      }
+      // If a single long word/token still exceeds maxTextWidth, scale fontSize down cleanly
+      const widestToken = Math.max(...displayLines.map((l) => measureLine(l, fontString)), 0);
+      if (widestToken > maxTextWidth && widestToken > 0) {
+        const fitRatio = Math.max(0.55, maxTextWidth / widestToken);
+        fontSize = Math.max(16, Math.floor(fontSize * fitRatio));
+        lineHeight = fontSize * lineHeightMultiplier;
+        fontString = `${fontStyle} ${fontWeight} ${fontSize}px ${fontFamily}`;
+      }
+    }
+
+    const lineWidths = displayLines.map((line) => measureLine(line, fontString));
+    const maxLineWidth = Math.max(...lineWidths, 0);
+    const totalTextHeight = displayLines.length * lineHeight;
 
     const boxWidth = maxLineWidth + paddingX * 2;
     const boxHeight = Math.ceil(totalTextHeight + paddingY * 2);

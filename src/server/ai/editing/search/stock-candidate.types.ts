@@ -20,8 +20,19 @@ export interface AssetRankingOptions {
   targetAspectRatio?: '9:16' | '16:9' | '1:1';
   visualTreatment?: VisualTreatmentType;
   previouslyUsedAssetIds?: string[];
+  rejectedAssetIds?: string[];
   intent?: string;
+  coreSubject?: string;
+  framingHints?: string[];
+  optionalAesthetics?: string[];
   searchQueries?: string[];
+}
+
+export interface CandidateScoreBreakdown {
+  coreSubjectMatch: number; // 0.0 - 1.0
+  framingBonus: number;     // 0.0 - 1.0
+  aestheticBonus: number;   // 0.0 - 1.0
+  rejected: boolean;
 }
 
 export interface RankedStockCandidate {
@@ -36,6 +47,7 @@ export interface RankedStockCandidate {
   treatmentScore: number;
   qualityScore: number;
   noveltyScore: number;
+  scoreBreakdown?: CandidateScoreBreakdown;
 }
 
 export interface CandidateSearchResult {

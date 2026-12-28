@@ -1,5 +1,38 @@
-import { evaluateMotionSceneAtTime } from './evaluator';
-import { EvaluatedElementState, MotionGraphicsDocument, MotionArtDirection } from './types';
+import {
+  evaluateMotionSceneAtTime,
+  inspectMotionDocumentCompatibility,
+} from './evaluator';
+import {
+  renderProceduralFxToCanvas,
+  resolveCssGradientOrFill,
+} from './procedural-fx-canvas';
+import {
+  EvaluatedElementState,
+  MotionArtDirection,
+  MotionCompatibilityWarning,
+  MotionGraphicsDocument,
+} from './types';
+import { computeCroppedMediaDrawRect } from '../composition/media-crop';
+
+export interface CanvasRenderOptions {
+  onCompatibilityWarning?: (warning: MotionCompatibilityWarning) => void;
+  layerId?: string;
+}
+
+const ARABIC_UNICODE_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const ARABIC_COMBINING_MARK_RE = /[\u064B-\u065F\u0670]/;
+const LTR_EMBEDDED_RUN_RE = /[A-Za-z0-9][A-Za-z0-9._:/+\-%]*(?:\s+[A-Za-z0-9][A-Za-z0-9._:/+\-%]*)*/g;
+
+interface WrappedLineSpan {
+  text: string;
+  start: number;
+  end: number;
+}
+
+interface HighlightMatchRange {
+  start: number;
+  end: number;
+}
 
 /**
  * Deterministic Canvas 2D rasterizer for Motion Graphics scenes.
@@ -13,6 +46,46 @@ import { EvaluatedElementState, MotionGraphicsDocument, MotionArtDirection } fro
  * - Completely free of unintended hardcoded blue defaults (uses neutral fallbacks when artDirection is omitted).
  */
 export class DeterministicMotionGraphicsCanvasRenderer {
+  private static emittedWarningKeys: Set<string> = new Set();
+  private static lastRenderWarnings: MotionCompatibilityWarning[] = [];
+
+  /**
+   * Statically inspects a MotionGraphicsDocument and returns all compatibility warnings
+   * (unsupported `procedural_fx` primitives, animation presets, or element types).
+   */
+  public static inspectCompatibility(doc?: MotionGraphicsDocument | null): MotionCompatibilityWarning[] {
+    return inspectMotionDocumentCompatibility(doc);
+  }
+
+  /**
+   * Returns compatibility warnings captured during the most recent `renderScene` invocation.
+   */
+  public static getLastRenderWarnings(): MotionCompatibilityWarning[] {
+    return [...this.lastRenderWarnings];
+  }
+
+  public static clearCompatibilityWarningCache(): void {
+    this.emittedWarningKeys.clear();
+    this.lastRenderWarnings = [];
+  }
+
+  private static recordCompatibilityWarning(
+    docId: string,
+    warning: MotionCompatibilityWarning,
+    options?: CanvasRenderOptions
+  ): void {
+    this.lastRenderWarnings.push(warning);
+    options?.onCompatibilityWarning?.(warning);
+    const dedupeKey = `${docId}::${warning.code}::${warning.elementId}::${warning.detail}`;
+    if (!this.emittedWarningKeys.has(dedupeKey)) {
+      if (this.emittedWarningKeys.size >= 512) {
+        this.emittedWarningKeys.clear();
+      }
+      this.emittedWarningKeys.add(dedupeKey);
+      console.warn(`[MotionGraphicsCanvasRenderer] ${warning.message}`);
+    }
+  }
+
   /**
    * Renders a complete Motion Graphics scene onto a target 2D canvas context at timestamp `timeSeconds`.
    */
@@ -22,8 +95,10 @@ export class DeterministicMotionGraphicsCanvasRenderer {
     timeSeconds: number,
     renderWidth: number = doc.width,
     renderHeight: number = doc.height,
-    imageBitmaps?: Map<string, any>
+    imageBitmaps?: Map<string, any>,
+    options?: CanvasRenderOptions
   ): void {
+    this.lastRenderWarnings = [];
     const docW = doc.width || 1920;
     const docH = doc.height || 1080;
     const scaleX = renderWidth / docW;
@@ -35,11 +110,16 @@ export class DeterministicMotionGraphicsCanvasRenderer {
     const bgColor = doc.backgroundColor || pal?.background || '#090D16';
     const docDur = Math.max(0.1, doc.duration || 5.0);
     const bgProgress = Math.max(0, Math.min(1, timeSeconds / docDur));
-    const bgAnim = doc.backgroundAnimation || 'subtle-zoom';
+    const hasCameraRig = Boolean(doc.metadata?.cameraRig && doc.metadata.cameraRig.enabled !== false);
+    const bgAnim = doc.backgroundAnimation || (hasCameraRig ? 'none' : 'subtle-zoom');
 
+    const isTransparentBg = doc.backgroundType === 'transparent' || doc.backgroundColor === 'transparent';
+
+    ctx.clearRect(0, 0, renderWidth, renderHeight);
     ctx.save();
 
-    // Background Dynamic Camera Push (Phase 7E Motion Continuity)
+    if (!isTransparentBg) {
+      // Background Dynamic Camera Push (Phase 7E Motion Continuity)
     if (bgAnim === 'subtle-zoom') {
       const bgScale = 1.0 + 0.05 * bgProgress;
       ctx.translate(renderWidth / 2, renderHeight / 2);
@@ -135,6 +215,7 @@ export class DeterministicMotionGraphicsCanvasRenderer {
       ctx.fillStyle = neon;
       ctx.fillRect(0, 0, renderWidth, renderHeight);
     }
+    }
 
     // Restore background camera transform to unscaled canvas before scaling design space
     ctx.restore();
@@ -146,15 +227,39 @@ export class DeterministicMotionGraphicsCanvasRenderer {
 
     // 2. Evaluate all elements at timestamp in doc coordinates
     const evaluatedElements = evaluateMotionSceneAtTime(doc, timeSeconds, docW, docH);
+    const docId = doc.id || 'motion_doc';
 
-    // 3. Render each visible element in z-index order
+    // 3. Surface any compatibility warnings explicitly & render visible elements in z-index order
     for (const elState of evaluatedElements) {
+      if (elState.compatibilityWarnings && elState.compatibilityWarnings.length > 0) {
+        for (const w of elState.compatibilityWarnings) {
+          this.recordCompatibilityWarning(docId, w, options);
+        }
+      }
       if (!elState.isVisible || elState.opacity <= 0.001) continue;
 
-      this.renderElement(ctx, elState, docW, docH, imageBitmaps, art);
+      this.renderElement(ctx, elState, docW, docH, imageBitmaps, art, doc, options?.layerId);
     }
 
     ctx.restore();
+  }
+
+  private static resolveCanvasCompositeOp(mixBlendMode?: string): GlobalCompositeOperation | undefined {
+    if (!mixBlendMode) return undefined;
+    switch (mixBlendMode) {
+      case 'screen':
+      case 'multiply':
+      case 'overlay':
+      case 'lighten':
+      case 'darken':
+      case 'lighter':
+        return mixBlendMode;
+      case 'plus-lighter':
+      case 'add':
+        return 'lighter';
+      default:
+        return undefined;
+    }
   }
 
   private static renderElement(
@@ -163,25 +268,62 @@ export class DeterministicMotionGraphicsCanvasRenderer {
     canvasWidth: number,
     canvasHeight: number,
     imageBitmaps?: Map<string, any>,
-    artDirection?: MotionArtDirection
+    artDirection?: MotionArtDirection,
+    doc?: MotionGraphicsDocument,
+    layerId?: string
   ): void {
     const { element, x, y, width, height, scale, rotation, opacity, displayValue, progress } = state;
 
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, opacity));
 
-    // Directional Wipe Clipping (Phase 7C)
+    const compositeOp = this.resolveCanvasCompositeOp(element.mixBlendMode);
+    if (compositeOp) {
+      try {
+        ctx.globalCompositeOperation = compositeOp;
+      } catch {}
+    }
+
+    // Apply 2D / 2.5D Camera Rig & Per-Layer Parallax Transform around camera origin
+    if (state.cameraTransform) {
+      const cam = state.cameraTransform;
+      ctx.translate(cam.originX + cam.txPx, cam.originY + cam.tyPx);
+      if (Math.abs(cam.rotateDeg) > 0.001) {
+        ctx.rotate((cam.rotateDeg * Math.PI) / 180);
+      }
+      if (Math.abs(cam.rotateXDeg) > 0.01 || Math.abs(cam.rotateYDeg) > 0.01) {
+        const radX = (cam.rotateXDeg * Math.PI) / 180;
+        const radY = (cam.rotateYDeg * Math.PI) / 180;
+        const perspFactor = 0.35 * (Math.max(canvasWidth, canvasHeight) / Math.max(600, cam.perspectivePx));
+        const cosY = Math.cos(radY);
+        const cosX = Math.cos(radX);
+        const skewY = Math.sin(radY) * perspFactor;
+        const skewX = -Math.sin(radX) * perspFactor;
+        if (typeof ctx.transform === 'function') {
+          ctx.transform(cosY, skewY, skewX, cosX, 0, 0);
+        }
+      }
+      if (Math.abs(cam.scale - 1) > 0.0001) {
+        ctx.scale(cam.scale, cam.scale);
+      }
+      ctx.translate(-cam.originX, -cam.originY);
+    }
+
+    // Directional Wipe Clipping (Phase 7C + symmetrical curtain_reveal & wipe_out)
     if (state.wipeDirection && typeof state.wipeProgress === 'number' && state.wipeProgress < 0.999) {
       const wp = Math.max(0, Math.min(1, state.wipeProgress));
       ctx.beginPath();
       if (state.wipeDirection === 'left') {
         ctx.rect(x, y, width * wp, height);
-      } else if (state.wipeDirection === 'right') {
+      } else if (state.wipeDirection === 'right' || state.wipeDirection === 'wipe_out_left') {
         ctx.rect(x + width * (1 - wp), y, width * wp, height);
       } else if (state.wipeDirection === 'down') {
         ctx.rect(x, y, width, height * wp);
       } else if (state.wipeDirection === 'up') {
         ctx.rect(x, y + height * (1 - wp), width, height * wp);
+      } else if (state.wipeDirection === 'center_x') {
+        const revealW = width * wp;
+        ctx.rect(x + (width - revealW) / 2, y, revealW, height);
       }
       ctx.clip();
     }
@@ -194,8 +336,10 @@ export class DeterministicMotionGraphicsCanvasRenderer {
     if (rotation !== 0) {
       ctx.rotate((rotation * Math.PI) / 180);
     }
-    if (scale !== 1) {
-      ctx.scale(scale, scale);
+    const effScaleX = scale * (state.scaleX ?? 1);
+    const effScaleY = scale * (state.scaleY ?? 1);
+    if (effScaleX !== 1 || effScaleY !== 1) {
+      ctx.scale(effScaleX, effScaleY);
     }
     // Return to top-left of element
     ctx.translate(-width / 2, -height / 2);
@@ -208,17 +352,43 @@ export class DeterministicMotionGraphicsCanvasRenderer {
       case 'region':
       case 'container': {
         this.renderShapeOrCard(ctx, element, width, height, state, artDirection);
-        // If card has text or media, render inner content
-        const innerText = element.content || element.text;
-        if (innerText) {
-          this.renderText(ctx, element, width, height, innerText, state.highlightProgress, artDirection);
+        // Honor evaluated displayValue on badges and animated cards (including typewriter/counter reveals)
+        const usesDynamicDisplayValue =
+          element.type === 'badge' ||
+          Boolean(state.showTypewriterCursor) ||
+          (typeof displayValue === 'string' &&
+            displayValue.length > 0 &&
+            displayValue !== (element.content || element.text || ''));
+        const innerText = usesDynamicDisplayValue
+          ? String(displayValue ?? '')
+          : String(element.content || element.text || '');
+        if (innerText || state.showTypewriterCursor) {
+          this.renderText(
+            ctx,
+            element,
+            width,
+            height,
+            innerText || '',
+            state.highlightProgress,
+            artDirection,
+            state.showTypewriterCursor
+          );
         }
         break;
       }
 
       case 'text':
       case 'counter': {
-        this.renderText(ctx, element, width, height, String(displayValue), state.highlightProgress, artDirection);
+        this.renderText(
+          ctx,
+          element,
+          width,
+          height,
+          String(displayValue ?? ''),
+          state.highlightProgress,
+          artDirection,
+          state.showTypewriterCursor
+        );
         break;
       }
 
@@ -235,7 +405,32 @@ export class DeterministicMotionGraphicsCanvasRenderer {
 
       case 'image':
       case 'video': {
-        this.renderImage(ctx, element, width, height, imageBitmaps, state, artDirection);
+        this.renderImage(ctx, element, width, height, imageBitmaps, state, artDirection, layerId);
+        break;
+      }
+
+      case 'procedural_fx': {
+        const fxKind = String(element.fxKind || (element as any).proceduralKind || '');
+        renderProceduralFxToCanvas({
+          ctx,
+          fxKind,
+          fxConfig: element.fxConfig,
+          width,
+          height,
+          localTimeSec: state.localTime ?? 0,
+          elementDurationSec: state.elementDuration ?? doc?.duration ?? 5.0,
+          primaryColor:
+            element.fillColor ||
+            doc?.styleTokens?.primaryColor ||
+            artDirection?.palette.primary,
+          secondaryColor:
+            element.strokeColor ||
+            artDirection?.palette.secondary,
+          accentColor:
+            element.highlightColor ||
+            doc?.styleTokens?.accentColor ||
+            artDirection?.palette.accent,
+        });
         break;
       }
     }
@@ -288,10 +483,18 @@ export class DeterministicMotionGraphicsCanvasRenderer {
   ): void {
     const radius = state?.borderRadius ?? element.borderRadius ?? 0;
     const isCircle = element.shapeKind === 'circle' || element.shapeType === 'circle';
-    const fill = element.backgroundColor || element.fillColor || (element.type === 'card' ? artDirection?.palette.surface : undefined);
+    const cssBgFill =
+      typeof element.background === 'string'
+        ? resolveCssGradientOrFill(ctx, element.background, width, height)
+        : undefined;
+    const fill =
+      cssBgFill ||
+      element.backgroundColor ||
+      element.fillColor ||
+      (element.type === 'card' ? artDirection?.palette.surface : undefined);
 
     // Soft radial falloff for blurred circular ambient orbs
-    if (isCircle && fill && typeof element.filter === 'string' && element.filter.includes('blur')) {
+    if (isCircle && typeof fill === 'string' && typeof element.filter === 'string' && element.filter.includes('blur')) {
       const r = Math.min(width, height) / 2;
       if (r > 0) {
         const grad = ctx.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, r);
@@ -318,7 +521,7 @@ export class DeterministicMotionGraphicsCanvasRenderer {
     // Shadow
     if (element.boxShadow) {
       const isGlowingLine = element.type === 'divider' || height <= 8;
-      ctx.shadowColor = isGlowingLine && fill ? fill : 'rgba(0, 0, 0, 0.4)';
+      ctx.shadowColor = isGlowingLine && typeof fill === 'string' ? fill : 'rgba(0, 0, 0, 0.4)';
       ctx.shadowBlur = isGlowingLine ? 16 : 20;
       ctx.shadowOffsetY = isGlowingLine ? 0 : 6;
     }
@@ -344,6 +547,185 @@ export class DeterministicMotionGraphicsCanvasRenderer {
     }
   }
 
+  private static splitGraphemeClusters(word: string): string[] {
+    const chars = Array.from(word);
+    const clusters: string[] = [];
+    for (const ch of chars) {
+      if (clusters.length > 0 && ARABIC_COMBINING_MARK_RE.test(ch)) {
+        clusters[clusters.length - 1] += ch;
+      } else {
+        clusters.push(ch);
+      }
+    }
+    return clusters;
+  }
+
+  private static wrapTextWithSpans(
+    ctx: CanvasRenderingContext2D,
+    fullText: string,
+    maxLineWidth: number
+  ): WrappedLineSpan[] {
+    const spans: WrappedLineSpan[] = [];
+    let cursor = 0;
+    const paragraphs = fullText.split('\n');
+
+    for (let pIdx = 0; pIdx < paragraphs.length; pIdx++) {
+      const para = paragraphs[pIdx];
+      const paraStart = cursor;
+      cursor += para.length + (pIdx < paragraphs.length - 1 ? 1 : 0);
+
+      if (!para) {
+        spans.push({ text: '', start: paraStart, end: paraStart });
+        continue;
+      }
+
+      if (ctx.measureText(para).width <= maxLineWidth) {
+        spans.push({ text: para, start: paraStart, end: paraStart + para.length });
+        continue;
+      }
+
+      // Tokenize keeping exact character offsets inside `fullText`
+      const tokens: Array<{ text: string; start: number; end: number }> = [];
+      const tokenRe = /\S+/g;
+      let m: RegExpExecArray | null;
+      while ((m = tokenRe.exec(para)) !== null) {
+        tokens.push({
+          text: m[0],
+          start: paraStart + m.index,
+          end: paraStart + m.index + m[0].length,
+        });
+      }
+
+      if (tokens.length === 0) {
+        spans.push({ text: para, start: paraStart, end: paraStart + para.length });
+        continue;
+      }
+
+      let curText = '';
+      let curStart = tokens[0].start;
+      let curEnd = tokens[0].start;
+
+      const flushCurrent = () => {
+        if (curText) {
+          spans.push({ text: curText, start: curStart, end: curEnd });
+          curText = '';
+        }
+      };
+
+      const pushOversizedToken = (tok: { text: string; start: number; end: number }) => {
+        const clusters = this.splitGraphemeClusters(tok.text);
+        let chunk = '';
+        let chunkStart = tok.start;
+        let offset = tok.start;
+        for (const cl of clusters) {
+          const candidate = chunk + cl;
+          if (chunk && ctx.measureText(candidate).width > maxLineWidth) {
+            spans.push({ text: chunk, start: chunkStart, end: offset });
+            chunk = cl;
+            chunkStart = offset;
+          } else {
+            chunk = candidate;
+          }
+          offset += cl.length;
+        }
+        if (chunk) {
+          curText = chunk;
+          curStart = chunkStart;
+          curEnd = offset;
+        }
+      };
+
+      for (const tok of tokens) {
+        if (!curText) {
+          if (ctx.measureText(tok.text).width > maxLineWidth) {
+            pushOversizedToken(tok);
+          } else {
+            curText = tok.text;
+            curStart = tok.start;
+            curEnd = tok.end;
+          }
+          continue;
+        }
+
+        const candidate = `${curText} ${tok.text}`;
+        if (ctx.measureText(candidate).width <= maxLineWidth) {
+          curText = candidate;
+          curEnd = tok.end;
+        } else {
+          flushCurrent();
+          if (ctx.measureText(tok.text).width > maxLineWidth) {
+            pushOversizedToken(tok);
+          } else {
+            curText = tok.text;
+            curStart = tok.start;
+            curEnd = tok.end;
+          }
+        }
+      }
+      flushCurrent();
+    }
+
+    return spans;
+  }
+
+  private static applyBidiIsolation(
+    line: string,
+    isRtl: boolean,
+    supportsZeroWidthBidi: boolean
+  ): string {
+    if (!supportsZeroWidthBidi || !isRtl || !line) return line;
+    if (!ARABIC_UNICODE_RE.test(line)) {
+      return `\u2066${line}\u2069`;
+    }
+    const isolated = line.replace(LTR_EMBEDDED_RUN_RE, (run) => `\u2066${run}\u2069`);
+    return `\u2067${isolated}\u2069`;
+  }
+
+  private static findHighlightRanges(line: string, highlightWords: string[]): HighlightMatchRange[] {
+    if (!line || highlightWords.length === 0) return [];
+    const sortedPhrases = [...highlightWords]
+      .map((w) => w.trim())
+      .filter((w) => w.length > 0)
+      .sort((a, b) => b.length - a.length);
+    if (sortedPhrases.length === 0) return [];
+
+    const lowerLine = line.toLowerCase();
+    const rawMatches: HighlightMatchRange[] = [];
+
+    for (const phrase of sortedPhrases) {
+      const needle = phrase.toLowerCase();
+      let searchFrom = 0;
+      while (searchFrom < lowerLine.length) {
+        const idx = lowerLine.indexOf(needle, searchFrom);
+        if (idx === -1) break;
+        const end = idx + needle.length;
+        // Enforce token boundaries around Latin/digit runs so partial substrings don't falsely match
+        const prevChar = idx > 0 ? lowerLine[idx - 1] : '';
+        const nextChar = end < lowerLine.length ? lowerLine[end] : '';
+        const boundaryOk =
+          (!prevChar || !/[a-z0-9\u0600-\u06FF]/i.test(prevChar)) &&
+          (!nextChar || !/[a-z0-9\u0600-\u06FF]/i.test(nextChar));
+        if (boundaryOk) {
+          rawMatches.push({ start: idx, end });
+        }
+        searchFrom = end;
+      }
+    }
+
+    if (rawMatches.length === 0) return [];
+    rawMatches.sort((a, b) => a.start - b.start || b.end - a.end);
+    const merged: HighlightMatchRange[] = [];
+    for (const r of rawMatches) {
+      const prev = merged[merged.length - 1];
+      if (!prev || r.start >= prev.end) {
+        merged.push(r);
+      } else if (r.end > prev.end) {
+        prev.end = r.end;
+      }
+    }
+    return merged;
+  }
+
   private static renderText(
     ctx: CanvasRenderingContext2D,
     element: any,
@@ -351,57 +733,214 @@ export class DeterministicMotionGraphicsCanvasRenderer {
     height: number,
     textContent: string,
     highlightProgress: number = 0,
-    artDirection?: MotionArtDirection
+    artDirection?: MotionArtDirection,
+    showTypewriterCursor: boolean = false
   ): void {
-    if (!textContent) return;
+    if (!textContent && !showTypewriterCursor) return;
 
-    const fontSize = element.fontSize || 36;
-    const fontFamily = element.fontFamily || (artDirection?.typographyDirection === 'editorial' ? 'Cairo, serif' : 'Cairo, Inter, sans-serif');
+    const baseFontSize = Math.max(10, Number(element.fontSize) || 36);
+    const fontFamily =
+      element.fontFamily ||
+      (artDirection?.typographyDirection === 'editorial' ? 'Cairo, serif' : 'Cairo, Inter, sans-serif');
     const fontWeight = element.fontWeight || '700';
+    const resolvedTextColor = element.textColor || element.color || artDirection?.palette.text || '#FFFFFF';
+    const lineHeightMult =
+      typeof element.lineHeight === 'number' && element.lineHeight > 0.8 ? element.lineHeight : 1.25;
 
-    ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
-    ctx.fillStyle = element.textColor || element.color || artDirection?.palette.text || '#FFFFFF';
-    ctx.textBaseline = 'middle';
+    const fullTextSource = String(element.content ?? element.text ?? textContent ?? '');
+    const probeText = fullTextSource || textContent;
+    const hasArabic = ARABIC_UNICODE_RE.test(probeText);
+    const isRtl =
+      element.direction === 'rtl' ? true : element.direction === 'ltr' ? false : hasArabic;
 
-    const isArabic = /[\u0600-\u06FF]/.test(textContent);
+    const textAlign: 'left' | 'center' | 'right' = element.textAlign || 'center';
+    const innerPadX = Math.max(10, Math.min(24, Math.round(width * 0.06)));
+    const innerPadY = Math.max(4, Math.min(16, Math.round(height * 0.06)));
+    const availW = Math.max(20, width - innerPadX * 2);
+    const availH = Math.max(14, height - innerPadY * 2);
+
+    ctx.save();
+    // Strict box clip guarantees zero pixels can ever spill outside card/badge/text bounds
+    ctx.beginPath();
+    ctx.rect(0, 0, width, height);
+    ctx.clip();
+
     try {
-      (ctx as any).direction = isArabic ? 'rtl' : 'ltr';
+      if ('direction' in ctx) {
+        (ctx as any).direction = isRtl ? 'rtl' : 'ltr';
+      }
     } catch {}
 
-    const textAlign = element.textAlign || 'center';
-    ctx.textAlign = textAlign;
-
-    let drawX = width / 2;
-    if (textAlign === 'left') drawX = 0;
-    if (textAlign === 'right') drawX = width;
-
-    // Word wrap & newline support
-    const rawLines = textContent.split('\n');
-    const lines: string[] = [];
-    const maxLineWidth = Math.max(width * 0.95, width - 20);
-
-    for (const rawLine of rawLines) {
-      const words = rawLine.split(' ');
-      if (words.length <= 1 || ctx.measureText(rawLine).width <= maxLineWidth) {
-        lines.push(rawLine);
-      } else {
-        let currentLine = '';
-        for (const word of words) {
-          const testLine = currentLine ? `${currentLine} ${word}` : word;
-          if (ctx.measureText(testLine).width <= maxLineWidth) {
-            currentLine = testLine;
-          } else {
-            if (currentLine) lines.push(currentLine);
-            currentLine = word;
-          }
-        }
-        if (currentLine) lines.push(currentLine);
+    // Never apply positive letterSpacing on Arabic cursive text (breaks ligatures)
+    const rawLetterSpacing =
+      typeof element.letterSpacing === 'number' && Number.isFinite(element.letterSpacing)
+        ? element.letterSpacing
+        : 0;
+    const effectiveLetterSpacing = hasArabic ? 0 : rawLetterSpacing;
+    try {
+      if ('letterSpacing' in ctx) {
+        (ctx as any).letterSpacing = effectiveLetterSpacing !== 0 ? `${effectiveLetterSpacing}px` : '0px';
       }
+    } catch {}
+
+    ctx.fillStyle = resolvedTextColor;
+    ctx.textBaseline = 'middle';
+
+    // Handle empty initial typewriter state (cursor only)
+    if (!textContent) {
+      if (showTypewriterCursor) {
+        ctx.font = `${fontWeight} ${baseFontSize}px ${fontFamily}`;
+        const cursorW = Math.max(2, Math.round(baseFontSize * 0.08));
+        const cursorH = Math.round(baseFontSize * 0.88);
+        const anchorX =
+          textAlign === 'left'
+            ? innerPadX
+            : textAlign === 'right'
+              ? width - innerPadX
+              : width / 2;
+        const cx =
+          textAlign === 'right'
+            ? anchorX - cursorW - 2
+            : textAlign === 'center'
+              ? anchorX - cursorW / 2
+              : anchorX + 2;
+        ctx.fillStyle = element.highlightColor || artDirection?.palette.accent || resolvedTextColor;
+        ctx.fillRect(cx, height / 2 - cursorH / 2, cursorW, cursorH);
+      }
+      ctx.restore();
+      return;
     }
 
-    const lineHeight = element.lineHeight ? element.lineHeight * fontSize : fontSize * 1.25;
-    const totalBlockHeight = lines.length * lineHeight;
-    const startY = (height / 2) - (totalBlockHeight / 2) + (lineHeight / 2);
+    // Zero-jump layout stability: for partial typewriter / word reveals, compute line wrapping
+    // and shrink-to-fit ONCE against the full target string so earlier lines never jump!
+    const isPartialReveal =
+      fullTextSource.length > textContent.length && fullTextSource.startsWith(textContent);
+    const layoutSource = isPartialReveal ? fullTextSource : textContent;
+
+    const minFontSize = Math.max(10, Math.round(baseFontSize * 0.6));
+    let fontSize = baseFontSize;
+    let layoutSpans: WrappedLineSpan[] = [];
+    let lineHeight = fontSize * lineHeightMult;
+
+    for (let attempt = 0; attempt < 7; attempt++) {
+      ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+      layoutSpans = this.wrapTextWithSpans(ctx, layoutSource, availW);
+      lineHeight = fontSize * lineHeightMult;
+      const totalH = layoutSpans.length * lineHeight;
+      const widest = layoutSpans.reduce((m, s) => Math.max(m, ctx.measureText(s.text).width), 0);
+      if ((totalH <= availH + 2 && widest <= availW + 2) || fontSize <= minFontSize) {
+        break;
+      }
+      const heightScale = totalH > availH ? availH / totalH : 1;
+      const widthScale = widest > availW ? availW / widest : 1;
+      const nextSize = Math.floor(fontSize * Math.min(0.92, Math.max(0.72, Math.min(heightScale, widthScale))));
+      fontSize = Math.max(minFontSize, Math.min(fontSize - 1, nextSize));
+    }
+
+    ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+    lineHeight = fontSize * lineHeightMult;
+    const totalBlockHeight = layoutSpans.length * lineHeight;
+    const startY =
+      totalBlockHeight <= height
+        ? height / 2 - totalBlockHeight / 2 + lineHeight / 2
+        : innerPadY + lineHeight / 2;
+
+    const supportsZeroWidthBidi =
+      typeof ctx.measureText === 'function' && ctx.measureText('\u2066').width === 0;
+
+    // Derive visible substring per fixed layout line
+    const visibleLines = layoutSpans.map((span) => {
+      if (!isPartialReveal) {
+        return { full: span.text, visible: span.text };
+      }
+      const revealEnd = Math.min(span.end, textContent.length);
+      if (revealEnd <= span.start) {
+        return { full: span.text, visible: '' };
+      }
+      const vis = textContent.slice(span.start, revealEnd).trimEnd();
+      return { full: span.text, visible: vis };
+    });
+
+    const rawHighlightWords: string[] = Array.isArray(element.highlightWords)
+      ? element.highlightWords.map((w: any) => String(w || '').trim()).filter(Boolean)
+      : [];
+    const hasKeywordHighlights = rawHighlightWords.length > 0;
+    const hlColor =
+      element.highlightColor || artDirection?.palette.highlight || 'rgba(56, 189, 248, 0.35)';
+
+    // Draw keyword highlight pills (works on all entrances) OR legacy full-line highlight sweep
+    if (hasKeywordHighlights || highlightProgress > 0) {
+      const effectiveSweep = highlightProgress > 0 ? Math.max(0, Math.min(1, highlightProgress)) : 1;
+      ctx.save();
+      ctx.fillStyle = hlColor;
+
+      for (let i = 0; i < visibleLines.length; i++) {
+        const { full, visible } = visibleLines[i];
+        if (!visible) continue;
+
+        const fullLineW = ctx.measureText(full).width;
+        const visLineW = ctx.measureText(visible).width;
+        const refW = isPartialReveal ? fullLineW : visLineW;
+        const lineLeftX =
+          textAlign === 'center'
+            ? width / 2 - refW / 2
+            : textAlign === 'left'
+              ? innerPadX
+              : width - innerPadX - refW;
+        const lineRightX = lineLeftX + refW;
+        const lineY = startY + i * lineHeight;
+
+        if (hasKeywordHighlights) {
+          const ranges = this.findHighlightRanges(visible, rawHighlightWords);
+          const padX = Math.max(4, Math.round(fontSize * 0.14));
+          const pillH = fontSize * 1.02;
+          const pillY = lineY - pillH / 2;
+          const pillR = Math.min(8, Math.round(pillH * 0.22));
+
+          for (const range of ranges) {
+            const prefixW = ctx.measureText(visible.slice(0, range.start)).width;
+            const matchW = ctx.measureText(visible.slice(range.start, range.end)).width;
+            if (matchW <= 0) continue;
+
+            const boxW = matchW + padX * 2;
+            const sweepW = Math.min(boxW, boxW * effectiveSweep);
+            const rawBoxLeft = isRtl
+              ? lineRightX - prefixW - matchW - padX
+              : lineLeftX + prefixW - padX;
+            const sweepX = isRtl ? rawBoxLeft + (boxW - sweepW) : rawBoxLeft;
+
+            ctx.beginPath();
+            if (typeof ctx.roundRect === 'function') {
+              ctx.roundRect(sweepX, pillY, sweepW, pillH, pillR);
+            } else {
+              ctx.rect(sweepX, pillY, sweepW, pillH);
+            }
+            ctx.fill();
+          }
+        } else {
+          // Legacy full-line highlight sweep (RTL-aware even when textAlign === 'center')
+          const pillH = fontSize * 0.92;
+          const pillY = lineY - pillH / 2;
+          const sweepW = Math.min(visLineW, visLineW * effectiveSweep);
+          const visLeft =
+            textAlign === 'center'
+              ? width / 2 - visLineW / 2
+              : textAlign === 'left'
+                ? innerPadX
+                : width - innerPadX - visLineW;
+          const sweepX = isRtl ? visLeft + visLineW - sweepW : visLeft;
+
+          ctx.beginPath();
+          if (typeof ctx.roundRect === 'function') {
+            ctx.roundRect(sweepX, pillY, sweepW, pillH, 6);
+          } else {
+            ctx.rect(sweepX, pillY, sweepW, pillH);
+          }
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
 
     // Optional text shadow
     if (element.textShadow) {
@@ -410,36 +949,63 @@ export class DeterministicMotionGraphicsCanvasRenderer {
       ctx.shadowOffsetY = 2;
     }
 
-    // Dynamic Keyword Highlight Sweep (Phase 7C / 7D.1 / 7E)
-    if (highlightProgress > 0) {
-      const hlColor = element.highlightColor || artDirection?.palette.highlight || 'rgba(255, 255, 255, 0.3)';
-      ctx.save();
-      ctx.fillStyle = hlColor;
-      for (let i = 0; i < lines.length; i++) {
-        const lineMetrics = ctx.measureText(lines[i]);
-        const lineWidth = lineMetrics.width;
-        const lineX = textAlign === 'center' ? (width / 2 - lineWidth / 2) : (textAlign === 'left' ? 0 : width - lineWidth);
-        const lineY = startY + i * lineHeight - (fontSize * 0.45);
-        const sweepW = Math.min(lineWidth, lineWidth * highlightProgress);
-        const sweepX = isArabic && textAlign === 'right' ? (lineX + lineWidth - sweepW) : lineX;
+    ctx.fillStyle = resolvedTextColor;
+    let lastVisibleIdx = -1;
+    let lastVisLeftX = innerPadX;
+    let lastVisW = 0;
 
-        if (typeof ctx.roundRect === 'function') {
-          ctx.beginPath();
-          ctx.roundRect(sweepX, lineY, sweepW, fontSize * 0.9, 6);
-          ctx.fill();
-        } else {
-          ctx.fillRect(sweepX, lineY, sweepW, fontSize * 0.9);
-        }
+    for (let i = 0; i < visibleLines.length; i++) {
+      const { full, visible } = visibleLines[i];
+      if (!visible) continue;
+
+      const lineY = startY + i * lineHeight;
+      const drawnText = this.applyBidiIsolation(visible, isRtl, supportsZeroWidthBidi);
+      const visW = ctx.measureText(visible).width;
+
+      if (isPartialReveal && textAlign === 'center') {
+        // Anchor partial centered reveal to the fixed final line start edge so characters never shift horizontally
+        const fullW = ctx.measureText(full).width;
+        const fixedLeftX = width / 2 - fullW / 2;
+        const fixedRightX = width / 2 + fullW / 2;
+        ctx.textAlign = isRtl ? 'right' : 'left';
+        const fixedDrawX = isRtl ? fixedRightX : fixedLeftX;
+        ctx.fillText(drawnText, fixedDrawX, lineY);
+        lastVisLeftX = isRtl ? fixedRightX - visW : fixedLeftX;
+      } else {
+        ctx.textAlign = textAlign;
+        const drawX =
+          textAlign === 'left'
+            ? innerPadX
+            : textAlign === 'right'
+              ? width - innerPadX
+              : width / 2;
+        ctx.fillText(drawnText, drawX, lineY);
+        lastVisLeftX =
+          textAlign === 'center'
+            ? width / 2 - visW / 2
+            : textAlign === 'left'
+              ? innerPadX
+              : width - innerPadX - visW;
       }
-      ctx.restore();
+
+      lastVisibleIdx = i;
+      lastVisW = visW;
     }
 
-    for (let i = 0; i < lines.length; i++) {
-      ctx.fillText(lines[i], drawX, startY + i * lineHeight);
+    if (showTypewriterCursor && lastVisibleIdx >= 0) {
+      const lastY = startY + lastVisibleIdx * lineHeight;
+      const cursorW = Math.max(2, Math.round(fontSize * 0.08));
+      const cursorH = Math.round(fontSize * 0.88);
+      const cursorX = isRtl
+        ? Math.max(innerPadX, lastVisLeftX - cursorW - 4)
+        : Math.min(width - innerPadX - cursorW, lastVisLeftX + lastVisW + 4);
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = element.highlightColor || artDirection?.palette.accent || resolvedTextColor;
+      ctx.fillRect(cursorX, lastY - cursorH / 2, cursorW, cursorH);
     }
 
-    ctx.shadowColor = 'transparent';
-    ctx.shadowBlur = 0;
+    ctx.restore();
   }
 
   private static renderProgressBar(
@@ -717,10 +1283,13 @@ export class DeterministicMotionGraphicsCanvasRenderer {
     height: number,
     imageBitmaps?: Map<string, any>,
     state?: EvaluatedElementState,
-    artDirection?: MotionArtDirection
+    artDirection?: MotionArtDirection,
+    layerId?: string
   ): void {
     const rawUrl = this.resolveElementMediaUrl(element);
-    let bitmap = imageBitmaps?.get(element.id) ||
+    let bitmap =
+      (layerId ? imageBitmaps?.get(`${layerId}::${element.id}`) : null) ||
+      imageBitmaps?.get(element.id) ||
       (element.src ? imageBitmaps?.get(element.src) : null) ||
       (element.mediaUrl ? imageBitmaps?.get(element.mediaUrl) : null) ||
       (rawUrl ? imageBitmaps?.get(rawUrl) : null);
@@ -767,47 +1336,47 @@ export class DeterministicMotionGraphicsCanvasRenderer {
 
     const bw = bitmap.naturalWidth || bitmap.width || width;
     const bh = bitmap.naturalHeight || bitmap.height || height;
-    const bAspect = bw / bh;
-    const dAspect = width / height;
 
     const pzScale = state?.panZoomScale ?? 1.0;
     const pzOffsetX = state?.panZoomOffsetX ?? 0;
     const pzOffsetY = state?.panZoomOffsetY ?? 0;
 
-    const isCover = element.mediaFit === 'cover' || element.objectFit === 'cover';
-    if (isCover) {
-      let sx = 0, sy = 0, sw = bw, sh = bh;
-      if (bAspect > dAspect) {
-        sw = bh * dAspect;
-        sx = (bw - sw) / 2;
-      } else {
-        sh = bw / dAspect;
-        sy = (bh - sh) / 2;
-      }
+    const rawFit = element.mediaFit || element.objectFit || 'contain';
+    const fitMode =
+      rawFit === 'cover' || rawFit === 'contain' || rawFit === 'fill' || rawFit === 'native'
+        ? rawFit
+        : 'contain';
 
-      ctx.save();
-      if (pzScale !== 1.0 || pzOffsetX !== 0 || pzOffsetY !== 0) {
-        ctx.translate(width / 2, height / 2);
-        ctx.scale(pzScale, pzScale);
-        ctx.translate(-width / 2 + pzOffsetX, -height / 2 + pzOffsetY);
-      }
-      ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, width, height);
-      ctx.restore();
-    } else {
-      // 'contain' or default: letterbox / pillarbox centered inside target rectangle
-      let dw = width * pzScale;
-      let dh = height * pzScale;
-      let dx = pzOffsetX;
-      let dy = pzOffsetY;
-      if (bAspect > dAspect) {
-        dh = (width / bAspect) * pzScale;
-        dy = ((height - (width / bAspect)) / 2) + pzOffsetY;
-      } else {
-        dw = (height * bAspect) * pzScale;
-        dx = ((width - (height * bAspect)) / 2) + pzOffsetX;
-      }
-      ctx.drawImage(bitmap, 0, 0, bw, bh, dx, dy, dw, dh);
+    const drawRect = computeCroppedMediaDrawRect({
+      srcW: bw,
+      srcH: bh,
+      dstW: width,
+      dstH: height,
+      fit: fitMode,
+      crop: element.crop,
+    });
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, width, height);
+    ctx.clip();
+    if (pzScale !== 1.0 || pzOffsetX !== 0 || pzOffsetY !== 0) {
+      ctx.translate(width / 2, height / 2);
+      ctx.scale(pzScale, pzScale);
+      ctx.translate(-width / 2 + pzOffsetX, -height / 2 + pzOffsetY);
     }
+    ctx.drawImage(
+      bitmap,
+      drawRect.sx,
+      drawRect.sy,
+      drawRect.sw,
+      drawRect.sh,
+      drawRect.destX,
+      drawRect.destY,
+      drawRect.destW,
+      drawRect.destH
+    );
+    ctx.restore();
 
     // Optional border stroke on image / media region
     const stroke = element.borderColor || element.strokeColor;
@@ -828,8 +1397,8 @@ export class DeterministicMotionGraphicsCanvasRenderer {
   }
 
   /**
-   * Premium abstract software workflow wireframe.
-   * Inherits theme palette from artDirection with neutral fallbacks.
+   * Neutral palette-aware media frame placeholder used only while an image asset
+   * has not decoded yet or failed to load. Avoids any domain-specific video-editor wireframe.
    */
   private static renderIllustrativeSoftwareWireframe(
     ctx: CanvasRenderingContext2D,
@@ -842,136 +1411,62 @@ export class DeterministicMotionGraphicsCanvasRenderer {
     ctx.save();
     const pal = artDirection?.palette;
     const radius = state?.borderRadius ?? element.borderRadius ?? 16;
+
     ctx.beginPath();
-    if (typeof ctx.roundRect === 'function') {
+    if (radius > 0 && typeof ctx.roundRect === 'function') {
       ctx.roundRect(0, 0, width, height, radius);
     } else {
       ctx.rect(0, 0, width, height);
     }
-    // Container
-    ctx.fillStyle = pal?.surface || 'rgba(255, 255, 255, 0.04)';
+
+    const grad = ctx.createLinearGradient(0, 0, width, height);
+    grad.addColorStop(0, pal?.surface || 'rgba(15, 23, 42, 0.72)');
+    grad.addColorStop(1, pal?.background || 'rgba(9, 13, 22, 0.85)');
+    ctx.fillStyle = grad;
     ctx.fill();
-    ctx.strokeStyle = pal?.surfaceBorder || 'rgba(255, 255, 255, 0.15)';
+
+    ctx.strokeStyle = pal?.surfaceBorder || 'rgba(255, 255, 255, 0.14)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.clip();
 
-    // Top window header
-    const headerHeight = Math.min(42, height * 0.08);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
-    ctx.fillRect(0, 0, width, headerHeight);
+    // Subtle diagonal sheen
+    const sheen = ctx.createRadialGradient(
+      width * 0.3,
+      height * 0.25,
+      0,
+      width * 0.3,
+      height * 0.25,
+      Math.max(width, height) * 0.75
+    );
+    sheen.addColorStop(0, pal?.primary ? `${pal.primary}24` : 'rgba(255, 255, 255, 0.08)');
+    sheen.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, 0, width, height);
 
-    // Three window control dots
-    const dotY = headerHeight / 2;
-    ctx.fillStyle = '#EF4444';
-    ctx.beginPath(); ctx.arc(20, dotY, 4.5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#F59E0B';
-    ctx.beginPath(); ctx.arc(36, dotY, 4.5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#10B981';
-    ctx.beginPath(); ctx.arc(52, dotY, 4.5, 0, Math.PI * 2); ctx.fill();
-
-    // Centered URL / Search bar pill
-    const pillW = Math.min(280, width * 0.38);
-    const pillH = headerHeight * 0.6;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
-    ctx.beginPath();
-    if (typeof ctx.roundRect === 'function') {
-      ctx.roundRect((width - pillW) / 2, (headerHeight - pillH) / 2, pillW, pillH, pillH / 2);
-    } else {
-      ctx.rect((width - pillW) / 2, (headerHeight - pillH) / 2, pillW, pillH);
-    }
-    ctx.fill();
-
-    // Left sidebar nav wireframe
-    const sidebarW = Math.min(180, width * 0.2);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.02)';
-    ctx.fillRect(0, headerHeight, sidebarW, height - headerHeight);
-
-    // Sidebar wire items
-    for (let i = 0; i < 4; i++) {
-      const itemY = headerHeight + 20 + i * 26;
-      ctx.fillStyle = i === 1 ? (pal?.primary ? pal.primary + '66' : 'rgba(255, 255, 255, 0.25)') : 'rgba(255, 255, 255, 0.08)';
-      ctx.beginPath();
-      if (typeof ctx.roundRect === 'function') {
-        ctx.roundRect(16, itemY, sidebarW - 32, 12, 6);
-      } else {
-        ctx.rect(16, itemY, sidebarW - 32, 12);
-      }
-      ctx.fill();
-    }
-
-    // Main central preview canvas
-    const previewPad = 16;
-    const previewX = sidebarW + previewPad;
-    const previewY = headerHeight + previewPad;
-    const timelineH = Math.min(110, height * 0.26);
-    const previewW = width - previewX - previewPad;
-    const previewH = height - previewY - timelineH - previewPad;
-
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
-    ctx.beginPath();
-    if (typeof ctx.roundRect === 'function') {
-      ctx.roundRect(previewX, previewY, previewW, previewH, 12);
-    } else {
-      ctx.rect(previewX, previewY, previewW, previewH);
-    }
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    // Central preview play glyph with glowing halo
-    const pCenterX = previewX + previewW / 2;
-    const pCenterY = previewY + previewH / 2;
-    ctx.fillStyle = pal?.accent ? pal.accent + '26' : 'rgba(255, 255, 255, 0.12)';
-    ctx.beginPath(); ctx.arc(pCenterX, pCenterY, 26, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = pal?.accent ? pal.accent + '8c' : 'rgba(255, 255, 255, 0.35)';
+    // Subtle minimalist corner framing ticks
+    const pad = Math.max(16, Math.min(36, Math.round(Math.min(width, height) * 0.08)));
+    const tick = Math.max(10, Math.min(24, Math.round(Math.min(width, height) * 0.06)));
+    ctx.strokeStyle = pal?.accent ? `${pal.accent}55` : 'rgba(255, 255, 255, 0.22)';
     ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    ctx.fillStyle = pal?.primary || '#FFFFFF';
     ctx.beginPath();
-    ctx.moveTo(pCenterX - 6, pCenterY - 9);
-    ctx.lineTo(pCenterX + 9, pCenterY);
-    ctx.lineTo(pCenterX - 6, pCenterY + 9);
-    ctx.closePath();
-    ctx.fill();
-
-    // Bottom timeline panel wireframe
-    const timeY = height - timelineH;
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-    ctx.fillRect(sidebarW, timeY, width - sidebarW, timelineH);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
-    ctx.beginPath(); ctx.moveTo(sidebarW, timeY); ctx.lineTo(width, timeY); ctx.stroke();
-
-    // 3 Timeline clip tracks
-    const trackH = 16;
-    const trackGap = 6;
-    const trackColors = [
-      pal?.primary || 'rgba(255, 255, 255, 0.7)',
-      pal?.accent || 'rgba(255, 255, 255, 0.5)',
-      pal?.highlight || 'rgba(255, 255, 255, 0.3)'
-    ];
-    for (let t = 0; t < 3; t++) {
-      const curY = timeY + 12 + t * (trackH + trackGap);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
-      ctx.fillRect(sidebarW + 12, curY, width - sidebarW - 24, trackH);
-
-      // Clip block on track
-      ctx.fillStyle = trackColors[t].startsWith('#') ? (trackColors[t] + '55') : trackColors[t];
-      ctx.strokeStyle = trackColors[t];
-      ctx.lineWidth = 1;
-      const bX = sidebarW + 20 + t * 45;
-      const bW = Math.min(220, (width - sidebarW) * 0.45);
-      ctx.beginPath();
-      if (typeof ctx.roundRect === 'function') {
-        ctx.roundRect(bX, curY, bW, trackH, 4);
-      } else {
-        ctx.rect(bX, curY, bW, trackH);
-      }
-      ctx.fill();
-      ctx.stroke();
-    }
+    // Top-left
+    ctx.moveTo(pad, pad + tick);
+    ctx.lineTo(pad, pad);
+    ctx.lineTo(pad + tick, pad);
+    // Top-right
+    ctx.moveTo(width - pad - tick, pad);
+    ctx.lineTo(width - pad, pad);
+    ctx.lineTo(width - pad, pad + tick);
+    // Bottom-left
+    ctx.moveTo(pad, height - pad - tick);
+    ctx.lineTo(pad, height - pad);
+    ctx.lineTo(pad + tick, height - pad);
+    // Bottom-right
+    ctx.moveTo(width - pad - tick, height - pad);
+    ctx.lineTo(width - pad, height - pad);
+    ctx.lineTo(width - pad, height - pad - tick);
+    ctx.stroke();
 
     ctx.restore();
   }

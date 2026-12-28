@@ -1,12 +1,19 @@
 import {
   IStockMediaProvider,
+  StockMediaProviderName,
   StockSearchParams,
   StockSearchQuery,
   RawStockItem
 } from './IStockMediaProvider';
 import { PixabayCache } from './PixabayCache';
 
-export type { RawStockItem, StockSearchParams, StockSearchQuery, IStockMediaProvider };
+export type {
+  RawStockItem,
+  StockSearchParams,
+  StockSearchQuery,
+  IStockMediaProvider,
+  StockMediaProviderName,
+};
 
 /**
  * Pixabay Stock Media Provider Adapter (Phase 2A)
@@ -341,7 +348,7 @@ export class PixabayProvider implements IStockMediaProvider {
 
     const thumbUrl = hit.picture_id
       ? `https://i.vimeocdn.com/video/${hit.picture_id}_640x360.jpg`
-      : previewVideo.thumbnail || 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?w=640';
+      : previewVideo.thumbnail || '';
 
     const title = rawTags.length > 0
       ? rawTags.slice(0, 3).map((w: string) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')

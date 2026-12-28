@@ -17,6 +17,7 @@ interface AudioControlsProps {
     toggleSection: (section: string) => void;
     currentGlobalSpeed: number;
     onUpdateVolume: PropertiesPanelProps['onUpdateVolume'];
+    onApplyVolumeToTrack?: PropertiesPanelProps['onApplyVolumeToTrack'];
     onUpdateSpeed: PropertiesPanelProps['onUpdateSpeed'];
     onUpdateMute?: PropertiesPanelProps['onUpdateMute'];
     onUpdateFade?: PropertiesPanelProps['onUpdateFade'];
@@ -34,6 +35,7 @@ export function AudioControls({
     toggleSection,
     currentGlobalSpeed,
     onUpdateVolume,
+    onApplyVolumeToTrack,
     onUpdateSpeed,
     onUpdateMute,
     onUpdateFade,
@@ -145,14 +147,14 @@ export function AudioControls({
                                     <input
                                         type="number"
                                         min="0"
-                                        max="100"
+                                        max="300"
                                         value={isMuted ? 0 : volumePct}
                                         onChange={(e) => {
                                             const pct = parseFloat(e.target.value);
                                             if (!Number.isNaN(pct)) {
                                                 const clamped = Math.max(
                                                     0,
-                                                    Math.min(100, pct)
+                                                    Math.min(300, pct)
                                                 );
                                                 onUpdateVolume(clamped / 100);
                                                 if (clamped > 0 && selectedItem.isMuted) {
@@ -173,8 +175,8 @@ export function AudioControls({
                             dir="ltr"
                             type="range"
                             min="0"
-                            max="1"
-                            step="0.01"
+                            max="3"
+                            step="0.05"
                             value={selectedItem.isMuted ? 0 : (selectedItem.volume ?? 1)}
                             onChange={(e) => {
                                 const val = parseFloat(e.target.value);
@@ -197,6 +199,43 @@ export function AudioControls({
                             }}
                             className="w-full h-1.5 bg-[#1e2636] rounded-lg appearance-none cursor-pointer accent-blue-500"
                         />
+
+                        {/* Quick Gain Boost Presets (up to 300% for quiet recordings) */}
+                        <div className="flex items-center gap-1" dir="ltr">
+                            {[0.25, 0.5, 1, 1.5, 2, 3].map((preset) => {
+                                const pct = Math.round(preset * 100);
+                                const isActive = !isMuted && Math.abs((selectedItem.volume ?? 1) - preset) < 0.03;
+                                return (
+                                    <button
+                                        key={preset}
+                                        type="button"
+                                        onClick={() => {
+                                            onUpdateVolume(preset, true);
+                                            if (selectedItem.isMuted) onUpdateMute?.(false);
+                                        }}
+                                        className={`flex-1 py-1 rounded text-[10px] font-mono border transition-colors ${
+                                            isActive
+                                                ? 'bg-[#2563eb] border-[#3b82f6] text-white font-bold'
+                                                : 'bg-[#151b26] border-[#252f42] text-slate-400 hover:text-white hover:border-[#3b82f6]/50'
+                                        }`}
+                                    >
+                                        {pct}%
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        {onApplyVolumeToTrack && (
+                            <button
+                                type="button"
+                                onClick={() => onApplyVolumeToTrack(isMuted ? 0 : (selectedItem.volume ?? 1))}
+                                className="w-full py-1.5 px-2.5 rounded-lg bg-[#00B4D8]/12 hover:bg-[#00B4D8]/22 border border-[#00B4D8]/30 text-[#38bdf8] text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                                title="تطبيق مستوى الصوت الحالي على جميع المقاطع في نفس المسار"
+                            >
+                                <Volume2 size={12} />
+                                <span>تطبيق على كامل المسار ({isMuted ? 0 : volumePct}%)</span>
+                            </button>
+                        )}
                     </div>
 
                     {/* Fade In / Fade Out */}

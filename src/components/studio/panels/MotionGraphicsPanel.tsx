@@ -197,13 +197,13 @@ export const MotionGraphicsPanel: React.FC<MotionGraphicsPanelProps> = ({
           onClick={() => setEngineTab('remotion')}
           className={`py-2 px-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
             engineTab === 'remotion'
-              ? 'bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-md shadow-violet-500/20'
+              ? 'bg-gradient-to-r from-sky-600 to-indigo-600 text-white shadow-md shadow-sky-500/20'
               : 'text-white/60 hover:text-white hover:bg-white/5'
           }`}
         >
           <Code2 className="w-3.5 h-3.5" />
           <span>Remotion</span>
-          <span className="text-[9px] px-1 py-0.2 rounded bg-violet-400/20 text-violet-300 font-mono">PoC</span>
+          <span className="text-[9px] px-1 py-0.2 rounded bg-sky-400/20 text-sky-300 font-mono">PoC</span>
         </button>
       </div>
 
@@ -298,7 +298,22 @@ export const MotionGraphicsPanel: React.FC<MotionGraphicsPanelProps> = ({
                 return (
                   <div
                     key={tmpl.id}
-                    className="bg-white/[0.03] border border-white/10 hover:border-[#00B4D8]/40 rounded-xl overflow-hidden transition-all group shadow-sm"
+                    draggable
+                    onDragStart={(e) => {
+                      const payload = JSON.stringify({
+                        action: 'add-motion',
+                        type: 'scene',
+                        templateId: tmpl.id,
+                        name: tmpl.name,
+                        duration: tmpl.defaultDoc.duration || tmpl.duration,
+                      });
+                      e.dataTransfer.setData('application/json', payload);
+                      e.dataTransfer.setData('text/plain', payload);
+                      e.dataTransfer.setData('application/x-muejam-media-visual', 'scene');
+                      e.dataTransfer.effectAllowed = 'copy';
+                    }}
+                    title="اسحب وأفلت في أي مكان على التايم لاين"
+                    className="bg-white/[0.03] border border-white/10 hover:border-[#3b82f6]/50 rounded-xl overflow-hidden transition-all group shadow-sm cursor-grab active:cursor-grabbing"
                   >
                     {/* Mini Preview or Animated Thumb */}
                     <div className="w-full aspect-video bg-[#050A14] relative overflow-hidden flex items-center justify-center border-b border-white/5">
@@ -393,16 +408,16 @@ export const MotionGraphicsPanel: React.FC<MotionGraphicsPanelProps> = ({
       {engineTab === 'remotion' && (
         <div className="space-y-4">
           {/* Header Banner */}
-          <div className="p-4 rounded-xl bg-gradient-to-br from-violet-900/30 via-[#0C1020] to-[#0A0D18] border border-violet-500/30 shadow-lg shadow-violet-500/10 space-y-3">
+          <div className="p-4 rounded-xl bg-gradient-to-br from-sky-900/30 via-[#0C1020] to-[#0A0D18] border border-sky-500/30 shadow-lg shadow-sky-500/10 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-lg bg-gradient-to-tr from-violet-500 to-indigo-500 flex items-center justify-center text-white flex-shrink-0 shadow-md">
+                <div className="w-9 h-9 rounded-lg bg-gradient-to-tr from-sky-500 to-indigo-500 flex items-center justify-center text-white flex-shrink-0 shadow-md">
                   <Code2 className="w-5 h-5" />
                 </div>
                 <div>
                   <h3 className="text-xs font-bold text-white flex items-center gap-1.5">
                     <span>Remotion Video Engine</span>
-                    <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-violet-500/25 text-violet-300 font-mono border border-violet-500/30">
+                    <span className="text-[9px] uppercase px-1.5 py-0.5 rounded bg-sky-500/25 text-sky-300 font-mono border border-sky-500/30">
                       PoC v1.0
                     </span>
                   </h3>
@@ -429,7 +444,7 @@ export const MotionGraphicsPanel: React.FC<MotionGraphicsPanelProps> = ({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <h4 className="text-xs font-bold text-white/90">معاينة المشهد التفاعلي (Interactive Preview)</h4>
-              <span className="text-[10px] text-violet-400 font-mono bg-violet-500/10 px-2 py-0.5 rounded border border-violet-500/20">
+              <span className="text-[10px] text-sky-400 font-mono bg-sky-500/10 px-2 py-0.5 rounded border border-sky-500/20">
                 {((remotionDoc.durationInFrames || 240) / (remotionDoc.fps || 30)).toFixed(1)}s • 30 FPS
               </span>
             </div>
@@ -443,7 +458,7 @@ export const MotionGraphicsPanel: React.FC<MotionGraphicsPanelProps> = ({
             className={`w-full py-3 px-4 rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow-xl transition-all cursor-pointer active:scale-[0.98] ${
               remotionAdded
                 ? 'bg-emerald-500 text-black shadow-emerald-500/20'
-                : 'bg-gradient-to-r from-violet-600 via-indigo-600 to-[#00B4D8] hover:from-violet-500 hover:to-[#0096C7] text-white shadow-violet-600/25'
+                : 'bg-gradient-to-r from-sky-600 via-indigo-600 to-[#00B4D8] hover:from-sky-500 hover:to-[#0096C7] text-white shadow-sky-600/25'
             }`}
           >
             {remotionAdded ? (
@@ -462,11 +477,11 @@ export const MotionGraphicsPanel: React.FC<MotionGraphicsPanelProps> = ({
           {/* Quick Info & Editable Notice */}
           <div className="p-3 rounded-xl bg-white/[0.03] border border-white/5 space-y-2 text-[11px] text-white/70 leading-relaxed">
             <div className="font-bold text-white flex items-center gap-1.5">
-              <Sliders className="w-3.5 h-3.5 text-violet-400" />
+              <Sliders className="w-3.5 h-3.5 text-sky-400" />
               <span>التحكم وتعديل الخصائص:</span>
             </div>
             <p>
-              عند إدراج المشهد وتحديده على التايم لاين، ستظهر لوحة الخصائص المخصصة (<span className="text-violet-300 font-mono">RemotionInspector</span>) على اليمين لتعديل النصوص، الألوان، العداد الرقمي، والمدة بشكل مباشر ومستمر.
+              عند إدراج المشهد وتحديده على التايم لاين، ستظهر لوحة الخصائص المخصصة (<span className="text-sky-300 font-mono">RemotionInspector</span>) على اليمين لتعديل النصوص، الألوان، العداد الرقمي، والمدة بشكل مباشر ومستمر.
             </p>
           </div>
         </div>
@@ -501,7 +516,7 @@ export const MotionGraphicsPanel: React.FC<MotionGraphicsPanelProps> = ({
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-medium">
                 🎬 تحويل حركي من شاشة كاملة لثلثين
               </span>
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-300 border border-violet-500/30 font-medium">
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30 font-medium">
                 📊 رسم تخطيطي من 3 مراحل
               </span>
             </div>

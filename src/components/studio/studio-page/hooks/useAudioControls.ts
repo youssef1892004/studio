@@ -283,8 +283,59 @@ export function useAudioControls(state: StudioState, history: EditorHistory) {
     ],
   );
 
+  const handleApplyVolumeToTrack = useCallback(
+    (vol: number) => {
+      const clampedVol = Math.max(0, Math.min(3, vol));
+      const targetId = activeVideoId || activeMedia?.id;
+      const sourceItem = videoTrackItems.find((i) => i.id === targetId);
+      if (!sourceItem) {
+        if (activeCardId) {
+          handleCardsUpdate((prev: StudioBlock[]) =>
+            prev.map((c) => ({ ...c, volume: clampedVol })),
+          );
+          toast.success(`تم تطبيق مستوى الصوت (${Math.round(clampedVol * 100)}%) على كل مسار الصوت`);
+        }
+        return;
+      }
+
+      const sourceIsAudio = isAudioItem(sourceItem);
+      const targetLayerId = sourceItem.layerId;
+      const targetLayerIndex = sourceItem.layerIndex ?? 0;
+      let updatedCount = 0;
+
+      handleVideoTrackUpdate(
+        (prev) =>
+          prev.map((item) => {
+            if (isAudioItem(item) !== sourceIsAudio) return item;
+            if (isItemLayerLocked(item.layerId)) return item;
+            const sameTrack = targetLayerId
+              ? item.layerId === targetLayerId
+              : (item.layerIndex ?? 0) === targetLayerIndex;
+            if (!sameTrack) return item;
+            updatedCount += 1;
+            return { ...item, volume: clampedVol, isMuted: clampedVol === 0 ? true : false };
+          }),
+        true,
+      );
+
+      toast.success(
+        `تم تطبيق الصوت (${Math.round(clampedVol * 100)}%) على ${updatedCount} عنصر في نفس المسار`,
+      );
+    },
+    [
+      activeVideoId,
+      activeMedia,
+      activeCardId,
+      videoTrackItems,
+      isItemLayerLocked,
+      handleCardsUpdate,
+      handleVideoTrackUpdate,
+    ],
+  );
+
   return {
     handleUpdateVolume,
+    handleApplyVolumeToTrack,
     handleDetachAudio,
     handleTrackVolumeChange,
     handleUpdateItemSpeed,

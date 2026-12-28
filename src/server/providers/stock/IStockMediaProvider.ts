@@ -28,9 +28,11 @@ export interface StockSearchParams {
   signal?: AbortSignal;
 }
 
+export type StockMediaProviderName = 'pixabay' | 'pexels' | string;
+
 export interface RawStockItem {
   id: string;
-  provider: 'pixabay';
+  provider: StockMediaProviderName;
   providerAssetId: string;
   mediaType: 'video' | 'image' | 'audio';
   title: string;
@@ -46,7 +48,7 @@ export interface RawStockItem {
 }
 
 export interface IStockMediaProvider {
-  readonly name: 'pixabay';
+  readonly name: StockMediaProviderName;
   searchImages(params: StockSearchParams): Promise<RawStockItem[]>;
   searchVideos(params: StockSearchParams): Promise<RawStockItem[]>;
   search?(query: StockSearchQuery): Promise<RawStockItem[]>;

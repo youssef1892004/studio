@@ -11,6 +11,10 @@ import {
   Eye,
   X,
   Sparkles,
+  Search,
+  Video,
+  Image as ImageIcon,
+  Plus,
 } from "lucide-react";
 import { PersonalTemplateSummary } from "@/lib/templates/types";
 import {
@@ -48,11 +52,12 @@ interface MediaPanelProps {
   onPauseTimeline?: () => void;
 }
 
-const TABS = ["uploads", "assets", "templates"] as const;
+const TABS = ["uploads", "stock", "assets", "templates"] as const;
 type Tab = (typeof TABS)[number];
 
 const TAB_LABELS: Record<Tab, { en: string; ar: string }> = {
   uploads: { en: "Uploads", ar: "الرفوعات" },
+  stock: { en: "Stock", ar: "مكتبة الستوك" },
   assets: { en: "Assets", ar: "الأصول" },
   templates: { en: "Templates", ar: "القوالب" },
 };
@@ -79,6 +84,98 @@ const MediaPanel: React.FC<MediaPanelProps> = ({
   );
   const [previewTemplate, setPreviewTemplate] =
     useState<PersonalTemplateSummary | null>(null);
+
+  // Stock Media browser state (Pixabay video & images via /api/ai/editing/search-assets)
+  const [stockQuery, setStockQuery] = useState("");
+  const [stockMediaType, setStockMediaType] = useState<"video" | "image">("video");
+  const [stockResults, setStockResults] = useState<any[]>([]);
+  const [isSearchingStock, setIsSearchingStock] = useState(false);
+  const [importingCandidateId, setImportingCandidateId] = useState<string | null>(null);
+
+  const handleSearchStock = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const q = stockQuery.trim();
+    if (!q || isSearchingStock) return;
+    setIsSearchingStock(true);
+    try {
+      const token =
+        typeof window !== "undefined" ? localStorage.getItem("token") : null;
+      const res = await fetch("/api/ai/editing/search-assets", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          suggestionId: `media_panel_${Date.now()}`,
+          projectId: project?.id,
+          query: {
+            queries: [q],
+            mediaType: stockMediaType,
+            orientation: "horizontal",
+          },
+          maxCandidates: 8,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "فشل البحث في مكتبة الستوك");
+      }
+      setStockResults(Array.isArray(data.rankedAssets) ? data.rankedAssets : []);
+    } catch (err: any) {
+      toast.error(err?.message || "تعذر البحث في مكتبة الستوك");
+    } finally {
+      setIsSearchingStock(false);
+    }
+  };
+
+  const handleImportStock = async (candidate: any) => {
+    if (!project?.id || importingCandidateId) return;
+    const candId = candidate?.item?.id || candidate?.item?.downloadUrl || "cand";
+    setImportingCandidateId(candId);
+    try {
+      const token =
+        typeof window !== "undefined" ? localStorage.getItem("token") : null;
+      const res = await fetch("/api/ai/editing/import-stock-asset", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          projectId: project.id,
+          candidate,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.url) {
+        throw new Error(data.error || "تعذر استيراد العنصر إلى المشروع");
+      }
+      onAddAsset?.({
+        url: data.url,
+        name: candidate?.item?.title || stockQuery || `Stock ${data.mediaType}`,
+        type: data.mediaType === "video" ? "video" : "image",
+        duration: candidate?.item?.duration || 5,
+        assetId: data.assetId || undefined,
+      });
+      if (onAssetsUpdated && project) {
+        onAssetsUpdated([
+          ...(project.assets || []),
+          {
+            id: data.assetId,
+            url: data.url,
+            type: data.mediaType === "video" ? "video" : "image",
+            name: candidate?.item?.title || stockQuery,
+          },
+        ]);
+      }
+      toast.success("تمت إضافة عنصر الستوك إلى التايم لاين والمشروع");
+    } catch (err: any) {
+      toast.error(err?.message || "فشل استيراد عنصر الستوك");
+    } finally {
+      setImportingCandidateId(null);
+    }
+  };
 
   useEffect(() => {
     if (activeTab === "templates") {
@@ -138,9 +235,9 @@ const MediaPanel: React.FC<MediaPanelProps> = ({
       </div>
 
       {/* ── Content ── */}
-      <div className="flex-1 overflow-hidden relative">
+      <div className="flex-1 min-h-0 overflow-hidden relative">
         {activeTab === "uploads" && (
-          <div className="h-full flex flex-col p-4">
+          <div className="h-full min-h-0 flex flex-col p-4">
             <UploadsPanel
               isHeadless={true}
               project={project}
@@ -152,8 +249,122 @@ const MediaPanel: React.FC<MediaPanelProps> = ({
           </div>
         )}
 
+        {activeTab === "stock" && (
+          <div className="h-full flex flex-col p-4 gap-3 overflow-hidden" dir="rtl">
+            <form onSubmit={handleSearchStock} className="space-y-2 shrink-0">
+              <div className="flex gap-1.5">
+                <div className="relative flex-1">
+                  <Search className="w-3.5 h-3.5 text-white/40 absolute right-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={stockQuery}
+                    onChange={(e) => setStockQuery(e.target.value)}
+                    placeholder="ابحث عن فيديو أو صور ستوك (مثلاً: workspace, tech, neon)..."
+                    className="w-full pr-8 pl-2.5 py-2 rounded-lg bg-studio-bg border border-white/10 text-xs text-white placeholder:text-white/40 focus:outline-none focus:border-[#00B4D8]/60"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={isSearchingStock || !stockQuery.trim()}
+                  className="px-3 py-2 rounded-lg bg-[#00B4D8] hover:bg-[#0096c7] disabled:opacity-45 text-xs font-semibold text-white shrink-0"
+                >
+                  {isSearchingStock ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "بحث"}
+                </button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setStockMediaType("video")}
+                  className={`flex-1 py-1.5 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 border ${
+                    stockMediaType === "video"
+                      ? "bg-[#00B4D8]/20 border-[#00B4D8]/50 text-[#38bdf8]"
+                      : "bg-studio-bg border-white/10 text-white/60"
+                  }`}
+                >
+                  <Video className="w-3.5 h-3.5" />
+                  <span>فيديو ستوك</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStockMediaType("image")}
+                  className={`flex-1 py-1.5 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 border ${
+                    stockMediaType === "image"
+                      ? "bg-[#00B4D8]/20 border-[#00B4D8]/50 text-[#38bdf8]"
+                      : "bg-studio-bg border-white/10 text-white/60"
+                  }`}
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  <span>صور ستوك</span>
+                </button>
+              </div>
+            </form>
+
+            <div className="flex-1 overflow-y-auto custom-scrollbar space-y-2">
+              {stockResults.length === 0 ? (
+                <div className="p-6 text-center rounded-xl bg-studio-bg border border-white/10 space-y-2 text-xs text-white/55">
+                  <Video className="w-7 h-7 mx-auto text-[#00B4D8]/70" />
+                  <p>ابحث باللغة الإنجليزية أو العربية للعثور على فيديوهات وصور مرخصة وإضافتها مباشرة إلى التايم لاين.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2.5 pb-4">
+                  {stockResults.map((cand: any, i: number) => {
+                    const item = cand?.item || {};
+                    const rawThumb = item.thumbnailUrl || item.previewUrl || "";
+                    const thumb = rawThumb
+                      ? rawThumb.startsWith("blob:") ||
+                        rawThumb.startsWith("data:") ||
+                        rawThumb.startsWith("/api/")
+                        ? rawThumb
+                        : `/api/asset-proxy?url=${encodeURIComponent(rawThumb)}`
+                      : "";
+                    const cid = item.id || item.downloadUrl || String(i);
+                    const isBusy = importingCandidateId === cid;
+                    return (
+                      <div
+                        key={cid}
+                        className="rounded-xl bg-studio-bg border border-white/10 overflow-hidden flex flex-col"
+                      >
+                        <div className="aspect-video bg-black/50 relative overflow-hidden">
+                          {thumb ? (
+                            <img
+                              src={thumb}
+                              alt={item.title || "Stock"}
+                              className="w-full h-full object-cover"
+                              loading="lazy"
+                              onError={(e) => {
+                                e.currentTarget.style.display = "none";
+                              }}
+                            />
+                          ) : null}
+                          {item.duration ? (
+                            <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono text-white">
+                              {Math.round(item.duration)}s
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="p-2 flex items-center justify-between gap-1.5">
+                          <span className="text-[10px] text-white/75 truncate">{item.title || "Stock Media"}</span>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleImportStock(cand)}
+                            className="px-2 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-500/40 text-emerald-300 text-[10px] font-semibold flex items-center gap-1 shrink-0 disabled:opacity-50"
+                          >
+                            {isBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Plus className="w-3 h-3" />}
+                            <span>إضافة</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {activeTab === "assets" && (
-          <div className="h-full flex flex-col">
+          <div className="h-full min-h-0 flex flex-col">
             <GenericGridPanel
               title="Assets"
               description="أصول المشروع مصنفة حسب النوع"
@@ -238,7 +449,7 @@ const MediaPanel: React.FC<MediaPanelProps> = ({
                           {tpl.slotsCount > 0 && (
                             <>
                               <span>•</span>
-                              <span className="text-purple-400">
+                              <span className="text-sky-400">
                                 {tpl.slotsCount} خانات قابلة للاستبدال
                               </span>
                             </>
@@ -357,7 +568,7 @@ const MediaPanel: React.FC<MediaPanelProps> = ({
                     <span className="block text-[10px] text-gray-400">
                       خانات الاستبدال
                     </span>
-                    <span className="text-xs font-mono font-bold text-purple-300 mt-0.5 block">
+                    <span className="text-xs font-mono font-bold text-sky-300 mt-0.5 block">
                       {previewTemplate.slotsCount || 0} خانات
                     </span>
                   </div>

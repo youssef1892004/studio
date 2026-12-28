@@ -90,9 +90,12 @@ export function placeClipsWithoutCollision(
 
     let assignedLayerId: string | undefined;
     let assignedOrder = clip.layerIndex ?? 0;
+    let placedStart = clampedStart;
     let foundTrack = false;
 
-    // 1. Prefer the clip's own track if it is unlocked and free in [clampedStart, clipEnd]
+    // 1. Prefer the clip's own track. If it collides at clampedStart (e.g., Ctrl+C/Ctrl+V
+    //    while playhead is still on the source clip), snap right next to the overlapping clip
+    //    on the SAME track so pasted/duplicated clips stay side-by-side instead of jumping below.
     const preferredLayer =
       (clip.layerId && familyLayers.find((l) => l.id === clip.layerId)) ||
       familyLayers.find((l) => l.order === assignedOrder) ||
@@ -106,18 +109,43 @@ export function placeClipsWithoutCollision(
           isAudio,
           preferredLayer.id,
           resolvedOrder,
-          clampedStart,
-          clipEnd,
+          placedStart,
+          placedStart + dur,
         )
       ) {
         assignedLayerId = preferredLayer.id;
         assignedOrder = resolvedOrder;
         foundTrack = true;
+      } else {
+        // Find the first free slot immediately after the overlapping clip on this SAME track
+        const sameTrackItems = allItems
+          .filter((it) => {
+            if (isAudioItemType(it.type) !== isAudio) return false;
+            return preferredLayer.id && it.layerId
+              ? it.layerId === preferredLayer.id
+              : (it.layerIndex ?? 0) === resolvedOrder;
+          })
+          .sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
+
+        let candidateStart = placedStart;
+        for (const existing of sameTrackItems) {
+          const exStart = existing.start ?? 0;
+          const exEnd = exStart + (existing.duration || 0.2);
+          if (candidateStart < exEnd - EPSILON && candidateStart + dur > exStart + EPSILON) {
+            candidateStart = exEnd;
+          }
+        }
+        if (candidateStart + dur <= MAX_TIMELINE_DURATION) {
+          placedStart = candidateStart;
+          assignedLayerId = preferredLayer.id;
+          assignedOrder = resolvedOrder;
+          foundTrack = true;
+        }
       }
     } else if (
       !preferredLayer &&
       familyLayers.length === 0 &&
-      !hasOverlapOnTrack(isAudio, undefined, 0, clampedStart, clipEnd)
+      !hasOverlapOnTrack(isAudio, undefined, 0, placedStart, placedStart + dur)
     ) {
       assignedOrder = 0;
       assignedLayerId = isAudio
@@ -201,7 +229,7 @@ export function placeClipsWithoutCollision(
       ...clip,
       id: clip.id || uuidv4(),
       blockId: uuidv4(),
-      start: clampedStart,
+      start: placedStart,
       duration: dur,
       layerId: assignedLayerId,
       layerIndex: assignedOrder,

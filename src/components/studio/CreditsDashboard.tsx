@@ -1,12 +1,15 @@
 "use client";
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { Zap, AlertTriangle, Calendar, ArrowUpRight, History, Layers, RefreshCw, Loader2, Sparkles, CheckCircle2 } from 'lucide-react';
 import { useCredits } from '@/hooks/useCredits';
 import CreditUsageHistory from './CreditUsageHistory';
 import PlanComparison from './PlanComparison';
 import { FEATURE_PRICING_TABLE } from '@/server/credits/credits.pricing';
 import Button from '@/components/ui/Button';
+import SupportAndRefundNotice from '@/components/payments/SupportAndRefundNotice';
+import { useLanguage } from '@/contexts/LanguageContext';
 
 export default function CreditsDashboard() {
   const {
@@ -26,19 +29,20 @@ export default function CreditsDashboard() {
   } = useCredits();
 
   const [activeTab, setActiveTab] = useState<'overview' | 'history' | 'plans'>('overview');
+  const { locale } = useLanguage();
 
   const getStatusColor = (percentage: number) => {
     if (percentage >= 100) return 'bg-red-500 text-red-400 border-red-500/30';
     if (percentage >= 95) return 'bg-orange-500 text-orange-400 border-orange-500/30';
     if (percentage >= 80) return 'bg-amber-500 text-amber-400 border-amber-500/30';
-    return 'bg-[#8B5CF6] text-purple-400 border-[#8B5CF6]/30';
+    return 'bg-[#00A6FB] text-sky-400 border-[#00A6FB]/30';
   };
 
   const getProgressBarColor = (percentage: number) => {
     if (percentage >= 100) return 'bg-red-500';
     if (percentage >= 95) return 'bg-orange-500';
     if (percentage >= 80) return 'bg-amber-500';
-    return 'bg-gradient-to-r from-[#8B5CF6] to-purple-400';
+    return 'bg-gradient-to-r from-[#00A6FB] to-sky-400';
   };
 
   const getStatusMessage = (percentage: number) => {
@@ -58,7 +62,7 @@ export default function CreditsDashboard() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-[#262626] pb-5">
         <div>
           <h2 className="text-xl font-bold flex items-center gap-2">
-            <Zap className="w-6 h-6 text-[#8B5CF6]" />
+            <Zap className="w-6 h-6 text-[#00A6FB]" />
             لوحة إدارة الرصيد والاستهلاك (Credits & Usage)
           </h2>
           <p className="text-xs text-gray-400 mt-1">تابع رصيدك المتاح، استهلاك الأدوات الذكية، وخطط الترقية.</p>
@@ -108,7 +112,7 @@ export default function CreditsDashboard() {
           <div className="bg-[#1A1A1A] border border-[#2D2D2D] rounded-2xl p-6 space-y-6 relative overflow-hidden">
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
               <div>
-                <span className="text-[10px] bg-[#8B5CF6]/10 text-[#8B5CF6] border border-[#8B5CF6]/30 px-3 py-1 rounded-full font-bold uppercase tracking-wider">
+                <span className="text-[10px] bg-[#00A6FB]/10 text-[#00A6FB] border border-[#00A6FB]/30 px-3 py-1 rounded-full font-bold uppercase tracking-wider">
                   الباقة الحالية: {plan.displayName}
                 </span>
                 <h3 className="text-3xl font-extrabold text-white mt-3 flex items-baseline gap-2">
@@ -167,7 +171,7 @@ export default function CreditsDashboard() {
           <div className="bg-[#1A1A1A] border border-[#2D2D2D] rounded-2xl p-6 space-y-4">
             <div>
               <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#8B5CF6]" />
+                <Sparkles className="w-4 h-4 text-[#00A6FB]" />
                 تكلفة الميزات بالرصيد (What uses your Credits?)
               </h4>
               <p className="text-xs text-gray-400 mt-1">جميع الأدوات في المبيعات وتوليد الصوت والذكاء الاصطناعي تستملك من نفس الرصيد الموحد.</p>
@@ -185,13 +189,47 @@ export default function CreditsDashboard() {
                       <div className="text-[10px] text-gray-500 mt-0.5">مثال: 100 حرف ≈ 10 رصيد</div>
                     )}
                   </div>
-                  <span className="text-xs font-bold text-[#8B5CF6] bg-[#8B5CF6]/10 px-2.5 py-1 rounded-lg border border-[#8B5CF6]/20">
+                  <span className="text-xs font-bold text-[#00A6FB] bg-[#00A6FB]/10 px-2.5 py-1 rounded-lg border border-[#00A6FB]/20">
                     {f.creditsDisplay}
                   </span>
                 </div>
               ))}
             </div>
           </div>
+
+          {/* Credit Top-up Packs (studio_credits) */}
+          <div className="bg-[#1A1A1A] border border-[#2D2D2D] rounded-2xl p-6 space-y-4">
+            <div>
+              <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                <Zap className="w-4 h-4 text-emerald-400" />
+                شحن رصيد إضافي فوري (Credit Top-Up)
+              </h4>
+              <p className="text-xs text-gray-400 mt-1">
+                اشترِ رصيداً إضافياً عبر Muejam Pay ليُضاف مباشرة إلى محفظتك الحالية.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {[
+                { credits: 500, price: 75 },
+                { credits: 1500, price: 199 },
+                { credits: 5000, price: 499 },
+              ].map((pack) => (
+                <Link
+                  key={pack.credits}
+                  href={`/${locale}/checkout?product=studio_credits&credits=${pack.credits}`}
+                  className="bg-[#222222] hover:bg-[#2A2A2A] border border-[#333] hover:border-emerald-500/50 rounded-xl p-4 flex items-center justify-between transition-colors"
+                >
+                  <div>
+                    <div className="text-sm font-bold text-white">{pack.credits.toLocaleString()} رصيد</div>
+                    <div className="text-xs text-emerald-400 font-semibold mt-0.5">{pack.price} جنيه</div>
+                  </div>
+                  <ArrowUpRight className="w-4 h-4 text-gray-400" />
+                </Link>
+              ))}
+            </div>
+          </div>
+
+          <SupportAndRefundNotice locale={locale} dark />
         </div>
       )}
 

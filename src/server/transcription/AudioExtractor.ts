@@ -308,6 +308,195 @@ export async function extractAudioForProTranscription(
  * the source video or the extracted MP3 into a Node.js Buffer.
  * Never returns the source video path on failure or when no audio stream exists.
  */
+/**
+ * Streams source audio/video directly from a short-lived presigned HTTP(S) URL
+ * via FFmpeg and writes only the compact 16kHz mono 64kbps MP3 to `outputFilePath`.
+ * Avoids downloading multi-hundred-MB videos to container `/tmp`.
+ */
+export async function extractAudioFromUrlForProTranscription(params: {
+  sourceUrl: string;
+  outputFilePath: string;
+  originalFileName: string;
+  mimeType: string;
+  sourceSizeBytes: number;
+  signal?: AbortSignal;
+}): Promise<ExtractedAudioFileResult> {
+  const originalFileName = params.originalFileName || "media.mp4";
+  const mimeLower = (params.mimeType || "").toLowerCase();
+  const rawExt = path.extname(originalFileName).toLowerCase();
+  const isAudioInput =
+    mimeLower.startsWith("audio/") ||
+    Boolean(rawExt && Object.prototype.hasOwnProperty.call(AUDIO_EXT_MIME_MAP, rawExt));
+  const inputKind: "audio" | "video" = isAudioInput ? "audio" : "video";
+  const originalSizeBytes = Math.max(0, params.sourceSizeBytes || 0);
+
+  const ffmpegBinary = getFFmpegPath();
+  if (!ffmpegBinary) {
+    return {
+      audioFilePath: "",
+      fileName: originalFileName,
+      mimeType: "",
+      isExtracted: false,
+      inputKind,
+      status: "ffmpeg_unavailable",
+      errorCode: "FFMPEG_UNAVAILABLE",
+      errorMessage: "FFmpeg binary is not available on the server to stream-extract audio.",
+      durationMs: 0,
+      originalSizeBytes,
+      extractedSizeBytes: 0,
+    };
+  }
+
+  const startTime = Date.now();
+  let capturedStderr = "";
+
+  console.log(
+    `[Transcript] Direct-stream Pro audio extraction started input=${(originalSizeBytes / (1024 * 1024)).toFixed(2)}MB kind=${inputKind}`
+  );
+
+  try {
+    if (params.signal?.aborted) {
+      const abortErr = new Error("Audio extraction aborted by caller.");
+      abortErr.name = "AbortError";
+      throw abortErr;
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      const args = [
+        "-y",
+        "-reconnect",
+        "1",
+        "-reconnect_streamed",
+        "1",
+        "-reconnect_delay_max",
+        "5",
+        "-i",
+        params.sourceUrl,
+        "-vn",
+        "-acodec",
+        "libmp3lame",
+        "-b:a",
+        "64k",
+        "-ar",
+        "16000",
+        "-ac",
+        "1",
+        params.outputFilePath,
+      ];
+
+      const proc = spawn(ffmpegBinary, args, { stdio: ["ignore", "ignore", "pipe"] });
+      let stderrHead = "";
+      let stderrTail = "";
+      let settled = false;
+
+      const finish = (err?: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutHandle);
+        if (params.signal) {
+          params.signal.removeEventListener("abort", onAbort);
+        }
+        if (err) reject(err);
+        else resolve();
+      };
+
+      const onAbort = () => {
+        try {
+          proc.kill("SIGKILL");
+        } catch {}
+        const abortErr = new Error("Audio extraction aborted by caller.");
+        abortErr.name = "AbortError";
+        finish(abortErr);
+      };
+
+      if (params.signal) {
+        params.signal.addEventListener("abort", onAbort, { once: true });
+      }
+
+      const timeoutHandle = setTimeout(() => {
+        try {
+          proc.kill("SIGKILL");
+        } catch {}
+        finish(new Error(`FFmpeg stream audio extraction timed out after ${FFMPEG_EXTRACTION_TIMEOUT_MS}ms.`));
+      }, FFMPEG_EXTRACTION_TIMEOUT_MS);
+
+      proc.stderr.on("data", (chunk: Buffer) => {
+        const text = chunk.toString("utf8");
+        if (stderrHead.length < 4096) {
+          stderrHead = (stderrHead + text).slice(0, 4096);
+        }
+        stderrTail = (stderrTail + text).slice(-12288);
+        capturedStderr = `${stderrHead}\n${stderrTail}`;
+      });
+
+      proc.on("error", (err) => finish(err));
+      proc.on("close", (code) => {
+        if (code === 0) finish();
+        else finish(new Error(`FFmpeg stream extraction exited with code ${code}`));
+      });
+    });
+
+    const outStat = await fs.promises.stat(params.outputFilePath);
+    if (!outStat.size) {
+      throw new Error("FFmpeg produced an empty audio file.");
+    }
+    if (outStat.size > MAX_EXTRACTED_AUDIO_BYTES) {
+      throw new Error(`Extracted audio exceeds ${Math.round(MAX_EXTRACTED_AUDIO_BYTES / (1024 * 1024))}MB limit.`);
+    }
+
+    const durationMs = Date.now() - startTime;
+    console.log(
+      `[Transcript] Direct-stream Pro audio extraction completed output=${(outStat.size / (1024 * 1024)).toFixed(2)}MB in ${durationMs}ms`
+    );
+
+    return {
+      audioFilePath: params.outputFilePath,
+      fileName: sanitizeMultipartAudioFileName(originalFileName, ".mp3"),
+      mimeType: "audio/mpeg",
+      isExtracted: true,
+      inputKind,
+      status: "extracted",
+      durationMs,
+      originalSizeBytes,
+      extractedSizeBytes: outStat.size,
+    };
+  } catch (err: any) {
+    await fs.promises.unlink(params.outputFilePath).catch(() => {});
+    if (err?.name === "AbortError" || params.signal?.aborted) {
+      throw err;
+    }
+    if (isConfirmedMissingAudioStream(capturedStderr)) {
+      return {
+        audioFilePath: "",
+        fileName: originalFileName,
+        mimeType: "",
+        isExtracted: false,
+        inputKind,
+        status: "no_audio_stream",
+        errorCode: "NO_AUDIO_STREAM",
+        errorMessage: "Uploaded media does not contain an audio stream.",
+        durationMs: Date.now() - startTime,
+        originalSizeBytes,
+        extractedSizeBytes: 0,
+      };
+    }
+    console.warn("[Transcript] Direct-stream extraction failed; caller may fall back to temp download:", err?.message || err);
+    return {
+      audioFilePath: "",
+      fileName: originalFileName,
+      mimeType: "",
+      isExtracted: false,
+      inputKind,
+      status: "extraction_failed",
+      errorCode: "AUDIO_EXTRACTION_FAILED",
+      errorMessage: err?.message || "Direct-stream audio extraction failed.",
+      durationMs: Date.now() - startTime,
+      originalSizeBytes,
+      extractedSizeBytes: 0,
+    };
+  }
+}
+
 export async function extractAudioFileForProTranscription(params: {
   inputFilePath: string;
   outputFilePath: string;

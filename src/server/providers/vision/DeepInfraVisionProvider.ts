@@ -37,6 +37,133 @@ export interface VisionComposition {
   readonly backgroundType?: 'transparent' | 'solid' | 'gradient' | 'scene' | 'ui' | string;
 }
 
+export interface VisionCandidateRubricInput {
+  imageUrl: string;
+  coreSubjectAction: string;
+  framingAngle?: string;
+  synthesizableFx?: string[];
+  optionalAesthetics?: string;
+  brandContext?: string;
+  forbiddenTerms?: string[];
+}
+
+export interface VisionCandidateRubricResult {
+  approved: boolean;
+  relevant: boolean;
+  confidence: number;
+  scores: {
+    subjectRelevance: number;           // 0..10
+    actionRelevance: number;            // 0..10
+    framingAngleMatch: number;          // 0..10
+    compositionFit: number;             // 0..10
+    cleanlinessNoTextWatermark: number; // 0..10
+    moodSuitability: number;            // 0..10
+  };
+  hasBakedInText: boolean;
+  detectedText: string[];
+  hardBlockers: string[];
+  reason: string;
+}
+
+function clampRubricScore(raw: unknown, fallback = 0): number {
+  const num = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  return Number(Math.max(0, Math.min(10, num)).toFixed(2));
+}
+
+/**
+ * Pure deterministic server-side rubric evaluator so approval thresholds are never
+ * left to LLM boolean drift. Enforces:
+ *   subjectRelevance >= 6 && actionRelevance >= 5 && framingAngleMatch >= 5 &&
+ *   cleanlinessNoTextWatermark >= 7 && !hasBakedInText && hardBlockers.length === 0.
+ */
+export function evaluateVisionRubricDecision(
+  raw: Partial<VisionCandidateRubricResult>
+): VisionCandidateRubricResult {
+  const rawScores = (raw?.scores || {}) as Partial<VisionCandidateRubricResult['scores']>;
+  const scores = {
+    subjectRelevance: clampRubricScore(rawScores.subjectRelevance, 0),
+    actionRelevance: clampRubricScore(rawScores.actionRelevance, 0),
+    framingAngleMatch: clampRubricScore(rawScores.framingAngleMatch, 0),
+    compositionFit: clampRubricScore(rawScores.compositionFit, 5),
+    cleanlinessNoTextWatermark: clampRubricScore(rawScores.cleanlinessNoTextWatermark, 0),
+    moodSuitability: clampRubricScore(rawScores.moodSuitability, 5),
+  };
+
+  const hasBakedInText = Boolean(raw?.hasBakedInText);
+  const detectedText = Array.isArray(raw?.detectedText)
+    ? raw.detectedText.map((t) => String(t).trim()).filter(Boolean).slice(0, 8)
+    : [];
+  const hardBlockers = Array.isArray(raw?.hardBlockers)
+    ? Array.from(new Set(raw.hardBlockers.map((b) => String(b).trim()).filter(Boolean)))
+    : [];
+
+  const approved =
+    scores.subjectRelevance >= 6 &&
+    scores.actionRelevance >= 5 &&
+    scores.framingAngleMatch >= 5 &&
+    scores.cleanlinessNoTextWatermark >= 7 &&
+    !hasBakedInText &&
+    hardBlockers.length === 0;
+
+  const rawConf =
+    typeof raw?.confidence === 'number' && Number.isFinite(raw.confidence)
+      ? raw.confidence
+      : (scores.subjectRelevance * 0.35 +
+          scores.actionRelevance * 0.2 +
+          scores.framingAngleMatch * 0.2 +
+          scores.cleanlinessNoTextWatermark * 0.25) /
+        10;
+  const confidence = Number(Math.max(0, Math.min(1, rawConf)).toFixed(3));
+
+  const fallbackReasons: string[] = [];
+  if (!approved) {
+    if (hardBlockers.length > 0) fallbackReasons.push(`hard blockers: ${hardBlockers.join(', ')}`);
+    if (hasBakedInText) fallbackReasons.push('baked-in text or watermark detected');
+    if (scores.subjectRelevance < 6) fallbackReasons.push(`low subjectRelevance (${scores.subjectRelevance}/10)`);
+    if (scores.actionRelevance < 5) fallbackReasons.push(`low actionRelevance (${scores.actionRelevance}/10)`);
+    if (scores.framingAngleMatch < 5) fallbackReasons.push(`low framingAngleMatch (${scores.framingAngleMatch}/10)`);
+    if (scores.cleanlinessNoTextWatermark < 7) {
+      fallbackReasons.push(`low cleanliness (${scores.cleanlinessNoTextWatermark}/10)`);
+    }
+  }
+
+  const reason =
+    (typeof raw?.reason === 'string' && raw.reason.trim()) ||
+    (approved
+      ? 'Candidate passed calibrated 6-axis visual rubric.'
+      : `Candidate rejected: ${fallbackReasons.join('; ') || 'did not meet rubric thresholds'}.`);
+
+  return {
+    approved,
+    relevant: approved,
+    confidence,
+    scores,
+    hasBakedInText,
+    detectedText,
+    hardBlockers,
+    reason,
+  };
+}
+
+export interface VisionDetectedRegion {
+  readonly label: string;
+  readonly kind: 'ui_panel' | 'chart' | 'headline' | 'button' | 'subject' | 'logo' | 'product' | 'code_editor' | 'other' | string;
+  readonly x: number;      // 0..100 (% from left)
+  readonly y: number;      // 0..100 (% from top)
+  readonly width: number;  // 1..100 (% width)
+  readonly height: number; // 1..100 (% height)
+  readonly text?: string;
+  readonly priority?: 'primary' | 'secondary' | 'detail';
+}
+
+export interface VisionFocusBox {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface VisionAnalysisResult {
   readonly description: string;
   readonly detectedRole: PreGenAssetRole;
@@ -52,6 +179,10 @@ export interface VisionAnalysisResult {
   readonly brandName?: string;
   readonly isLogoCandidate?: boolean;
   readonly composition: VisionComposition;
+  readonly regions?: VisionDetectedRegion[];
+  readonly primaryRegion?: VisionFocusBox;
+  readonly readability?: 'crisp' | 'medium' | 'dense_small';
+  readonly suggestedFocusRegion?: VisionFocusBox;
   readonly dominantColors: string[];
   readonly style?: 'photographic' | 'illustration' | 'ui' | 'graphic' | '3d_render' | string;
   readonly suggestedPlacement: 'background' | 'foreground' | 'overlay' | 'scene_specific';
@@ -516,18 +647,23 @@ Analysis Guidelines:
 9. "visibleText": Array of exact legible words, titles, brand names, or labels read from the image (OCR). Empty array [] if no readable text exists. NEVER invent text that is not visibly present.
 10. "extractedText": A single string joining all readable visible text in reading order, or "" if none.
 11. "textLanguage": Detected language of the visible text ("ar" | "en" | "mixed" | "none").
-12. "brandName": Specific company, organization, or product brand name if visibly identifiable from the wordmark, logo, or UI (e.g. "Muejam Studio", "Ghaymah", "غيمة", "معجم"), or null if none is identifiable.
+12. "brandName": Specific company, organization, or product brand name if visibly identifiable from the wordmark, logo, or UI (e.g. "Acme Cloud", "Figma"), or null if none is identifiable. NEVER guess or assume a brand name that is not visibly written in the image.
 13. "isLogoCandidate": Boolean (true ONLY if this image is genuinely a company logo, brand mark, or official wordmark; false for ordinary icons, screenshots, or photos).
 14. "composition": Object with:
     - "framing": "close-up" | "medium" | "wide" | "overhead" | "flat-lay"
     - "subjectPlacement": "center" | "left" | "right" | "top" | "bottom"
     - "backgroundType": "transparent" | "solid" | "gradient" | "scene" | "ui"
-15. "dominantColors": Array of 2-4 dominant hex color codes or color names (e.g. ["#0B132B", "#00B4D8", "#FFFFFF"]).
-16. "style": "photographic" | "illustration" | "ui" | "graphic" | "3d_render"
-17. "suggestedPlacement": "background" | "foreground" | "overlay" | "scene_specific"
-18. "suggestedStage": One of ["hook", "setup", "core_explanation", "solution", "proof", "climax", "cta", "any"]
-19. "suggestedUsageRationale": 1 clear sentence in Arabic recommending which scene or moment in the video should use this asset.
-20. "qualityIssues": Array of any legibility or quality problems, or [] if clean.
+15. "regions": Array of up to 5 bounding boxes of key visible regions (percentages 0..100 relative to full image):
+    [{"label": "...", "kind": "ui_panel|chart|headline|button|subject|logo|product|other", "x": 10, "y": 15, "width": 55, "height": 40, "text": "visible text if any", "priority": "primary|secondary|detail"}].
+16. "primaryRegion": Bounding box {"x": 0..95, "y": 0..95, "width": 5..100, "height": 5..100} enclosing the single highest-value subject or UI region.
+17. "readability": "crisp" | "medium" | "dense_small" (use "dense_small" if UI labels are small/busy and need zooming/cropping for vertical or mobile viewing).
+18. "suggestedFocusRegion": Bounding box {"x": ..., "y": ..., "width": ..., "height": ...} recommended for tight cropping so the key UI panel or subject fills at least half the frame cleanly.
+19. "dominantColors": Array of 2-4 dominant hex color codes or color names (e.g. ["#0B132B", "#00B4D8", "#FFFFFF"]).
+20. "style": "photographic" | "illustration" | "ui" | "graphic" | "3d_render"
+21. "suggestedPlacement": "background" | "foreground" | "overlay" | "scene_specific"
+22. "suggestedStage": One of ["hook", "setup", "core_explanation", "solution", "proof", "climax", "cta", "any"]
+23. "suggestedUsageRationale": 1 clear sentence in Arabic recommending which scene or moment in the video should use this asset.
+24. "qualityIssues": Array of any legibility or quality problems, or [] if clean.
 
 Output Format:
 Return ONLY the raw JSON object. Do NOT wrap in markdown or include conversational text.`;
@@ -562,6 +698,17 @@ ${scriptContext}`.trim();
         temperature: 0.15,
         max_tokens: 1400,
       });
+
+      const usage = response.usage;
+      this.usageStats.calls += 1;
+      if (usage) {
+        const pTok = Number(usage.prompt_tokens) || 0;
+        const cTok = Number(usage.completion_tokens) || 0;
+        const tTok = Number(usage.total_tokens) || pTok + cTok;
+        this.usageStats.promptTokens += pTok;
+        this.usageStats.completionTokens += cTok;
+        this.usageStats.totalTokens += tTok;
+      }
 
       rawContent = response.choices?.[0]?.message?.content || '';
     } catch (apiErr: any) {
@@ -779,6 +926,66 @@ ${scriptContext}`.trim();
 
     const analyzedAt = new Date().toISOString();
 
+    const sanitizeBox = (rawBox: any): VisionFocusBox | undefined => {
+      if (!rawBox || typeof rawBox !== 'object') return undefined;
+      let xNum = Number(rawBox.x);
+      let yNum = Number(rawBox.y);
+      let wNum = Number(rawBox.width);
+      let hNum = Number(rawBox.height);
+      if (![xNum, yNum, wNum, hNum].every(Number.isFinite)) return undefined;
+      const maxRaw = Math.max(xNum, yNum, wNum, hNum);
+      if (maxRaw > 100 && maxRaw <= 1005) {
+        xNum /= 10;
+        yNum /= 10;
+        wNum /= 10;
+        hNum /= 10;
+      }
+      const x = Math.max(0, Math.min(95, xNum));
+      const y = Math.max(0, Math.min(95, yNum));
+      const width = Math.max(5, Math.min(100 - x, wNum));
+      const height = Math.max(5, Math.min(100 - y, hNum));
+      return {
+        x: Number(x.toFixed(2)),
+        y: Number(y.toFixed(2)),
+        width: Number(width.toFixed(2)),
+        height: Number(height.toFixed(2)),
+      };
+    };
+
+    const parsedRegions: VisionDetectedRegion[] | undefined = Array.isArray(parsed.regions)
+      ? parsed.regions
+          .map((reg: any): VisionDetectedRegion | null => {
+            const box = sanitizeBox(reg);
+            if (!box) return null;
+            return {
+              label: typeof reg.label === 'string' && reg.label.trim() ? reg.label.trim() : 'region',
+              kind: typeof reg.kind === 'string' && reg.kind.trim() ? reg.kind.trim() : 'other',
+              ...box,
+              ...(typeof reg.text === 'string' && reg.text.trim() ? { text: reg.text.trim() } : {}),
+              ...(reg.priority === 'primary' || reg.priority === 'secondary' || reg.priority === 'detail'
+                ? { priority: reg.priority }
+                : {}),
+            };
+          })
+          .filter((r: VisionDetectedRegion | null): r is VisionDetectedRegion => r !== null)
+          .slice(0, 6)
+      : undefined;
+
+    const primaryRegion = sanitizeBox(parsed.primaryRegion) || (parsedRegions && parsedRegions[0]
+      ? {
+          x: parsedRegions[0].x,
+          y: parsedRegions[0].y,
+          width: parsedRegions[0].width,
+          height: parsedRegions[0].height,
+        }
+      : undefined);
+
+    const suggestedFocusRegion = sanitizeBox(parsed.suggestedFocusRegion) || primaryRegion;
+    const readability =
+      parsed.readability === 'crisp' || parsed.readability === 'medium' || parsed.readability === 'dense_small'
+        ? parsed.readability
+        : undefined;
+
     return {
       description: typeof parsed.description === 'string' && parsed.description.trim()
         ? parsed.description.trim()
@@ -807,6 +1014,10 @@ ${scriptContext}`.trim();
           ? 'transparent'
           : (typeof parsed.composition?.backgroundType === 'string' ? parsed.composition.backgroundType : undefined),
       },
+      ...(parsedRegions && parsedRegions.length > 0 ? { regions: parsedRegions } : {}),
+      ...(primaryRegion ? { primaryRegion } : {}),
+      ...(readability ? { readability } : {}),
+      ...(suggestedFocusRegion ? { suggestedFocusRegion } : {}),
       dominantColors: Array.isArray(parsed.dominantColors) && parsed.dominantColors.length > 0
         ? parsed.dominantColors.map((c: any) => String(c).trim()).filter(Boolean).slice(0, 5)
         : ['#1A202C', '#E2E8F0'],
@@ -938,6 +1149,17 @@ ${aspectInfo}`.trim();
         max_tokens: 1400,
       });
 
+      const usage = response.usage;
+      this.usageStats.calls += 1;
+      if (usage) {
+        const pTok = Number(usage.prompt_tokens) || 0;
+        const cTok = Number(usage.completion_tokens) || 0;
+        const tTok = Number(usage.total_tokens) || pTok + cTok;
+        this.usageStats.promptTokens += pTok;
+        this.usageStats.completionTokens += cTok;
+        this.usageStats.totalTokens += tTok;
+      }
+
       rawContent = response.choices?.[0]?.message?.content || '';
     } catch (apiErr: any) {
       const msg = apiErr?.message || 'DeepInfra Vision API request failed';
@@ -1048,8 +1270,78 @@ ${aspectInfo}`.trim();
   }
 
   /**
+   * Inspects a candidate stock/visual image using a calibrated 6-axis rubric with
+   * explicit separation between core photographic subject/action and renderer-synthesizable FX.
+   */
+  public async auditCandidateVisualRubric(
+    params: VisionCandidateRubricInput
+  ): Promise<VisionCandidateRubricResult> {
+    const validated = await this.prepareValidatedImage({ imageUrl: params.imageUrl });
+    const forbidden = (params.forbiddenTerms || ['VIDEO MARKETING', 'SUBSCRIBE', 'TEMPLATE', 'MOCKUP', 'SAMPLE'])
+      .slice(0, 10)
+      .join(', ');
+    const fxList = (params.synthesizableFx || []).filter(Boolean).join(', ') || 'None specified';
+
+    const prompt = `You are a calibrated Visual Quality Rubric Evaluator for a commercial video production engine.
+Inspect this candidate raw stock image/video thumbnail against ONLY the core photographic requirements below:
+- Core Subject & Action (PRIMARY): ${params.coreSubjectAction}
+- Framing & Camera Angle: ${params.framingAngle || 'Clean usable commercial framing'}
+- Brand/Domain Context: ${params.brandContext || 'General commercial production'}
+- Optional Aesthetics (soft mood score ONLY — NEVER fail a candidate solely for mood): ${params.optionalAesthetics || 'Adaptable lighting/color'}
+- Compositor-Synthesizable FX (ADDED LATER BY RENDERER): ${fxList}
+- Forbidden baked-in promo labels/watermarks: ${forbidden}
+
+CRITICAL NON-REJECTION RULE FOR COMPOSITOR FX:
+Do NOT reject or penalize valid photographic footage simply because compositor-synthesizable FX (${fxList} — e.g., golden ripples, glows, glowing seeds, light ribbons, particles, neon streaks, lens flares, light leaks) or onscreen typography/brand logos are NOT yet present in the raw photo/video! The video compositor adds those effects and typography on top.
+
+HARD BLOCKERS (include exact codes in "hardBlockers" when observed):
+- "watermark" (stock watermark or logo stamp)
+- "baked_promo_text" (baked-in headline, promo banner, gibberish AI text, or forbidden label)
+- "wrong_angle_back_of_device" (e.g., requested phone interaction / screen-facing shot but image only shows the back of a phone or wrong angle)
+- "unrelated_subject" (completely different subject, e.g. clouds/ruins instead of requested person/object)
+- "fake_hallucinated_ui" (garbled or illegible synthetic UI widgets)
+- "empty_dark_void" (mostly blank black/dark void or empty gradient lacking any meaningful subject, texture, or scene environment)
+
+Return ONLY compact JSON:
+{
+  "scores": {
+    "subjectRelevance": number (0..10),
+    "actionRelevance": number (0..10),
+    "framingAngleMatch": number (0..10),
+    "compositionFit": number (0..10),
+    "cleanlinessNoTextWatermark": number (0..10),
+    "moodSuitability": number (0..10)
+  },
+  "confidence": number (0.0..1.0),
+  "hasBakedInText": boolean,
+  "isEmptyVoid": boolean (true if the image is merely an empty dark/black void or uniform blank surface with no visual subject),
+  "looksLikeFakeUi": boolean (true if it depicts garbled/hallucinated UI widgets instead of real scenery or photography),
+  "detectedText": ["up to 5 visible words/phrases"],
+  "hardBlockers": ["blocker_code_if_any"],
+  "reason": "1 concise evidence-based sentence"
+}`;
+
+    const raw = await this.runStructuredVisionJson<
+      Partial<VisionCandidateRubricResult> & { isEmptyVoid?: boolean; looksLikeFakeUi?: boolean }
+    >({
+      imageDataUris: [validated.dataUri],
+      prompt,
+      maxTokens: 600,
+      temperature: 0.1,
+    });
+    const extraBlockers = [...(Array.isArray(raw.hardBlockers) ? raw.hardBlockers : [])];
+    if (raw.isEmptyVoid && !extraBlockers.includes('empty_dark_void')) {
+      extraBlockers.push('empty_dark_void');
+    }
+    if (raw.looksLikeFakeUi && !extraBlockers.includes('fake_hallucinated_ui')) {
+      extraBlockers.push('fake_hallucinated_ui');
+    }
+    return evaluateVisionRubricDecision({ ...raw, hardBlockers: extraBlockers });
+  }
+
+  /**
    * Inspects a candidate stock/visual image to reject baked-in marketing text,
-   * watermarks, or visually irrelevant subjects before binding to a scene.
+   * watermarks, empty dark voids, or visually irrelevant subjects before binding to a scene.
    */
   public async auditCandidateImageRelevance(params: {
     imageUrl: string;
@@ -1060,6 +1352,8 @@ ${aspectInfo}`.trim();
     relevant: boolean;
     confidence: number;
     hasBakedInText: boolean;
+    isEmptyVoid?: boolean;
+    looksLikeFakeUi?: boolean;
     detectedText: string[];
     reason: string;
   }> {
@@ -1075,24 +1369,43 @@ Inspect this candidate visual for the following scene:
 - Forbidden baked-in promo/off-topic labels: ${forbidden}
 
 IMPORTANT BACKDROP PLATE RULE: If the Scene Purpose states this is a background/backdrop plate where brand logos, headlines, or taglines are composited separately on top by the video renderer, do NOT expect or require any logo, brand mark, or text inside the image itself — evaluate ONLY the physical environment, lighting, composition cleanliness, and absence of fake/hallucinated text or fake emblems.
+EMPTY-VOID RULE: Reject any image that is just an empty black/obsidian void, blank flat wall, or sterile dark vignette with no concrete environment, architectural depth, or photographic subject.
 
-Reject ANY image containing baked-in hallucinated gibberish, blurred/illegible placeholder text blocks, fake terminal/CLI commands, fake painted logos or typography on a text-free plate, UI widget overlays, watermarks, or off-topic promotional banners.
+Reject ANY image containing baked-in hallucinated gibberish, blurred/illegible placeholder text blocks, fake terminal/CLI commands, fake painted logos or typography on a text-free plate, fake UI widget overlays, empty dark voids, watermarks, or off-topic promotional banners.
 
 Evaluate carefully and return ONLY compact JSON:
 {
-  "relevant": boolean (true ONLY if the image cleanly fits the scene purpose with zero watermarks, zero blurred/hallucinated placeholder text, and zero intrusive baked-in text/fake-logo/UI overlays),
+  "relevant": boolean (true ONLY if the image cleanly fits the scene purpose with concrete visual substance, zero watermarks, zero empty dark voids, zero blurred/hallucinated placeholder text, and zero intrusive baked-in text/fake-logo/UI overlays),
   "confidence": number (0.0 to 1.0),
   "hasBakedInText": boolean (true if ANY baked-in text, gibberish letters, blurred text blocks, fake painted brand text/emblem, CLI/terminal text, promo headlines, or watermarks appear inside the frame),
+  "isEmptyVoid": boolean (true if the frame is an empty black/dark void or blank sterile surface with no meaningful photographic environment),
+  "looksLikeFakeUi": boolean (true if the frame shows garbled/hallucinated AI UI widgets, buttons, or dashboard boxes),
   "detectedText": ["up to 5 visible words/phrases"],
   "reason": "1 concise sentence"
 }`;
 
-    return this.runStructuredVisionJson({
+    const parsed = await this.runStructuredVisionJson<{
+      relevant: boolean;
+      confidence: number;
+      hasBakedInText: boolean;
+      isEmptyVoid?: boolean;
+      looksLikeFakeUi?: boolean;
+      detectedText: string[];
+      reason: string;
+    }>({
       imageDataUris: [validated.dataUri],
       prompt,
       maxTokens: 500,
       temperature: 0.1,
     });
+    const isEmptyVoid = Boolean(parsed.isEmptyVoid);
+    const looksLikeFakeUi = Boolean(parsed.looksLikeFakeUi);
+    return {
+      ...parsed,
+      isEmptyVoid,
+      looksLikeFakeUi,
+      relevant: Boolean(parsed.relevant && !parsed.hasBakedInText && !isEmptyVoid && !looksLikeFakeUi),
+    };
   }
 
   /**
@@ -1109,6 +1422,7 @@ Evaluate carefully and return ONLY compact JSON:
       spokenScript?: string;
       hasBrandLogo?: boolean;
       timestampSec?: number;
+      mustReadElement?: string;
     }>;
     brandName?: string;
     targetDurationSec?: number;
@@ -1129,11 +1443,21 @@ Evaluate carefully and return ONLY compact JSON:
       irrelevantOrPollutedVisual: boolean;
       repetitiveMotifWithPreviousScene: boolean;
       narrativeMismatch: boolean;
+      legibility?: {
+        mustReadElement?: string;
+        legible: boolean;
+        subjectPercentOfHeight: number;
+      };
+      reframe?: {
+        focusRegion: { x: number; y: number; width: number; height: number };
+        suggestedMove?: 'push_in' | 'pan_lr' | 'pan_rl' | 'pull_out' | 'hold';
+      };
       defectSummary: string;
       recommendedAction:
         | 'none'
         | 'adjust_layout_typography'
         | 'fix_logo_integration'
+        | 'reframe_shot'
         | 'regenerate_scene_visual'
         | 'revise_scene_plan';
     }>;
@@ -1142,7 +1466,7 @@ Evaluate carefully and return ONLY compact JSON:
     const sceneTable = params.scenesSpec
       .map(
         (s) =>
-          `Scene ${s.sceneNumber} (${s.sceneId}) at ${s.timestampSec === undefined ? 'unknown' : `${s.timestampSec.toFixed(2)}s`}: concept="${s.visualConcept}" | headline="${s.headlineText || ''}" | VO="${(s.spokenScript || '').slice(0, 120)}" | expectsBrandLogo=${Boolean(s.hasBrandLogo)}`
+          `Scene ${s.sceneNumber} (${s.sceneId}) at ${s.timestampSec === undefined ? 'unknown' : `${s.timestampSec.toFixed(2)}s`}: concept="${s.visualConcept}" | headline="${s.headlineText || ''}" | mustReadElement="${s.mustReadElement || ''}" | VO="${(s.spokenScript || '').slice(0, 120)}" | expectsBrandLogo=${Boolean(s.hasBrandLogo)}`
       )
       .join('\n');
 
@@ -1153,6 +1477,7 @@ ${sceneTable}
 
 Audit EVERY frame thoroughly against the rendered image evidence:
 - Fail any scene showing cropped/cut-off words at the frame edge, overlapping elements, distorted/cropped/duplicated logo, missing expected brand logo on the closing reveal, black/empty frames, irrelevant stock/promo screenshots, blurred placeholder boxes or AI hallucinated gibberish text inside the background visual, repetitive dark wireframe grids/cubes across scenes, or generic dark boilerplate cards dominating the visual.
+- LEGIBILITY & REFRAME TEST: For product/UI screenshots or key focal elements ("mustReadElement"), estimate "subjectPercentOfHeight" (0..100). If a UI panel or focal element is tiny, distant, uncropped, or illegible at phone size ("legible": false or "subjectPercentOfHeight" < 40), fail the scene, set "recommendedAction": "reframe_shot", and provide a tight "reframe": { "focusRegion": { "x": 0..90, "y": 0..90, "width": 10..100, "height": 10..100 }, "suggestedMove": "push_in" | "pan_lr" | "pan_rl" | "pull_out" | "hold" }.
 - IMPORTANT ACTION RULE: Whenever a scene has baked-in gibberish/placeholder text, blurred AI-generated UI/text artifacts, black/empty frames, or irrelevant background visuals, you MUST set "irrelevantOrPollutedVisual": true and "recommendedAction": "regenerate_scene_visual" (NEVER "adjust_layout_typography", because overlays cannot fix a defective background image).
 - Return ONLY valid JSON:
 {
@@ -1173,8 +1498,17 @@ Audit EVERY frame thoroughly against the rendered image evidence:
       "irrelevantOrPollutedVisual": boolean,
       "repetitiveMotifWithPreviousScene": boolean,
       "narrativeMismatch": boolean,
+      "legibility": {
+        "mustReadElement": "string",
+        "legible": boolean,
+        "subjectPercentOfHeight": number (0..100)
+      },
+      "reframe": {
+        "focusRegion": { "x": number, "y": number, "width": number, "height": number },
+        "suggestedMove": "push_in" | "pan_lr" | "pan_rl" | "pull_out" | "hold"
+      },
       "defectSummary": "concise evidence-based observation",
-      "recommendedAction": "none" | "adjust_layout_typography" | "fix_logo_integration" | "regenerate_scene_visual" | "revise_scene_plan"
+      "recommendedAction": "none" | "adjust_layout_typography" | "fix_logo_integration" | "reframe_shot" | "regenerate_scene_visual" | "revise_scene_plan"
     }
   ]
 }`;
@@ -1182,7 +1516,7 @@ Audit EVERY frame thoroughly against the rendered image evidence:
     return this.runStructuredVisionJson({
       imageDataUris: [validated.dataUri],
       prompt,
-      maxTokens: 1800,
+      maxTokens: 2000,
       temperature: 0.1,
     });
   }

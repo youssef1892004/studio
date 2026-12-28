@@ -1,5 +1,5 @@
 param (
-    [string]$Tag = "v171",
+    [string]$Tag = "v190",
     [switch]$RebuildWasm
 )
 
@@ -14,6 +14,7 @@ if (Test-Path ".env.local") {
             if (-not [System.Environment]::GetEnvironmentVariable($name)) {
                 [System.Environment]::SetEnvironmentVariable($name, $val)
             }
+            
         }
     }
 }

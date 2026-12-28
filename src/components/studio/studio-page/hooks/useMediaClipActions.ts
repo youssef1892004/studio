@@ -1,4 +1,9 @@
 import { useCallback } from "react";
+import {
+  diffModifiedFields,
+  isElementUserProtected,
+  stampUserModifiedFields,
+} from "@/lib/creative-brain/user-edit-protection";
 import type { StudioState } from "./useStudioState";
 import type { EditorHistory } from "./useEditorHistory";
 
@@ -46,7 +51,7 @@ export function useMediaClipActions(state: StudioState, history?: EditorHistory)
             ...(item.adjustments || {}),
             ...newAdjustments,
           };
-          return {
+          const nextItem = {
             ...item,
             adjustments: mergedAdjustments,
             opacity:
@@ -54,6 +59,11 @@ export function useMediaClipActions(state: StudioState, history?: EditorHistory)
                 ? mergedAdjustments.opacity
                 : item.opacity, // Sync top-level opacity for PreviewPlayer
           };
+          const changed = diffModifiedFields(item, nextItem);
+          return stampUserModifiedFields(
+            nextItem,
+            changed.length > 0 ? changed : ["adjustments"],
+          );
         });
 
       if (history?.handleVideoTrackUpdate) {
@@ -79,7 +89,12 @@ export function useMediaClipActions(state: StudioState, history?: EditorHistory)
         prev.map((item) => {
           if (!targetIds.has(item.id)) return item;
           if (isItemLayerLocked(item.layerId)) return item;
-          return { ...item, crop: newCrop };
+          const nextItem = { ...item, crop: newCrop };
+          const changed = diffModifiedFields(item, nextItem);
+          return stampUserModifiedFields(
+            nextItem,
+            changed.length > 0 ? changed : ["crop"],
+          );
         });
 
       if (history?.handleVideoTrackUpdate) {
@@ -91,6 +106,46 @@ export function useMediaClipActions(state: StudioState, history?: EditorHistory)
     [activeVideoId, selectedItemIds, isItemLayerLocked, history, setVideoTrackItems],
   );
 
+  const handleReplaceClipAsset = useCallback(
+    (id: string, nextUrl: string, isCommit: boolean = true) => {
+      if (!id || !nextUrl) return;
+      const updater = (prev: any[]) =>
+        prev.map((item) => {
+          if (item.id !== id || isItemLayerLocked(item.layerId)) return item;
+          const isAudio =
+            item.type === "audio" ||
+            item.type === "voice" ||
+            item.type === "music" ||
+            item.type === "sfx";
+          const nextItem = isAudio
+            ? {
+                ...item,
+                audioUrl: nextUrl,
+                url: nextUrl,
+              }
+            : {
+                ...item,
+                url: nextUrl,
+                content:
+                  item.type === "image" || item.type === "video"
+                    ? nextUrl
+                    : item.content,
+              };
+          const stampedFields = isAudio
+            ? ["audioUrl", "url"]
+            : ["url", "src", "mediaUrl", ...(item.type === "image" || item.type === "video" ? ["content"] : [])];
+          return stampUserModifiedFields(nextItem, stampedFields);
+        });
+
+      if (history?.handleVideoTrackUpdate) {
+        history.handleVideoTrackUpdate(updater, isCommit);
+      } else {
+        setVideoTrackItems(updater);
+      }
+    },
+    [history, isItemLayerLocked, setVideoTrackItems],
+  );
+
   // [Fix] Handle Metadata Update from PreviewPlayer (Duration Fix)
   const handleMediaMetaUpdate = useCallback(
     (id: string, meta: { w: number; h: number; dur?: number }) => {
@@ -100,16 +155,18 @@ export function useMediaClipActions(state: StudioState, history?: EditorHistory)
             // If duration from video is available
             if (meta.dur) {
               const currentDur = item.duration || 0;
+              const durationProtected = isElementUserProtected(item, "duration");
 
               // Logic:
               // 1. ALWAYS update sourceDuration so boundaries/clamps work
-              // 2. Only update the actual timeline `duration` if it's currently 0 (uninitialized)
-              // 3. Do NOT update `duration` if it's already smaller than `meta.dur` (means user trimmed or split it)
+              // 2. Respect user-edited duration if protected
+              // 3. Otherwise only update the actual timeline `duration` if uninitialized (0) or file is shorter
 
               const shouldUpdateTimelineDuration =
-                currentDur === 0 ||
-                (Math.abs(currentDur - meta.dur) > 0.2 &&
-                  currentDur > meta.dur); // Only shrink if file is actually shorter
+                !durationProtected &&
+                (currentDur === 0 ||
+                  (Math.abs(currentDur - meta.dur) > 0.2 &&
+                    currentDur > meta.dur)); // Only shrink if file is actually shorter
 
               console.log(
                 `[DEBUG_META] ID: ${id}, Type: ${item.type}, currentDur: ${currentDur}, meta.dur: ${meta.dur}, shouldUpdate: ${shouldUpdateTimelineDuration}`,
@@ -144,6 +201,7 @@ export function useMediaClipActions(state: StudioState, history?: EditorHistory)
     handleAssetsUpdated,
     handleUpdateAdjustments,
     handleUpdateCrop,
+    handleReplaceClipAsset,
     handleMediaMetaUpdate,
   };
 }

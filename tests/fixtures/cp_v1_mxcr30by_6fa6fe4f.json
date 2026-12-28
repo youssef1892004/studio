@@ -1,0 +1,2032 @@
+{
+  "title": "The Director Within",
+  "planId": "cp_v1_mxcr30by_6fa6fe4f",
+  "scenes": [
+    {
+      "title": "The Tangled Timeline",
+      "sceneId": "scene_01",
+      "objective": "Make the viewer feel the weight of old workflows through tactile, chaotic visuals",
+      "endTimeSec": 5,
+      "durationSec": 5,
+      "sceneNumber": 1,
+      "artDirection": {
+        "avoidMotifs": [
+          "isometric grids",
+          "terminal windows",
+          "dark telemetry cards",
+          "floating UI widgets",
+          "wireframe clouds"
+        ],
+        "focalSubject": "The chaotic interplay of film reels, film strips, and overlapping projected editing timelines on the cracked wall.",
+        "colorMoodShift": "Warm amber and crimson clash with deep charcoal shadows, establishing the hot, oppressive mood.",
+        "lightingDesign": "Single warm tungsten desk lamp as key light from left, creating harsh chiaroscuro shadows and amber rim highlights; deep black shadows swallow the background; subtle crimson gel from a practical light adds tension.",
+        "visualMetaphor": "The tangled physical and digital timelines become a visual cacophony, symbolizing the editor's fragmented mental state.",
+        "compositionRole": "hero_plate",
+        "negativeSpaceZone": "right",
+        "environmentSetting": "A cramped, dim analog editing suite at night with a wooden table overflowing with film reels, spliced celluloid strips, and a cracked concrete wall acting as a projection screen."
+      },
+      "startTimeSec": 0,
+      "narrativeRole": "Establish the antagonist: the physical and digital clutter of traditional editing",
+      "visualConcept": "A macro dolly into a cluttered analog editing table at night, where film reels, scattered frame strips, and overlapping projected timelines collide on a cracked wall, while dust motes drift in warm lamp light.",
+      "cameraMovement": {
+        "framing": "Medium close-up on table, then dolly toward the wall projection",
+        "intensity": "moderate",
+        "speedCurve": "Ease-in cubic",
+        "cameraStyle": "dolly_push",
+        "movementType": "Slow push-in with slight lateral drift",
+        "perspectiveTiltDeg": 3,
+        "motionPathDescription": "Camera starts at 1.2m distance, dollies forward to 0.6m over 5s while drifting right to reveal the projected timelines."
+      },
+      "requiredAssets": [
+        {
+          "role": "hero_subject",
+          "priority": "essential",
+          "assetKind": "video_footage",
+          "description": "Macro dolly footage of analog editing table clutter",
+          "searchKeywords": [
+            "analog editing table",
+            "film reel macro",
+            "tungsten lamp"
+          ],
+          "generationPrompt": "cinematic 9:16 close-up of a cluttered analog film editing table at night, single warm tungsten desk lamp casting harsh chiaroscuro shadows, scattered 35mm film strips, open brass film reels, small mechanical splicers, cracked concrete wall with overlapping translucent editing timeline projections in warm amber and crimson, dust motes floating in the light beam, shallow depth of field, gritty 35mm anamorphic lens flares, no text or logos, dark graphite and navy tones",
+          "visualStyleNotes": "Shallow depth of field, gritty 35mm anamorphic, warm tungsten, high contrast, no text or UI",
+          "assetRequirementId": "req_01",
+          "matchedUserAssetId": null
+        },
+        {
+          "role": "overlay",
+          "priority": "recommended",
+          "assetKind": "texture_overlay",
+          "description": "Subtle film grain and light leak texture overlay",
+          "searchKeywords": [
+            "film grain overlay",
+            "light leak texture"
+          ],
+          "generationPrompt": "subtle organic film grain and warm light leak texture overlay, no text, no logos",
+          "visualStyleNotes": "Organic, no text, adds tactile feel",
+          "assetRequirementId": "req_02",
+          "matchedUserAssetId": null
+        },
+        {
+          "role": "audio",
+          "priority": "essential",
+          "assetKind": "sfx",
+          "description": "Tense low rumble and film reel clicks",
+          "searchKeywords": [
+            "film reel click",
+            "low rumble"
+          ],
+          "visualStyleNotes": "",
+          "assetRequirementId": "req_03",
+          "matchedUserAssetId": null
+        }
+      ],
+      "layoutDecisions": {
+        "focalPoint": "The point where a film strip loop overlaps a projected timeline on the wall.",
+        "spatialZones": [
+          {
+            "role": "foreground macro film reel and film strips",
+            "zoneId": "z1",
+            "layerDepth": "foreground",
+            "boundsPercent": {
+              "x": 8,
+              "y": 20,
+              "width": 60,
+              "height": 50
+            },
+            "contentDescription": "Close-up of brass film reel and scattered 35mm film strips with visible grain and scratches"
+          },
+          {
+            "role": "midground desk clutter",
+            "zoneId": "z2",
+            "layerDepth": "midground",
+            "boundsPercent": {
+              "x": 10,
+              "y": 45,
+              "width": 70,
+              "height": 35
+            },
+            "contentDescription": "Miscellaneous editing tools, small splicers, and loose film loops catching lamp light"
+          },
+          {
+            "role": "background projected overlapping timelines",
+            "zoneId": "z3",
+            "layerDepth": "background",
+            "boundsPercent": {
+              "x": 30,
+              "y": 8,
+              "width": 55,
+              "height": 60
+            },
+            "contentDescription": "Cracked wall with overlapping translucent editing timeline projections in warm amber and crimson"
+          }
+        ],
+        "visualHierarchy": [
+          "1st read: the cluttered film reels and hands-free tabletop",
+          "2nd read: overlapping projected timelines on cracked wall"
+        ],
+        "negativeSpaceUsage": "Right third (x 70-92) remains dark and clean to hold floating dust motes and allow the eye to rest.",
+        "compositionApproach": "A dense left-weighted still life composition with a diagonal light shaft cutting across toward the upper right, leaving the right third as breathing negative space for dust and light falloff."
+      },
+      "layeringAndDepth": {
+        "layers": [
+          {
+            "zIndex": 1,
+            "layerName": "Background Wall Projections",
+            "layerRole": "context",
+            "treatment": "Slight motion blur, warm amber/crimson color grade",
+            "blendOrOpacityNote": "Opacity 70%"
+          },
+          {
+            "zIndex": 2,
+            "layerName": "Midground Desk Clutter",
+            "layerRole": "depth anchor",
+            "treatment": "Sharp focus falloff, high contrast",
+            "blendOrOpacityNote": "Normal"
+          },
+          {
+            "zIndex": 3,
+            "layerName": "Foreground Film Reel & Strips",
+            "layerRole": "tactile detail",
+            "treatment": "Macro sharpness, rim light",
+            "blendOrOpacityNote": "Normal"
+          },
+          {
+            "zIndex": 4,
+            "layerName": "Dust Motes & Light Shaft",
+            "layerRole": "atmosphere",
+            "treatment": "Volumetric light rays with particle field",
+            "blendOrOpacityNote": "Screen blend 30%"
+          }
+        ],
+        "depthStrategy": "Three physical planes: foreground macro elements, midground desk clutter, background wall projections, with atmospheric dust bridging front to back."
+      },
+      "transitionToNext": {
+        "type": "Match cut on motion blur",
+        "durationSec": 0.5,
+        "motivatedBy": "The editor's mounting anxiety as the clutter becomes overwhelming.",
+        "visualBridgeDescription": "The chaotic film strip motion blurs into a rapid vertical scroll of nested editing panels, matching the frantic energy."
+      },
+      "audioInstructions": {
+        "musicCue": {
+          "energyLevel": 6,
+          "roleInScene": "Tension builder",
+          "dynamicChange": "Rising intensity with low swell",
+          "instrumentationFocus": "Tense low percussion and detuned synth pads"
+        },
+        "narration": {
+          "pauseCues": [],
+          "hasVoiceover": false,
+          "spokenScript": "",
+          "pacingWpmTarget": 0,
+          "syncWithVisualCue": "",
+          "vocalDeliveryTone": ""
+        },
+        "soundEffects": [
+          {
+            "intensity": "medium",
+            "sonicPurpose": "Establish physical weight and analog texture",
+            "searchKeywords": [
+              "film reel click",
+              "mechanical rumble"
+            ],
+            "sfxDescription": "Low mechanical rumble with film reel clicking",
+            "cueTimeOffsetSec": 0.2
+          },
+          {
+            "intensity": "subtle",
+            "sonicPurpose": "Emphasize motion and transition",
+            "searchKeywords": [
+              "camera whoosh",
+              "air movement"
+            ],
+            "sfxDescription": "Subtle whoosh as camera drifts to wall",
+            "cueTimeOffsetSec": 3
+          }
+        ],
+        "audioTransitionNote": "Rumble swells and cuts out at the match cut into next scene's frantic scroll."
+      },
+      "creativeRationale": "This scene externalizes the editor's internal chaos through macro texture and oppressive warm light, using slow push-in to make the clutter feel inescapable and tactile.",
+      "textAndTypography": {
+        "subtext": {
+          "text": "",
+          "hierarchyRank": 2,
+          "placementNotes": ""
+        },
+        "headline": {
+          "text": "",
+          "emphasisWords": [],
+          "hierarchyRank": 1,
+          "placementNotes": "",
+          "visualTreatment": ""
+        },
+        "calloutElements": [],
+        "typographyDirection": {
+          "scaleContrast": "N/A",
+          "fontPairingMood": "None (text-free scene)",
+          "alignmentStrategy": "N/A",
+          "kineticTextBehavior": "N/A"
+        }
+      },
+      "animationInstructions": {
+        "timingBeats": [
+          {
+            "action": "Establish wide medium shot of table",
+            "target": "Camera",
+            "offsetSec": 0,
+            "easingFeel": "Smooth ease-in",
+            "durationSec": 1
+          },
+          {
+            "action": "Dolly forward while film strip flutters",
+            "target": "Camera & Film Strips",
+            "offsetSec": 1,
+            "easingFeel": "Building tension",
+            "durationSec": 2
+          },
+          {
+            "action": "Camera drifts right to focus on overlapping timelines",
+            "target": "Wall Projections",
+            "offsetSec": 3,
+            "easingFeel": "Accelerating",
+            "durationSec": 2
+          }
+        ],
+        "motionTiming": "0-1s: establish table; 1-3s: dolly into clutter; 3-5s: drift right to wall projections.",
+        "audioSyncNotes": "Film reel clicks sync with subtle jumps of film strips; low rumble swells as camera approaches wall.",
+        "easingStrategy": "Slow ease-in for dolly, slight ease-out for drift.",
+        "secondaryMotion": "Dust motes float upward in the lamp beam; a loose film strip sways gently.",
+        "finalVisualState": "Extreme close-up on a film frame overlapping a projection, filling frame with amber/crimson chaos and grain.",
+        "motionPrimitives": [
+          {
+            "direction": "left_to_right",
+            "intensity": 0.6,
+            "primitive": "volumetric_light_rays",
+            "layerDepth": "overlay",
+            "description": "Warm lamp beam cuts across upper right, catching dust motes."
+          },
+          {
+            "direction": "upward",
+            "intensity": 0.3,
+            "primitive": "particle_field",
+            "layerDepth": "foreground",
+            "description": "Restrained dust motes drifting upward in the light beam."
+          }
+        ],
+        "initialVisualState": "Dark table with film reels barely visible, warm lamp glow from left, faint projections on wall.",
+        "choreographyConcept": "Tactile tension builds through slow forward motion and subtle pan, while projected timeline elements flicker and dust drifts, making the clutter feel alive and oppressive.",
+        "mainSubjectMovement": "The film strips and reel edges catch light and vibrate subtly as camera approaches; projected timelines shift slightly and overlap more.",
+        "continuousMotionNotes": "Dust motes and light shaft remain in continuous subtle motion; projected timelines flicker at low frequency."
+      }
+    },
+    {
+      "title": "The Weight of Every Second",
+      "sceneId": "scene_02",
+      "objective": "Show the editor's frantic attempts and the accelerating clock to evoke anxiety",
+      "endTimeSec": 10,
+      "durationSec": 5,
+      "sceneNumber": 2,
+      "artDirection": {
+        "avoidMotifs": [
+          "isometric grids",
+          "static dashboards",
+          "terminal windows",
+          "dark telemetry cards",
+          "floating UI widgets"
+        ],
+        "focalSubject": "The editor's hands in frantic motion against the blurred clock face.",
+        "colorMoodShift": "Warm amber and crimson intensify with pulsing white flashes; slight desaturation at edges to focus on central action.",
+        "lightingDesign": "Harsh strobing tungsten key from above, deep crimson rim light, high contrast with sudden flashes; clock face emits cold white glare that pulses with each tick.",
+        "visualMetaphor": "The clock hands become a spinning cage around the editor, representing time pressure squeezing creative freedom.",
+        "compositionRole": "split_editorial",
+        "negativeSpaceZone": "top",
+        "environmentSetting": "A dark, cavernous editing suite where the editor's desk is dwarfed by a massive analog clock face projected/physically looming behind."
+      },
+      "startTimeSec": 5,
+      "narrativeRole": "Escalate tension: time pressure magnifies the struggle",
+      "visualConcept": "A frantic high-angle shot of an editor's hands scrolling through an infinite vertical stack of nested editing panels while a giant clock face behind accelerates into a blur.",
+      "cameraMovement": {
+        "framing": "High angle medium shot, then whip-pan to clock, then back to hands",
+        "intensity": "dynamic",
+        "speedCurve": "Ease-out with jitter",
+        "cameraStyle": "handheld_tension",
+        "movementType": "Handheld with quick whip-pans and sudden reframes",
+        "perspectiveTiltDeg": 7,
+        "motionPathDescription": "Camera starts on hands, quickly pans up to clock, then snaps back down to a different area of hands, repeating with increasing speed."
+      },
+      "requiredAssets": [
+        {
+          "role": "hero_subject",
+          "priority": "essential",
+          "assetKind": "video_footage",
+          "description": "Frantic hands scrolling infinite timeline panels",
+          "searchKeywords": [
+            "editor hands",
+            "frantic scrolling",
+            "editing panels"
+          ],
+          "generationPrompt": "cinematic 9:16 high angle shot of stressed editor's hands scrolling frantically through an infinite vertical stack of dark nested editing panels with muted color wheels, motion blur on hand movements, giant analog clock face behind accelerating with spinning hands forming a blur, harsh tungsten lighting with crimson rim, high contrast deep shadows, gritty texture, no readable text or UI labels, no logos",
+          "visualStyleNotes": "High angle, motion blur on hands, harsh tungsten with crimson rim, no readable text or UI labels",
+          "assetRequirementId": "req_01",
+          "matchedUserAssetId": null
+        },
+        {
+          "role": "background",
+          "priority": "essential",
+          "assetKind": "still_image",
+          "description": "Giant accelerating clock face",
+          "searchKeywords": [
+            "giant clock face",
+            "analog clock blur"
+          ],
+          "generationPrompt": "cinematic giant analog clock face looming in dark background, hands spinning into blur, cold white glare pulsing, no text, no logos",
+          "visualStyleNotes": "Looming in dark, hands blurring, cold white glare, no text",
+          "assetRequirementId": "req_02",
+          "matchedUserAssetId": null
+        },
+        {
+          "role": "audio",
+          "priority": "essential",
+          "assetKind": "sfx",
+          "description": "Ticking turning into rapid clicking",
+          "searchKeywords": [
+            "clock ticking",
+            "rapid clicking"
+          ],
+          "visualStyleNotes": "",
+          "assetRequirementId": "req_03",
+          "matchedUserAssetId": null
+        }
+      ],
+      "layoutDecisions": {
+        "focalPoint": "The point where the editor's index finger scrolls rapidly on a muted color wheel panel.",
+        "spatialZones": [
+          {
+            "role": "foreground hands",
+            "zoneId": "z1",
+            "layerDepth": "foreground",
+            "boundsPercent": {
+              "x": 10,
+              "y": 55,
+              "width": 80,
+              "height": 35
+            },
+            "contentDescription": "Editor's hands in macro detail scrolling frantically, motion blur on fingers"
+          },
+          {
+            "role": "midground nested panels scroll",
+            "zoneId": "z2",
+            "layerDepth": "midground",
+            "boundsPercent": {
+              "x": 15,
+              "y": 30,
+              "width": 70,
+              "height": 40
+            },
+            "contentDescription": "Vertical stack of dark nested editing panels with muted color wheels streaming downward"
+          },
+          {
+            "role": "background clock face",
+            "zoneId": "z3",
+            "layerDepth": "background",
+            "boundsPercent": {
+              "x": 30,
+              "y": 8,
+              "width": 40,
+              "height": 45
+            },
+            "contentDescription": "Giant analog clock face with hands accelerating into a blur, pulsing white glare"
+          }
+        ],
+        "visualHierarchy": [
+          "1st read: hands scrolling nested panels",
+          "2nd read: accelerating clock face behind"
+        ],
+        "negativeSpaceUsage": "Top strip (y 8-15) and gaps between hands and clock allow motion blur streaks to create a sense of speed.",
+        "compositionApproach": "A two-plane tension composition: lower two-thirds occupied by hands and scrolling panels, upper third reserved for the massive clock face, with negative space between them for kinetic energy streaks."
+      },
+      "layeringAndDepth": {
+        "layers": [
+          {
+            "zIndex": 1,
+            "layerName": "Background Clock Face",
+            "layerRole": "temporal pressure",
+            "treatment": "Slightly blurred, pulsing white glare",
+            "blendOrOpacityNote": "Normal"
+          },
+          {
+            "zIndex": 2,
+            "layerName": "Midground Scrolling Panels",
+            "layerRole": "digital clutter",
+            "treatment": "Sharp but moving, high contrast",
+            "blendOrOpacityNote": "Normal"
+          },
+          {
+            "zIndex": 3,
+            "layerName": "Foreground Hands",
+            "layerRole": "human struggle",
+            "treatment": "Macro sharpness, motion blur",
+            "blendOrOpacityNote": "Normal"
+          },
+          {
+            "zIndex": 4,
+            "layerName": "Motion Blur Streaks",
+            "layerRole": "kinetic energy",
+            "treatment": "Semi-transparent streaks",
+            "blendOrOpacityNote": "Screen blend 20%"
+          }
+        ],
+        "depthStrategy": "Foreground hands and screens, midground scrolling panels, background clock, with motion blur streaks connecting layers."
+      },
+      "transitionToNext": {
+        "type": "Smash cut to black",
+        "durationSec": 0.3,
+        "motivatedBy": "The editor surrenders, releasing tension.",
+        "visualBridgeDescription": "The chaos collapses into a single frame of black as all motion halts abruptly, leaving only a faint afterimage of cyan."
+      },
+      "audioInstructions": {
+        "musicCue": {
+          "energyLevel": 8,
+          "roleInScene": "Peak tension",
+          "dynamicChange": "Crescendo into abrupt cutoff",
+          "instrumentationFocus": "Pounding percussion, staccato strings, rising synth alarm"
+        },
+        "narration": {
+          "pauseCues": [],
+          "hasVoiceover": false,
+          "spokenScript": "",
+          "pacingWpmTarget": 0,
+          "syncWithVisualCue": "",
+          "vocalDeliveryTone": ""
+        },
+        "soundEffects": [
+          {
+            "intensity": "medium",
+            "sonicPurpose": "Anchor time pressure",
+            "searchKeywords": [
+              "clock ticking",
+              "tick tock"
+            ],
+            "sfxDescription": "Ticking clock",
+            "cueTimeOffsetSec": 0.3
+          },
+          {
+            "intensity": "prominent",
+            "sonicPurpose": "Escalate panic",
+            "searchKeywords": [
+              "rapid clicking",
+              "fast whoosh"
+            ],
+            "sfxDescription": "Rapid clicking and whooshes",
+            "cueTimeOffsetSec": 2.5
+          }
+        ],
+        "audioTransitionNote": "All sound cuts to silence at the end, creating a vacuum for next scene's breath."
+      },
+      "creativeRationale": "By layering frantic hand movements with an accelerating clock visually and sonically, the scene makes time pressure visceral, using handheld chaos to disorient.",
+      "textAndTypography": {
+        "subtext": {
+          "text": "",
+          "hierarchyRank": 2,
+          "placementNotes": ""
+        },
+        "headline": {
+          "text": "",
+          "emphasisWords": [],
+          "hierarchyRank": 1,
+          "placementNotes": "",
+          "visualTreatment": ""
+        },
+        "calloutElements": [],
+        "typographyDirection": {
+          "scaleContrast": "N/A",
+          "fontPairingMood": "None (text-free scene)",
+          "alignmentStrategy": "N/A",
+          "kineticTextBehavior": "N/A"
+        }
+      },
+      "animationInstructions": {
+        "timingBeats": [
+          {
+            "action": "Establish normal clock tick and hand hover",
+            "target": "Clock & Hands",
+            "offsetSec": 0,
+            "easingFeel": "Steady",
+            "durationSec": 1
+          },
+          {
+            "action": "Hands scroll faster, panels stream",
+            "target": "Hands & Panels",
+            "offsetSec": 1,
+            "easingFeel": "Accelerating",
+            "durationSec": 2
+          },
+          {
+            "action": "Clock hands blur, camera whip-pans, chaos",
+            "target": "Clock & Hands",
+            "offsetSec": 3,
+            "easingFeel": "Frantic",
+            "durationSec": 2
+          }
+        ],
+        "motionTiming": "0-1s: slow ticking; 1-3s: hands scroll faster, clock speeds up; 3-5s: all elements blur into chaos.",
+        "audioSyncNotes": "Ticking sound accelerates in sync with clock hand motion; whooshes on whip-pans.",
+        "easingStrategy": "Rapid ease-out, jittery handheld.",
+        "secondaryMotion": "Nested panels slide and jitter; motion blur streaks follow hand paths.",
+        "finalVisualState": "Hands become a blur over panels, clock hands completely invisible, only circular white streaks remain.",
+        "motionPrimitives": [
+          {
+            "direction": "downward",
+            "intensity": 0.8,
+            "primitive": "data_streams",
+            "layerDepth": "midground",
+            "description": "Nested panels stream downward in a continuous blur."
+          },
+          {
+            "direction": "radial",
+            "intensity": 0.7,
+            "primitive": "heat_stress_pulse",
+            "layerDepth": "background",
+            "description": "Clock face emits radial white pulses with each tick, increasing frequency."
+          }
+        ],
+        "initialVisualState": "Hands hovering over nested panels, clock ticking normally.",
+        "choreographyConcept": "Frantic, escalating energy through rapid cuts and continuous motion, syncing hand scrolls with accelerating clock ticks.",
+        "mainSubjectMovement": "Hands scroll vertically with blur, fingers tap rapidly; clock hands accelerate from normal to blur over 5s.",
+        "continuousMotionNotes": "Panel scroll and clock acceleration are continuous and sync with audio tempo."
+      }
+    },
+    {
+      "title": "The Pause Before Creation",
+      "sceneId": "scene_03",
+      "objective": "Create a breath and introduce a mysterious, hopeful element (the seed)",
+      "endTimeSec": 15,
+      "durationSec": 5,
+      "sceneNumber": 3,
+      "artDirection": {
+        "avoidMotifs": [
+          "isometric grids",
+          "terminal windows",
+          "dark telemetry cards",
+          "floating UI widgets",
+          "particle confetti"
+        ],
+        "focalSubject": "The cyan seed of light hovering between the editor's open palms.",
+        "colorMoodShift": "Desaturated near-monochrome with a single cyan pulse, shifting from the hot amber/crimson into a cool, hopeful cyan.",
+        "lightingDesign": "Soft cyan volumetric light from the seed, gentle falloff, near-monochrome shadows; a single cool rim light separates the hands from the background.",
+        "visualMetaphor": "The glowing seed represents the nascent AI director, a tiny point of intelligent potential emerging from total surrender.",
+        "compositionRole": "kinetic_statement",
+        "negativeSpaceZone": "center",
+        "environmentSetting": "A now dark, empty editing suite where all monitors have gone black, leaving only a faint ambient outline; the editor's hands are visible in silhouette, open and relaxed."
+      },
+      "startTimeSec": 10,
+      "narrativeRole": "Turn the narrative: a moment of surrender opens space for something new",
+      "visualConcept": "The chaos halts as the editor's hands release, and a single glowing cyan seed of light hovers in the dark, with all screens fading to black except a subtle pulse of the same hue.",
+      "cameraMovement": {
+        "framing": "Medium close-up on hands and seed from slightly below, then orbit right while pulling back slightly",
+        "intensity": "subtle",
+        "speedCurve": "Smooth ease-in-out",
+        "cameraStyle": "orbital_shift",
+        "movementType": "Slow orbital drift around the seed",
+        "perspectiveTiltDeg": 0,
+        "motionPathDescription": "Camera starts at eye level, slightly below, orbits clockwise 15 degrees over 5s while slowly dollying back to reveal more darkness."
+      },
+      "requiredAssets": [
+        {
+          "role": "hero_subject",
+          "priority": "essential",
+          "assetKind": "video_footage",
+          "description": "Slow-motion release of hands and seed appear",
+          "searchKeywords": [
+            "hands releasing",
+            "glowing seed",
+            "cyan light"
+          ],
+          "generationPrompt": "cinematic 9:16 slow-motion shot of editor's hands releasing tension, fingers opening from a clenched position, a single glowing cyan seed of light hovering in dark negative space between palms, all screens in background fading to black except subtle cyan pulse, soft volumetric light, clean 85mm portrait bokeh, near-monochrome scene with cyan accent, no text, no logos",
+          "visualStyleNotes": "Soft cyan volumetric light, clean 85mm bokeh, near-monochrome, no text or logos",
+          "assetRequirementId": "req_01",
+          "matchedUserAssetId": null
+        },
+        {
+          "role": "overlay",
+          "priority": "optional",
+          "assetKind": "texture_overlay",
+          "description": "Subtle atmospheric haze",
+          "searchKeywords": [
+            "atmospheric haze",
+            "cyan glow"
+          ],
+          "visualStyleNotes": "Soft, minimal, no text",
+          "assetRequirementId": "req_02",
+          "matchedUserAssetId": null
+        },
+        {
+          "role": "audio",
+          "priority": "essential",
+          "assetKind": "sfx",
+          "description": "Soft whoosh and silence",
+          "searchKeywords": [
+            "soft whoosh",
+            "air release"
+          ],
+          "visualStyleNotes": "",
+          "assetRequirementId": "req_03",
+          "matchedUserAssetId": null
+        }
+      ],
+      "layoutDecisions": {
+        "focalPoint": "The seed's core pulse.",
+        "spatialZones": [
+          {
+            "role": "foreground hands",
+            "zoneId": "z1",
+            "layerDepth": "foreground",
+            "boundsPercent": {
+              "x": 20,
+              "y": 60,
+              "width": 60,
+              "height": 30
+            },
+            "contentDescription": "Open, relaxed hands in silhouette, fingers gently curved upward"
+          },
+          {
+            "role": "midground seed",
+            "zoneId": "z2",
+            "layerDepth": "midground",
+            "boundsPercent": {
+              "x": 45,
+              "y": 40,
+              "width": 10,
+              "height": 10
+            },
+            "contentDescription": "Single glowing cyan seed of light, softly pulsing"
+          },
+          {
+            "role": "background black monitors",
+            "zoneId": "z3",
+            "layerDepth": "background",
+            "boundsPercent": {
+              "x": 8,
+              "y": 8,
+              "width": 84,
+              "height": 84
+            },
+            "contentDescription": "All screens faded to black with faint ambient outlines"
+          }
+        ],
+        "visualHierarchy": [
+          "1st read: glowing seed",
+          "2nd read: open hands silhouette"
+        ],
+        "negativeSpaceUsage": "Large central dark field around the seed (x 20-80, y 10-70) amplifies isolation and focus.",
+        "compositionApproach": "A centered radial composition with the seed at the exact center, surrounded by generous dark negative space, hands curving up from bottom to cradle it, all monitors black."
+      },
+      "layeringAndDepth": {
+        "layers": [
+          {
+            "zIndex": 1,
+            "layerName": "Background Black Monitors",
+            "layerRole": "void",
+            "treatment": "Very dark, slight cyan residue",
+            "blendOrOpacityNote": "Opacity 90%"
+          },
+          {
+            "zIndex": 2,
+            "layerName": "Midground Seed",
+            "layerRole": "focal point",
+            "treatment": "Sharp, glowing, pulsing",
+            "blendOrOpacityNote": "Normal"
+          },
+          {
+            "zIndex": 3,
+            "layerName": "Foreground Hands",
+            "layerRole": "surrender",
+            "treatment": "Soft focus, cool rim light",
+            "blendOrOpacityNote": "Normal"
+          },
+          {
+            "zIndex": 4,
+            "layerName": "Cyan Glow Haze",
+            "layerRole": "atmosphere",
+            "treatment": "Volumetric rays, subtle",
+            "blendOrOpacityNote": "Screen blend 25%"
+          }
+        ],
+        "depthStrategy": "Deep focus on seed with background monitors fading; hands slightly soft in foreground."
+      },
+      "transitionToNext": {
+        "type": "Dissolve into next scene's environment",
+        "durationSec": 0.5,
+        "motivatedBy": "The seed's potential begins to unfold.",
+        "visualBridgeDescription": "The cyan seed grows slightly brighter and its glow expands, washing out the frame to transition into the next scene's cool cyan/violet world."
+      },
+      "audioInstructions": {
+        "musicCue": {
+          "energyLevel": 3,
+          "roleInScene": "Release and wonder",
+          "dynamicChange": "Low swell then level",
+          "instrumentationFocus": "Ambient pad with soft piano and distant electronic shimmer"
+        },
+        "narration": {
+          "pauseCues": [],
+          "hasVoiceover": false,
+          "spokenScript": "",
+          "pacingWpmTarget": 0,
+          "syncWithVisualCue": "",
+          "vocalDeliveryTone": ""
+        },
+        "soundEffects": [
+          {
+            "intensity": "subtle",
+            "sonicPurpose": "Mark release of tension",
+            "searchKeywords": [
+              "soft whoosh",
+              "air release"
+            ],
+            "sfxDescription": "Soft whoosh as hands open",
+            "cueTimeOffsetSec": 0.3
+          },
+          {
+            "intensity": "subtle",
+            "sonicPurpose": "Introduce wonder",
+            "searchKeywords": [
+              "soft shimmer",
+              "light pulse"
+            ],
+            "sfxDescription": "Faint shimmer as seed pulses",
+            "cueTimeOffsetSec": 2
+          }
+        ],
+        "audioTransitionNote": "Music transitions from high tension to ambient, with a breath of silence before the pad enters."
+      },
+      "creativeRationale": "This scene intentionally removes all chaos, using negative space, slow motion, and a single cyan point of light to create a meditative pivot, preparing the viewer for the AI director's introduction.",
+      "textAndTypography": {
+        "subtext": {
+          "text": "",
+          "hierarchyRank": 2,
+          "placementNotes": ""
+        },
+        "headline": {
+          "text": "",
+          "emphasisWords": [],
+          "hierarchyRank": 1,
+          "placementNotes": "",
+          "visualTreatment": ""
+        },
+        "calloutElements": [],
+        "typographyDirection": {
+          "scaleContrast": "N/A",
+          "fontPairingMood": "None (text-free scene)",
+          "alignmentStrategy": "N/A",
+          "kineticTextBehavior": "N/A"
+        }
+      },
+      "animationInstructions": {
+        "timingBeats": [
+          {
+            "action": "Hands unclench and rotate palms upward",
+            "target": "Hands",
+            "offsetSec": 0,
+            "easingFeel": "Gentle release",
+            "durationSec": 1.5
+          },
+          {
+            "action": "All monitors fade to black",
+            "target": "Screens",
+            "offsetSec": 1.5,
+            "easingFeel": "Smooth fade",
+            "durationSec": 1.5
+          },
+          {
+            "action": "Seed pulses and camera orbits",
+            "target": "Seed",
+            "offsetSec": 3,
+            "easingFeel": "Calm steady",
+            "durationSec": 2
+          }
+        ],
+        "motionTiming": "0-1.5s: hands release; 1.5-3s: screens fade; 3-5s: seed pulse and orbit.",
+        "audioSyncNotes": "Silence until soft whoosh as hands open; low ambient pad swells subtly.",
+        "easingStrategy": "Slow ease-out for hands, gentle sine pulse for seed.",
+        "secondaryMotion": "All monitors fade to black with a subtle cyan glow residue; dust particles settle.",
+        "finalVisualState": "Seed hovers alone in darkness with hands as soft foreground silhouette, pulsing calmly.",
+        "motionPrimitives": [
+          {
+            "direction": "radial",
+            "intensity": 0.4,
+            "primitive": "volumetric_light_rays",
+            "layerDepth": "overlay",
+            "description": "Soft cyan light rays emanate from seed, illuminating dust."
+          },
+          {
+            "direction": "inward",
+            "intensity": 0.2,
+            "primitive": "particle_field",
+            "layerDepth": "midground",
+            "description": "Tiny micro dust particles drift toward the seed, suggesting gathering intelligence."
+          }
+        ],
+        "initialVisualState": "Hands clenched over desk, faint chaotic afterimages blink out.",
+        "choreographyConcept": "A meditative pause: hands unclench, seed pulses gently, all screens fade to black, leaving silence.",
+        "mainSubjectMovement": "Hands slowly open and relax, revealing the seed between palms; seed pulses with soft cyan light.",
+        "continuousMotionNotes": "Seed maintains a slow breathing pulse at 0.5Hz; dust particles drift inward continuously."
+      }
+    },
+    {
+      "title": "The AI Director Awakens",
+      "sceneId": "scene_04",
+      "objective": "Visualize Muejam's core promise: AI orchestrates your ideas into professional videos",
+      "endTimeSec": 20,
+      "durationSec": 5,
+      "sceneNumber": 4,
+      "artDirection": {
+        "avoidMotifs": [
+          "isometric grids",
+          "terminal windows",
+          "dark telemetry cards",
+          "confetti",
+          "static wireframe clouds"
+        ],
+        "focalSubject": "The ethereal humanoid conductor with flowing data streams",
+        "colorMoodShift": "Scene 4 introduces cool cyan and violet over the previous near-monochrome, with subtle warm amber accents on the conductor's core.",
+        "lightingDesign": "Cool cyan-violet key light from the conductor's hand, soft volumetric rays from above, low ambient fill, and no hard shadows; high contrast only on the conductor's silhouette.",
+        "visualMetaphor": "The AI as a calm conductor turning chaotic fragments into a symphony of aligned light, representing intelligent orchestration.",
+        "compositionRole": "product_showcase",
+        "negativeSpaceZone": "left",
+        "environmentSetting": "A dark, infinite studio void with a floating stage of reflective black glass; distant vertical light strips suggest a futuristic editing suite without walls."
+      },
+      "startTimeSec": 15,
+      "narrativeRole": "Reveal the solution: AI as an elegant conductor",
+      "visualConcept": "An ethereal humanoid conductor made of flowing data streams and neural networks waves its hand, causing fragmented clips to snap into a harmonious grid of light around it.",
+      "cameraMovement": {
+        "framing": "Medium close-up on conductor's torso and hand, slight low angle",
+        "intensity": "subtle",
+        "speedCurve": "Ease-in-out with sustained drift",
+        "cameraStyle": "orbital_shift",
+        "movementType": "Slow orbital push",
+        "perspectiveTiltDeg": 8,
+        "motionPathDescription": "Drifts from left to right in a wide arc while pushing inward from 35mm to 50mm feel"
+      },
+      "requiredAssets": [
+        {
+          "role": "hero_subject",
+          "priority": "essential",
+          "assetKind": "video_footage",
+          "description": "Ethereal humanoid conductor made of flowing data streams and neural networks, waving hand to orchestrate clips",
+          "searchKeywords": [
+            "ethereal conductor",
+            "data humanoid",
+            "neural network body",
+            "flowing light streams",
+            "dark background"
+          ],
+          "generationPrompt": "",
+          "visualStyleNotes": "Silhouette with glowing cyan-violet edges, transparent body revealing flowing particles, no facial features, elegant motion",
+          "assetRequirementId": "req_01",
+          "matchedUserAssetId": ""
+        },
+        {
+          "role": "overlay",
+          "priority": "essential",
+          "assetKind": "motion_graphic_primitive",
+          "description": "Flowing particle data streams and neural network paths that form the conductor's body and light spokes",
+          "searchKeywords": [
+            "data streams",
+            "particle flow",
+            "neural paths",
+            "cyan violet",
+            "light spokes"
+          ],
+          "generationPrompt": "",
+          "visualStyleNotes": "Cyan and violet particles flowing inward, no text, no UI, layer above background",
+          "assetRequirementId": "req_02",
+          "matchedUserAssetId": ""
+        },
+        {
+          "role": "overlay",
+          "priority": "recommended",
+          "assetKind": "texture_overlay",
+          "description": "Subtle film grain and glass reflection texture to add depth to the dark void",
+          "searchKeywords": [
+            "film grain",
+            "glass reflection",
+            "dark texture",
+            "subtle overlay"
+          ],
+          "generationPrompt": "",
+          "visualStyleNotes": "Fine grain, very subtle, no text or patterns",
+          "assetRequirementId": "req_03",
+          "matchedUserAssetId": ""
+        },
+        {
+          "role": "audio",
+          "priority": "essential",
+          "assetKind": "sfx",
+          "description": "Soft whoosh and shimmer as conductor waves and clips lock",
+          "searchKeywords": [
+            "airy whoosh",
+            "ethereal materialize",
+            "soft shimmer",
+            "metallic click"
+          ],
+          "generationPrompt": "",
+          "visualStyleNotes": "",
+          "assetRequirementId": "req_04",
+          "matchedUserAssetId": ""
+        }
+      ],
+      "layoutDecisions": {
+        "focalPoint": "The conductor's raised hand at the upper right intersection of the rule of thirds",
+        "spatialZones": [
+          {
+            "role": "focal_subject",
+            "zoneId": "z1",
+            "layerDepth": "midground",
+            "boundsPercent": {
+              "x": 55,
+              "y": 20,
+              "width": 30,
+              "height": 60
+            },
+            "contentDescription": "Ethereal humanoid conductor with flowing data streams, hand raised"
+          },
+          {
+            "role": "emerging_grid",
+            "zoneId": "z2",
+            "layerDepth": "background",
+            "boundsPercent": {
+              "x": 8,
+              "y": 8,
+              "width": 50,
+              "height": 84
+            },
+            "contentDescription": "Harmonious grid of light forming behind the conductor"
+          },
+          {
+            "role": "negative_space_zone",
+            "zoneId": "z3",
+            "layerDepth": "foreground",
+            "boundsPercent": {
+              "x": 10,
+              "y": 70,
+              "width": 30,
+              "height": 20
+            },
+            "contentDescription": "Open dark void for breathing room and optional text later"
+          }
+        ],
+        "visualHierarchy": [
+          "1st read: glowing conductor hand and data streams",
+          "2nd read: harmonious grid of light assembling behind the conductor"
+        ],
+        "negativeSpaceUsage": "Left third kept intentionally dark and uncluttered to let the conductor's motion breathe and allow for future lower-third text if needed.",
+        "compositionApproach": "conductor_portrait_with_light_spokes"
+      },
+      "layeringAndDepth": {
+        "layers": [
+          {
+            "zIndex": 1,
+            "layerName": "background_grid",
+            "layerRole": "emerging light grid",
+            "treatment": "Soft glowing nodes and connecting lines, blurred at edges",
+            "blendOrOpacityNote": "70% opacity, screen blend"
+          },
+          {
+            "zIndex": 2,
+            "layerName": "conductor",
+            "layerRole": "focal subject",
+            "treatment": "Ethereal humanoid silhouette with flowing data streams",
+            "blendOrOpacityNote": "100% opacity, normal blend with slight glow"
+          },
+          {
+            "zIndex": 3,
+            "layerName": "data_streams_overlay",
+            "layerRole": "motion accents",
+            "treatment": "Flying particles and light streaks around conductor",
+            "blendOrOpacityNote": "60% opacity, additive blend"
+          },
+          {
+            "zIndex": 4,
+            "layerName": "grain_overlay",
+            "layerRole": "texture",
+            "treatment": "Fine film grain",
+            "blendOrOpacityNote": "20% opacity, overlay blend"
+          },
+          {
+            "zIndex": 5,
+            "layerName": "foreground_vignette",
+            "layerRole": "negative space framing",
+            "treatment": "Dark foreground blur on left third",
+            "blendOrOpacityNote": "80% opacity, multiply blend"
+          }
+        ],
+        "depthStrategy": "Three depth planes: background grid, midground conductor, foreground dark negative space with subtle grain."
+      },
+      "transitionToNext": {
+        "type": "match_cut_on_hand_gesture",
+        "durationSec": 0.8,
+        "motivatedBy": "The orchestration gesture becomes the human interaction, linking AI and user.",
+        "visualBridgeDescription": "The conductor's hand completes its wave and transitions into a human hand tapping a phone screen in the next scene, matched by similar motion path and cyan-violet light."
+      },
+      "audioInstructions": {
+        "musicCue": {
+          "energyLevel": 6,
+          "roleInScene": "Uplifting electronic orchestral with ambient pads",
+          "dynamicChange": "Builds from subtle to medium intensity as grid locks.",
+          "instrumentationFocus": "Synth pads, soft strings, pulsing bass"
+        },
+        "narration": {
+          "pauseCues": [],
+          "hasVoiceover": false,
+          "spokenScript": "",
+          "pacingWpmTarget": 0,
+          "syncWithVisualCue": "",
+          "vocalDeliveryTone": ""
+        },
+        "soundEffects": [
+          {
+            "intensity": "subtle",
+            "sonicPurpose": "Emphasize emergence",
+            "searchKeywords": [
+              "airy whoosh",
+              "ethereal materialize",
+              "soft shimmer"
+            ],
+            "sfxDescription": "Sustained airy whoosh as conductor materializes",
+            "cueTimeOffsetSec": 0.5
+          },
+          {
+            "intensity": "medium",
+            "sonicPurpose": "Reinforce order",
+            "searchKeywords": [
+              "metallic click",
+              "soft lock",
+              "digital snap"
+            ],
+            "sfxDescription": "Series of soft metallic clicks as clips lock into grid",
+            "cueTimeOffsetSec": 2
+          },
+          {
+            "intensity": "subtle",
+            "sonicPurpose": "Emotional payoff",
+            "searchKeywords": [
+              "harmonic swell",
+              "warm synth pad",
+              "uplifting rise"
+            ],
+            "sfxDescription": "Warm harmonic swell as light rays expand",
+            "cueTimeOffsetSec": 3.8
+          }
+        ],
+        "audioTransitionNote": "Reverb tail of whoosh carries into next scene's phone tap."
+      },
+      "creativeRationale": "Scene 4 establishes the AI director as an elegant conductor, using cool cyan-violet to signify intelligence and calm, while the grid formation visually embodies orchestration without relying on UI dashboards.",
+      "textAndTypography": {
+        "subtext": {
+          "text": "",
+          "hierarchyRank": 2,
+          "placementNotes": ""
+        },
+        "headline": {
+          "text": "",
+          "emphasisWords": [],
+          "hierarchyRank": 1,
+          "placementNotes": "",
+          "visualTreatment": ""
+        },
+        "calloutElements": [],
+        "typographyDirection": {
+          "scaleContrast": "Not applicable",
+          "fontPairingMood": "Neutral, no text needed",
+          "alignmentStrategy": "Not applicable",
+          "kineticTextBehavior": "Not applicable"
+        }
+      },
+      "animationInstructions": {
+        "timingBeats": [
+          {
+            "action": "materialize from streams",
+            "target": "conductor",
+            "offsetSec": 0,
+            "easingFeel": "ease-out",
+            "durationSec": 1
+          },
+          {
+            "action": "snap into grid positions",
+            "target": "clip fragments",
+            "offsetSec": 1,
+            "easingFeel": "ease-out back",
+            "durationSec": 2
+          },
+          {
+            "action": "expand and stabilize",
+            "target": "light rays",
+            "offsetSec": 3.5,
+            "easingFeel": "ease-in-out",
+            "durationSec": 1.5
+          }
+        ],
+        "motionTiming": "Hand wave at 0.5s, first snap at 1.0s, grid completes at 3.5s, stabilize by 4.5s.",
+        "audioSyncNotes": "Whoosh at hand wave, shimmer at each clip lock, music swells to uplifting electronic.",
+        "easingStrategy": "Snappy ease-out for clip locks, smooth sine for conductor motion.",
+        "secondaryMotion": "Fragmented clips pulse and lock into grid; light spokes extend from conductor's hand to grid nodes.",
+        "finalVisualState": "Orderly grid of luminous clips floats behind conductor, with conductor smiling faintly and light rays stabilizing.",
+        "motionPrimitives": [
+          {
+            "direction": "inward",
+            "intensity": 7,
+            "primitive": "data_streams",
+            "layerDepth": "midground",
+            "description": "Narrow streams of light flow into the conductor's silhouette from the dark edges, forming the body."
+          },
+          {
+            "direction": "outward",
+            "intensity": 5,
+            "primitive": "volumetric_light_rays",
+            "layerDepth": "background",
+            "description": "Soft radial light rays emanate from the conductor's core after the final wave."
+          }
+        ],
+        "initialVisualState": "Dark void with faint scattered clip fragments floating randomly.",
+        "choreographyConcept": "The conductor's hand sweeps left to right, and each wave snaps a floating clip fragment into a precise position within a luminous grid.",
+        "mainSubjectMovement": "Conductor materializes from data streams, raises hand, then waves laterally to orchestrate alignment.",
+        "continuousMotionNotes": "Conductor's data body flows continuously with subtle undulation even when grid is stable."
+      }
+    },
+    {
+      "title": "Ideas Materialize",
+      "sceneId": "scene_05",
+      "objective": "Show the simplicity of using Muejam and the tangible result",
+      "endTimeSec": 25,
+      "durationSec": 5,
+      "sceneNumber": 5,
+      "artDirection": {
+        "avoidMotifs": [
+          "static UI screens",
+          "floating cards",
+          "terminal windows",
+          "confetti",
+          "laser spots"
+        ],
+        "focalSubject": "Hands holding a smartphone with an emerging light ribbon frame",
+        "colorMoodShift": "Scene 5 fully embraces cool cyan and violet harmony with a warm amber accent on the hands, balancing human touch with technology.",
+        "lightingDesign": "Warm amber desk lamp from left, cool cyan screen glow on the hands, violet ambient fill from the background; high key but controlled, with soft shadows to keep focus.",
+        "visualMetaphor": "The phone becomes a portal where ideas instantly materialize, symbolized by light ribbons weaving into a polished frame.",
+        "compositionRole": "data_story",
+        "negativeSpaceZone": "bottom",
+        "environmentSetting": "A cozy contemporary studio desk at dusk, with a large softbox casting a gentle rim light; the desk holds only a smartphone and a small cup of coffee, uncluttered and intentional."
+      },
+      "startTimeSec": 20,
+      "narrativeRole": "Demonstrate effortless creation: from idea to polished output",
+      "visualConcept": "The same hands from before now simply tap a phone screen, and a brilliant vertical video project renders in real-time as colorful light ribbons weave into a polished cinematic frame.",
+      "cameraMovement": {
+        "framing": "Medium shot centered on phone, following the tap motion",
+        "intensity": "moderate",
+        "speedCurve": "Ease-in-out, gentle deceleration",
+        "cameraStyle": "dolly_push",
+        "movementType": "Slow dolly push with slight upward tilt",
+        "perspectiveTiltDeg": -5,
+        "motionPathDescription": "Starts from slightly above and left, pushes in and settles level with phone screen"
+      },
+      "requiredAssets": [
+        {
+          "role": "hero_subject",
+          "priority": "essential",
+          "assetKind": "video_footage",
+          "description": "Close-up of hands holding a smartphone, finger tapping the screen with soft glow",
+          "searchKeywords": [
+            "hands typing smartphone dark studio",
+            "finger tap screen close up",
+            "mobile app interaction"
+          ],
+          "generationPrompt": "",
+          "visualStyleNotes": "Warm skin tones, dark background, cyan screen glow, no text on screen, shallow depth of field",
+          "assetRequirementId": "req_01",
+          "matchedUserAssetId": ""
+        },
+        {
+          "role": "overlay",
+          "priority": "essential",
+          "assetKind": "motion_graphic_primitive",
+          "description": "Colorful light ribbons in violet-cyan weaving into a vertical cinematic frame",
+          "searchKeywords": [
+            "light ribbons",
+            "weaving frame",
+            "violet cyan",
+            "cinematic frame",
+            "motion graphic"
+          ],
+          "generationPrompt": "",
+          "visualStyleNotes": "Thin, flowing ribbons with bright edges, no text, no UI, smooth curves",
+          "assetRequirementId": "req_02",
+          "matchedUserAssetId": ""
+        },
+        {
+          "role": "overlay",
+          "priority": "recommended",
+          "assetKind": "texture_overlay",
+          "description": "Subtle screen reflection and light bloom on the desk surface",
+          "searchKeywords": [
+            "screen reflection",
+            "desk light bloom",
+            "soft reflection",
+            "dark table"
+          ],
+          "generationPrompt": "",
+          "visualStyleNotes": "Soft cyan and amber reflections, no text",
+          "assetRequirementId": "req_03",
+          "matchedUserAssetId": ""
+        },
+        {
+          "role": "audio",
+          "priority": "essential",
+          "assetKind": "sfx",
+          "description": "Phone tap, magical swish, and crystal chime as ribbons lock",
+          "searchKeywords": [
+            "phone tap",
+            "UI blip",
+            "magical swish",
+            "crystal chime"
+          ],
+          "generationPrompt": "",
+          "visualStyleNotes": "",
+          "assetRequirementId": "req_04",
+          "matchedUserAssetId": ""
+        }
+      ],
+      "layoutDecisions": {
+        "focalPoint": "The phone screen at the center of the frame, with ribbons radiating outward",
+        "spatialZones": [
+          {
+            "role": "interaction_subject",
+            "zoneId": "z1",
+            "layerDepth": "foreground",
+            "boundsPercent": {
+              "x": 30,
+              "y": 25,
+              "width": 40,
+              "height": 50
+            },
+            "contentDescription": "Hand holding phone with glowing screen and finger tapping"
+          },
+          {
+            "role": "ribbon_frame",
+            "zoneId": "z2",
+            "layerDepth": "midground",
+            "boundsPercent": {
+              "x": 8,
+              "y": 8,
+              "width": 84,
+              "height": 84
+            },
+            "contentDescription": "Light ribbons weaving into a vertical cinematic frame surrounding the phone"
+          },
+          {
+            "role": "negative_space",
+            "zoneId": "z3",
+            "layerDepth": "background",
+            "boundsPercent": {
+              "x": 15,
+              "y": 75,
+              "width": 70,
+              "height": 20
+            },
+            "contentDescription": "Clean dark desk surface reflecting soft light, empty bottom area"
+          }
+        ],
+        "visualHierarchy": [
+          "1st read: the tapping finger and phone glow",
+          "2nd read: the woven light frame forming around the phone"
+        ],
+        "negativeSpaceUsage": "Lower fifth kept open and only mildly lit to ground the composition and allow safe area for potential captions.",
+        "compositionApproach": "tap_to_light_weave_arc"
+      },
+      "layeringAndDepth": {
+        "layers": [
+          {
+            "zIndex": 1,
+            "layerName": "background_desk",
+            "layerRole": "environment",
+            "treatment": "Dark wood desk with soft reflection, blurred",
+            "blendOrOpacityNote": "Normal blend, 70% opacity"
+          },
+          {
+            "zIndex": 2,
+            "layerName": "ribbon_frame",
+            "layerRole": "motion accent",
+            "treatment": "Light ribbons weaving, partially transparent",
+            "blendOrOpacityNote": "Additive blend, 80% opacity"
+          },
+          {
+            "zIndex": 3,
+            "layerName": "phone_and_hands",
+            "layerRole": "focal subject",
+            "treatment": "Sharp focus, screen glow",
+            "blendOrOpacityNote": "Normal blend, 100% opacity"
+          },
+          {
+            "zIndex": 4,
+            "layerName": "screen_glow_overlay",
+            "layerRole": "lighting",
+            "treatment": "Cyan glow bloom around phone",
+            "blendOrOpacityNote": "Screen blend, 50% opacity"
+          },
+          {
+            "zIndex": 5,
+            "layerName": "foreground_vignette",
+            "layerRole": "depth cue",
+            "treatment": "Soft dark edges",
+            "blendOrOpacityNote": "Multiply blend, 40% opacity"
+          }
+        ],
+        "depthStrategy": "Foreground hands in sharp focus, midground ribbons wrap around, background desk softly blurred."
+      },
+      "transitionToNext": {
+        "type": "light_bleed_and_focus_pull",
+        "durationSec": 0.8,
+        "motivatedBy": "The polished video frame becomes the sunlit backdrop for the brand reveal.",
+        "visualBridgeDescription": "The glowing frame collapses into a bright horizontal line that expands into a rising sun gradient behind the Muejam wordmark in the next scene."
+      },
+      "audioInstructions": {
+        "musicCue": {
+          "energyLevel": 7,
+          "roleInScene": "Percussive electronic beat with string stabs",
+          "dynamicChange": "Pulses with each ribbon weave, then opens up into a fuller mix.",
+          "instrumentationFocus": "Synth stabs, driving beat, layered strings"
+        },
+        "narration": {
+          "pauseCues": [],
+          "hasVoiceover": false,
+          "spokenScript": "",
+          "pacingWpmTarget": 0,
+          "syncWithVisualCue": "",
+          "vocalDeliveryTone": ""
+        },
+        "soundEffects": [
+          {
+            "intensity": "medium",
+            "sonicPurpose": "Ground the interaction",
+            "searchKeywords": [
+              "phone tap",
+              "soft UI blip",
+              "screen touch"
+            ],
+            "sfxDescription": "Soft phone tap with a subtle UI confirmation blip",
+            "cueTimeOffsetSec": 0.3
+          },
+          {
+            "intensity": "prominent",
+            "sonicPurpose": "Highlight materialization",
+            "searchKeywords": [
+              "magical swish",
+              "light whoosh",
+              "ribbon launch"
+            ],
+            "sfxDescription": "Magical swish as light ribbons launch from phone edges",
+            "cueTimeOffsetSec": 0.6
+          },
+          {
+            "intensity": "medium",
+            "sonicPurpose": "Reinforce completion",
+            "searchKeywords": [
+              "crystal chime",
+              "soft bell",
+              "complete chime"
+            ],
+            "sfxDescription": "Crystal chime as frame locks into place",
+            "cueTimeOffsetSec": 3.8
+          }
+        ],
+        "audioTransitionNote": "Chime tail segues into low brass swell for brand reveal."
+      },
+      "creativeRationale": "Scene 5 grounds the AI's orchestration in a human action, using warm amber on hands against cool cyan ribbons to show effortless creation and the tangible output of a polished frame.",
+      "textAndTypography": {
+        "subtext": {
+          "text": "",
+          "hierarchyRank": 2,
+          "placementNotes": ""
+        },
+        "headline": {
+          "text": "",
+          "emphasisWords": [],
+          "hierarchyRank": 1,
+          "placementNotes": "",
+          "visualTreatment": ""
+        },
+        "calloutElements": [],
+        "typographyDirection": {
+          "scaleContrast": "Not applicable",
+          "fontPairingMood": "Neutral, no text needed",
+          "alignmentStrategy": "Not applicable",
+          "kineticTextBehavior": "Not applicable"
+        }
+      },
+      "animationInstructions": {
+        "timingBeats": [
+          {
+            "action": "tap phone screen",
+            "target": "finger",
+            "offsetSec": 0,
+            "easingFeel": "ease-out",
+            "durationSec": 0.5
+          },
+          {
+            "action": "launch and weave into frame",
+            "target": "ribbons",
+            "offsetSec": 0.5,
+            "easingFeel": "ease-in-out",
+            "durationSec": 3
+          },
+          {
+            "action": "lock with chime and stabilize",
+            "target": "final frame",
+            "offsetSec": 3.8,
+            "easingFeel": "ease-out",
+            "durationSec": 1.2
+          }
+        ],
+        "motionTiming": "Tap at 0.3s, ribbon launch at 0.6s, weaving complete at 3.8s, render finished at 4.5s.",
+        "audioSyncNotes": "Crisp tap at 0.3s, magical swish as ribbons launch, subtle chime when frame locks.",
+        "easingStrategy": "Bouncy ease-out for tap, fluid sine for ribbon weave, snap for final frame lock.",
+        "secondaryMotion": "A small progress shimmer moves along ribbons; the background desk glow intensifies slightly.",
+        "finalVisualState": "Ribbons settle into a clean glowing rectangular frame around a brightly lit, polished vertical video clip playing on the phone.",
+        "motionPrimitives": [
+          {
+            "direction": "inward",
+            "intensity": 8,
+            "primitive": "data_streams",
+            "layerDepth": "midground",
+            "description": "Light ribbons stream from phone edges toward a central vertical frame."
+          },
+          {
+            "direction": "left_to_right",
+            "intensity": 4,
+            "primitive": "kinetic_underline_sweep",
+            "layerDepth": "foreground",
+            "description": "A thin violet beam sweeps across the bottom edge of the final frame as a finishing accent."
+          }
+        ],
+        "initialVisualState": "Phone screen is dark with only a subtle reflection; hands rest casually before tap.",
+        "choreographyConcept": "A single finger tap triggers a cascade of light ribbons that spiral from the phone edges and weave into a polished vertical frame, rendering a mini video inside.",
+        "mainSubjectMovement": "Finger taps the screen at 0.3s; screen flashes cyan; ribbons launch from all four corners and weave in a crisscross pattern.",
+        "continuousMotionNotes": "Ribbons maintain subtle shimmer throughout, even after locking, to show living render."
+      }
+    },
+    {
+      "title": "The Muejam Signature",
+      "sceneId": "scene_06",
+      "objective": "Leave a lasting impression of Muejam as the intelligent AI Director that brings ideas to life",
+      "endTimeSec": 30,
+      "durationSec": 5,
+      "sceneNumber": 6,
+      "artDirection": {
+        "avoidMotifs": [
+          "white placeholder boxes",
+          "confetti",
+          "laser spots",
+          "static wireframe clouds",
+          "baked-in UI"
+        ],
+        "focalSubject": "The Muejam wordmark glowing and sharp, with a floating device showing a final video",
+        "colorMoodShift": "Scene 6 introduces a warm sunrise gold accent to the violet-cyan palette, creating a memorable payoff.",
+        "lightingDesign": "Golden sunrise accent light from low behind the subject, combined with violet-cyan rim lighting from above; gentle volumetric haze to catch the light beams.",
+        "visualMetaphor": "The Muejam wordmark blooms like a sunrise from the woven light, symbolizing the birth of creative clarity and the director within.",
+        "compositionRole": "brand_reveal",
+        "negativeSpaceZone": "lower_third",
+        "environmentSetting": "A minimalist dark studio stage with a polished black floor; a gradient sunrise glow rises from behind a central floating device, casting long soft shadows."
+      },
+      "startTimeSec": 25,
+      "narrativeRole": "Memorable ending: brand reveal integrated with the creative theme",
+      "visualConcept": "A sleek glowing Muejam wordmark materializes from the woven light, underlit by a rising sun gradient, with the final video playing on a floating device that reflects the brand's glow.",
+      "cameraMovement": {
+        "framing": "Centered hero shot, symmetrical, low angle",
+        "intensity": "moderate",
+        "speedCurve": "Slow ease-in-out, gentle settle",
+        "cameraStyle": "controlled_reveal",
+        "movementType": "Controlled vertical crane up with slight push",
+        "perspectiveTiltDeg": 0,
+        "motionPathDescription": "Starts low with device at eye level, rises up to reveal wordmark centered above device"
+      },
+      "requiredAssets": [
+        {
+          "role": "brand_mark",
+          "priority": "essential",
+          "assetKind": "brand_logo",
+          "description": "Official Muejam wordmark vector with glow treatment",
+          "searchKeywords": [
+            "Muejam wordmark logo",
+            "glowing logo",
+            "brand mark"
+          ],
+          "generationPrompt": "",
+          "visualStyleNotes": "Clean, high resolution, transparent background, no white box, centered",
+          "assetRequirementId": "req_01",
+          "matchedUserAssetId": ""
+        },
+        {
+          "role": "supporting_broll",
+          "priority": "essential",
+          "assetKind": "product_visual",
+          "description": "Floating smartphone device playing a cinematic vertical video, screen glowing",
+          "searchKeywords": [
+            "floating smartphone dark",
+            "phone screen glow",
+            "product hero shot",
+            "sunrise reflection"
+          ],
+          "generationPrompt": "A sleek smartphone floating in dark space, screen glowing with abstract colorful gradients and motion blur, reflecting violet and cyan light, no text, no logos, no UI, dark background with sunrise gradient from below, polished black floor reflection, cinematic product photography, 85mm lens, shallow depth of field, no watermark",
+          "visualStyleNotes": "Sleek black phone, no text or logos on screen, abstract colorful gradients on display, reflecting violet and cyan light, dark background with sunrise gradient from below, polished black floor reflection, cinematic product photography, 85mm lens, shallow depth of field, no watermark",
+          "assetRequirementId": "req_02",
+          "matchedUserAssetId": ""
+        },
+        {
+          "role": "overlay",
+          "priority": "recommended",
+          "assetKind": "texture_overlay",
+          "description": "Subtle light haze and lens flare from sunrise",
+          "searchKeywords": [
+            "sunrise haze",
+            "lens flare",
+            "amber glow"
+          ],
+          "generationPrompt": "",
+          "visualStyleNotes": "Warm amber glow, soft radial flare, no text",
+          "assetRequirementId": "req_03",
+          "matchedUserAssetId": ""
+        },
+        {
+          "role": "background",
+          "priority": "essential",
+          "assetKind": "video_footage",
+          "description": "Slow sunrise gradient animation with volumetric light rays",
+          "searchKeywords": [
+            "sunrise gradient dark background",
+            "golden light rays rising",
+            "cinematic dawn"
+          ],
+          "generationPrompt": "",
+          "visualStyleNotes": "Golden rays rising from bottom, violet-cyan sky, smooth loop, no text",
+          "assetRequirementId": "req_04",
+          "matchedUserAssetId": ""
+        },
+        {
+          "role": "audio",
+          "priority": "essential",
+          "assetKind": "sfx",
+          "description": "Cinematic impact, magical shimmer, soft chime, warm pad swell",
+          "searchKeywords": [
+            "cinematic impact",
+            "magical shimmer",
+            "soft chime",
+            "warm pad swell"
+          ],
+          "generationPrompt": "",
+          "visualStyleNotes": "",
+          "assetRequirementId": "req_05",
+          "matchedUserAssetId": ""
+        }
+      ],
+      "layoutDecisions": {
+        "focalPoint": "Center of frame where the wordmark and device align",
+        "spatialZones": [
+          {
+            "role": "brand_center",
+            "zoneId": "z1",
+            "layerDepth": "foreground",
+            "boundsPercent": {
+              "x": 20,
+              "y": 30,
+              "width": 60,
+              "height": 40
+            },
+            "contentDescription": "Muejam wordmark in clean glowing type"
+          },
+          {
+            "role": "device_showcase",
+            "zoneId": "z2",
+            "layerDepth": "midground",
+            "boundsPercent": {
+              "x": 30,
+              "y": 10,
+              "width": 40,
+              "height": 30
+            },
+            "contentDescription": "Floating smartphone/tablet displaying the final video, reflecting brand glow"
+          },
+          {
+            "role": "negative_space_lower",
+            "zoneId": "z3",
+            "layerDepth": "background",
+            "boundsPercent": {
+              "x": 8,
+              "y": 70,
+              "width": 84,
+              "height": 22
+            },
+            "contentDescription": "Sunrise gradient and polished floor, empty lower third for subtext or CTA"
+          }
+        ],
+        "visualHierarchy": [
+          "1st read: glowing Muejam wordmark",
+          "2nd read: floating device with video and sunrise background"
+        ],
+        "negativeSpaceUsage": "Lower third intentionally left with only gradient light to allow clear placement of a subtitle or tagline without clutter.",
+        "compositionApproach": "sunrise_brand_altar"
+      },
+      "layeringAndDepth": {
+        "layers": [
+          {
+            "zIndex": 1,
+            "layerName": "sunrise_background",
+            "layerRole": "environment",
+            "treatment": "Golden and violet gradient, volumetric rays",
+            "blendOrOpacityNote": "Normal blend, 100% opacity"
+          },
+          {
+            "zIndex": 2,
+            "layerName": "volumetric_haze",
+            "layerRole": "atmosphere",
+            "treatment": "Soft light haze catching rays",
+            "blendOrOpacityNote": "Screen blend, 60% opacity"
+          },
+          {
+            "zIndex": 3,
+            "layerName": "floating_device",
+            "layerRole": "supporting product",
+            "treatment": "Sharp focus, screen glow",
+            "blendOrOpacityNote": "Normal blend, 100% opacity"
+          },
+          {
+            "zIndex": 4,
+            "layerName": "wordmark_glow",
+            "layerRole": "brand",
+            "treatment": "Clean typography with soft outer glow",
+            "blendOrOpacityNote": "Normal blend, 100% opacity with slight glow"
+          },
+          {
+            "zIndex": 5,
+            "layerName": "foreground_light_sweep",
+            "layerRole": "finishing accent",
+            "treatment": "Thin light beam sweeping across lower third",
+            "blendOrOpacityNote": "Screen blend, 40% opacity"
+          }
+        ],
+        "depthStrategy": "Background sunrise gradient, midground device, foreground wordmark with slight parallax."
+      },
+      "transitionToNext": {
+        "type": "hold_on_brand",
+        "durationSec": 0.5,
+        "motivatedBy": "Brand lockup for viewer retention.",
+        "visualBridgeDescription": "Final frame holds on Muejam wordmark with gentle light shimmer as video ends."
+      },
+      "audioInstructions": {
+        "musicCue": {
+          "energyLevel": 8,
+          "roleInScene": "Full cinematic hybrid with uplifting strings, electronic beat, and warm pads",
+          "dynamicChange": "Big swell at wordmark bloom, then resolves into warm sustained chord with soft bass.",
+          "instrumentationFocus": "Strings soaring, electronic percussion, warm synth pads, bass swell"
+        },
+        "narration": {
+          "pauseCues": [],
+          "hasVoiceover": false,
+          "spokenScript": "",
+          "pacingWpmTarget": 0,
+          "syncWithVisualCue": "",
+          "vocalDeliveryTone": ""
+        },
+        "soundEffects": [
+          {
+            "intensity": "prominent",
+            "sonicPurpose": "Signal final reveal",
+            "searchKeywords": [
+              "cinematic impact",
+              "deep boom",
+              "reveal hit"
+            ],
+            "sfxDescription": "Deep cinematic impact as light beam collapses",
+            "cueTimeOffsetSec": 0.2
+          },
+          {
+            "intensity": "prominent",
+            "sonicPurpose": "Highlight brand",
+            "searchKeywords": [
+              "magical shimmer",
+              "logo bloom",
+              "sparkle reveal"
+            ],
+            "sfxDescription": "Magical shimmer as wordmark letters bloom",
+            "cueTimeOffsetSec": 0.8
+          },
+          {
+            "intensity": "subtle",
+            "sonicPurpose": "Reinforce product",
+            "searchKeywords": [
+              "soft chime",
+              "airy bell",
+              "device appear"
+            ],
+            "sfxDescription": "Soft airy chime as device fades in",
+            "cueTimeOffsetSec": 2.5
+          },
+          {
+            "intensity": "subtle",
+            "sonicPurpose": "Emotional close",
+            "searchKeywords": [
+              "warm pad swell",
+              "golden sound",
+              "ethereal sustain"
+            ],
+            "sfxDescription": "Warm golden pad swell as subtext fades",
+            "cueTimeOffsetSec": 4
+          }
+        ],
+        "audioTransitionNote": "Music resolves to final chord, with pad sustain for 2 seconds after video end."
+      },
+      "creativeRationale": "Scene 6 delivers the brand reveal by combining the sunrise gold accent with the violet-cyan palette, centering the Muejam wordmark and a floating device to create a memorable, clean lockup that reinforces the AI Director theme.",
+      "textAndTypography": {
+        "subtext": {
+          "text": "Your ideas, directed by AI.",
+          "hierarchyRank": 2,
+          "placementNotes": "Lower third, centered, small caps, subtle fade in"
+        },
+        "headline": {
+          "text": "",
+          "emphasisWords": [],
+          "hierarchyRank": 1,
+          "placementNotes": "",
+          "visualTreatment": ""
+        },
+        "calloutElements": [],
+        "typographyDirection": {
+          "scaleContrast": "Brand wordmark large, subtext small",
+          "fontPairingMood": "Clean geometric sans for subtext, paired with brand wordmark",
+          "alignmentStrategy": "Centered over negative space lower third",
+          "kineticTextBehavior": "Subtext fades in after wordmark stabilizes"
+        }
+      },
+      "animationInstructions": {
+        "timingBeats": [
+          {
+            "action": "collapse and expand into sunrise",
+            "target": "light_beam",
+            "offsetSec": 0,
+            "easingFeel": "ease-in-out",
+            "durationSec": 0.8
+          },
+          {
+            "action": "letters glow sequentially and lock",
+            "target": "wordmark",
+            "offsetSec": 0.5,
+            "easingFeel": "ease-out",
+            "durationSec": 1.5
+          },
+          {
+            "action": "fade in and float upward",
+            "target": "device",
+            "offsetSec": 2,
+            "easingFeel": "ease-in-out",
+            "durationSec": 2
+          },
+          {
+            "action": "fade in",
+            "target": "subtext",
+            "offsetSec": 3.5,
+            "easingFeel": "ease-in",
+            "durationSec": 1.5
+          }
+        ],
+        "motionTiming": "Light collapse at 0s, wordmark bloom 0.5-2s, device fade 1.5-3s, subtext fade 3.5-4.5s.",
+        "audioSyncNotes": "Swelling orchestral hit at wordmark bloom, soft chime at device reveal, music resolves to uplifting ending.",
+        "easingStrategy": "Smooth ease-out for bloom, slow ease-in for subtext.",
+        "secondaryMotion": "Sunrise gradient rises and expands behind; reflection on floor shimmers; light rays sweep across wordmark.",
+        "finalVisualState": "Muejam wordmark centered and crisp, device floating below with final video playing, sunrise gold accent behind, subtext fading in.",
+        "motionPrimitives": [
+          {
+            "direction": "radial",
+            "intensity": 9,
+            "primitive": "logo_reveal_stage",
+            "layerDepth": "foreground",
+            "description": "Wordmark letters bloom from center with soft radial glow."
+          },
+          {
+            "direction": "upward",
+            "intensity": 6,
+            "primitive": "volumetric_light_rays",
+            "layerDepth": "background",
+            "description": "Golden light rays rise from the horizon behind the device."
+          }
+        ],
+        "initialVisualState": "Bright horizontal light line at center on dark background, remnants of ribbon weave fading.",
+        "choreographyConcept": "The woven light from previous scene collapses into a horizontal beam, which expands into a sunrise; Muejam wordmark blooms from center, and the floating device fades in below with a soft reflection.",
+        "mainSubjectMovement": "Wordmark letters glow in sequentially, then lock into place as the device floats upward from below.",
+        "continuousMotionNotes": "Sunrise rays continue gentle upward motion throughout, and device reflection subtly ripples."
+      }
+    }
+  ],
+  "logline": "A 30-second cinematic journey from the tangled chaos of traditional editing to the effortless flow of Muejam's AI Director, where ideas become professional videos in a single gesture.",
+  "language": "en",
+  "platform": "youtube",
+  "createdAt": "2026-12-07T04:08:31.343Z",
+  "resolution": {
+    "fps": 30,
+    "width": 1080,
+    "height": 1920
+  },
+  "storyboard": {
+    "sceneCount": 6,
+    "narrativeArc": "Act 1 (Scenes 1-2): The struggle of traditional editing externalized as physical and temporal chaos. Act 2 (Scene 3-4): The pivot from human effort to AI orchestration, symbolized by a seed of light becoming a conductor. Act 3 (Scenes 5-6): The effortless realization and brand signature, ending on a note of creative liberation.",
+    "pacingBreakdown": "Fast and frantic in Act 1; decelerate to near-stillness at midpoint; then build momentum with smooth, flowing transitions in Act 2; peak with a burst of light and brand glow in Act 3.",
+    "progressionBeats": [
+      {
+        "beatName": "Tangled Artifacts",
+        "sceneIndex": 1,
+        "cognitiveGoal": "Viewer recognizes the pain of traditional editing",
+        "emotionalShift": "Overwhelm -> Frustration"
+      },
+      {
+        "beatName": "Time Pressure",
+        "sceneIndex": 2,
+        "cognitiveGoal": "Amplify urgency: time is the enemy",
+        "emotionalShift": "Frustration -> Anxiety"
+      },
+      {
+        "beatName": "The Still Point",
+        "sceneIndex": 3,
+        "cognitiveGoal": "Signal a possibility: a break from the chaos",
+        "emotionalShift": "Anxiety -> Curiosity"
+      },
+      {
+        "beatName": "The Conductor",
+        "sceneIndex": 4,
+        "cognitiveGoal": "Introduce AI as an elegant, powerful director",
+        "emotionalShift": "Curiosity -> Awe"
+      },
+      {
+        "beatName": "Ideas Realized",
+        "sceneIndex": 5,
+        "cognitiveGoal": "Show effortless creation: from idea to polished video",
+        "emotionalShift": "Awe -> Delight"
+      },
+      {
+        "beatName": "The New Dawn",
+        "sceneIndex": 6,
+        "cognitiveGoal": "Brand imprint: Muejam = creative liberation",
+        "emotionalShift": "Delight -> Confidence"
+      }
+    ],
+    "sceneCountRationale": "Six scenes allow a clear three-act emotional arc (problem, pivot, solution) with two beats per act, maintaining dynamic pacing while giving each visual metaphor enough time to land in 30s. Even 5s durations create rhythmic consistency, and six distinct environments ensure visual variety without rushing."
+  },
+  "aspectRatio": "9:16",
+  "briefSummary": "A vertical short film that externalizes the pain of old editing workflows as tactile and temporal chaos, then releases it with a luminous AI conductor that orchestrates ideas into polished videos, ending on the Muejam signature.",
+  "schemaVersion": "1.0.0",
+  "textDirection": "ltr",
+  "audioDirection": {
+    "musicDirection": {
+      "emotionalArc": "Anxiety -> momentary suspension -> hopeful energy -> triumphant release",
+      "genreAndStyle": "Cinematic hybrid: tense percussive underscore evolving into uplifting electronic orchestral with ambient pads",
+      "tempoBpmRange": "100-130 BPM",
+      "duckingStrategy": "Music mixed at -12 LUFS, ducked by 6dB under any UI sounds or final tagline (if any); sidechain from low-end impacts to create pulse",
+      "instrumentationPalette": [
+        "taiko drums",
+        "analog synth bass",
+        "piano motifs",
+        "string swells",
+        "glockenspiel accents",
+        "sub bass drops"
+      ],
+      "musicPromptForSourcing": "Epic cinematic hybrid track with tense percussive intro, rhythmic ticking, breath-like pause, then uplifting electronic orchestral build with warm piano and shimmering arpeggios, 120 BPM, confident and inspiring, no vocals"
+    },
+    "voiceoverStrategy": {
+      "required": false,
+      "deliveryArc": "n/a",
+      "narratorPersona": "n/a",
+      "pacingGuidelines": "No voiceover; visuals, music, and sound design carry the narrative.",
+      "languageAndDialect": "n/a"
+    },
+    "synchronizationPlan": {
+      "keySyncPoints": [
+        {
+          "timeSec": 5,
+          "audioEvent": "Clock ticking intensifies, low boom",
+          "visualEvent": "Transition from tangled table to frantic hands",
+          "creativeEffect": "Amplifies pressure, locks audience into the problem"
+        },
+        {
+          "timeSec": 10,
+          "audioEvent": "All percussion stops, high airy pad and single piano note",
+          "visualEvent": "Hands release, glowing seed appears",
+          "creativeEffect": "Creates a breath, signals shift from chaos to possibility"
+        },
+        {
+          "timeSec": 15,
+          "audioEvent": "Orchestral riser peaks with a satisfying whoosh and low string hit",
+          "visualEvent": "AI conductor wave snaps clips into grid",
+          "creativeEffect": "Marks the moment of transformation, feels powerful and effortless"
+        },
+        {
+          "timeSec": 20,
+          "audioEvent": "Uplifting chord progression, glockenspiel melody enters",
+          "visualEvent": "Phone screen renders video in real-time",
+          "creativeEffect": "Feels magical, product benefit becomes tangible"
+        },
+        {
+          "timeSec": 25,
+          "audioEvent": "Final orchestral hit, shimmering cymbal, then soft pad fade",
+          "visualEvent": "Muejam wordmark forms with rising sun",
+          "creativeEffect": "Memorable brand reveal, leaves audience with warmth and confidence"
+        }
+      ],
+      "masterTimingDiscipline": "All visual cuts hit on beat; key musical sections tied to scene boundaries at 0s, 5s, 10s, 15s, 20s, 25s, 30s."
+    },
+    "soundDesignDirection": {
+      "sonicSignature": "Organic mechanical clicks and film projector whirs in first half transform into clean digital whooshes and soft chimes in second half; a signature 'sparkle' bloom at transition",
+      "spatialLayeringNotes": "Layer close-up Foley (mouse clicks, film rustle) with distant clock ticks and wide ambient room tone; in second half, space opens up with wide stereo pads and subtle binaural sparkles.",
+      "transitionAudioGrammar": "Use risers and reverse cymbal swells to bridge chaos-to-calm, and airy low-pass filter sweeps for light ribbon transitions"
+    },
+    "overallAudioPhilosophy": "Audio is the emotional spine; it starts with tactile, imperfect Foley and dissonance, then clears into a polished, layered score that mirrors the visual journey from noise to signal."
+  },
+  "modelAttribution": {
+    "model": "deepseek-v4-pro",
+    "attempts": 3,
+    "provider": "deepseek",
+    "latencyMs": 427442,
+    "totalTokens": 46964,
+    "promptTokens": 8088,
+    "returnedModel": "deepseek-v4-pro",
+    "requestedModel": "deepseek-v4-pro",
+    "reasoningTokens": 19750,
+    "completionTokens": 38876
+  },
+  "totalDurationSec": 30,
+  "creativeDirection": {
+    "colorStrategy": {
+      "concept": "From Chaos Amber to Clarity Cyan and Creative Violet",
+      "palette": {
+        "accent": "#FF6B3D",
+        "primary": "#7C5CFF",
+        "surface": "#151522",
+        "secondary": "#00D9D9",
+        "textMuted": "#A8A3B8",
+        "background": "#0A0A12",
+        "textPrimary": "#F5F3FF"
+      },
+      "contrastMode": "dark",
+      "progressionAcrossScenes": "Scene 1-2 dominated by warm amber and crimson clashing with deep shadows; Scene 3 desaturates to near-monochrome with a cyan pulse; Scene 4 introduces cool cyan and violet; Scene 5 full violet-cyan harmony; Scene 6 adds sunrise gold accent for memorable payoff."
+    },
+    "editingRhythm": {
+      "energyCurve": [
+        {
+          "phase": "Tension Build",
+          "description": "Rapid cuts between cluttered editing details, camera shake, high tempo",
+          "energyLevel": 7
+        },
+        {
+          "phase": "Peak Frustration",
+          "description": "Accelerating clock, frantic scrolling, jump cuts, intense percussive hits",
+          "energyLevel": 9
+        },
+        {
+          "phase": "Pause / Reset",
+          "description": "Slow motion, near silence, single glowing seed, long take",
+          "energyLevel": 2
+        },
+        {
+          "phase": "Awakening Flow",
+          "description": "Smooth transitions, rising orchestral layers, steady dolly movements",
+          "energyLevel": 6
+        },
+        {
+          "phase": "Crescendo",
+          "description": "Rapid but clean match cuts, light ribbons, dynamic camera orbits",
+          "energyLevel": 9
+        },
+        {
+          "phase": "Resolution",
+          "description": "Majestic logo reveal, warm glow, final hit then soft landing",
+          "energyLevel": 10
+        }
+      ],
+      "rhythmNotes": "Cuts align to musical phrases; use match cuts from chaos to order and light leaks as transitions. Avoid jarring cuts after 15s; favor continuous motion to feel effortless.",
+      "pacingProfile": "Escalating cinematic pulse with a breath in the middle",
+      "averageCutCadenceSec": 1.2
+    },
+    "artisticDirection": "A poetic visual metaphor of an editor's journey from tactile, mechanical chaos to fluid, intelligent orchestration, using light, texture, and motion to externalize the internal shift from overwhelm to creative flow.",
+    "cinematicLanguage": "Shallow depth of field on macro textures, slow push-ins during tension, rapid whip-pans and match cuts during transition, and floating Steadicam-like orbits in the resolution; high contrast chiaroscuro lighting in chaos, soft volumetric light in resolution; lenses shift from gritty 35mm anamorphic flares to clean 85mm portrait bokeh.",
+    "overallCreativeConcept": "The 'Edit Bay of the Mind' transforms into an 'AI Director's Studio': the video is not just a demo but a sensory experience of the relief Muejam provides.",
+    "creativeThesisRationale": "The brief's core tension is between old complexity and new simplicity. Instead of a literal software walkthrough, we externalize the emotional friction of traditional editing and then replace it with the elegance of AI-directed flow, making the product's value felt before it is explained.",
+    "visualStorytellingApproach": "Use abstract environments and symbolic hands without showing a full face, focusing on the transformation of editing artifacts (tapes, timelines, screens) into luminous data streams, conveying the idea that Muejam is not a tool but a creative partner."
+  },
+  "requestedDurationSec": 30,
+  "downstreamIntegrationPath": {
+    "notes": "Phase 1 CreativeProductionPlan generated via two-stage AI orchestration (Macro Direction + Batched Scene Design) and ready for downstream Asset Intelligence & Scene Compiler integration.",
+    "timelineLayerMapping": {
+      "sfxTrack": "Layer 4 — Sonic Transitions & Punctuation SFX",
+      "visualTrack": "Layer 0 — Visual Background & Hero Footage/Stills",
+      "musicBedTrack": "Layer 3 — Dynamic Music Score with Sidechain Ducking",
+      "voiceoverTrack": "Layer 2 — Voiceover Narration Track",
+      "graphicsAndTypographyTrack": "Layer 1 — Freeform Motion Graphics & Spatial Typography"
+    },
+    "assetRequirementsCount": 22,
+    "recommendedSceneCompilerMode": "freeform_ai_scene_compiler"
+  }
+}

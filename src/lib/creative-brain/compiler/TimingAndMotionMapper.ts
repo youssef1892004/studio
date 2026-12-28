@@ -143,6 +143,76 @@ export function buildCameraPanZoom(camera: SceneCameraMovement): MotionElement['
 }
 
 /**
+ * Translates an explicit scene `cameraMove` directive (for full-bleed / cropped screenshots)
+ * into native `MotionElement['panZoom']` keyframes, falling back to `cameraMovement` panZoom.
+ */
+export function buildCameraMovePanZoom(
+  cameraMove?: import('../types').SceneCameraMovePlan,
+  fallbackCamera?: SceneCameraMovement,
+  options?: { isCropped?: boolean }
+): MotionElement['panZoom'] | undefined {
+  if (!cameraMove) {
+    return fallbackCamera ? buildCameraPanZoom(fallbackCamera) : undefined;
+  }
+  if (cameraMove.type === 'hold') {
+    return undefined;
+  }
+  const isCropped = Boolean(options?.isCropped);
+  const fromScale =
+    typeof cameraMove.fromScale === 'number' && Number.isFinite(cameraMove.fromScale)
+      ? Math.max(1.0, Math.min(isCropped ? 1.06 : 1.6, cameraMove.fromScale))
+      : undefined;
+  const toScale =
+    typeof cameraMove.toScale === 'number' && Number.isFinite(cameraMove.toScale)
+      ? Math.max(1.0, Math.min(isCropped ? 1.06 : 1.6, cameraMove.toScale))
+      : undefined;
+
+  switch (cameraMove.type) {
+    case 'pull_out':
+      return {
+        startScale: fromScale ?? (isCropped ? 1.04 : 1.14),
+        endScale: toScale ?? 1.0,
+        startX: 0,
+        endX: 0,
+        startY: 0,
+        endY: 0,
+        easing: 'easeInOutCubic',
+      };
+    case 'pan_lr':
+      return {
+        startScale: fromScale ?? (isCropped ? 1.02 : 1.08),
+        endScale: toScale ?? (isCropped ? 1.02 : 1.08),
+        startX: isCropped ? -0.9 : -3.2,
+        endX: isCropped ? 0.9 : 3.2,
+        startY: 0,
+        endY: 0,
+        easing: 'easeInOutCubic',
+      };
+    case 'pan_rl':
+      return {
+        startScale: fromScale ?? (isCropped ? 1.02 : 1.08),
+        endScale: toScale ?? (isCropped ? 1.02 : 1.08),
+        startX: isCropped ? 0.9 : 3.2,
+        endX: isCropped ? -0.9 : -3.2,
+        startY: 0,
+        endY: 0,
+        easing: 'easeInOutCubic',
+      };
+    case 'push_in':
+    default:
+      return {
+        startScale: fromScale ?? 1.0,
+        endScale: toScale ?? (isCropped ? 1.04 : 1.12),
+        startX: 0,
+        endX: 0,
+        startY: 0,
+        endY: isCropped ? 0 : -1.2,
+        easing: 'easeInOutCubic',
+      };
+  }
+}
+
+/**
  * Extracts explicit opacity percentage hints ONLY for layers matching a role keyword.
  * Never steals grid/ambient layer opacity (e.g. "8% opacity grid") for foreground visuals.
  */
@@ -207,7 +277,8 @@ export function resolveBeatForTarget(
 }
 
 /**
- * Resolves a pixel bounding box for text/callouts based on AI placementNotes and canvas size.
+ * Resolves a pixel bounding box for text/callouts based on AI placementNotes, canvas size,
+ * explicit text direction (RTL/LTR), and platform safe margins.
  */
 export function resolvePlacementBox(params: {
   placementNotes: string;
@@ -216,33 +287,70 @@ export function resolvePlacementBox(params: {
   boxW: number;
   boxH: number;
   fallbackAnchor: 'left_bottom' | 'center' | 'right_col' | 'top_right' | 'top_left' | 'bottom_left';
+  direction?: 'rtl' | 'ltr';
+  safeMargins?: { top: number; bottom: number; left: number; right: number };
 }): { x: number; y: number; textAlign: 'left' | 'center' | 'right' } {
-  const { placementNotes, canvasW, canvasH, boxW, boxH, fallbackAnchor } = params;
+  const {
+    placementNotes,
+    canvasW,
+    canvasH,
+    boxW,
+    boxH,
+    fallbackAnchor,
+    direction,
+    safeMargins,
+  } = params;
   const note = (placementNotes || '').toLowerCase();
-  const marginX = Math.round(canvasW * 0.05);
-  const marginY = Math.round(canvasH * 0.06);
+  const isPortrait = canvasH > canvasW * 1.1;
+  const isRtl = direction === 'rtl';
 
-  const clampX = (raw: number) => Math.max(marginX, Math.min(canvasW - marginX - boxW, Math.round(raw)));
-  const clampY = (raw: number) => Math.max(marginY, Math.min(canvasH - marginY - boxH, Math.round(raw)));
+  const marginLeft = safeMargins?.left ?? Math.round(canvasW * (isPortrait ? 0.07 : 0.06));
+  const marginRight = safeMargins?.right ?? Math.round(canvasW * (isPortrait ? 0.07 : 0.06));
+  const marginTop = safeMargins?.top ?? Math.round(canvasH * (isPortrait ? 0.1 : 0.06));
+  const marginBottom = safeMargins?.bottom ?? Math.round(canvasH * (isPortrait ? 0.14 : 0.06));
+
+  const maxX = Math.max(marginLeft, canvasW - marginRight - boxW);
+  const maxY = Math.max(marginTop, canvasH - marginBottom - boxH);
+  const clampX = (raw: number) => Math.max(marginLeft, Math.min(maxX, Math.round(raw)));
+  const clampY = (raw: number) => Math.max(marginTop, Math.min(maxY, Math.round(raw)));
+
+  const rightColAnchorX = isPortrait || boxW > canvasW * 0.45
+    ? canvasW - marginRight - boxW
+    : canvasW * 0.66;
 
   if (/right column|verification column|right spine|data spine|sidebar/i.test(note)) {
     return {
-      x: clampX(canvasW * 0.72),
+      x: clampX(rightColAnchorX),
       y: clampY(/top|upper/i.test(note) ? canvasH * 0.2 : /lower|bottom/i.test(note) ? canvasH * 0.65 : canvasH * 0.38),
-      textAlign: 'left',
+      textAlign: isRtl ? 'right' : 'left',
     };
   }
   if (/top[- ]?right|upper[- ]?right/i.test(note)) {
-    return { x: clampX(canvasW - marginX - boxW), y: clampY(marginY), textAlign: 'right' };
+    return { x: clampX(canvasW - marginRight - boxW), y: clampY(marginTop), textAlign: 'right' };
   }
   if (/top[- ]?left|upper[- ]?left/i.test(note)) {
-    return { x: clampX(marginX), y: clampY(marginY), textAlign: 'left' };
+    return {
+      x: clampX(isRtl && isPortrait ? canvasW - marginRight - boxW : marginLeft),
+      y: clampY(marginTop),
+      textAlign: isRtl ? 'right' : 'left',
+    };
   }
   if (/lower[- ]?right|bottom[- ]?right/i.test(note)) {
-    return { x: clampX(canvasW - marginX - boxW), y: clampY(canvasH - marginY - boxH), textAlign: 'right' };
+    return { x: clampX(canvasW - marginRight - boxW), y: clampY(canvasH - marginBottom - boxH), textAlign: 'right' };
   }
   if (/lower[- ]?left|bottom[- ]?left/i.test(note)) {
-    return { x: clampX(marginX), y: clampY(canvasH - marginY - boxH), textAlign: 'left' };
+    return {
+      x: clampX(isRtl && isPortrait ? canvasW - marginRight - boxW : marginLeft),
+      y: clampY(canvasH - marginBottom - boxH),
+      textAlign: isRtl ? 'right' : 'left',
+    };
+  }
+  if (/lower[- ]?third/i.test(note)) {
+    return {
+      x: clampX((canvasW - boxW) / 2),
+      y: clampY(canvasH - marginBottom - boxH),
+      textAlign: 'center',
+    };
   }
   if (/center|centered/i.test(note) && !/left-center|left of center/i.test(note)) {
     return {
@@ -253,9 +361,23 @@ export function resolvePlacementBox(params: {
   }
   if (/left-center|left of center|terminal|left/i.test(note)) {
     return {
-      x: clampX(canvasW * 0.12),
+      x: clampX(isRtl ? canvasW - marginRight - boxW : Math.max(marginLeft, canvasW * 0.08)),
       y: clampY(/lower|bottom/i.test(note) ? canvasH * 0.7 : (canvasH - boxH) / 2),
-      textAlign: 'left',
+      textAlign: isRtl ? 'right' : 'left',
+    };
+  }
+  if (/\btop\b/i.test(note)) {
+    return {
+      x: clampX((canvasW - boxW) / 2),
+      y: clampY(marginTop),
+      textAlign: 'center',
+    };
+  }
+  if (/\bright\b/i.test(note)) {
+    return {
+      x: clampX(rightColAnchorX),
+      y: clampY((canvasH - boxH) / 2),
+      textAlign: 'right',
     };
   }
 
@@ -263,15 +385,23 @@ export function resolvePlacementBox(params: {
     case 'center':
       return { x: clampX((canvasW - boxW) / 2), y: clampY((canvasH - boxH) / 2), textAlign: 'center' };
     case 'right_col':
-      return { x: clampX(canvasW * 0.68), y: clampY(canvasH * 0.34), textAlign: 'left' };
+      return { x: clampX(rightColAnchorX), y: clampY(canvasH * 0.34), textAlign: isRtl ? 'right' : 'left' };
     case 'top_right':
-      return { x: clampX(canvasW - marginX - boxW), y: clampY(marginY), textAlign: 'right' };
+      return { x: clampX(canvasW - marginRight - boxW), y: clampY(marginTop), textAlign: 'right' };
     case 'top_left':
-      return { x: clampX(marginX), y: clampY(marginY), textAlign: 'left' };
+      return {
+        x: clampX(isRtl && isPortrait ? canvasW - marginRight - boxW : marginLeft),
+        y: clampY(marginTop),
+        textAlign: isRtl ? 'right' : 'left',
+      };
     case 'bottom_left':
     case 'left_bottom':
     default:
-      return { x: clampX(marginX), y: clampY(canvasH * 0.72), textAlign: 'left' };
+      return {
+        x: clampX(isRtl ? canvasW - marginRight - boxW : marginLeft),
+        y: clampY(canvasH * 0.7),
+        textAlign: isRtl ? 'right' : 'left',
+      };
   }
 }
 

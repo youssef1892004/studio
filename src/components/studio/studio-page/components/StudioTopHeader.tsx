@@ -43,7 +43,7 @@ export function StudioTopHeader({ studio }: StudioTopHeaderProps) {
   );
 
   return (
-    <header className="h-[52px] bg-[#0b0e14] border-b border-[#1c2331] z-40 shrink-0 select-none">
+    <header className="h-[52px] bg-[#0b0e14] border-b border-[#1f242d] z-40 shrink-0 select-none">
       <ProjectHeader
         // Project props
         projectTitle={projectTitle}

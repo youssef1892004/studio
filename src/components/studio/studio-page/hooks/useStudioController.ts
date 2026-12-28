@@ -1,4 +1,11 @@
+import { useEffect } from "react";
 import { useStudioState } from "./useStudioState";
+import {
+  LOCAL_MEDIA_CLOUD_SYNCED_EVENT,
+  getLocalMediaObjectUrl,
+  type LocalMediaCloudSyncedDetail,
+} from "@/lib/local-media-store";
+import { prefetchTimelineMedia } from "@/components/studio/hooks/useAssetBuffer";
 import { useArtifactRegistryBootstrap } from "./useArtifactRegistryBootstrap";
 import { useStateRefMirrors } from "./useStateRefMirrors";
 import { useEditorHistory } from "./useEditorHistory";
@@ -64,6 +71,134 @@ export function useStudioController() {
     projectId: state.projectId,
     token: state.token,
   });
+
+  // Sync local-only timeline items when the user explicitly uploads an asset to Cloud
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onCloudSynced = (ev: Event) => {
+      const detail = (ev as CustomEvent<LocalMediaCloudSyncedDetail>).detail;
+      if (!detail?.cloudUrl) return;
+      if (detail.projectId && state.projectId && detail.projectId !== state.projectId) return;
+
+      history.handleVideoTrackUpdate(
+        (prev) =>
+          prev.map((item) => {
+            const matchesId =
+              Boolean(detail.localMediaId) && item.localMediaId === detail.localMediaId;
+            const matchesUrl =
+              Boolean(detail.localUrl) &&
+              (item.url === detail.localUrl ||
+                item.audioUrl === detail.localUrl ||
+                item.content === detail.localUrl);
+            if (!matchesId && !matchesUrl) return item;
+
+            const isAudio =
+              item.type === "music" ||
+              item.type === "voice" ||
+              item.type === "audio" ||
+              item.type === "sfx";
+            const nextContent =
+              typeof item.content === "string" && !item.content.startsWith("blob:")
+                ? item.content
+                : detail.cloudUrl;
+
+            return {
+              ...item,
+              url: detail.cloudUrl,
+              content: nextContent,
+              audioUrl: isAudio || item.type === "video" ? detail.cloudUrl : item.audioUrl,
+              storageMode: "cloud",
+              uploadStatus: "done",
+              localMediaId: undefined,
+            };
+          }),
+        { silent: true },
+      );
+    };
+
+    window.addEventListener(LOCAL_MEDIA_CLOUD_SYNCED_EVENT, onCloudSynced);
+    return () => window.removeEventListener(LOCAL_MEDIA_CLOUD_SYNCED_EVENT, onCloudSynced);
+  }, [history, state.projectId]);
+
+  // Rehydrate fresh blob: URLs from IndexedDB for local-only timeline items after page reload
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const localItems = state.videoTrackItems.filter(
+      (it) => it.localMediaId && it.storageMode !== "cloud",
+    );
+    if (localItems.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      const updates = new Map<string, string>();
+      for (const item of localItems) {
+        if (!item.localMediaId || updates.has(item.localMediaId)) continue;
+        try {
+          const freshUrl = await getLocalMediaObjectUrl(item.localMediaId);
+          if (freshUrl && freshUrl !== item.url) {
+            updates.set(item.localMediaId, freshUrl);
+          }
+        } catch {
+          // Ignore individual read failures
+        }
+      }
+      if (cancelled || updates.size === 0) return;
+
+      history.handleVideoTrackUpdate(
+        (prev) =>
+          prev.map((it) => {
+            if (!it.localMediaId) return it;
+            const freshUrl = updates.get(it.localMediaId);
+            if (!freshUrl || (it.url === freshUrl && (!it.audioUrl || it.audioUrl === freshUrl))) {
+              return it;
+            }
+            const isAudio =
+              it.type === "music" ||
+              it.type === "voice" ||
+              it.type === "audio" ||
+              it.type === "sfx";
+            const nextContent =
+              typeof it.content === "string" && !it.content.startsWith("blob:")
+                ? it.content
+                : freshUrl;
+            return {
+              ...it,
+              url: freshUrl,
+              content: nextContent,
+              audioUrl: isAudio || it.type === "video" ? freshUrl : it.audioUrl,
+            };
+          }),
+        { silent: true },
+      );
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [history, state.videoTrackItems]);
+
+  // Pre-warm remote timeline audio & video clips (<= 80MB) into local Blob cache
+  // so seeking & playback across the timeline stay instant (0ms roundtrips).
+  useEffect(() => {
+    if (typeof window === "undefined" || !state.videoTrackItems.length) return;
+    const urls: string[] = [];
+    // Prioritize audio first (small, must never drop out), then video/images
+    for (const it of state.videoTrackItems) {
+      if (it.type === "audio" || it.type === "voice" || it.type === "music" || it.type === "sfx") {
+        if (it.audioUrl) urls.push(it.audioUrl);
+        if (it.url) urls.push(it.url);
+      }
+    }
+    for (const it of state.videoTrackItems) {
+      if (it.type === "video" || it.type === "image") {
+        if (it.url) urls.push(it.url);
+      }
+    }
+    if (urls.length > 0) {
+      const timer = setTimeout(() => prefetchTimelineMedia(urls), 1200);
+      return () => clearTimeout(timer);
+    }
+  }, [state.projectId, state.videoTrackItems.length]);
 
   return {
     ...state,

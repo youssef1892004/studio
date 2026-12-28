@@ -1,5 +1,7 @@
 'use client';
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
+import Link from 'next/link';
+import SupportAndRefundNotice from '@/components/payments/SupportAndRefundNotice';
 import { useAuth } from '@/contexts/AuthContext';
 import { 
   User as UserIcon, 
@@ -432,11 +434,42 @@ function SecuritySettingsTab() {
 
 function SubscriptionSettingsTab({ subscription }: { subscription: any }) {
   const isFree = !subscription || subscription.status !== 'active';
-  const {t} = useLanguage();
+  const { t, locale } = useLanguage();
+  const { token } = useAuth();
+  const isAr = locale === 'ar';
+  const [payments, setPayments] = useState<any[]>([]);
+  const [loadingPayments, setLoadingPayments] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    async function loadPayments() {
+      if (!token) {
+        setLoadingPayments(false);
+        return;
+      }
+      try {
+        const res = await fetch('/api/user/payments', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (active) setPayments(data.payments || []);
+        }
+      } catch {
+        // Ignore transient fetch errors
+      } finally {
+        if (active) setLoadingPayments(false);
+      }
+    }
+    loadPayments();
+    return () => {
+      active = false;
+    };
+  }, [token]);
 
   return (
-    <div className="animate-in fade-in zoom-in-95 duration-500 h-full flex flex-col">
-      <div className="flex items-center gap-4 mb-8">
+    <div className="animate-in fade-in zoom-in-95 duration-500 h-full flex flex-col space-y-8">
+      <div className="flex items-center gap-4">
         <div className="p-3 bg-emerald-500/10 text-emerald-500 rounded-2xl">
           <Zap className="w-8 h-8" />
         </div>
@@ -445,9 +478,8 @@ function SubscriptionSettingsTab({ subscription }: { subscription: any }) {
           <p className="text-gray-500 dark:text-gray-400 font-medium mt-1">{t.profile.subscriptionTab.desc}</p>
         </div>
       </div>
-      
-      <div className={`relative overflow-hidden p-8 lg:p-10 rounded-[2.5rem] border flex-1 ${isFree ? 'border-gray-200 dark:border-zinc-800 bg-gradient-to-b from-gray-50 to-white dark:from-zinc-900/80 dark:to-zinc-900/30' : 'border-primary/30 bg-gradient-to-br from-primary/10 via-blue-500/5 to-transparent'}`}>
-        
+
+      <div className={`relative overflow-hidden p-8 lg:p-10 rounded-[2.5rem] border ${isFree ? 'border-gray-200 dark:border-zinc-800 bg-gradient-to-b from-gray-50 to-white dark:from-zinc-900/80 dark:to-zinc-900/30' : 'border-primary/30 bg-gradient-to-br from-primary/10 via-blue-500/5 to-transparent'}`}>
         {!isFree && (
           <div className="absolute -top-24 -right-24 w-64 h-64 bg-primary/20 blur-[60px] rounded-full pointer-events-none" />
         )}
@@ -465,27 +497,112 @@ function SubscriptionSettingsTab({ subscription }: { subscription: any }) {
                 {isFree ? t.profile.subscriptionTab.freePlan.desc : t.profile.subscriptionTab.proPlan.desc}
               </p>
             </div>
-            
+
             <div className="shrink-0 p-5 bg-white dark:bg-zinc-950 rounded-[2rem] shadow-xl border border-gray-100 dark:border-zinc-800">
               <CreditCard className={`w-14 h-14 ${isFree ? 'text-gray-300 dark:text-gray-700' : 'text-primary drop-shadow-[0_0_15px_rgba(var(--primary),0.5)]'}`} />
             </div>
           </div>
 
-          <div className="mt-auto pt-10">
-            {isFree ? (
-              <button className="w-full sm:w-auto px-10 py-4 bg-gradient-to-r from-gray-900 to-gray-800 dark:from-white dark:to-gray-200 text-white dark:text-gray-900 rounded-2xl font-black text-lg shadow-xl hover:shadow-2xl hover:-translate-y-1 transition-all duration-300 active:scale-95 flex items-center justify-center gap-3 group">
-                <Zap className="w-5 h-5 text-yellow-400 group-hover:scale-110 transition-transform" />
-                {t.profile.subscriptionTab.upgrade}
-              </button>
-            ) : (
-              <div className="bg-white/50 dark:bg-zinc-950/50 backdrop-blur-md rounded-2xl p-5 border border-gray-100 dark:border-zinc-800 inline-flex items-center gap-4">
+          <div className="mt-8 flex flex-wrap items-center gap-4">
+            <Link
+              href={`/${locale}/pricing`}
+              className="w-full sm:w-auto px-8 py-3.5 bg-gradient-to-r from-gray-900 to-gray-800 dark:from-white dark:to-gray-200 text-white dark:text-gray-900 rounded-2xl font-black text-base shadow-xl hover:shadow-2xl hover:-translate-y-0.5 transition-all duration-300 active:scale-95 flex items-center justify-center gap-3 group"
+            >
+              <Zap className="w-5 h-5 text-yellow-400 group-hover:scale-110 transition-transform" />
+              {isFree ? t.profile.subscriptionTab.upgrade : (isAr ? 'تغيير الباقة أو شحن رصيد' : 'Change Plan or Top Up')}
+            </Link>
+
+            {!isFree && subscription?.endDate && (
+              <div className="bg-white/50 dark:bg-zinc-950/50 backdrop-blur-md rounded-2xl px-5 py-3 border border-gray-100 dark:border-zinc-800 inline-flex items-center gap-3">
                 <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                <p className="text-sm font-semibold text-gray-600 dark:text-gray-300">{t.profile.subscriptionTab.renew} <span className="font-black text-gray-900 dark:text-white bg-gray-100 dark:bg-zinc-800 px-3 py-1 rounded-lg ml-2 border border-gray-200 dark:border-zinc-700">01 ديسمبر 2026</span></p>
+                <p className="text-sm font-semibold text-gray-600 dark:text-gray-300">
+                  {t.profile.subscriptionTab.renew}{' '}
+                  <span className="font-black text-gray-900 dark:text-white bg-gray-100 dark:bg-zinc-800 px-3 py-1 rounded-lg ml-2 border border-gray-200 dark:border-zinc-700">
+                    {new Date(subscription.endDate).toLocaleDateString(isAr ? 'ar-EG' : 'en-US')}
+                  </span>
+                </p>
               </div>
             )}
           </div>
         </div>
       </div>
+
+      {/* Billing & Invoices Table */}
+      <div className="rounded-3xl border border-gray-200 dark:border-zinc-800 bg-white/70 dark:bg-zinc-900/50 p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-lg font-bold text-gray-900 dark:text-white">
+            {isAr ? 'سجل الفواتير والمدفوعات' : 'Payments & Invoices History'}
+          </h3>
+          <Link href={`/${locale}/subscription`} className="text-xs font-bold text-primary hover:underline">
+            {isAr ? 'لوحة الرصيد الكاملة' : 'Full Credits Dashboard'}
+          </Link>
+        </div>
+
+        {loadingPayments ? (
+          <div className="flex items-center gap-2 text-sm text-gray-500 py-4">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span>{isAr ? 'جاري تحميل المعاملات...' : 'Loading transactions...'}</span>
+          </div>
+        ) : payments.length === 0 ? (
+          <p className="text-sm text-gray-500 dark:text-gray-400 py-4">
+            {isAr ? 'لا توجد معاملات دفع مسجلة حتى الآن.' : 'No payment transactions recorded yet.'}
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm text-right">
+              <thead>
+                <tr className="border-b border-gray-200 dark:border-zinc-800 text-xs text-gray-500">
+                  <th className="py-2.5 px-3">{isAr ? 'الباقة / المنتج' : 'Item'}</th>
+                  <th className="py-2.5 px-3">{isAr ? 'رقم المعاملة' : 'Transaction ID'}</th>
+                  <th className="py-2.5 px-3">{isAr ? 'المبلغ' : 'Amount'}</th>
+                  <th className="py-2.5 px-3">{isAr ? 'الوسيلة' : 'Method'}</th>
+                  <th className="py-2.5 px-3">{isAr ? 'الحالة' : 'Status'}</th>
+                  <th className="py-2.5 px-3">{isAr ? 'التاريخ' : 'Date'}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100 dark:divide-zinc-800/70">
+                {payments.map((p) => {
+                  const isPaid = p.status === 'paid' || p.status === 'successful';
+                  return (
+                    <tr key={p.id}>
+                      <td className="py-3 px-3 font-semibold text-gray-900 dark:text-white">
+                        {p.Plan?.name || p.payment_method || 'Muejam Studio'}
+                      </td>
+                      <td className="py-3 px-3 font-mono text-xs text-gray-600 dark:text-gray-300">
+                        {p.paymob_transaction_id || p.transaction_id}
+                      </td>
+                      <td className="py-3 px-3 font-bold">
+                        {p.amount} {p.currency || 'EGP'}
+                      </td>
+                      <td className="py-3 px-3 text-xs text-gray-500 dark:text-gray-400">
+                        {p.payment_method}
+                      </td>
+                      <td className="py-3 px-3">
+                        <span
+                          className={`px-2.5 py-1 rounded-full text-xs font-bold ${
+                            isPaid
+                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                              : p.status === 'pending'
+                                ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                : 'bg-red-500/15 text-red-600 dark:text-red-400'
+                          }`}
+                        >
+                          {p.status}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-xs text-gray-500">
+                        {new Date(p.created_at).toLocaleDateString(isAr ? 'ar-EG' : 'en-US')}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <SupportAndRefundNotice locale={locale} />
     </div>
   );
 }

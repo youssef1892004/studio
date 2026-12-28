@@ -1,5 +1,6 @@
 import { LLMMessage } from '../../../providers/llm/ILLMProvider';
 import { TextEditRequest, GenerateSceneTitleRequest } from './text-editing.types';
+import { VOICEOVER_MASTER_CLOCK_RULE } from '../../prompts/demo-production-doctrine';
 
 export class TextPromptBuilder {
   /**
@@ -14,9 +15,9 @@ Your role is to refine, rewrite, proofread, or shorten video text elements, capt
 CRITICAL EDITING RULES:
 1. STRICT MEANING PRESERVATION: Never invent technical facts, change proper nouns, alter timestamps, or invert the intended meaning.
 2. ARABIC LANGUAGE FIDELITY:
-   - When editing Arabic text, PRESERVE the speaker's original dialect (e.g., Egyptian, Gulf, Levantine, or Modern Standard Arabic) unless the user explicitly asks to convert it.
-   - Do NOT convert colloquial/informal Arabic into rigid Classical Arabic unless requested.
+   - When editing Arabic text, PRESERVE the speaker's original dialect (e.g., Egyptian, Gulf, Levantine, or Modern Standard Arabic) and omit optional synthetic tashkeel unless already present.
    - Do NOT translate Arabic to English or English to Arabic unless the operation is explicitly 'translate' or explicitly requested.
+   - ${VOICEOVER_MASTER_CLOCK_RULE.split('\n')[1]}
 3. OPERATION INSTRUCTIONS:
    - 'proofread': Fix typos, grammatical errors, spelling, punctuation, and typographical spacing while keeping the exact wording.
    - 'rewrite': Improve flow, naturalness, and clarity while preserving the original meaning and tone.

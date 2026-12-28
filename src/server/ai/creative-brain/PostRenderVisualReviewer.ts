@@ -20,10 +20,17 @@ import type { CreativeProductionPlan } from '@/lib/creative-brain/types';
 import { resolveFfmpegExecutable } from '@/server/audio/ProceduralAudioSynth';
 import { DeepInfraVisionProvider } from '@/server/providers/vision/DeepInfraVisionProvider';
 import type { CreativePlanContract } from '@/lib/creative-plan-contract';
+import type { PacingAllocationConfig } from '@/lib/creative-brain/pacing-engine';
 import {
   buildApprovedTextRepairProposal,
+  buildDeterministicAudioFindings,
   buildDeterministicBlackFrameFinding,
+  buildDeterministicEndingDurationFinding,
+  buildDeterministicMetadataLeakFindings,
+  buildDeterministicStaticSceneFinding,
+  buildDeterministicTransitionDefectFinding,
   localizePostRenderFinding,
+  type PostRenderAudioSummary,
   type PostRenderFinding,
   type PostRenderFrameEvidence,
   type PostRenderReviewResult,
@@ -56,6 +63,15 @@ export interface PostRenderSceneFinding {
   irrelevantOrPollutedVisual: boolean;
   repetitiveMotifWithPreviousScene: boolean;
   narrativeMismatch: boolean;
+  legibility?: {
+    mustReadElement?: string;
+    legible: boolean;
+    subjectPercentOfHeight: number;
+  };
+  reframe?: {
+    focusRegion: { x: number; y: number; width: number; height: number };
+    suggestedMove?: 'push_in' | 'pan_lr' | 'pan_rl' | 'pull_out' | 'hold';
+  };
   defectSummary: string;
   recommendedAction: 'none' | PreRenderRepairAction;
 }
@@ -82,6 +98,14 @@ export interface PostRenderVisualReviewReport {
   sceneReviews: PostRenderSceneFinding[];
   failingSceneIds: string[];
   recommendedRepairsByScene: Record<string, PreRenderRepairAction>;
+  recommendedReframesByScene?: Record<
+    string,
+    {
+      focusRegion: { x: number; y: number; width: number; height: number };
+      suggestedMove?: 'push_in' | 'pan_lr' | 'pan_rl' | 'pull_out' | 'hold';
+      readableElement?: string;
+    }
+  >;
 }
 
 async function execFfmpeg(args: string[]): Promise<{ stdout: string; stderr: string }> {
@@ -143,7 +167,26 @@ export class PostRenderVisualReviewer {
     durationSec?: number;
     samples: Array<PostRenderFrameEvidence & { sceneId: string | null }>;
     contract?: CreativePlanContract;
-    timelineItems?: Array<{ id: string; type: string; locked?: boolean; textStyle?: { fontSize?: number } }>;
+    timelineItems?: Array<{
+      id: string;
+      type: string;
+      locked?: boolean;
+      visible?: boolean;
+      hidden?: boolean;
+      start?: number;
+      duration?: number;
+      content?: string;
+      sceneId?: string;
+      textStyle?: { fontSize?: number };
+      motionGraphics?: any;
+      opacity?: number;
+      trimStart?: number;
+      trimEnd?: number;
+    }>;
+    audioSummary?: PostRenderAudioSummary | null;
+    pacingConfig?: Partial<PacingAllocationConfig>;
+    language?: string;
+    direction?: 'rtl' | 'ltr';
     skipVisionModel?: boolean;
     visionProvider?: Pick<DeepInfraVisionProvider, 'reviewRenderedStoryboardFrames'>;
     attempts?: number;
@@ -155,15 +198,164 @@ export class PostRenderVisualReviewer {
     const attempts = Math.max(0, Math.min(2, Math.floor(params.attempts || 0)));
     const maxAttempts = Math.max(0, Math.min(2, Math.floor(params.maxAttempts ?? 2)));
     const findings: PostRenderFinding[] = [];
+    const pushFindingUnique = (finding: PostRenderFinding | null | undefined) => {
+      if (!finding) return;
+      if (
+        !findings.some(
+          (existing) =>
+            existing.findingId === finding.findingId ||
+            (existing.category === finding.category &&
+              existing.sceneId === finding.sceneId &&
+              Math.abs(existing.timestampSec - finding.timestampSec) < 0.05)
+        )
+      ) {
+        findings.push(finding);
+      }
+    };
+
     const mappedSceneIds = (params.contract?.scenes || [])
       .filter((scene) => scene.timelineMapping?.items.length)
       .map((scene) => scene.sceneId);
     const sampledSceneIds = new Set(params.samples.map((sample) => sample.sceneId).filter((id): id is string => Boolean(id)));
     const coverageComplete = params.coverageComplete ?? (mappedSceneIds.length > 0 && mappedSceneIds.every((id) => sampledSceneIds.has(id)));
     const omittedSceneIds = params.omittedSceneIds || mappedSceneIds.filter((id) => !sampledSceneIds.has(id));
+
+    // 1. Deterministic black-frame & opening-frame checks
     for (const sample of params.samples) {
-      const finding = buildDeterministicBlackFrameFinding(sample, params.contract);
-      if (finding) findings.push(finding);
+      pushFindingUnique(buildDeterministicBlackFrameFinding(sample, params.contract));
+    }
+
+    // 2. Deterministic static-scene checks on paired static_start / static_end samples
+    const staticStarts = new Map<string, PostRenderFrameEvidence & { sceneId: string | null }>();
+    const staticEnds = new Map<string, PostRenderFrameEvidence & { sceneId: string | null }>();
+    const transBefore = new Map<string, PostRenderFrameEvidence & { sceneId: string | null }>();
+    const transAfter = new Map<string, PostRenderFrameEvidence & { sceneId: string | null }>();
+    for (const sample of params.samples) {
+      if (sample.pairId && sample.sampleRole === 'static_start') staticStarts.set(sample.pairId, sample);
+      if (sample.pairId && sample.sampleRole === 'static_end') staticEnds.set(sample.pairId, sample);
+      if (sample.pairId && sample.sampleRole === 'transition_before') transBefore.set(sample.pairId, sample);
+      if (sample.pairId && sample.sampleRole === 'transition_after') transAfter.set(sample.pairId, sample);
+    }
+
+    for (const [pairId, startSample] of staticStarts.entries()) {
+      const endSample = staticEnds.get(pairId);
+      if (!endSample) continue;
+      const mappedScene = startSample.sceneId
+        ? params.contract?.scenes.find((s) => s.sceneId === startSample.sceneId)
+        : undefined;
+      const mappedDur = mappedScene?.timelineMapping?.items?.reduce(
+        (max, item) => Math.max(max, item.durationSec),
+        0
+      );
+      const sceneDur = mappedDur && mappedDur > 0 ? mappedDur : endSample.timestampSec - startSample.timestampSec + 0.8;
+      pushFindingUnique(
+        buildDeterministicStaticSceneFinding({
+          startSample,
+          endSample,
+          sceneId: startSample.sceneId,
+          sceneDurationSec: sceneDur,
+          contract: params.contract,
+        })
+      );
+    }
+
+    // 3. Deterministic transition-boundary checks (dip to black / frozen cut)
+    for (const [pairId, beforeSample] of transBefore.entries()) {
+      const afterSample = transAfter.get(pairId);
+      if (!afterSample) continue;
+      pushFindingUnique(
+        buildDeterministicTransitionDefectFinding({
+          beforeSample,
+          afterSample,
+          fromSceneId: beforeSample.sceneId,
+          toSceneId: afterSample.sceneId,
+          contract: params.contract,
+        })
+      );
+    }
+
+    // 4. Deterministic audio alignment & trailing silence checks
+    const contractDurationSec = (params.contract?.scenes || []).reduce((maxEnd, sc) => {
+      const itemsEnd = (sc.timelineMapping?.items || []).reduce(
+        (m, it) => Math.max(m, it.startSec + it.durationSec),
+        0
+      );
+      return Math.max(maxEnd, itemsEnd);
+    }, 0);
+    const effectiveTotalDurationSec = Number(
+      params.durationSec ||
+        params.audioSummary?.durationSec ||
+        contractDurationSec ||
+        0
+    );
+    if (params.audioSummary && effectiveTotalDurationSec > 0) {
+      for (const audioFinding of buildDeterministicAudioFindings({
+        audioSummary: params.audioSummary,
+        totalDurationSec: effectiveTotalDurationSec,
+        contract: params.contract,
+        samples: params.samples,
+      })) {
+        pushFindingUnique(audioFinding);
+      }
+    }
+
+    // 5. Deterministic format-aware ending/CTA duration check via resolvePacingProfile
+    if (params.contract?.scenes?.length && effectiveTotalDurationSec > 0) {
+      const lastScene = params.contract.scenes[params.contract.scenes.length - 1];
+      const mappedItems = lastScene?.timelineMapping?.items || [];
+      if (lastScene && mappedItems.length > 0) {
+        const closingStart = Math.min(...mappedItems.map((i) => i.startSec));
+        const closingEnd = Math.max(...mappedItems.map((i) => i.startSec + i.durationSec));
+        const closingDur = Number(Math.max(0, closingEnd - closingStart).toFixed(3));
+        const closingSample =
+          params.samples.find((s) => s.sampleRole === 'closing') ||
+          params.samples.find((s) => s.sceneId === lastScene.sceneId);
+        const closingVoItem = (params.timelineItems || []).find(
+          (i) => i.type === 'voice' && i.sceneId === lastScene.sceneId && (i.duration ?? 0) > 0
+        );
+        const inferredAspectRatio = (() => {
+          const refSample = params.samples.find((s) => s.width && s.height);
+          if (refSample?.width && refSample?.height) {
+            return refSample.width < refSample.height ? '9:16' : '16:9';
+          }
+          return (params.contract as any)?.aspectRatio || '16:9';
+        })();
+        pushFindingUnique(
+          buildDeterministicEndingDurationFinding({
+            closingSceneId: lastScene.sceneId,
+            closingSceneStartSec: closingStart,
+            closingSceneDurationSec: closingDur,
+            closingVoiceoverDurationSec: closingVoItem?.duration,
+            pacingConfig: {
+              totalDurationSec: effectiveTotalDurationSec,
+              aspectRatio: params.pacingConfig?.aspectRatio || inferredAspectRatio,
+              platform: params.pacingConfig?.platform || (params.contract as any)?.platform,
+              creativeIntent:
+                params.pacingConfig?.creativeIntent ||
+                params.contract.direction?.creativeIntent ||
+                (params.contract as any)?.creativeIntent ||
+                undefined,
+              language: params.pacingConfig?.language || params.language || (params.contract as any)?.language,
+              hasVoiceover: params.pacingConfig?.hasVoiceover ?? Boolean(closingVoItem),
+            },
+            closingSample,
+            contract: params.contract,
+          })
+        );
+      }
+    }
+
+    // 6. Deterministic metadata leak check via copy-sanitizer
+    if (Array.isArray(params.timelineItems) && params.timelineItems.length > 0) {
+      for (const leakFinding of buildDeterministicMetadataLeakFindings({
+        timelineItems: params.timelineItems as any,
+        contract: params.contract,
+        language: params.language || (params.contract as any)?.language,
+        direction: params.direction,
+        samples: params.samples,
+      })) {
+        pushFindingUnique(leakFinding);
+      }
     }
 
     const hasVision = !params.skipVisionModel && Boolean(
@@ -215,7 +407,7 @@ export class PostRenderVisualReviewer {
             { active: review.logoIssue !== 'none', category: 'logo_issue', severity: 'high', explanation: `${review.logoIssue} logo issue: ${review.defectSummary || 'logo differs from the scene instruction.'}`, observed: true },
             { active: review.irrelevantOrPollutedVisual, category: 'visual_mismatch', severity: 'medium', explanation: review.defectSummary || 'Rendered visual conflicts with the scene instruction.', observed: true },
             { active: review.narrativeMismatch, category: 'visual_mismatch', severity: 'medium', explanation: review.defectSummary || 'Rendered frame does not clearly match its scene instruction.', observed: true },
-            { active: review.repetitiveMotifWithPreviousScene, category: 'creative_suggestion', severity: 'info', explanation: review.defectSummary || 'Adjacent scenes repeat a visual motif; this is a creative suggestion.', observed: false },
+            { active: review.repetitiveMotifWithPreviousScene, category: 'repetitive_visuals', severity: 'medium', explanation: review.defectSummary || 'Adjacent scenes repeat a visual motif or framing.', observed: true },
           ];
           for (const item of categories) {
             if (!item.active) continue;
@@ -258,6 +450,7 @@ export class PostRenderVisualReviewer {
       omittedSceneIds,
       attempts,
       maxAttempts,
+      audioSummary: params.audioSummary ?? null,
     };
   }
 
@@ -356,6 +549,13 @@ export class PostRenderVisualReviewer {
     );
 
     const sampledTimestampsSec: Array<{ sceneNumber: number; sceneId: string; timestampSec: number }> = [];
+    if (planScenes.length > 0) {
+      sampledTimestampsSec.push({
+        sceneNumber: planScenes[0].sceneNumber,
+        sceneId: planScenes[0].sceneId,
+        timestampSec: Number(Math.min(0.04, Math.max(0.01, totalDur * 0.02)).toFixed(2)),
+      });
+    }
     let cursor = 0;
     for (let i = 0; i < planScenes.length; i++) {
       const pScene = planScenes[i];
@@ -469,6 +669,8 @@ export class PostRenderVisualReviewer {
           visualConcept: s.visualConcept,
           headlineText: s.textAndTypography?.headline?.text,
           spokenScript: s.audioInstructions?.narration?.spokenScript,
+          mustReadElement:
+            s.screenshotPlan?.readableElement || s.artDirection?.focalSubject || undefined,
           hasBrandLogo:
             s.artDirection?.compositionRole === 'brand_reveal' ||
             s.sceneNumber === planScenes.length ||
@@ -487,21 +689,32 @@ export class PostRenderVisualReviewer {
         irrelevantOrPollutedVisual: Boolean(r.irrelevantOrPollutedVisual),
         repetitiveMotifWithPreviousScene: Boolean(r.repetitiveMotifWithPreviousScene),
         narrativeMismatch: Boolean(r.narrativeMismatch),
+        ...(r.legibility ? { legibility: r.legibility } : {}),
+        ...(r.reframe ? { reframe: r.reframe } : {}),
         defectSummary: r.defectSummary || '',
         recommendedAction: r.recommendedAction || 'none',
       }));
 
       const failingSceneIds: string[] = [];
       const recommendedRepairsByScene: Record<string, PreRenderRepairAction> = {};
+      const recommendedReframesByScene: NonNullable<PostRenderVisualReviewReport['recommendedReframesByScene']> = {};
       for (const finding of sceneReviews) {
         const defectText = finding.defectSummary || '';
+        const failedLegibility = Boolean(
+          finding.legibility &&
+            (!finding.legibility.legible ||
+              (Number.isFinite(finding.legibility.subjectPercentOfHeight) &&
+                finding.legibility.subjectPercentOfHeight < 38))
+        );
         const hasBakedInPollution =
           finding.irrelevantOrPollutedVisual ||
           finding.blackOrEmptyFrame ||
           /hallucinat|gibberish|lorem|baked.?in|placeholder|blurred text|illegible|visual pollution|corrupt/i.test(
             defectText
           );
-        if (hasBakedInPollution && finding.recommendedAction !== 'regenerate_scene_visual') {
+        if (failedLegibility && !hasBakedInPollution) {
+          finding.recommendedAction = 'reframe_shot';
+        } else if (hasBakedInPollution && finding.recommendedAction !== 'regenerate_scene_visual') {
           finding.recommendedAction = 'regenerate_scene_visual';
         }
         if (
@@ -510,20 +723,30 @@ export class PostRenderVisualReviewer {
           finding.logoIssue !== 'none' ||
           finding.clippedOrOverlappingText ||
           finding.irrelevantOrPollutedVisual ||
+          failedLegibility ||
           hasBakedInPollution
         ) {
           finding.passed = false;
           failingSceneIds.push(finding.sceneId);
           recommendedRepairsByScene[finding.sceneId] =
-            hasBakedInPollution
-              ? 'regenerate_scene_visual'
-              : finding.recommendedAction && finding.recommendedAction !== 'none'
-                ? finding.recommendedAction
-                : finding.logoIssue !== 'none'
-                  ? 'fix_logo_integration'
-                  : finding.clippedOrOverlappingText
-                    ? 'adjust_layout_typography'
-                    : 'regenerate_scene_visual';
+            failedLegibility && !hasBakedInPollution
+              ? 'reframe_shot'
+              : hasBakedInPollution
+                ? 'regenerate_scene_visual'
+                : finding.recommendedAction && finding.recommendedAction !== 'none'
+                  ? finding.recommendedAction
+                  : finding.logoIssue !== 'none'
+                    ? 'fix_logo_integration'
+                    : finding.clippedOrOverlappingText
+                      ? 'adjust_layout_typography'
+                      : 'regenerate_scene_visual';
+          if (recommendedRepairsByScene[finding.sceneId] === 'reframe_shot') {
+            recommendedReframesByScene[finding.sceneId] = {
+              focusRegion: finding.reframe?.focusRegion || { x: 12, y: 15, width: 76, height: 60 },
+              suggestedMove: finding.reframe?.suggestedMove || 'push_in',
+              readableElement: finding.legibility?.mustReadElement,
+            };
+          }
         }
       }
 
@@ -548,6 +771,7 @@ export class PostRenderVisualReviewer {
         sceneReviews,
         failingSceneIds,
         recommendedRepairsByScene,
+        ...(Object.keys(recommendedReframesByScene).length > 0 ? { recommendedReframesByScene } : {}),
       };
     } finally {
       if (!params.outputContactSheetPath) {

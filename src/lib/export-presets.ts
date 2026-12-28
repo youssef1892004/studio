@@ -108,5 +108,6 @@ export const RES_MAP = {
     '720p': { width: 1280, height: 720, label: 'HD' },
     '1080p': { width: 1920, height: 1080, label: 'Full HD' },
     '2k': { width: 2560, height: 1440, label: '2K QHD' },
+    '4k': { width: 3840, height: 2160, label: '4K UHD' },
 } as const;
 

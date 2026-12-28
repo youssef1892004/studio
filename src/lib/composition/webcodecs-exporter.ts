@@ -27,6 +27,7 @@ import { WebGPUCompositor } from './webgpu-compositor';
 import { ExportAccelerationDetector } from './acceleration-detector';
 import { CanonicalExportRenderer } from './export-renderer';
 import { AudioPipeline } from './audio-pipeline';
+import { createExportKeepAlive, type ExportKeepAlive } from './export-keepalive';
 
 export type EncoderLifecycleState =
   | 'IDLE'
@@ -53,15 +54,56 @@ export interface CodecCandidateConfig {
   width: number;
   height: number;
   bitrate: number;
+  bitrateMode?: 'variable' | 'constant' | 'quantizer';
   framerate: number;
   hardwareAcceleration: 'prefer-hardware' | 'prefer-software';
   latencyMode: 'quality' | 'realtime';
 }
 
 export class WebCodecsAcceleratedExporter {
-  public static readonly DEFAULT_BITRATE = 6_000_000;
-  public static readonly MAX_ENCODE_QUEUE = 5;
+  public static readonly DEFAULT_BITRATE = 4_000_000;
+  public static readonly MAX_ENCODE_QUEUE = 12;
   public static readonly DEFAULT_MAX_ENCODE_QUEUE = 12;
+
+  /**
+   * Computes perceptual VBR target bitrate tuned for crisp screen/text/motion output
+   * at ~40-50% smaller file size than flat CBR-style scaling.
+   */
+  public static computeSmartBitrate(params: {
+    width: number;
+    height: number;
+    fps: number;
+    profile: string;
+    isHevc?: boolean;
+  }): number {
+    const { width, height, fps, profile, isHevc } = params;
+    const base1080p30 =
+      profile === 'fast'
+        ? 2_200_000
+        : profile === 'pro' || profile === 'high' || profile === 'lossless'
+          ? 6_500_000
+          : this.DEFAULT_BITRATE;
+    const areaRatio = Math.max(0.2, (width * height) / (1920 * 1080));
+    // Sublinear perceptual scaling (4K ≈ 2.95× 1080p instead of 4.0× bloat)
+    const pixelScale = Math.max(0.45, Math.min(3.5, Math.pow(areaRatio, 0.78)));
+    // 60fps gets +25% rather than 2× bloat (inter-frame prediction stays very efficient)
+    const fpsScale = fps > 45 ? 1.25 : 1.0;
+    // HEVC delivers ~equal perceptual quality at ~38% lower bitrate
+    const codecScale = isHevc ? 0.62 : 1.0;
+    return Math.round(base1080p30 * pixelScale * fpsScale * codecScale);
+  }
+
+  /**
+   * Generates ranked HEVC/H.265 codec candidate strings based on target resolution.
+   */
+  public static getHevcCandidateCodecStrings(width: number, height: number): string[] {
+    const maxDim = Math.max(width, height);
+    if (maxDim > 1920) {
+      // 4K UHD -> HEVC Level 5.1 / 5.2
+      return ['hvc1.1.6.L153.B0', 'hvc1.1.6.L150.B0', 'hev1.1.6.L153.B0', 'hev1.1.6.L150.B0'];
+    }
+    return ['hvc1.1.6.L120.B0', 'hvc1.1.6.L123.B0', 'hvc1.1.6.L150.B0', 'hev1.1.6.L120.B0'];
+  }
 
   /**
    * Generates ranked AVC/H.264 codec candidate strings based on target resolution.
@@ -85,63 +127,93 @@ export class WebCodecsAcceleratedExporter {
   }
 
   /**
-   * Probes candidate codec configurations via VideoEncoder.isConfigSupported()
-   * Returns the first validated supported configuration, or null if none is supported.
+   * Probes candidate codec configurations via VideoEncoder.isConfigSupported().
+   * Prefers HEVC when requested, with automatic fallback to H.264/AVC and
+   * graceful retry without bitrateMode if a driver rejects VBR.
    */
   public static async resolveSupportedConfig(
     width: number,
     height: number,
     fps: number,
-    bitrate: number = this.DEFAULT_BITRATE
+    bitrate: number = this.DEFAULT_BITRATE,
+    preferredCodec?: string
   ): Promise<CodecCandidateConfig | null> {
     if (typeof (globalThis as any).VideoEncoder === 'undefined') {
       return null;
     }
 
-    const isConfigSupported = (globalThis as any).VideoEncoder.isConfigSupported;
-    if (typeof isConfigSupported !== 'function') {
-      const candidates = this.getCandidateCodecStrings(width, height);
-      return {
-        codec: candidates[0],
-        width,
-        height,
-        bitrate,
-        framerate: fps,
-        hardwareAcceleration: 'prefer-hardware',
-        latencyMode: 'quality',
-      };
-    }
+    const prefLower = String(preferredCodec || '').toLowerCase();
+    const wantsHevc =
+      prefLower === 'hevc' ||
+      prefLower === 'h265' ||
+      prefLower.startsWith('hvc1') ||
+      prefLower.startsWith('hev1');
 
-    const candidateStrings = this.getCandidateCodecStrings(width, height);
-    const accelPreferences: ('prefer-hardware' | 'prefer-software')[] = ['prefer-hardware', 'prefer-software'];
+    const probeList = async (
+      candidateStrings: string[],
+      targetBitrate: number
+    ): Promise<CodecCandidateConfig | null> => {
+      const isConfigSupported = (globalThis as any).VideoEncoder.isConfigSupported;
+      if (typeof isConfigSupported !== 'function') {
+        return {
+          codec: candidateStrings[0],
+          width,
+          height,
+          bitrate: targetBitrate,
+          bitrateMode: 'variable',
+          framerate: fps,
+          hardwareAcceleration: 'prefer-hardware',
+          latencyMode: 'quality',
+        };
+      }
 
-    for (const hw of accelPreferences) {
-      for (const codec of candidateStrings) {
-        try {
-          const config: CodecCandidateConfig = {
-            codec,
-            width,
-            height,
-            bitrate,
-            framerate: fps,
-            hardwareAcceleration: hw,
-            latencyMode: 'quality',
-          };
-          const res = await (globalThis as any).VideoEncoder.isConfigSupported(config);
-          if (res && res.supported) {
-            console.log('[AcceleratedExporter] VideoEncoder.isConfigSupported selected config:', {
-              config,
-              result: res,
-            });
-            return config;
+      const accelPreferences: ('prefer-hardware' | 'prefer-software')[] = [
+        'prefer-hardware',
+        'prefer-software',
+      ];
+      const bitrateModes: Array<'variable' | undefined> = ['variable', undefined];
+
+      for (const hw of accelPreferences) {
+        for (const codec of candidateStrings) {
+          for (const bitrateMode of bitrateModes) {
+            try {
+              const config: CodecCandidateConfig = {
+                codec,
+                width,
+                height,
+                bitrate: targetBitrate,
+                ...(bitrateMode ? { bitrateMode } : {}),
+                framerate: fps,
+                hardwareAcceleration: hw,
+                latencyMode: 'quality',
+              };
+              const res = await (globalThis as any).VideoEncoder.isConfigSupported(config);
+              if (res && res.supported) {
+                console.log('[AcceleratedExporter] VideoEncoder.isConfigSupported selected config:', {
+                  config,
+                  result: res,
+                });
+                return config;
+              }
+            } catch {
+              // Continue to next candidate
+            }
           }
-        } catch {
-          // Continue to next candidate
         }
       }
+      return null;
+    };
+
+    if (wantsHevc) {
+      const hevcBitrate = Math.round(bitrate * 0.62);
+      const hevcConfig = await probeList(this.getHevcCandidateCodecStrings(width, height), hevcBitrate);
+      if (hevcConfig) {
+        return hevcConfig;
+      }
+      console.warn('[AcceleratedExporter] HEVC requested but not supported on this device; falling back to H.264/AVC.');
     }
 
-    return null;
+    return await probeList(this.getCandidateCodecStrings(width, height), bitrate);
   }
 
   /**
@@ -214,25 +286,73 @@ export class WebCodecsAcceleratedExporter {
     checkCancelled('PREPARING_PLANS');
     const plan = ExportFramePlanBuilder.buildPlan(composition, options?.settings);
 
-    // 4. Preflight Codec Support Check
+    // 4. Preflight Codec Support Check (smart perceptual VBR bitrate + optional HEVC with H.264 fallback)
     sessionState.encoderState = 'CONFIGURING';
-    const bitrate = this.DEFAULT_BITRATE;
-    const validatedConfig = await this.resolveSupportedConfig(plan.width, plan.height, plan.fps, bitrate);
+    const profile = options?.settings?.qualityProfile || options?.settings?.quality || 'balanced';
+    const bitrate = this.computeSmartBitrate({
+      width: plan.width,
+      height: plan.height,
+      fps: plan.fps,
+      profile,
+      isHevc: false,
+    });
+    const validatedConfig = await this.resolveSupportedConfig(
+      plan.width,
+      plan.height,
+      plan.fps,
+      bitrate,
+      options?.settings?.videoCodec
+    );
 
     if (!validatedConfig) {
       throw new ExportEngineError({
         code: 'EXPORT_ENCODE_FAILED',
         stage: 'CONFIGURING',
-        message: `No supported H.264 profile found for ${plan.width}x${plan.height} via VideoEncoder.isConfigSupported().`,
+        message: `No supported video profile found for ${plan.width}x${plan.height} via VideoEncoder.isConfigSupported().`,
       });
     }
 
+    const hasAudio = plan.audioStreams.length > 0;
+    const isHevcSelected = validatedConfig.codec.startsWith('hvc1') || validatedConfig.codec.startsWith('hev1');
+    console.log(
+      `[AcceleratedExporter] Encoding plan: ${plan.width}x${plan.height} @ ${plan.fps}fps | codec=${validatedConfig.codec} (${validatedConfig.hardwareAcceleration}) | VBR=${(validatedConfig.bitrate / 1_000_000).toFixed(2)} Mbps`
+    );
+
     let compositor: WebGPUCompositor | null = null;
     let encoder: any = null;
-    const encodedChunks: any[] = [];
+    let trustedMuxer: TrustedMP4Muxer | null = null;
+    const keepAlive: ExportKeepAlive = createExportKeepAlive();
+    let dequeueWaiters: Array<() => void> = [];
+    const notifyDequeueWaiters = () => {
+      if (dequeueWaiters.length === 0) return;
+      const waiters = dequeueWaiters;
+      dequeueWaiters = [];
+      for (const resolve of waiters) resolve();
+    };
+
+    const waitForEncoderDequeue = async (timeoutMs: number): Promise<void> => {
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        };
+        dequeueWaiters.push(done);
+        void keepAlive.sleep(timeoutMs).then(done);
+      });
+    };
 
     const triggerCleanFallback = async (reason: string): Promise<ExportResult> => {
       sessionState.encoderState = 'CLOSED';
+      notifyDequeueWaiters();
+      keepAlive.stop();
+      if (trustedMuxer) {
+        try {
+          await trustedMuxer.cancel();
+        } catch {}
+        trustedMuxer = null;
+      }
       if (encoder) {
         try {
           encoder.close();
@@ -240,6 +360,9 @@ export class WebCodecsAcceleratedExporter {
         encoder = null;
       }
       if (compositor) {
+        try {
+          await compositor.disposeStreams();
+        } catch {}
         try {
           compositor.destroy();
         } catch {}
@@ -262,6 +385,8 @@ export class WebCodecsAcceleratedExporter {
         width: plan.width,
         height: plan.height,
         backgroundColor: composition.background.color,
+        globalFilter: options?.settings?.globalFilter,
+        watermark: options?.settings?.watermark,
         onDeviceLost: (reason) => {
           // Device loss classification: Expected teardown vs unexpected failure
           if (sessionState.encoderState === 'ENCODING' || sessionState.encoderState === 'FLUSHING') {
@@ -276,40 +401,83 @@ export class WebCodecsAcceleratedExporter {
 
       await compositor.initialize();
 
+      // 5.5. Start Streaming MP4 Muxer BEFORE frame loop so chunks are written progressively
+      // instead of buffering hundreds of MBs of encodedChunks in RAM.
+      trustedMuxer = new TrustedMP4Muxer({
+        width: plan.width,
+        height: plan.height,
+        fps: plan.fps,
+        durationSeconds: plan.durationSeconds,
+        codec: validatedConfig.codec,
+        hasAudio,
+        audioSampleRate: 44100,
+        audioChannels: 2,
+        fastStart: true,
+      });
+      await trustedMuxer.start();
+
       // 6. Initialize and Configure VideoEncoder
       encoder = new (globalThis as any).VideoEncoder({
         output: (chunk: any, metadata?: any) => {
-          if (sessionState.encoderState === 'ENCODING' || sessionState.encoderState === 'FLUSHING') {
-            encodedChunks.push({ chunk, metadata });
+          if (
+            (sessionState.encoderState === 'ENCODING' || sessionState.encoderState === 'FLUSHING') &&
+            trustedMuxer
+          ) {
+            trustedMuxer.enqueueVideoChunk(chunk, metadata);
           }
+          notifyDequeueWaiters();
         },
         error: (err: any) => {
           console.error('[AcceleratedExporter] VideoEncoder error callback fired:', err);
           sessionState.encoderState = 'FAILED';
           sessionState.primaryError = err instanceof Error ? err : new Error(String(err));
+          notifyDequeueWaiters();
         },
       });
+      if ('ondequeue' in encoder) {
+        encoder.ondequeue = () => notifyDequeueWaiters();
+      }
 
       encoder.configure(validatedConfig);
       sessionState.encoderState = 'READY';
 
-      // 6.5. Image Asset Preflight — decode all image layers AND motion graphics image elements into GPU ImageBitmaps before frame loop
-      emitProgress('RENDERING_FRAMES', 0.28, 0, 'Preflight: decoding image assets for GPU compositor...');
+      // 6.5. Asset & Font Preflight — decode all image layers AND motion graphics image elements into GPU ImageBitmaps before frame loop
+      emitProgress('RENDERING_FRAMES', 0.28, 0, 'Preflight: decoding image assets and fonts for GPU compositor...');
       checkCancelled('RENDERING_FRAMES');
 
       const standaloneImageLayers = composition.layers.filter((l) => l.type === 'image' && l.visible && l.source?.url);
 
       const embeddedMotionImages: Array<{ id: string; url: string; assetId?: string }> = [];
+      const motionDocsForFontPreflight: Array<NonNullable<typeof composition.layers[number]['motionGraphics']>> = [];
       for (const layer of composition.layers) {
-        if (layer.visible && layer.motionGraphics?.elements) {
-          for (const el of layer.motionGraphics.elements) {
-            if (el.type === 'image') {
-              const u = (el as any).src || (el as any).mediaUrl || (el as any).content || (el as any).url;
-              if (u && typeof u === 'string' && u.length > 5) {
-                embeddedMotionImages.push({ id: el.id, url: u, assetId: (el as any).assetId });
+        if (layer.visible && layer.motionGraphics) {
+          motionDocsForFontPreflight.push(layer.motionGraphics);
+          if (layer.motionGraphics.elements) {
+            for (const el of layer.motionGraphics.elements) {
+              if (el.type === 'image') {
+                const u = (el as any).src || (el as any).mediaUrl || (el as any).content || (el as any).url;
+                if (u && typeof u === 'string' && u.length > 5) {
+                  // Scope textureCache key by layer.id so identical element IDs across scenes never collide
+                  embeddedMotionImages.push({
+                    id: `${layer.id}::${el.id}`,
+                    url: u,
+                    assetId: (el as any).assetId,
+                  });
+                }
               }
             }
           }
+        }
+      }
+
+      if (motionDocsForFontPreflight.length > 0) {
+        try {
+          const { ensureMotionDocumentFontsLoaded } = await import('../motion-graphics/font-preflight');
+          await Promise.allSettled(
+            motionDocsForFontPreflight.map((doc) => ensureMotionDocumentFontsLoaded(doc, 3000))
+          );
+        } catch (fontErr) {
+          console.warn('[EXPORT] Motion font preflight skipped or timed out (non-fatal):', fontErr);
         }
       }
 
@@ -346,10 +514,15 @@ export class WebCodecsAcceleratedExporter {
 
       // 7. Frame Production & Encode Loop with Zero GC Leaks
       sessionState.encoderState = 'ENCODING';
-      const totalFrames = plan.totalFrames;
       const fps = plan.fps;
+      const watermarkCfg = options?.settings?.watermark;
+      const outroFrames =
+        watermarkCfg?.enabled && watermarkCfg?.includeOutro
+          ? Math.max(1, Math.round((watermarkCfg.outroDurationSeconds ?? 2.5) * fps))
+          : 0;
+      const totalFrames = plan.totalFrames + outroFrames;
       const logStep = Math.max(1, Math.floor(totalFrames / 10));
-      console.log(`[EXPORT] LOOP START totalFrames=${totalFrames}, fps=${fps}, keyframeInterval=${fps * 2} frames (2.0s)`);
+      console.log(`[EXPORT] LOOP START totalFrames=${totalFrames} (main=${plan.totalFrames}, outro=${outroFrames}), fps=${fps}, keyframeInterval=${fps * 2} frames (2.0s)`);
 
       const isProfiling = Boolean(
         options?.enableProfiling ||
@@ -365,7 +538,15 @@ export class WebCodecsAcceleratedExporter {
         console.log('[AcceleratedExporter] Tip: Add ?gpu_profile=1 to URL or run localStorage.setItem("gpu_profile","1") for per-stage 300-frame timings.');
       }
 
-      const maxQueueLimit = options?.maxEncodeQueue ?? WebCodecsAcceleratedExporter.MAX_ENCODE_QUEUE;
+      // Device-adaptive encode queue: saturate strong GPUs while keeping weak CPUs cool
+      const adaptiveMaxQueue =
+        validatedConfig.hardwareAcceleration === 'prefer-software'
+          ? 3
+          : capabilities.recommendedTier === 'HIGH_PERFORMANCE'
+            ? 12
+            : 6;
+      const maxQueueLimit = options?.maxEncodeQueue ?? adaptiveMaxQueue;
+      console.log(`[AcceleratedExporter] Adaptive encode queue limit: ${maxQueueLimit} (tier=${capabilities.recommendedTier}, codec=${isHevcSelected ? 'HEVC' : 'AVC'})`);
 
       // 300-frame window accumulators
       let winDecodeMs = 0;
@@ -402,10 +583,28 @@ export class WebCodecsAcceleratedExporter {
           console.log(`[EXPORT] Encoding progress: frame ${f}/${totalFrames} (${Math.round((f / totalFrames) * 100)}%), queueSize=${encoder.encodeQueueSize}`);
         }
 
-        // Backpressure Throttle: wait while encoder queue exceeds limit
+        // Backpressure Throttle: event-driven via ondequeue + unthrottled Worker timer
+        // with cancellation check and 15s stall watchdog so background tabs stay fast
+        // and encoder stalls never hang forever.
         const tBpStart = performance.now();
+        let lastQueueSize = encoder.encodeQueueSize;
+        let lastProgressAt = tBpStart;
         while (encoder.encodeQueueSize > maxQueueLimit) {
-          await new Promise((r) => setTimeout(r, 4));
+          checkCancelled('RENDERING_FRAMES');
+          if (sessionState.encoderState !== 'ENCODING') {
+            break;
+          }
+          await waitForEncoderDequeue(25);
+          if (encoder.encodeQueueSize < lastQueueSize) {
+            lastQueueSize = encoder.encodeQueueSize;
+            lastProgressAt = performance.now();
+          } else if (performance.now() - lastProgressAt > 15_000) {
+            throw new ExportEngineError({
+              code: 'EXPORT_ENCODE_FAILED',
+              stage: 'RENDERING_FRAMES',
+              message: `Hardware video encoder stalled at frame ${f}/${totalFrames} (queueSize=${encoder.encodeQueueSize})`,
+            });
+          }
         }
         const backpressureWaitMs = performance.now() - tBpStart;
 
@@ -560,39 +759,31 @@ export class WebCodecsAcceleratedExporter {
       sessionState.encoderState = 'CLOSED';
       encoder = null;
 
-      // 9. Real Standards-Compliant ISO-BMFF MP4 Container Packaging via TrustedMP4Muxer (Mediabunny)
-      console.log('[EXPORT] mux START');
+      // 9. Drain Streamed Video Queue, Mix/Encode Audio & Finalize ISO-BMFF MP4 Container
+      console.log('[EXPORT] mux START (streaming drain)');
       const tMuxStart = performance.now();
-      emitProgress('COMMITTING', 0.85, totalFrames, 'Muxing WebCodecs H.264 bitstream into standards-compliant ISO-BMFF MP4 container...');
+      emitProgress('COMMITTING', 0.85, totalFrames, 'Finalizing streamed MP4 container...');
       checkCancelled('COMMITTING');
 
-      const hasAudio = plan.audioStreams.length > 0;
-      const trustedMuxer = new TrustedMP4Muxer({
-        width: plan.width,
-        height: plan.height,
-        fps: plan.fps,
-        durationSeconds: plan.durationSeconds,
-        hasAudio,
-        audioSampleRate: 44100,
-        audioChannels: 2,
-        fastStart: true,
-      });
-
-      await trustedMuxer.start();
-
-      for (let i = 0; i < encodedChunks.length; i++) {
-        const item = encodedChunks[i];
-        const chunk = item.chunk !== undefined ? item.chunk : item;
-        const metadata = item.metadata;
-        await trustedMuxer.addVideoChunk(chunk, metadata);
+      if (!trustedMuxer) {
+        throw new Error('Streaming muxer was unexpectedly disposed before finalization.');
       }
+      await trustedMuxer.drainVideoQueue();
 
       let tAudioStart = 0;
       let tAudioEnd = 0;
       if (hasAudio) {
         tAudioStart = performance.now();
         console.log('[EXPORT] audio processing START');
-        await AudioPipeline.mixAndEncodeAudio(plan, trustedMuxer, compositor.getRawAssetCache());
+        const rawAudioBitrate = String(options?.settings?.audioBitrate || '128k').toLowerCase();
+        const parsedAudioKbps = Number(rawAudioBitrate.replace(/[^0-9]/g, ''));
+        const audioBitrateBps =
+          Number.isFinite(parsedAudioKbps) && parsedAudioKbps >= 64 && parsedAudioKbps <= 320
+            ? parsedAudioKbps * 1000
+            : 128_000;
+        await AudioPipeline.mixAndEncodeAudio(plan, trustedMuxer, compositor.getRawAssetCache(), {
+          audioBitrateBps,
+        });
         tAudioEnd = performance.now();
         console.log(`[EXPORT] audio processing END in ${((tAudioEnd - tAudioStart) / 1000).toFixed(2)}s`);
       }
@@ -635,9 +826,13 @@ export class WebCodecsAcceleratedExporter {
         if (skippedLayerCount > 0) {
           console.warn('[EXPORT] SKIPPED LAYERS (check preload pipeline):', auditSummary.skipped);
         }
+        try {
+          await compositor.disposeStreams();
+        } catch {}
         compositor.destroy();
         compositor = null;
       }
+      keepAlive.stop();
 
       const totalTimeMs = Date.now() - startTime;
       console.log('[EXPORT] Phase Timings Breakdown:', {
@@ -689,6 +884,14 @@ export class WebCodecsAcceleratedExporter {
       };
     } catch (err: any) {
       // Safe Resource Disposal
+      notifyDequeueWaiters();
+      keepAlive.stop();
+      if (trustedMuxer) {
+        try {
+          await trustedMuxer.cancel();
+        } catch {}
+        trustedMuxer = null;
+      }
       if (encoder) {
         try {
           encoder.close();
@@ -696,6 +899,9 @@ export class WebCodecsAcceleratedExporter {
         encoder = null;
       }
       if (compositor) {
+        try {
+          await compositor.disposeStreams();
+        } catch {}
         try {
           compositor.destroy();
         } catch {}

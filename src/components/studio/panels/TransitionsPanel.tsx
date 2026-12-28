@@ -271,10 +271,27 @@ export const TransitionsPanel: React.FC<TransitionsPanelProps> = ({
             return (
               <div
                 key={template.id}
+                draggable
+                onDragStart={(e) => {
+                  const payload = JSON.stringify({
+                    action: 'add-transition',
+                    type: 'transition',
+                    transitionId: template.id,
+                    duration: template.id === selectedTemplateId ? customDuration : template.duration,
+                    direction: template.id === selectedTemplateId ? customDirection : (template.supportedDirections?.[0] || 'left'),
+                    parameters: template.id === selectedTemplateId ? customParams : (template.defaultParameters || {}),
+                    name: template.name,
+                  });
+                  e.dataTransfer.setData('application/json', payload);
+                  e.dataTransfer.setData('text/plain', payload);
+                  e.dataTransfer.setData('application/x-muejam-transition', template.id);
+                  e.dataTransfer.effectAllowed = 'copy';
+                }}
                 onClick={() => setSelectedTemplateId(template.id)}
                 onMouseEnter={() => setHoveredPresetId(template.id)}
                 onMouseLeave={() => setHoveredPresetId(null)}
-                className={`relative flex flex-col p-2.5 rounded-lg border cursor-pointer transition-all duration-200 ${
+                title="اسحب وأفلت على أي نقطة قطع (Cut) في التايم لاين"
+                className={`relative flex flex-col p-2.5 rounded-lg border cursor-grab active:cursor-grabbing transition-all duration-200 ${
                   isSelected
                     ? 'bg-[#182333] border-[#00B4D8] shadow-md shadow-[#00B4D8]/10'
                     : 'bg-[#121722] border-white/10 hover:border-white/25 hover:bg-[#151c2a]'

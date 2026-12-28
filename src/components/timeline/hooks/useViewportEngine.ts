@@ -15,9 +15,11 @@ export const useViewportEngine = ({ timelineScrollRef, zoomLevel }: UseViewportE
         pixelsPerSecond: zoomLevel
     });
 
+    const [viewportWidth, setViewportWidth] = useState<number>(1000);
     const rafRef = useRef<number | null>(null);
     const lastScrollLeftRef = useRef<number>(-1);
     const lastZoomLevelRef = useRef<number>(-1);
+    const lastWidthRef = useRef<number>(-1);
 
     const updateViewport = useCallback(() => {
         if (!timelineScrollRef.current) return;
@@ -26,22 +28,26 @@ export const useViewportEngine = ({ timelineScrollRef, zoomLevel }: UseViewportE
         const width = timelineScrollRef.current.clientWidth;
 
         // Skip if nothing changed
-        if (scrollLeft === lastScrollLeftRef.current && zoomLevel === lastZoomLevelRef.current) {
+        if (
+            scrollLeft === lastScrollLeftRef.current &&
+            zoomLevel === lastZoomLevelRef.current &&
+            width === lastWidthRef.current
+        ) {
             return;
         }
 
         const newViewport = getVisibleRange(scrollLeft, width, zoomLevel);
         
-        // Throttling: If scrolling is super fast, we only update state at screen refresh rate
-        // But React 18 batches state updates anyway. Using rAF ensures we don't trigger too many React renders per frame.
         if (rafRef.current !== null) {
             cancelAnimationFrame(rafRef.current);
         }
 
         rafRef.current = requestAnimationFrame(() => {
             setViewport(newViewport);
+            setViewportWidth(width || 1000);
             lastScrollLeftRef.current = scrollLeft;
             lastZoomLevelRef.current = zoomLevel;
+            lastWidthRef.current = width;
             rafRef.current = null;
         });
 
@@ -52,27 +58,38 @@ export const useViewportEngine = ({ timelineScrollRef, zoomLevel }: UseViewportE
         updateViewport();
     }, [zoomLevel, updateViewport]);
 
-    // Attach scroll listener
+    // Attach scroll + resize listeners so panel opens/resizes immediately refresh visible items
     useEffect(() => {
         const el = timelineScrollRef.current;
         if (!el) return;
 
-        const handleScroll = () => {
+        const handleScrollOrResize = () => {
             updateViewport();
         };
 
-        el.addEventListener('scroll', handleScroll, { passive: true });
+        el.addEventListener('scroll', handleScrollOrResize, { passive: true });
+        let ro: ResizeObserver | null = null;
+        if (typeof ResizeObserver !== 'undefined') {
+            ro = new ResizeObserver(handleScrollOrResize);
+            ro.observe(el);
+        } else if (typeof window !== 'undefined') {
+            window.addEventListener('resize', handleScrollOrResize);
+        }
         
         // Initial setup
         updateViewport();
 
         return () => {
-            el.removeEventListener('scroll', handleScroll);
+            el.removeEventListener('scroll', handleScrollOrResize);
+            if (ro) ro.disconnect();
+            else if (typeof window !== 'undefined') {
+                window.removeEventListener('resize', handleScrollOrResize);
+            }
             if (rafRef.current !== null) {
                 cancelAnimationFrame(rafRef.current);
             }
         };
     }, [timelineScrollRef, updateViewport]);
 
-    return { viewport };
+    return { viewport, viewportWidth };
 };

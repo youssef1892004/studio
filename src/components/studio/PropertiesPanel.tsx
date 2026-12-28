@@ -42,6 +42,7 @@ export default function PropertiesPanel({
     lockedLayerName,
     currentGlobalSpeed,
     onUpdateVolume,
+    onApplyVolumeToTrack,
     onUpdateSpeed,
     onDelete,
     onClearSelection,
@@ -94,7 +95,7 @@ export default function PropertiesPanel({
         ai: true,
         composition: true,
         background: true,
-        safezone: false,
+        safeZones: true,
         padding: false,
     });
 
@@ -285,6 +286,7 @@ export default function PropertiesPanel({
                                                 currentGlobalSpeed
                                             }
                                             onUpdateVolume={onUpdateVolume}
+                                            onApplyVolumeToTrack={onApplyVolumeToTrack}
                                             onUpdateSpeed={onUpdateSpeed}
                                             onUpdateMute={onUpdateMute}
                                             onUpdateFade={onUpdateFade}
@@ -308,6 +310,7 @@ export default function PropertiesPanel({
                                     toggleSection={toggleSection}
                                     currentGlobalSpeed={currentGlobalSpeed}
                                     onUpdateVolume={onUpdateVolume}
+                                    onApplyVolumeToTrack={onApplyVolumeToTrack}
                                     onUpdateSpeed={onUpdateSpeed}
                                     onUpdateMute={onUpdateMute}
                                     onUpdateFade={onUpdateFade}
@@ -545,6 +548,7 @@ export default function PropertiesPanel({
                         toggleSection={toggleSection}
                         currentGlobalSpeed={currentGlobalSpeed}
                         onUpdateVolume={onUpdateVolume}
+                        onApplyVolumeToTrack={onApplyVolumeToTrack}
                         onUpdateSpeed={onUpdateSpeed}
                         onUpdateMute={onUpdateMute}
                         onUpdateFade={onUpdateFade}

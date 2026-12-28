@@ -1,6 +1,12 @@
 import { OutputData } from "@editorjs/editorjs";
 import type { CreativeProductionPlan } from "./creative-brain/types";
 import type { CompiledCreativeProject } from "./creative-brain/compiler/types";
+import type {
+  EditOwnership,
+  PendingAiFieldSuggestion,
+} from "./motion-graphics/types";
+
+export type { EditOwnership, PendingAiFieldSuggestion };
 
 export interface Voice {
   name: string;
@@ -86,6 +92,8 @@ export interface Project {
   blocks_json?: any;
   image_url?: any;
   assets?: any[];
+  folderId?: string | null;
+  member_ids?: string[];
   [key: string]: any;
 }
 
@@ -195,6 +203,16 @@ export interface CropRect {
 
 export type TrackType = 'image' | 'video' | 'scene' | 'effect' | 'text' | 'music';
 
+export interface TimelineItemMetadata {
+  ownership?: EditOwnership;
+  generationSessionId?: string;
+  aiSourceRevision?: number;
+  userModifiedFields?: string[];
+  pendingAiSuggestions?: Record<string, PendingAiFieldSuggestion>;
+  userDeletedElementIds?: string[];
+  [key: string]: any;
+}
+
 export interface TimelineItem {
   id: string;
   name?: string; // Clip / scene display name
@@ -225,7 +243,9 @@ export interface TimelineItem {
     fit?: 'cover' | 'contain' | 'fill' | 'native' | 'crop';
   };
   fit?: 'cover' | 'contain' | 'fill' | 'native' | 'crop';
-  uploadStatus?: 'uploading' | 'done' | 'error';
+  uploadStatus?: 'local' | 'uploading' | 'done' | 'error';
+  localMediaId?: string;
+  storageMode?: 'local' | 'cloud';
   opacity?: number;
   hidden?: boolean;
   locked?: boolean;
@@ -342,8 +362,8 @@ export interface TimelineItem {
   // Remotion Integration PoC (Phase 7A)
   remotionScene?: import('./remotion/types').RemotionSceneDocument;
 
-  // Arbitrary & Code-Authored Metadata (Phase 7D)
-  metadata?: Record<string, any>;
+  // Arbitrary & Code-Authored Metadata (Phase 7D) + User-edit protection
+  metadata?: TimelineItemMetadata;
 }
 
 export interface TimelineLayer {
@@ -511,6 +531,29 @@ export interface AssetVisionAnalysis {
     orientation?: 'landscape' | 'portrait' | 'square';
     backgroundType?: string;
   };
+  regions?: Array<{
+    label: string;
+    kind: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    text?: string;
+    priority?: 'primary' | 'secondary' | 'detail';
+  }>;
+  primaryRegion?: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+  suggestedFocusRegion?: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  };
+  readability?: 'crisp' | 'medium' | 'dense_small';
   videoStyleProfile?: Record<string, any>;
   confidence: number;
   errorMessage?: string;
@@ -772,6 +815,37 @@ export interface ProjectVoiceSettings {
   updatedAt?: string;
 }
 
+export interface AppliedCreativeBrainSceneSummary {
+  sceneId: string;
+  sceneNumber: number;
+  title: string;
+  startSec: number;
+  durationSec: number;
+  timelineItemIds: string[];
+}
+
+export interface AppliedCreativeBrainRecord {
+  applicationId: string;
+  planId: string;
+  planApplicationKey: string;
+  appliedAt: string;
+  mode: 'initial' | 'append' | 'replace';
+  partial: boolean;
+  appliedScenes: AppliedCreativeBrainSceneSummary[];
+  skippedScenes: Array<{
+    sceneId: string;
+    sceneNumber: number;
+    title: string;
+    reason: string;
+  }>;
+  warnings: string[];
+  timelineItemIds: string[];
+  cardIds: string[];
+  slotIds: string[];
+  startSec: number;
+  endSec: number;
+}
+
 export interface ProjectAIMetadata {
   generationPrompt?: string;
   scriptText?: string;
@@ -800,6 +874,8 @@ export interface ProjectAIMetadata {
     sceneCount: number;
     schemaVersion: string;
   }>;
+  lastCreativeBrainApplication?: AppliedCreativeBrainRecord | null;
+  creativeBrainTimelineApplications?: AppliedCreativeBrainRecord[];
   creationChat?: CreationChatState;
   voiceSettings?: ProjectVoiceSettings;
 }

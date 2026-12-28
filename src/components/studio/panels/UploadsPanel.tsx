@@ -7,9 +7,20 @@ import React, {
 } from "react";
 import { getS3BaseUrl } from "../../../lib/s3-url-action";
 import { uploadFileDirectToWasabi } from "@/lib/direct-upload-client";
+import {
+  saveLocalMedia,
+  listLocalMediaByProject,
+  getLocalMediaRecord,
+  deleteLocalMedia,
+  updateLocalMediaMeta,
+  emitLocalMediaCloudSynced,
+  LOCAL_MEDIA_UPDATED_EVENT,
+} from "@/lib/local-media-store";
 import { createPortal } from "react-dom";
 import {
   UploadCloud,
+  Cloud,
+  HardDrive,
   File,
   MoreVertical,
   Loader2,
@@ -48,6 +59,8 @@ interface UploadsPanelProps {
     height?: number;
     duration?: number;
     type: string;
+    localMediaId?: string;
+    storageMode?: "local" | "cloud";
   }) => void;
   videoTrackItems?: TimelineItem[];
   onPauseTimeline?: () => void;
@@ -57,6 +70,8 @@ interface UploadsPanelProps {
 interface Asset {
   clientId: string; // Stable client-side ID for React keys
   id?: string; // Server ID
+  localMediaId?: string; // IndexedDB local media ID when stored locally
+  storageMode?: "local" | "cloud";
   url: string; // Server URL/Key or Local Blob URL
   name: string;
   type: string;
@@ -217,6 +232,7 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
     return {
       clientId: item.id || url, // Stable ID preference
       id: item.id,
+      storageMode: "cloud" as const,
       url: url,
       name: name,
       type: type,
@@ -287,6 +303,7 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
     });
 
     const finalPromoted = promoted.filter((p) => {
+      if (p.storageMode === "local") return true; // Keep local-only IndexedDB items
       if (p.status !== "ready") return true; // Keep pending stuff
 
       const inServerById = p.id && serverById.has(p.id);
@@ -297,6 +314,58 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
 
     return [...finalPromoted, ...newItems];
   };
+
+  // Hydrate local-only IndexedDB assets so they stay available across reloads on this browser
+  const loadLocalAssets = useCallback(async () => {
+    const projectId = project?.id || "temp";
+    try {
+      const localItems = await listLocalMediaByProject(projectId);
+      const mapped: Asset[] = localItems.map((item) => ({
+        clientId: item.id,
+        localMediaId: item.id,
+        storageMode: "local" as const,
+        url: item.localUrl,
+        localUrl: item.localUrl,
+        name: item.name,
+        type: item.type,
+        size: item.size,
+        width: item.width,
+        height: item.height,
+        duration: item.duration,
+        created_at: item.created_at,
+        status: "ready" as const,
+      }));
+      setAssets((prev) => {
+        const cloudAndOther = prev.filter((a) => a.storageMode !== "local");
+        const prevLocalById = new Map(
+          prev.filter((a) => a.localMediaId).map((a) => [a.localMediaId!, a]),
+        );
+        const mergedLocal = mapped.map((m) => {
+          const existing = prevLocalById.get(m.localMediaId!);
+          // Preserve active cloud-upload state if user clicked Upload to Cloud
+          if (existing && (existing.status === "uploading" || existing.status === "pending")) {
+            return existing;
+          }
+          return m;
+        });
+        return [...mergedLocal, ...cloudAndOther];
+      });
+    } catch (e) {
+      console.error("Failed to load local IndexedDB assets:", e);
+    }
+  }, [project?.id]);
+
+  useEffect(() => {
+    loadLocalAssets();
+    const onLocalUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ projectId?: string }>).detail;
+      if (!detail?.projectId || detail.projectId === (project?.id || "temp")) {
+        loadLocalAssets();
+      }
+    };
+    window.addEventListener(LOCAL_MEDIA_UPDATED_EVENT, onLocalUpdated);
+    return () => window.removeEventListener(LOCAL_MEDIA_UPDATED_EVENT, onLocalUpdated);
+  }, [loadLocalAssets, project?.id]);
 
   // 1. DB Fetch Effect (Primary Source) + Cross-Panel Sync Listener
   useEffect(() => {
@@ -440,17 +509,26 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
       const item = assets.find((a) => a.clientId === clientId);
       const usageCount = getTimelineUsageCount(item);
       const confirmMsg =
-        usageCount > 0
-          ? `تنبيه: هذا الملف مستخدم حالياً في التايم لاين (${usageCount} مقطع).\nحذفه من المكتبة لن يحذف المقاطع الحالية من التايم لاين، لكن لن تتمكن من إضافته مرة أخرى. هل تريد المتابعة؟`
-          : "هل أنت متأكد من حذف هذا الملف من المكتبة؟";
+        item?.storageMode === "local"
+          ? usageCount > 0
+            ? `تنبيه: هذا الملف المحلي مستخدم حالياً في التايم لاين (${usageCount} مقطع).\nحذفه من المتصفح سيمنع تشغيله بعد إعادة التحميل. هل تريد المتابعة؟`
+            : "هل أنت متأكد من حذف هذا الملف المحلي من المتصفح؟"
+          : usageCount > 0
+            ? `تنبيه: هذا الملف مستخدم حالياً في التايم لاين (${usageCount} مقطع).\nحذفه من المكتبة لن يحذف المقاطع الحالية من التايم لاين، لكن لن تتمكن من إضافته مرة أخرى. هل تريد المتابعة؟`
+            : "هل أنت متأكد من حذف هذا الملف من المكتبة؟";
 
       if (!confirm(confirmMsg)) return;
       const toastId = toast.loading("جاري حذف الملف...");
       try {
         if (item) revokeBlob(item.localUrl);
 
-        // Server-side Delete (DB)
-        if (item?.id) {
+        if (item?.storageMode === "local" && item.localMediaId) {
+          await deleteLocalMedia(item.localMediaId, {
+            projectId: project?.id || "temp",
+            emitEvent: false,
+          });
+        } else if (item?.id) {
+          // Server-side Delete (DB)
           await executeGraphQL({
             query: DELETE_ASSET,
             variables: { id: item.id },
@@ -481,6 +559,9 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
       if (!trimmed) return;
       const target = assets.find((a) => a.clientId === clientId);
       if (target) {
+        if (target.storageMode === "local" && target.localMediaId) {
+          updateLocalMediaMeta(target.localMediaId, { name: trimmed }).catch(() => {});
+        }
         rememberUploadedAssetMeta(
           { id: target.id, url: target.url },
           { name: trimmed },
@@ -587,11 +668,13 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
     setIsUploading(true);
     const toastId = toast.loading(
       deduplicatedFiles.length === 1
-        ? `جاري رفع "${deduplicatedFiles[0].name}"...`
-        : `جاري رفع ${deduplicatedFiles.length} ملفات...`,
+        ? `جاري حفظ "${deduplicatedFiles[0].name}" محلياً...`
+        : `جاري حفظ ${deduplicatedFiles.length} ملفات محلياً...`,
     );
 
-    // 1. Create Optimistic Assets
+    const projectId = project?.id || "temp";
+
+    // 1. Create Local-First Assets (saved in browser IndexedDB, NOT uploaded to Wasabi S3 automatically)
     const newAssets: Asset[] = deduplicatedFiles.map((file) => {
       const clientId = crypto.randomUUID();
       const localUrl = URL.createObjectURL(file);
@@ -599,26 +682,30 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
       const kind = getNormalizedMediaKind(file.type, file.name);
       return {
         clientId,
+        localMediaId: clientId,
+        storageMode: "local" as const,
         id: undefined,
         url: localUrl,
         name: file.name,
         type: file.type || kind,
         size: file.size,
         created_at: new Date().toISOString(),
-        status: "uploading" as const,
+        status: "ready" as const,
         localUrl: localUrl,
-        uploadLoadedBytes: 0,
       };
     });
 
     // Add all to UI immediately
     setAssets((prev) => [...newAssets, ...prev]);
 
-    // Probe local metadata in background so width/height/duration are populated immediately
-    newAssets.forEach((asset, idx) => {
-      const file = deduplicatedFiles[idx];
-      if (asset.localUrl) {
-        probeLocalFileMetadata(file, asset.localUrl).then((meta) => {
+    try {
+      await Promise.all(
+        newAssets.map(async (asset, idx) => {
+          const file = deduplicatedFiles[idx];
+          const meta = asset.localUrl
+            ? await probeLocalFileMetadata(file, asset.localUrl)
+            : {};
+
           if (meta.width || meta.height || meta.duration) {
             setAssets((prev) =>
               prev.map((a) =>
@@ -626,135 +713,189 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
               ),
             );
           }
-        });
-      }
-    });
 
-    // Helper: Upload Single File directly to Wasabi via presigned URL
-    const uploadSingle = async (asset: Asset, file: File) => {
-      const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
-      try {
-        const data = await uploadFileDirectToWasabi({
-          file,
-          projectId: project?.id || "temp",
-          token,
-          onProgress: (loaded) => {
-            setAssets((prev) =>
-              prev.map((a) =>
-                a.clientId === asset.clientId
-                  ? { ...a, uploadLoadedBytes: loaded }
-                  : a,
-              ),
-            );
-          },
-        });
-
-        if (data.warning || data.dbError) {
-          console.warn(
-            `[${file.name}] Upload Warning:`,
-            data.warning,
-            data.dbError,
-          );
-        }
-
-        rememberUploadedAssetMeta(
-          { id: data.id || asset.id, url: data.url },
-          {
-            name: file.name,
-            size: file.size,
-            localUrl: asset.localUrl,
-          },
-        );
-
-        setAssets((prev) =>
-          prev.map((a) => {
-            if (a.clientId === asset.clientId) {
-              rememberUploadedAssetMeta(
-                { id: data.id || a.id, url: data.url },
-                {
-                  name: a.name || file.name,
-                  size: a.size || file.size,
-                  width: a.width,
-                  height: a.height,
-                  duration: a.duration,
-                  localUrl: a.localUrl,
-                },
-              );
-              return {
-                ...a,
-                id: data.id || a.id,
-                url: data.url,
-                created_at: data.created_at || a.created_at,
-                status: "pending" as const,
-                uploadLoadedBytes: undefined,
-              };
-            }
-            return a;
-          }),
-        );
-
-        // Automatically queue newly uploaded raster images for AI Vision analysis
-        const uploadedKind = getNormalizedMediaKind(file.type, data.url || file.name);
-        if (project?.id && uploadedKind === "image" && data.url) {
-          const resolvedRemote =
-            data.url.startsWith("http")
-              ? data.url
-              : s3Base
-                ? `${s3Base}/${String(data.url).replace(/^\/+/, "")}`
-                : data.url;
-          enqueueAsset({
-            projectId: project.id,
-            asset: {
-              assetId: data.id || asset.clientId,
-              assetUrl: resolvedRemote,
-              assetName: file.name,
+          await saveLocalMedia(
+            {
+              id: asset.localMediaId!,
+              projectId,
+              name: file.name,
+              type: asset.type,
+              size: file.size,
+              width: meta.width,
+              height: meta.height,
+              duration: meta.duration,
+              created_at: asset.created_at || new Date().toISOString(),
+              blob: file,
             },
-            token,
-          });
-        }
-
-        return data;
-      } catch (err: any) {
-        const errorMessage = err?.message || "فشل الرفع";
-        console.error(`[${file.name}] Failed:`, errorMessage);
-        setAssets((prev) =>
-          prev.map((a) =>
-            a.clientId === asset.clientId
-              ? {
-                  ...a,
-                  status: "error",
-                  errorMessage,
-                  uploadLoadedBytes: undefined,
-                }
-              : a,
-          ),
-        );
-        throw err;
-      }
-    };
-
-    try {
-      await Promise.all(
-        newAssets.map((asset, i) => uploadSingle(asset, deduplicatedFiles[i])),
+            { preferredUrl: asset.localUrl, emitEvent: false },
+          );
+        }),
       );
 
       toast.success(
         deduplicatedFiles.length === 1
-          ? `تم رفع "${deduplicatedFiles[0].name}" بنجاح`
-          : `تم رفع ${deduplicatedFiles.length} ملفات بنجاح`,
+          ? `تم حفظ "${deduplicatedFiles[0].name}" محلياً — يمكنك رفعه للسحابة في أي وقت`
+          : `تم حفظ ${deduplicatedFiles.length} ملفات محلياً — يمكنك رفعها للسحابة في أي وقت`,
         { id: toastId },
       );
+    } catch (error: any) {
+      toast.error(error?.message || "تعذر حفظ الملفات محلياً في المتصفح", {
+        id: toastId,
+      });
+    } finally {
+      setIsUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  // Explicit Cloud Upload (Wasabi S3) triggered only when the user clicks "Upload to Cloud"
+  const handleUploadAssetToCloud = async (asset: Asset) => {
+    if (!asset.localMediaId || asset.status === "uploading") return;
+
+    const record = await getLocalMediaRecord(asset.localMediaId);
+    if (!record?.blob) {
+      toast.error("لم يتم العثور على الملف المحلي في ذاكرة المتصفح");
+      return;
+    }
+
+    const file =
+      record.blob instanceof globalThis.File
+        ? record.blob
+        : new globalThis.File([record.blob], asset.name || record.name, {
+            type: asset.type || record.type || "application/octet-stream",
+          });
+
+    const token =
+      typeof window !== "undefined" ? localStorage.getItem("token") : null;
+    const toastId = toast.loading(`جاري رفع "${file.name}" إلى السحابة...`);
+
+    setAssets((prev) =>
+      prev.map((a) =>
+        a.clientId === asset.clientId
+          ? {
+              ...a,
+              status: "uploading" as const,
+              errorMessage: undefined,
+              uploadLoadedBytes: 0,
+            }
+          : a,
+      ),
+    );
+
+    try {
+      const data = await uploadFileDirectToWasabi({
+        file,
+        projectId: project?.id || "temp",
+        token,
+        onProgress: (loaded) => {
+          setAssets((prev) =>
+            prev.map((a) =>
+              a.clientId === asset.clientId
+                ? { ...a, uploadLoadedBytes: loaded }
+                : a,
+            ),
+          );
+        },
+      });
+
+      if (data.warning || data.dbError) {
+        console.warn(
+          `[${file.name}] Upload Warning:`,
+          data.warning,
+          data.dbError,
+        );
+      }
+
+      rememberUploadedAssetMeta(
+        { id: data.id || asset.id, url: data.url },
+        {
+          name: asset.name || file.name,
+          size: asset.size || file.size,
+          width: asset.width,
+          height: asset.height,
+          duration: asset.duration,
+          localUrl: asset.localUrl,
+        },
+      );
+
+      // Upgrade any matching timeline items from local blob: URL to durable Wasabi S3 URL
+      emitLocalMediaCloudSynced({
+        projectId: project?.id || "temp",
+        localMediaId: asset.localMediaId,
+        localUrl: asset.localUrl || asset.url,
+        cloudUrl: data.url,
+        assetId: data.id,
+      });
+
+      // Remove local IndexedDB copy after confirmed cloud upload to free browser storage
+      await deleteLocalMedia(asset.localMediaId, {
+        projectId: project?.id || "temp",
+        emitEvent: false,
+      });
+
+      setAssets((prev) =>
+        prev.map((a) =>
+          a.clientId === asset.clientId
+            ? {
+                ...a,
+                id: data.id || a.id,
+                localMediaId: undefined,
+                storageMode: "cloud" as const,
+                url: data.url,
+                created_at: data.created_at || a.created_at,
+                status: "pending" as const,
+                uploadLoadedBytes: undefined,
+              }
+            : a,
+        ),
+      );
+
+      // Automatically queue newly uploaded raster images for AI Vision analysis
+      const uploadedKind = getNormalizedMediaKind(
+        file.type,
+        data.url || file.name,
+      );
+      if (project?.id && uploadedKind === "image" && data.url) {
+        const resolvedRemote = data.url.startsWith("http")
+          ? data.url
+          : s3Base
+            ? `${s3Base}/${String(data.url).replace(/^\/+/, "")}`
+            : data.url;
+        enqueueAsset({
+          projectId: project.id,
+          asset: {
+            assetId: data.id || asset.clientId,
+            assetUrl: resolvedRemote,
+            assetName: file.name,
+          },
+          token,
+        });
+      }
+
+      toast.success(`تم رفع "${file.name}" إلى السحابة بنجاح`, { id: toastId });
 
       // Trigger DB Sync & notify Assets tab (GenericGridPanel)
       setRefreshKey((k) => k + 1);
       if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("project-assets-updated"));
       }
-    } catch (error: any) {
-      toast.error(error?.message || "تعذر رفع بعض الملفات", { id: toastId });
-    } finally {
-      setIsUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
+    } catch (err: any) {
+      const errorMessage = err?.message || "فشل الرفع للسحابة";
+      console.error(`[${file.name}] Cloud upload failed:`, errorMessage);
+      setAssets((prev) =>
+        prev.map((a) =>
+          a.clientId === asset.clientId
+            ? {
+                ...a,
+                status: "ready" as const,
+                storageMode: "local" as const,
+                errorMessage,
+                uploadLoadedBytes: undefined,
+              }
+            : a,
+        ),
+      );
+      toast.error(errorMessage, { id: toastId });
     }
   };
 
@@ -792,12 +933,16 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
             type: "image",
             width: img.naturalWidth,
             height: img.naturalHeight,
+            localMediaId: file.localMediaId,
+            storageMode: file.storageMode,
           });
         img.onerror = () =>
           onAddAsset({
             url: resolvedUrl,
             name: file.name,
             type: "image",
+            localMediaId: file.localMediaId,
+            storageMode: file.storageMode,
           });
         return;
       }
@@ -809,6 +954,8 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
         width: file.width,
         height: file.height,
         duration: file.duration,
+        localMediaId: file.localMediaId,
+        storageMode: file.storageMode,
       });
     },
     [onAddAsset],
@@ -883,10 +1030,10 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
             onDrop={handleDropzoneDrop}
             className={`rounded-xl p-5 flex flex-col items-center justify-center text-center transition-all cursor-pointer border-2 border-dashed ${
               isUploading
-                ? "bg-[#03131F]/60 border-blue-500/30 opacity-70 cursor-wait"
+                ? "bg-[#0b0e14]/60 border-blue-500/30 opacity-70 cursor-wait"
                 : isDragOverDropzone
                   ? "bg-blue-600/15 border-blue-400 scale-[1.01] shadow-lg shadow-blue-500/10"
-                  : "bg-[#03131F] border-white/10 hover:bg-[#03131F]/80 hover:border-blue-500/40"
+                  : "bg-[#0b0e14] border-[#252c3b] hover:bg-[#181c26] hover:border-[#3b82f6]/50"
             }`}
           >
             <input
@@ -913,13 +1060,16 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
             <div className="space-y-1">
               <p className="text-sm font-medium text-studio-text">
                 {isUploading
-                  ? "جاري رفع الملفات..."
+                  ? "جاري حفظ الملفات محلياً..."
                   : isDragOverDropzone
-                    ? "أفلت الملفات هنا للرفع الفوري"
-                    : "اضغط للرفع أو اسحب الملفات إلى هنا"}
+                    ? "أفلت الملفات هنا للإضافة المحلية"
+                    : "اضغط لإضافة أو اسحب الملفات إلى هنا"}
               </p>
               <p className="text-[11px] text-studio-text-muted">
-                يدعم الفيديو (MP4, WebM, MOV) • الصور (PNG, JPG, WebP) • الصوت (MP3, WAV, M4A)
+                يتم الحفظ محلياً في المتصفح • التعديلات تُحفظ تلقائياً • زر &quot;رفع للسحابة&quot; متاح لكل ملف
+              </p>
+              <p className="text-[10px] text-studio-text-muted/80">
+                فيديو (MP4, WebM, MOV) • صور (PNG, JPG, WebP) • صوت (MP3, WAV, M4A)
               </p>
             </div>
           </div>
@@ -972,6 +1122,8 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
                           duration: file.duration,
                           width: file.width,
                           height: file.height,
+                          localMediaId: file.localMediaId,
+                          storageMode: file.storageMode,
                         });
                         e.dataTransfer.setData("application/json", payload);
                         e.dataTransfer.setData("text/plain", payload);
@@ -1078,6 +1230,23 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
                                     ? "صوت"
                                     : "صورة"}
                               </span>
+                              {file.storageMode === "local" ? (
+                                <span
+                                  className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25 inline-flex items-center gap-1"
+                                  title="محفوظ على هذا المتصفح فقط — التعديلات تُحفظ في قاعدة البيانات"
+                                >
+                                  <HardDrive className="w-2.5 h-2.5" />
+                                  محلي
+                                </span>
+                              ) : (
+                                <span
+                                  className="text-[10px] px-1.5 py-0.2 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/20 inline-flex items-center gap-1"
+                                  title="مرفوع على السحابة"
+                                >
+                                  <Cloud className="w-2.5 h-2.5" />
+                                  سحابي
+                                </span>
+                              )}
                               {file.status === "uploading" &&
                               file.uploadLoadedBytes !== undefined ? (
                                 <p className="text-[10px] text-blue-400 font-mono whitespace-nowrap">
@@ -1197,6 +1366,22 @@ const UploadsPanel: React.FC<UploadsPanelProps> = ({
 
                         {isReady && (
                           <div className="relative flex items-center gap-1 shrink-0">
+                            {/* Explicit Upload to Cloud Button (for local-only files) */}
+                            {file.storageMode === "local" && file.localMediaId && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleUploadAssetToCloud(file);
+                                }}
+                                className="px-2 py-1 text-[11px] font-medium bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25 border border-cyan-500/30 rounded-lg transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+                                title="رفع هذا الملف إلى السحابة (Wasabi S3)"
+                              >
+                                <UploadCloud className="w-3.5 h-3.5" />
+                                رفع للسحابة
+                              </button>
+                            )}
+
                             {/* Explicit Add to Timeline Button */}
                             <button
                               type="button"

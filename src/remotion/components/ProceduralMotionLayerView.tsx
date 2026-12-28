@@ -196,14 +196,55 @@ export const ProceduralMotionLayerView: React.FC<ProceduralMotionLayerViewProps>
     }
 
     case 'heat_stress_pulse': {
-      // Scene 2: Macro thermal buildup around processor core
-      // Precision 45/90-degree PCB circuit trace surges + subtle die heat-shimmer bands (ZERO concentric circles!)
-      const stressColor = fxConfig.stressColor || '#EF4444';
-      const heatAmber = fxConfig.amberColor || '#F59E0B';
       const surge = clamp01(0.18 + p * 0.82);
       const cx = w * 0.5;
       const cy = h * 0.5;
       const thermalPulse = 0.5 + 0.5 * Math.sin(localTimeSec * (3.2 + p * 4.5));
+
+      if (fxConfig?.variant === 'radial_tension_pulse') {
+        const ringColor = fxConfig.primaryColor || primary || '#EF4444';
+        const glareColor = fxConfig.accentColor || accent || '#F8FAFC';
+        const maxR = Math.min(w, h) * 0.42;
+        return (
+          <svg
+            width="100%"
+            height="100%"
+            viewBox={`0 0 ${w} ${h}`}
+            style={{ display: 'block', pointerEvents: 'none' }}
+          >
+            <defs>
+              <radialGradient id={`tension_glare_${uid}`} cx="50%" cy="50%" r="45%">
+                <stop offset="0%" stopColor={glareColor} stopOpacity={0.28 * (0.5 + 0.5 * thermalPulse)} />
+                <stop offset="45%" stopColor={ringColor} stopOpacity={0.16 * surge} />
+                <stop offset="100%" stopColor={ringColor} stopOpacity="0" />
+              </radialGradient>
+            </defs>
+            <circle cx={cx} cy={cy} r={maxR * 0.65} fill={`url(#tension_glare_${uid})`} />
+            {[0, 1, 2].map((ri) => {
+              const wave = (localTimeSec * (0.9 + p * 0.8) + ri * 0.33) % 1;
+              const r = Math.max(12, wave * maxR);
+              const alpha = (1 - wave) * (0.48 + 0.35 * surge);
+              return (
+                <circle
+                  key={`ring_${ri}`}
+                  cx={cx}
+                  cy={cy}
+                  r={r.toFixed(1)}
+                  fill="none"
+                  stroke={ri % 2 === 0 ? glareColor : ringColor}
+                  strokeOpacity={alpha.toFixed(3)}
+                  strokeWidth="2.4"
+                />
+              );
+            })}
+          </svg>
+        );
+      }
+
+      // Scene 2: Macro thermal buildup around processor core
+      // Precision 45/90-degree PCB circuit trace surges + subtle die heat-shimmer bands (ZERO concentric circles!)
+      const stressColor = fxConfig.stressColor || '#EF4444';
+      const heatAmber = fxConfig.amberColor || '#F59E0B';
 
       const pcbTraces = [
         `M ${cx - 60} ${cy - 45} L ${w * 0.28} ${cy - 45} L ${w * 0.18} ${h * 0.24} L ${w * 0.04} ${h * 0.24}`,

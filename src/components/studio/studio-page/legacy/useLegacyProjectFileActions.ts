@@ -1,6 +1,5 @@
 import { useCallback } from "react";
 import toast from "react-hot-toast";
-import posthog from "posthog-js";
 import { downloadBlob } from "../utils/downloadBlob";
 import type { StudioState } from "../hooks/useStudioState";
 import type { Persistence } from "../hooks/usePersistence";
@@ -52,10 +51,6 @@ export function useLegacyProjectFileActions(
         `${projectTitle.replace(/[^a-z0-9]/gi, "_").toLowerCase()}.muejam`,
       );
 
-      posthog.capture("project_file_exported", {
-        project_title: projectTitle,
-        project_id: project?.id,
-      });
       toast.success("Project exported successfully!", { id: toastId });
     } catch (e) {
       console.error(e);
@@ -100,9 +95,6 @@ export function useLegacyProjectFileActions(
           saveTimeline(projectData.content.timelineItems),
         ]);
 
-        posthog.capture("project_file_imported", {
-          project_title: projectData.metadata.title,
-        });
         toast.success("Project imported successfully!", { id: toastId });
       } catch (e) {
         console.error(e);

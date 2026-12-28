@@ -18,6 +18,8 @@ import {
 import { VIDEO_FILTERS } from './constants';
 import { AccordionItem } from './AccordionItem';
 import type { PropertiesPanelProps, SelectedItem } from './types';
+import { uploadFileDirectToWasabi } from '@/lib/direct-upload-client';
+import toast from 'react-hot-toast';
 
 interface MediaControlsProps {
     selectedItem: SelectedItem;
@@ -270,7 +272,7 @@ export function MediaControls({
                             className="flex items-center justify-center gap-1 py-1.5 px-2 rounded bg-[#151b26] hover:bg-[#1c2433] border border-[#252f42] text-[10px] font-medium text-slate-300 transition-colors"
                             title="Zoom 125%"
                         >
-                            <Maximize2 size={11} className="text-purple-400" />
+                            <Maximize2 size={11} className="text-sky-400" />
                             <span>125%</span>
                         </button>
                         <button
@@ -704,12 +706,36 @@ export function MediaControls({
                             type="file"
                             accept="image/*"
                             className="hidden"
-                            onChange={(e) => {
+                            onChange={async (e) => {
                                 const file = e.target.files?.[0];
-                                if (file) {
-                                    const blobUrl = URL.createObjectURL(file);
-                                    onReplaceMedia(blobUrl, file.name);
-                                    e.target.value = '';
+                                e.target.value = '';
+                                if (!file || !onReplaceMedia) return;
+                                try {
+                                    const match =
+                                        typeof window !== 'undefined'
+                                            ? window.location.pathname.match(/\/studio\/([^/]+)/)
+                                            : null;
+                                    const inferredProjectId =
+                                        (selectedItem as any)?.projectId || match?.[1] || 'temp';
+                                    const storedToken =
+                                        typeof window !== 'undefined'
+                                            ? localStorage.getItem('token') || undefined
+                                            : undefined;
+                                    const toastId = toast.loading('جارٍ رفع الصورة الجديدة إلى التخزين السحابي...');
+                                    const uploaded = await uploadFileDirectToWasabi({
+                                        file,
+                                        projectId: inferredProjectId,
+                                        token: storedToken,
+                                        role: 'image',
+                                    });
+                                    toast.dismiss(toastId);
+                                    onReplaceMedia(uploaded.url, uploaded.name || file.name);
+                                    toast.success('تم استبدال الصورة وحفظها بنجاح');
+                                } catch (err: any) {
+                                    toast.dismiss();
+                                    toast.error(
+                                        `فشل رفع الصورة البديلة: ${err?.message || 'تحقق من الاتصال'}`
+                                    );
                                 }
                             }}
                         />
@@ -1310,7 +1336,7 @@ export function MediaControls({
                     onToggle={() => toggleSection('ai')}
                 >
                     <div className="space-y-3">
-                        <div className="p-3 bg-gradient-to-br from-indigo-900/20 to-purple-900/20 rounded-lg border border-indigo-500/30">
+                        <div className="p-3 bg-gradient-to-br from-indigo-900/20 to-sky-900/20 rounded-lg border border-indigo-500/30">
                             <div className="flex items-start gap-2.5 mb-2.5">
                                 <div className="p-1.5 bg-indigo-500/20 rounded-md text-indigo-400 mt-0.5">
                                     <Scissors size={14} />

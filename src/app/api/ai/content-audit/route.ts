@@ -357,7 +357,7 @@ ${JSON.stringify(auditContext, null, 2)}
       userId,
       projectId: resolvedProjectId,
       operation: 'content_audit',
-      model: 'deepseek-v4-pro',
+      model: process.env.DEEPSEEK_MODEL || 'deepseek-flash',
       usage: completionResult.usage,
     });
 
@@ -368,7 +368,7 @@ ${JSON.stringify(auditContext, null, 2)}
       parsedJSON.id = crypto.randomUUID();
       parsedJSON.version = 1.0;
       parsedJSON.createdAt = new Date().toISOString();
-      parsedJSON.model = 'deepseek-v4-pro';
+      parsedJSON.model = process.env.DEEPSEEK_MODEL || 'deepseek-flash';
       parsedJSON.projectId = resolvedProjectId;
 
       // Ensure Hook Rubric sum is valid

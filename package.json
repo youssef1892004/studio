@@ -7,7 +7,10 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test:youtube": "npx tsx tests/youtube/run-all-youtube-tests.ts"
+    "test:youtube": "npx tsx tests/youtube/run-all-youtube-tests.ts",
+    "test:video-lab": "node tests/video-quality-lab/run-video-quality-lab.js",
+    "test:studio-e2e": "node tests/video-quality-lab/run-studio-e2e-lab.js",
+    "test:offline": "node tests/motion-graphics/run-canvas-renderer-parity-test.js && node tests/motion-graphics/run-batch1-verification.js && node tests/creative-brain/run-batch2-verification.js && node tests/creative-brain/run-batch3-verification.js && node tests/creative-brain/run-batch4-verification.js && node tests/creative-brain/run-batch5-scenarios.js && node tests/creative-brain/run-model-benchmark.js && node tests/creative-brain/run-p1-executable-art-direction.js && node tests/creative-brain/run-creative-brain-timeline-integration.js && node tests/persistence/run-persistence-stabilization-p0.js && node tests/persistence/run-blocks-concurrency-test.js && node tests/timeline/run-timeline-regression-test.js && node tests/director/run-creative-plan-contract-test.js && node tests/director/run-scene-director-reliability-test.js && node tests/director/run-studio-director-queue-migration-test.js && node tests/director/run-studio-director-ui-generation-test.js && node tests/billing/run-background-job-billing-test.js && node tests/billing/run-synchronous-ai-billing-test.js"
   },
   "dependencies": {
     "@ai-sdk/openai": "^3.0.58",
@@ -62,8 +65,6 @@
     "nodemailer": "^8.0.5",
     "openai": "^6.34.0",
     "otpauth": "^9.6.0",
-    "posthog-js": "^1.276.0",
-    "posthog-node": "^5.29.2",
     "qrcode": "^1.5.4",
     "react": "^18",
     "react-dom": "^18",
@@ -92,6 +93,8 @@
     "autoprefixer": "^10.4.19",
     "eslint": "^9",
     "eslint-config-next": "^16.0.7",
+    "ffprobe-static": "^3.1.0",
+    "playwright-core": "^1.66.0",
     "postcss": "^8",
     "tailwindcss": "^3.4.1",
     "typescript": "^5"

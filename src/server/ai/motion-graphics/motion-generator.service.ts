@@ -44,7 +44,7 @@ export class MotionGeneratorService {
    * or adapts a template if explicitly requested by templateId.
    */
   public async generateScene(request: GenerateMotionSceneRequest): Promise<GenerateMotionSceneResult> {
-    const targetDuration = Math.min(30, Math.max(2, request.duration || 10.0));
+    const targetDuration = Math.min(90, Math.max(2, request.duration || 10.0));
     const aspectRatio = request.aspectRatio || '16:9';
     const width = aspectRatio === '9:16' ? 1080 : aspectRatio === '1:1' ? 1080 : 1920;
     const height = aspectRatio === '9:16' ? 1920 : aspectRatio === '1:1' ? 1080 : 1080;

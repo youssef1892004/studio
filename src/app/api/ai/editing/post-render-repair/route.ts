@@ -32,11 +32,20 @@ export async function POST(request: NextRequest) {
       id: String(item?.id || ''),
       type: item?.type,
       locked: Boolean(item?.locked),
-      textStyle: item?.textStyle && typeof item.textStyle === 'object' ? { fontSize: Number(item.textStyle.fontSize) } : undefined,
-      // Preserve timeline item fields only in the browser; the server returns text style patches.
-      start: 0,
-      duration: 0,
-      content: '',
+      textStyle:
+        item?.textStyle && typeof item.textStyle === 'object'
+          ? { fontSize: Number(item.textStyle.fontSize) }
+          : undefined,
+      motionGraphics:
+        item?.motionGraphics && typeof item.motionGraphics === 'object'
+          ? item.motionGraphics
+          : undefined,
+      opacity: typeof item?.opacity === 'number' ? item.opacity : undefined,
+      start: Number.isFinite(Number(item?.start)) ? Number(item.start) : 0,
+      duration: Number.isFinite(Number(item?.duration)) ? Number(item.duration) : 0,
+      trimStart: Number.isFinite(Number(item?.trimStart)) ? Number(item.trimStart) : undefined,
+      trimEnd: Number.isFinite(Number(item?.trimEnd)) ? Number(item.trimEnd) : undefined,
+      content: typeof item?.content === 'string' ? item.content : '',
     })) as TimelineItem[];
     if (items.some((item) => !allowedIds.has(item.id))) {
       return NextResponse.json({ success: false, error: 'Repair input includes an unrelated timeline item.' }, { status: 400 });
@@ -46,7 +55,15 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       sceneId: finding.sceneId,
-      updatedItems: repaired.map((item) => ({ id: item.id, textStyle: item.textStyle })),
+      action: proposal.action || finding.recommendedCorrection || 'reduce_text_size',
+      updatedItems: repaired.map((item) => ({
+        id: item.id,
+        textStyle: item.textStyle,
+        motionGraphics: item.motionGraphics,
+        opacity: item.opacity,
+        duration: item.duration,
+        trimEnd: item.trimEnd,
+      })),
     });
   } catch (error: any) {
     console.error('[post-render-repair] Failed:', error);

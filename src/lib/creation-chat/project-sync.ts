@@ -15,6 +15,7 @@ import {
   parseTimelineFromBlocksJson,
 } from '@/components/studio/studio-page/utils/projectLoading';
 import { resolveChatMediaDisplayUrl } from '@/lib/creation-chat/chat-helpers';
+import { compactProjectAiMetadataForPersistence } from '@/lib/persistence/creative-metadata-compactor';
 import {
   deduplicateChatAttachments,
   findMatchingAnalysis,
@@ -457,7 +458,14 @@ export async function persistCreationChatProjectState(params: {
         }
       : {}),
     ...(compiledCreativeProject !== undefined
-      ? { compiledCreativeProject: compiledCreativeProject || undefined }
+      ? {
+          compiledCreativeProject: compiledCreativeProject
+            ? compactProjectAiMetadataForPersistence({
+                creativeProductionPlan: creativeProductionPlan || existingMeta.creativeProductionPlan,
+                compiledCreativeProject,
+              })?.compiledCreativeProject
+            : undefined,
+        }
       : {}),
     ...(classicDirectorPlan !== undefined
       ? { classicDirectorPlan: classicDirectorPlan || undefined }

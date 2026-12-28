@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+﻿import React, { useState, useMemo } from 'react';
 import { 
   TrendingUp, TrendingDown, Flame, Zap, AlertTriangle, CheckCircle2, 
   HelpCircle, Copy, Check, Sparkles, Compass, ShieldAlert, ArrowUpRight,
@@ -443,7 +443,7 @@ export default function ViralTrendGraphPanel({
             <defs>
               <linearGradient id="curveGradient" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor="#00A6FB" stopOpacity="0.35" />
-                <stop offset="100%" stopColor="#0A2D47" stopOpacity="0.0" />
+                <stop offset="100%" stopColor="#1f242d" stopOpacity="0.0" />
               </linearGradient>
 
               <linearGradient id="lineStrokeGradient" x1="0" y1="0" x2="1" y2="0">
@@ -536,7 +536,7 @@ export default function ViralTrendGraphPanel({
                     cx={x}
                     cy={y}
                     r={isHovered || isSelected ? '7' : '5'}
-                    fill="#03131F"
+                    fill="#0b0e14"
                     stroke={pointColor}
                     strokeWidth="2.5"
                   />

@@ -1,5 +1,7 @@
-import { MotionGraphicsDocument } from './types';
+import { MotionCompatibilityWarning, MotionGraphicsDocument } from './types';
+import { formatCssFontFamilyList } from './font-preflight';
 import {
+  inspectMotionDocumentCompatibility,
   resolveElementCoordinateSpace,
   normalizeRectToComposition,
 } from './evaluator';
@@ -28,7 +30,9 @@ export function compileMotionGraphicsDocument(doc: MotionGraphicsDocument): {
   js: string;
   fullDocument: string;
   fullHtml: string;
+  warnings: MotionCompatibilityWarning[];
 } {
+  const warnings = inspectMotionDocumentCompatibility(doc);
   const {
     width,
     height,
@@ -121,6 +125,12 @@ export function compileMotionGraphicsDocument(doc: MotionGraphicsDocument): {
           break;
         }
 
+        case 'procedural_fx': {
+          const fxKind = String(el.fxKind || el.proceduralKind || '');
+          innerContent = `<canvas id="${elId}_fx" class="mg-procedural-fx" width="${Math.max(64, Math.round(el.width || docW))}" height="${Math.max(64, Math.round(el.height || docH))}" data-fx-kind="${escapeHtml(fxKind)}"></canvas>`;
+          break;
+        }
+
         case 'shape':
         case 'divider':
         default:
@@ -170,7 +180,7 @@ export function compileMotionGraphicsDocument(doc: MotionGraphicsDocument): {
       const isCircle = el.shapeKind === 'circle' || el.shapeType === 'circle';
       const isBlurredOrb = isCircle && bgColor && typeof el.filter === 'string' && el.filter.includes('blur');
 
-      if (el.fontFamily) styles.push(`font-family: '${el.fontFamily}', 'Cairo', sans-serif;`);
+      if (el.fontFamily) styles.push(`font-family: ${formatCssFontFamilyList(el.fontFamily, ['Cairo', 'Inter', 'sans-serif'])};`);
       if (el.fontSize) styles.push(`font-size: ${el.fontSize}px;`);
       if (el.fontWeight) styles.push(`font-weight: ${el.fontWeight};`);
       if (textColor) styles.push(`color: ${textColor};`);
@@ -179,6 +189,9 @@ export function compileMotionGraphicsDocument(doc: MotionGraphicsDocument): {
 
       if (isBlurredOrb) {
         styles.push(`background: radial-gradient(circle, ${bgColor} 0%, rgba(0,0,0,0) 70%);`);
+      } else if (typeof el.background === 'string' && el.background.trim()) {
+        if (bgColor) styles.push(`background-color: ${bgColor};`);
+        styles.push(`background: ${el.background.trim()};`);
       } else if (bgColor) {
         styles.push(`background-color: ${bgColor};`);
       }
@@ -215,13 +228,16 @@ export function compileMotionGraphicsDocument(doc: MotionGraphicsDocument): {
     borderRadius: styleTokens?.borderRadius ?? 16,
   };
 
+  const isTransparentBg = doc.backgroundType === 'transparent' || doc.backgroundColor === 'transparent';
+  const resolvedCssBg = isTransparentBg ? 'transparent' : backgroundColor;
+
   const css = `
     :root {
       --mg-primary: ${tokens.primaryColor};
       --mg-accent: ${tokens.accentColor};
       --mg-bg: ${tokens.backgroundColor};
       --mg-text: ${tokens.textColor};
-      --mg-font: '${tokens.fontFamily}', 'Cairo', 'Inter', sans-serif;
+      --mg-font: ${formatCssFontFamilyList(tokens.fontFamily, ['Cairo', 'Inter', 'sans-serif'])};
     }
 
     * {
@@ -234,7 +250,7 @@ export function compileMotionGraphicsDocument(doc: MotionGraphicsDocument): {
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: ${backgroundColor};
+      background: ${resolvedCssBg};
       font-family: var(--mg-font);
       color: var(--mg-text);
       user-select: none;
@@ -246,7 +262,7 @@ export function compileMotionGraphicsDocument(doc: MotionGraphicsDocument): {
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: ${backgroundColor};
+      background: ${resolvedCssBg};
       direction: ltr;
     }
 
@@ -333,6 +349,13 @@ export function compileMotionGraphicsDocument(doc: MotionGraphicsDocument): {
     .mg-type-badge {
       padding: 0 12px;
       overflow: hidden;
+    }
+
+    .mg-procedural-fx {
+      width: 100%;
+      height: 100%;
+      display: block;
+      pointer-events: none;
     }
 
     .mg-type-progress_bar .mg-progress-track,
@@ -1002,8 +1025,10 @@ export function compileMotionGraphicsDocument(doc: MotionGraphicsDocument): {
                 else { scale = p; opacity = Math.min(1, rawP * 1.5) * baseOpacity; }
                 break;
               case 'wipe_reveal_left':
-              case 'curtain_reveal':
                 wipeDirection = 'left'; wipeProgress = p;
+                break;
+              case 'curtain_reveal':
+                wipeDirection = 'center_x'; wipeProgress = p;
                 break;
               case 'wipe_reveal_right':
                 wipeDirection = 'right'; wipeProgress = p;
@@ -1014,6 +1039,88 @@ export function compileMotionGraphicsDocument(doc: MotionGraphicsDocument): {
               case 'wipe_reveal_up':
                 wipeDirection = 'up'; wipeProgress = p;
                 break;
+              case 'typewriter_reveal': {
+                const rawTxt = String(el.content !== undefined ? el.content : (el.text || ''));
+                const txtEl = document.getElementById(elId + '_txt');
+                if (txtEl && rawTxt.length > 0 && rawTxt.length <= 96) {
+                  const twP = evaluateEasing(anim.easing || 'linear', rawP);
+                  if (localTime < aStart) {
+                    txtEl.textContent = '';
+                  } else if (rawP < 1) {
+                    if (/[\u0600-\u06FF]/.test(rawTxt)) {
+                      const toks = rawTxt.match(/\S+\s*/g) || [rawTxt];
+                      txtEl.textContent = toks.slice(0, Math.max(0, Math.round(twP * toks.length))).join('');
+                    } else {
+                      txtEl.textContent = rawTxt.slice(0, Math.max(0, Math.round(twP * rawTxt.length)));
+                    }
+                  } else {
+                    txtEl.textContent = rawTxt;
+                  }
+                } else {
+                  wipeDirection = /[\u0600-\u06FF]/.test(rawTxt) ? 'right' : 'left';
+                  wipeProgress = localTime < aStart ? 0 : p;
+                }
+                break;
+              }
+              case 'glitch_out': {
+                if (localTime >= aStart) {
+                  const fIdx = Math.round(t * 30);
+                  const n1 = ((Math.sin(fIdx * 12.9898 + 19 * 78.233) * 43758.5453) % 1 + 1) % 1 * 2 - 1;
+                  const n2 = ((Math.sin(fIdx * 12.9898 + 37 * 78.233) * 43758.5453) % 1 + 1) % 1 * 2 - 1;
+                  const n3 = ((Math.sin(fIdx * 12.9898 + 53 * 78.233) * 43758.5453) % 1 + 1) % 1 * 2 - 1;
+                  x += n1 * 28 * p;
+                  y += n2 * 6 * p;
+                  opacity *= Math.max(0, (1 - Math.pow(p, 1.8)) * (n3 > 0.35 ? 0.45 : 1));
+                }
+                break;
+              }
+              case 'glitch_jitter': {
+                const gDur = Math.max(0.05, anim.duration || 1.0);
+                const cyc = (localTime % gDur) / gDur;
+                const beats = anim.params && anim.params.beatTimesSec;
+                const active = Array.isArray(beats)
+                  ? beats.some(function(b) { return t >= b - 0.04 && t <= b + 0.28; })
+                  : cyc < 0.16;
+                if (active) {
+                  const fIdx = Math.round(t * 30);
+                  const amp = anim.intensity || (anim.params && anim.params.intensity) || 10;
+                  const n1 = ((Math.sin(fIdx * 12.9898 + 7 * 78.233) * 43758.5453) % 1 + 1) % 1 * 2 - 1;
+                  const n2 = ((Math.sin(fIdx * 12.9898 + 11 * 78.233) * 43758.5453) % 1 + 1) % 1 * 2 - 1;
+                  x += n1 * amp;
+                  y += n2 * Math.max(2, amp * 0.25);
+                }
+                break;
+              }
+              case 'strobe_flash': {
+                const wS = (anim.params && anim.params.windowStartSec) || 0;
+                const wE = (anim.params && typeof anim.params.windowEndSec === 'number') ? anim.params.windowEndSec : 1e9;
+                if (t >= wS && t <= wE) {
+                  const freq = (anim.params && anim.params.frequencyHz) || 7.5;
+                  const step = Math.floor(t * freq * 2);
+                  const minO = (anim.params && typeof anim.params.minOpacity === 'number') ? anim.params.minOpacity : 0.08;
+                  const maxO = (anim.params && typeof anim.params.maxOpacity === 'number') ? anim.params.maxOpacity : 0.9;
+                  opacity *= (step % 2 === 0 ? maxO : minO);
+                } else {
+                  opacity *= (anim.params && typeof anim.params.idleOpacity === 'number') ? anim.params.idleOpacity : 0;
+                }
+                break;
+              }
+              case 'scanline_sweep': {
+                const scDur = Math.max(0.1, anim.duration || 3.0);
+                const scRange = (anim.params && anim.params.sweepRangePx) || 980;
+                y += Math.round(((localTime % scDur) / scDur) * scRange);
+                break;
+              }
+              case 'breathing_glow': {
+                const bgDur = Math.max(0.1, anim.duration || 3.0);
+                const cyc = (localTime % bgDur) / bgDur;
+                const bInt = anim.intensity || (anim.params && anim.params.intensity) || 1.0;
+                scale *= 1 + Math.sin(cyc * Math.PI * 2) * 0.028 * bInt;
+                const minO = (anim.params && typeof anim.params.minOpacity === 'number') ? anim.params.minOpacity : 0.72;
+                const maxO = (anim.params && typeof anim.params.maxOpacity === 'number') ? anim.params.maxOpacity : 1.0;
+                opacity *= minO + (0.5 + 0.5 * Math.sin(cyc * Math.PI * 2)) * (maxO - minO);
+                break;
+              }
             }
 
             if (isCounter && (preset === 'pop' || preset === 'pop_in' || preset === 'fade' || preset === 'fade_in' || preset === 'scale_up')) {
@@ -1113,6 +1220,7 @@ export function compileMotionGraphicsDocument(doc: MotionGraphicsDocument): {
             else if (wipeDirection === 'right') domEl.style.clipPath = 'inset(0 0 0 ' + wpPct.toFixed(1) + '%)';
             else if (wipeDirection === 'down') domEl.style.clipPath = 'inset(0 0 ' + wpPct.toFixed(1) + '% 0)';
             else if (wipeDirection === 'up') domEl.style.clipPath = 'inset(' + wpPct.toFixed(1) + '% 0 0 0)';
+            else if (wipeDirection === 'center_x') domEl.style.clipPath = 'inset(0 ' + (wpPct * 0.5).toFixed(1) + '% 0 ' + (wpPct * 0.5).toFixed(1) + '%)';
           } else {
             domEl.style.clipPath = 'none';
           }
@@ -1405,7 +1513,7 @@ export function compileMotionGraphicsDocument(doc: MotionGraphicsDocument): {
   <title>${escapeHtml(doc.name)}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=Inter:wght@400;600;700;800&family=Outfit:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700;800&family=Outfit:wght@400;600;700;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
   <style>
 ${css}
   </style>
@@ -1429,6 +1537,7 @@ ${js}
     js: js.trim(),
     fullDocument,
     fullHtml: fullDocument,
+    warnings,
   };
 }
 

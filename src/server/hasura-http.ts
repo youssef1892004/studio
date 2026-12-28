@@ -6,6 +6,18 @@ export interface HasuraPostOptions {
   connectTimeoutsMs?: number[];
   requestTimeoutMs?: number;
   signal?: AbortSignal;
+  /**
+   * Controls whether transient HTTP 502/503/504 responses and post-connect transport resets
+   * may be retried with bounded exponential backoff:
+   * - `true`: Caller attests the operation is idempotent or CAS/idempotency-protected.
+   * - `false`: Non-idempotent write; never retry after bytes may have been sent.
+   * - `undefined`: Auto-enabled ONLY for pure read-only queries (`run_sql` with `read_only: true`
+   *   or GraphQL `query` operations); disabled for mutations / writes without explicit opt-in.
+   */
+  retryTransient5xx?: boolean;
+  maxTransientRetries?: number;
+  baseBackoffMs?: number;
+  maxBackoffMs?: number;
 }
 
 export interface HasuraPostResponse {
@@ -202,8 +214,82 @@ function sendSinglePost(
 }
 
 /**
+ * Inspects a raw JSON Hasura request payload to determine if it is an inherently
+ * idempotent read operation (GraphQL `query` or `/v2/query` `run_sql` with `read_only: true`).
+ * Mutations and non-read-only SQL default to `false` unless the caller explicitly sets `retryTransient5xx: true`.
+ */
+export function isInherentlyIdempotentHasuraPayload(rawBody: string): boolean {
+  if (!rawBody || typeof rawBody !== 'string') return false;
+  try {
+    const parsed = JSON.parse(rawBody);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+
+    // 1. Hasura /v2/query run_sql
+    if (parsed.type === 'run_sql' && parsed.args && typeof parsed.args === 'object') {
+      return parsed.args.read_only === true;
+    }
+
+    // 2. GraphQL /v1/graphql request
+    if (typeof parsed.query === 'string') {
+      // Strip leading GraphQL comments and whitespace
+      const stripped = parsed.query.replace(/^\s*(?:#[^\r\n]*[\r\n]+\s*)*/g, '').trim();
+      if (!stripped) return false;
+      if (/^(mutation|subscription)\b/i.test(stripped)) {
+        return false;
+      }
+      return /^query\b/i.test(stripped) || stripped.startsWith('{');
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    const abortErr = new Error('The operation was aborted.');
+    abortErr.name = 'AbortError';
+    return Promise.reject(abortErr);
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      const abortErr = new Error('The operation was aborted.');
+      abortErr.name = 'AbortError';
+      reject(abortErr);
+    };
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
+export type HasuraSinglePostTransport = (
+  targetUrl: string,
+  payloadStr: string,
+  headers: Record<string, string>,
+  connectTimeoutMs: number,
+  requestTimeoutMs: number,
+  signal?: AbortSignal
+) => Promise<HasuraPostResponse>;
+
+let activeTransportOverride: HasuraSinglePostTransport | null = null;
+
+/**
+ * Test-only seam allowing regression suites to simulate transient 502/503/504 and
+ * transport errors through the real `hasuraPostRaw` retry + idempotency loop without sockets.
+ */
+export function setHasuraTransportForTests(fn: HasuraSinglePostTransport | null): void {
+  activeTransportOverride = fn;
+}
+
+/**
  * Sends a raw JSON string POST to Hasura over a shared, connection-conserving
- * IPv4-first keep-alive pool (one SYN per attempt, fast connect failover).
+ * IPv4-first keep-alive pool with bounded exponential backoff strictly for safe/idempotent operations.
  */
 export async function hasuraPostRaw(
   url: string,
@@ -216,20 +302,49 @@ export async function hasuraPostRaw(
     : [2500, 4500, 7000];
   const requestTimeoutMs = options.requestTimeoutMs ?? 15_000;
 
+  const allowTransient5xxRetry =
+    typeof options.retryTransient5xx === 'boolean'
+      ? options.retryTransient5xx
+      : isInherentlyIdempotentHasuraPayload(rawBody);
+
+  const maxTransientRetries = allowTransient5xxRetry
+    ? Math.max(0, Math.min(5, options.maxTransientRetries ?? 3))
+    : 0;
+  const totalMaxAttempts = allowTransient5xxRetry
+    ? Math.max(connectTimeoutsMs.length, maxTransientRetries + 1)
+    : connectTimeoutsMs.length;
+
+  const baseBackoffMs = Math.max(10, options.baseBackoffMs ?? 250);
+  const maxBackoffMs = Math.max(baseBackoffMs, options.maxBackoffMs ?? 2_000);
+
+  const computeBackoffMs = (attemptIdx: number): number =>
+    Math.min(maxBackoffMs, Math.round(baseBackoffMs * Math.pow(2, attemptIdx)));
+
   let lastErr: unknown = null;
-  for (let i = 0; i < connectTimeoutsMs.length; i++) {
-    const isLast = i === connectTimeoutsMs.length - 1;
+  let transient5xxRetriesUsed = 0;
+
+  for (let i = 0; i < totalMaxAttempts; i++) {
+    const isLast = i === totalMaxAttempts - 1;
+    const connectTimeout = connectTimeoutsMs[Math.min(i, connectTimeoutsMs.length - 1)];
     try {
-      const res = await sendSinglePost(
+      const sender = activeTransportOverride || sendSinglePost;
+      const res = await sender(
         url,
         rawBody,
         headers,
-        connectTimeoutsMs[i],
+        connectTimeout,
         requestTimeoutMs,
         options.signal
       );
-      if ((res.status === 502 || res.status === 503 || res.status === 504) && !isLast) {
-        await new Promise((r) => setTimeout(r, 250 * (i + 1)));
+      if (
+        allowTransient5xxRetry &&
+        (res.status === 502 || res.status === 503 || res.status === 504) &&
+        transient5xxRetriesUsed < maxTransientRetries &&
+        !isLast
+      ) {
+        const delayMs = computeBackoffMs(transient5xxRetriesUsed);
+        transient5xxRetriesUsed++;
+        await sleepWithAbort(delayMs, options.signal);
         continue;
       }
       return res;
@@ -238,8 +353,21 @@ export async function hasuraPostRaw(
         throw err;
       }
       lastErr = err;
-      if (isLast) throw err;
-      await new Promise((r) => setTimeout(r, 250 * (i + 1)));
+      const isPreHandshakeConnectTimeout = err?.code === 'UND_ERR_CONNECT_TIMEOUT';
+      const canRetryError =
+        !isLast &&
+        (isPreHandshakeConnectTimeout ||
+          (allowTransient5xxRetry && transient5xxRetriesUsed < maxTransientRetries));
+
+      if (!canRetryError) {
+        throw err;
+      }
+
+      const delayMs = computeBackoffMs(isPreHandshakeConnectTimeout ? i : transient5xxRetriesUsed);
+      if (!isPreHandshakeConnectTimeout) {
+        transient5xxRetriesUsed++;
+      }
+      await sleepWithAbort(delayMs, options.signal);
     }
   }
 

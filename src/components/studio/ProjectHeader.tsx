@@ -228,7 +228,7 @@ export default function ProjectHeader({
       <div className="flex items-center gap-1.5 min-w-0 flex-1">
         {/* Back to Projects */}
         <button
-          onClick={() => router.push("/projects")}
+          onClick={() => router.push(`/${typeof window !== "undefined" && window.location.pathname.startsWith("/en") ? "en" : "ar"}/projects`)}
           className="h-8 w-8 flex items-center justify-center rounded-md bg-[#111620] hover:bg-[#182030] border border-[#1e2636] hover:border-[#2c384e] text-slate-300 hover:text-white transition-colors shrink-0"
           title="العودة إلى المشاريع (Back to Projects)"
         >
@@ -309,7 +309,7 @@ export default function ProjectHeader({
             <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
             <span className="hidden 2xl:inline">إعدادات</span>
             {assetSlotsCount > 0 && (
-              <span className="px-1 py-0.2 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 text-[10px] font-mono">
+              <span className="px-1 py-0.2 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 text-[10px] font-mono">
                 {assetSlotsCount}
               </span>
             )}
@@ -360,10 +360,10 @@ export default function ProjectHeader({
                       className="w-full h-8 px-2.5 rounded-md hover:bg-[#182030] text-slate-200 flex items-center justify-between transition-colors"
                     >
                       <span className="flex items-center gap-2">
-                        <Layers className="w-3.5 h-3.5 text-purple-400" />
+                        <Layers className="w-3.5 h-3.5 text-sky-400" />
                         <span>خانات الاستبدال الذكية</span>
                       </span>
-                      <span className="px-1.5 py-0.5 rounded bg-purple-500/15 border border-purple-500/30 text-purple-300 font-mono text-[10px]">
+                      <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 font-mono text-[10px]">
                         {assetSlotsCount}
                       </span>
                     </button>
@@ -649,10 +649,10 @@ export default function ProjectHeader({
               {assetSlotsCount > 0 && (
                 <div className="pt-2.5 border-t border-[#1e2636] flex items-center justify-between text-[11px] text-slate-400">
                   <span className="flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-purple-400" />
+                    <Layers className="w-3.5 h-3.5 text-sky-400" />
                     <span>خانات أصول القالب النشطة</span>
                   </span>
-                  <span className="px-1.5 py-0.5 rounded bg-purple-500/15 border border-purple-500/30 text-purple-300 font-mono text-[10px]">
+                  <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 font-mono text-[10px]">
                     {assetSlotsCount}
                   </span>
                 </div>
@@ -664,7 +664,7 @@ export default function ProjectHeader({
                   type="button"
                   onClick={() => {
                     setIsUsageMenuOpen(false);
-                    router.push("/subscription");
+                    router.push(`/${typeof window !== "undefined" && window.location.pathname.startsWith("/en") ? "en" : "ar"}/subscription`);
                   }}
                   className="w-full h-8 px-2.5 rounded-md bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-300 flex items-center justify-between font-medium transition-colors"
                 >
@@ -718,7 +718,7 @@ export default function ProjectHeader({
           type="button"
           onClick={handleDownloadAll}
           disabled={isGenerateDisabled || isGenerating}
-          className="h-8 px-3.5 rounded-md bg-[#0096c7] hover:bg-[#00b4d8] active:bg-[#0077b6] text-white border border-sky-400/30 text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors disabled:opacity-50 disabled:pointer-events-none shrink-0"
+          className="h-8 px-3.5 rounded-md bg-[#2563eb] hover:bg-[#3b82f6] active:bg-[#1d4ed8] text-white border border-blue-400/25 text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors disabled:opacity-50 disabled:pointer-events-none shrink-0"
           title="تصدير الفيديو (Export Video)"
         >
           <Download className="w-3.5 h-3.5 shrink-0" />

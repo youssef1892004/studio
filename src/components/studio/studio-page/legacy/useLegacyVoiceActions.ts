@@ -2,7 +2,6 @@ import { useState, useCallback } from "react";
 import { v4 as uuidv4 } from "uuid";
 import { StudioBlock } from "@/lib/types";
 import toast from "react-hot-toast";
-import posthog from "posthog-js";
 import { MAINTENANCE_VOICES } from "../constants";
 import { downloadBlob } from "../utils/downloadBlob";
 import { sanitizeTtsText } from "../utils/ttsText";
@@ -128,10 +127,6 @@ export function useLegacyVoiceActions(
     }
 
     setIsGenerating(true);
-    posthog.capture("tts_generation_started", {
-      block_count: cardsToGenerate.length,
-      project_id: project?.id,
-    });
     const generationToastId = toast.loading(
       `Generating audio for ${cardsToGenerate.length} block(s)...`,
     );
@@ -293,11 +288,6 @@ export function useLegacyVoiceActions(
 
     const successCount = allResults.filter((r) => !r.error).length;
     const errorCount = allResults.filter((r) => r.error).length;
-    posthog.capture("tts_generation_completed", {
-      success_count: successCount,
-      error_count: errorCount,
-      project_id: project?.id,
-    });
     toast.success(`Started generation for ${successCount} blocks.`, {
       id: generationToastId,
     });

@@ -5,7 +5,6 @@
 // import { useRouter } from 'next/navigation'
 // import { AuthContext } from '../../contexts/AuthContext'
 // import toast from 'react-hot-toast'
-// import posthog from 'posthog-js'
 // import { useLanguage } from '@/contexts/LanguageContext'
 
 
@@ -171,7 +170,6 @@
 //                     throw new Error('AuthContext not available');
 //                 }
 //                 await authContext.login(email, password, rememberMe); // Pass rememberMe
-//                 posthog.capture('user_logged_in', { email });
 //                 toast.success('Logged in successfully!');
 //                 window.location.href = '/projects';
 //             }
@@ -198,8 +196,6 @@
 //             }
 
 //             toast.success("تم تفعيل حسابك بنجاح! جاري تسجيل الدخول...");
-//             posthog.identify(email, { email });
-//             posthog.capture('user_signed_up', { email });
 
 //             if (authContext) {
 //                 await authContext.login(email, password, false);
@@ -356,7 +352,6 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { AuthContext } from '../../contexts/AuthContext'
 import toast from 'react-hot-toast'
-import posthog from 'posthog-js'
 import { useLanguage } from '@/contexts/LanguageContext'
 import QRCode from 'qrcode'
 
@@ -598,7 +593,6 @@ const AuthForm = ({ mode }: AuthFormProps) => {
                     return
                 }
 
-                posthog.capture('user_logged_in', { email })
 
                 toast.success(t.auth.messages.loginSuccess)
 
@@ -626,7 +620,6 @@ const AuthForm = ({ mode }: AuthFormProps) => {
                 toast.success('تم تفعيل التحقق بخطوتين. احفظ رموز الاسترداد في مكان آمن.')
                 return
             }
-            posthog.capture('user_logged_in', { email })
             window.location.href = '/projects'
         } catch (err: any) {
             toast.error(err.message || 'تعذر التحقق من الرمز.')
@@ -659,9 +652,7 @@ const AuthForm = ({ mode }: AuthFormProps) => {
 
             toast.success(t.auth.messages.accountVerified)
 
-            posthog.identify(email, { email })
 
-            posthog.capture('user_signed_up', { email })
 
             if (authContext) {
 
@@ -792,7 +783,7 @@ const AuthForm = ({ mode }: AuthFormProps) => {
                 {recoveryCodes.length ? <div className="space-y-4">
                     <p className="text-sm">هذه الرموز تظهر مرة واحدة فقط. خزّنها بأمان.</p>
                     <pre className="grid grid-cols-2 gap-2 rounded-lg bg-black/5 p-4 text-center">{recoveryCodes.join('\n')}</pre>
-                    <button type="button" onClick={() => { posthog.capture('user_logged_in', { email }); window.location.href = '/projects' }} className="w-full rounded-xl bg-[#082D47] py-3 font-bold text-white">متابعة</button>
+                    <button type="button" onClick={() => { window.location.href = '/projects' }} className="w-full rounded-xl bg-[#082D47] py-3 font-bold text-white">متابعة</button>
                 </div> : <form className="space-y-5" onSubmit={handleMfaSubmit}>
                     <GenericInput label="رمز التحقق أو رمز الاسترداد" value={mfaCode} onChange={setMfaCode} required />
                     <button type="submit" disabled={isLoading} className="w-full rounded-xl bg-[#082D47] py-4 font-bold text-white disabled:opacity-50">

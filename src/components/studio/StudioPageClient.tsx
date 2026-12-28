@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { PerformanceProvider } from "@/contexts/PerformanceContext";
 import { ASPECT_RATIO_PRESETS } from "@/lib/types";
 import ExportModal from "./ExportModal";
@@ -32,7 +33,31 @@ export default function StudioPageClient() {
     loadingProgress,
     loadingMessage,
     project,
+    timelineLoaded,
+    handleExportClick,
   } = studio;
+
+  const autoOpenedExportRef = useRef(false);
+  const handleExportClickRef = useRef(handleExportClick);
+  handleExportClickRef.current = handleExportClick;
+
+  // Honor `?openExport=1` links from Creation Chat -> Studio official export pipeline once loaded
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (autoOpenedExportRef.current || !user || !timelineLoaded || !project) return;
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("openExport") !== "1") return;
+
+    autoOpenedExportRef.current = true;
+    handleExportClickRef.current();
+
+    // Remove query flag without reloading so subsequent refreshes do not re-trigger the modal
+    params.delete("openExport");
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+    window.history.replaceState(null, "", nextUrl);
+  }, [user, timelineLoaded, project]);
 
   if (!user) {
     return null;
@@ -59,6 +84,7 @@ export default function StudioPageClient() {
         elapsedSeconds={studio.elapsedSeconds}
         estimatedRemainingSeconds={studio.estimatedRemainingSeconds}
         onResetState={studio.resetExportState}
+        onCancelExport={studio.cancelExport}
         nativeDimensions={nativeDimensions}
         aspectRatio={
           ASPECT_RATIO_PRESETS.find((p) => p.id === activePresetId)?.ratio ||
@@ -67,6 +93,7 @@ export default function StudioPageClient() {
         durationSeconds={studio.projectDuration}
         projectName={studio.projectTitle || studio.project?.name || studio.project?.title || "مشروع بدون عنوان"}
         projectId={studio.project?.id}
+        hasMissingAssets={studio.exportReadiness?.status === "blocked_critical"}
         primaryMediaUrl={studio.primaryMediaUrl}
         onOpenThumbnailStudio={() => studio.setShowThumbnailStudio(true)}
       />

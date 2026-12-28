@@ -11,7 +11,9 @@ import {
   Shuffle,
   Wand2,
   LayoutTemplate,
+  Layers,
 } from "lucide-react";
+import { useParams } from "next/navigation";
 import type { StudioController } from "../hooks/useStudioController";
 
 interface LeftPanelTitleProps {
@@ -23,76 +25,83 @@ interface LeftPanelTitleProps {
  */
 export function LeftPanelTitle({ studio }: LeftPanelTitleProps) {
   const { activeLeftTool, selectedItem } = studio;
+  const isAr = useParams()?.locale === "ar";
+  const t = (ar: string, en: string) => (isAr ? ar : en);
 
   return (
-    <h2 className="text-lg font-semibold text-foreground flex items-center gap-2">
+    <h2 className="text-base font-semibold text-foreground flex items-center gap-2 truncate" dir={isAr ? "rtl" : "ltr"}>
       {activeLeftTool === "properties" ? (
         <>
-          <SlidersHorizontal className="w-4 h-4" />
-          <span>
-            Properties —{" "}
+          <SlidersHorizontal className="w-4 h-4 text-[#00B4D8] shrink-0" />
+          <span className="truncate">
+            {t("الخصائص", "Properties")} —{" "}
             {selectedItem
-              ? `${selectedItem.type.charAt(0).toUpperCase() + selectedItem.type.slice(1)}: ${(selectedItem as any).name || selectedItem.id.slice(0, 8)}`
-              : "Selection"}
+              ? `${selectedItem.type}: ${(selectedItem as any).name || selectedItem.id.slice(0, 8)}`
+              : t("اللوحة", "Canvas")}
           </span>
         </>
       ) : activeLeftTool === "motion" ? (
         <>
-          <LayoutTemplate className="w-4 h-4 text-[#00B4D8]" />
-          <span>موشن جرافيك (Motion Graphics)</span>
+          <LayoutTemplate className="w-4 h-4 text-[#00B4D8] shrink-0" />
+          <span>{t("موشن جرافيك", "Motion Graphics")}</span>
         </>
       ) : activeLeftTool === "transitions" ? (
         <>
-          <Shuffle className="w-4 h-4 text-[#00B4D8]" />
-          <span>Transitions</span>
+          <Shuffle className="w-4 h-4 text-[#00B4D8] shrink-0" />
+          <span>{t("الانتقالات البصرية", "Transitions")}</span>
         </>
       ) : activeLeftTool === "image" ? (
         <>
-          <ImageIcon className="w-4 h-4 text-purple-400" />
-          <span>توليد الصور الذكي (AI Images)</span>
+          <ImageIcon className="w-4 h-4 text-[#00B4D8] shrink-0" />
+          <span>{t("توليد الصور بالذكاء الاصطناعي", "AI Image Generator")}</span>
         </>
-      ) : activeLeftTool === "media" || activeLeftTool === "library" ? (
+      ) : activeLeftTool === "media" || activeLeftTool === "library" || activeLeftTool === "uploads" || activeLeftTool === "assets" || activeLeftTool === "templates" ? (
         <>
-          <LayoutGrid className="w-4 h-4" />
-          <span>Media</span>
+          <LayoutGrid className="w-4 h-4 text-[#00B4D8] shrink-0" />
+          <span>{t("الوسائط ومكتبة الستوك", "Media & Stock")}</span>
         </>
       ) : activeLeftTool === "text" ? (
         <>
-          <Type className="w-4 h-4" />
-          <span>Text</span>
+          <Type className="w-4 h-4 text-amber-400 shrink-0" />
+          <span>{t("النصوص والعناوين", "Text & Titles")}</span>
         </>
-      ) : activeLeftTool === "ai_voice" || activeLeftTool === "add" ? (
+      ) : activeLeftTool === "voice" || activeLeftTool === "ai_voice" || activeLeftTool === "add" ? (
         <>
-          <Mic className="w-4 h-4" />
-          <span>AI Voice</span>
+          <Mic className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>{t("التعليق الصوتي (TTS)", "Voiceover (TTS)")}</span>
         </>
       ) : activeLeftTool === "audio" ? (
         <>
-          <Music className="w-4 h-4" />
-          <span>Audio Effects</span>
+          <Music className="w-4 h-4 text-sky-400 shrink-0" />
+          <span>{t("الموسيقى والمؤثرات الصوتية", "Music & SFX")}</span>
         </>
       ) : activeLeftTool === "filter" ? (
         <>
-          <Filter className="w-4 h-4" />
-          <span>Filters</span>
+          <Filter className="w-4 h-4 text-pink-400 shrink-0" />
+          <span>{t("الفلاتر والمؤثرات البصرية", "Visual FX & Filters")}</span>
         </>
       ) : activeLeftTool === "transcript" ? (
         <>
-          <FileText className="w-4 h-4" />
-          <span>Transcript</span>
+          <FileText className="w-4 h-4 text-[#00B4D8] shrink-0" />
+          <span>{t("التفريغ الصوتي والترجمة (STT)", "Transcript & Captions (STT)")}</span>
         </>
       ) : activeLeftTool === "ai_audit" ? (
         <>
-          <Sparkles className="w-4 h-4 text-[#00A6FB]" />
-          <span>AI Audit</span>
+          <Sparkles className="w-4 h-4 text-[#00A6FB] shrink-0" />
+          <span>{t("المراجع الذكي", "AI Audit")}</span>
+        </>
+      ) : activeLeftTool === "layers" ? (
+        <>
+          <Layers className="w-4 h-4 text-[#00B4D8] shrink-0" />
+          <span>{t("إدارة الطبقات والمسارات", "Layers & Tracks")}</span>
         </>
       ) : activeLeftTool === "ai_director" || activeLeftTool === "scenes" ? (
         <>
-          <Wand2 className="w-4 h-4 text-purple-400" />
-          <span>مخرج الفيديو الذكي (AI Director)</span>
+          <Wand2 className="w-4 h-4 text-[#00B4D8] shrink-0" />
+          <span>{t("مخرج الفيديو الذكي (AI Director)", "AI Video Director")}</span>
         </>
       ) : (
-        <span>Studio</span>
+        <span>{t("الاستوديو", "Studio")}</span>
       )}
     </h2>
   );

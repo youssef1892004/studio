@@ -8,6 +8,8 @@
 import type { CompiledCreativeProject } from '@/lib/creative-brain/compiler/types';
 import type { CreativeProductionPlan } from '@/lib/creative-brain/types';
 import type { MotionElement } from '@/lib/motion-graphics/types';
+import { detectLeakedMetadataCopy } from '@/lib/creative-brain/compiler/copy-sanitizer';
+import { isClosingRole, normalizePacingRole, resolvePacingProfile } from '@/lib/creative-brain/pacing-engine';
 
 export interface CompositionValidationIssue {
   sceneNumber: number;
@@ -18,6 +20,8 @@ export interface CompositionValidationIssue {
     | 'ELEMENT_OUT_OF_BOUNDS'
     | 'TEXT_OVERLAP'
     | 'TEXT_LOGO_OVERLAP'
+    | 'TEXT_METADATA_LEAK'
+    | 'EXCESSIVE_ENDING_DURATION'
     | 'WEAK_DARK_OPENING'
     | 'DURATION_DEVIATION'
     | 'EMPTY_SCENE'
@@ -162,21 +166,78 @@ export function validateCompiledComposition(
       }
     }
 
-    // 4. Opening scene visibility check (prevent weak/near-black opening)
+    // 3B. Audience-facing copy hygiene check (catch internal metadata / timingBeat / technical ID leaks)
+    const copyBearingElements = els.filter(
+      (e) => (e.type === 'text' || e.type === 'badge' || e.type === 'card') && (e.opacity ?? 1) > 0
+    );
+    for (const el of copyBearingElements) {
+      const rawCopy = String(el.text ?? el.content ?? '').trim();
+      if (!rawCopy) continue;
+      const isWordmark =
+        (el as unknown as { role?: string }).role === 'brand_wordmark' ||
+        /brand_wordmark/i.test(el.id || '');
+      const sourceKind = isWordmark
+        ? 'brand_wordmark'
+        : el.type === 'badge'
+          ? 'badge'
+          : el.type === 'card'
+            ? 'ui_card'
+            : /subtext|supporting/i.test(el.id || '')
+              ? 'supporting_copy'
+              : 'headline';
+      const leakCheck = detectLeakedMetadataCopy(rawCopy, {
+        language: plan?.language,
+        direction: compiled.textDirection,
+        sourceKind,
+      });
+      if (leakCheck.leaked) {
+        errors.push({
+          sceneNumber: sc.sceneNumber,
+          sceneId: sc.sceneId,
+          code: 'TEXT_METADATA_LEAK',
+          severity: 'error',
+          message: `Element "${el.id}" in Scene #${sc.sceneNumber} leaks internal metadata/boilerplate ("${rawCopy.slice(0, 60)}"): ${leakCheck.reasons.join(', ')}.`,
+          elementIds: [el.id],
+        });
+      }
+    }
+
+    // 4. Opening scene t = 0.0s visibility check (prevent black/empty opening frames)
     if (sc.sceneNumber === 1) {
-      const brightForeground = els.some(
-        (e) =>
-          (e.type === 'text' || e.type === 'image' || e.type === 'video') &&
-          (e.opacity ?? 1) >= 0.65 &&
-          (e.startTime ?? 0) <= 0.45
-      );
-      if (!brightForeground) {
-        warnings.push({
+      const visibleOpeningForeground = els.some((e) => {
+        if (!['text', 'image', 'video', 'card', 'shape'].includes(e.type)) return false;
+        const idLower = (e.id || '').toLowerCase();
+        // Exclude full-canvas backdrop / scrim rectangles — require a real focal foreground element
+        if (idLower.includes('backdrop_') || idLower.includes('scrim_')) return false;
+        const start = e.startTime ?? 0;
+        if (start > 0.15) return false;
+        const baseOpacity = e.opacity ?? 1;
+        const entType = e.animation?.entrance?.type;
+        const ent = e.animation?.entrance as
+          | { initialOpacity?: number; params?: { initialOpacity?: number } }
+          | undefined;
+        const entInitOpacity =
+          typeof ent?.initialOpacity === 'number'
+            ? ent.initialOpacity
+            : ent?.params?.initialOpacity;
+        const effectiveT0Opacity =
+          start > 0
+            ? baseOpacity
+            : typeof entInitOpacity === 'number'
+              ? baseOpacity * entInitOpacity
+              : entType === 'fade_in'
+                ? 0
+                : baseOpacity;
+        return effectiveT0Opacity >= 0.75;
+      });
+      if (!visibleOpeningForeground) {
+        errors.push({
           sceneNumber: 1,
           sceneId: sc.sceneId,
           code: 'WEAK_DARK_OPENING',
-          severity: 'warning',
-          message: 'Scene #1 lacks a clearly visible foreground element within the first 0.45s.',
+          severity: 'error',
+          message:
+            'Scene #1 lacks a clearly visible foreground element at t <= 0.15s with opacity >= 0.75 (risk of black/empty opening frame).',
         });
       }
     }
@@ -200,6 +261,43 @@ export function validateCompiledComposition(
         severity: 'warning',
         message: `Scene #${sc.sceneNumber} has minimal motion (0 procedural_fx layers, 0 videos, 0 keyframes, and near-static camera).`,
       });
+    }
+  }
+
+  // 4C. Format-aware closing / CTA ending duration check (via resolvePacingProfile, never universal short-form caps)
+  const compiledScenes = compiled.scenes || [];
+  if (compiledScenes.length >= 2) {
+    const lastScene = compiledScenes[compiledScenes.length - 1];
+    const lastPlanScene = plan?.scenes?.[plan.scenes.length - 1];
+    const isClosingOrBrand =
+      isClosingRole(
+        normalizePacingRole(lastScene.narrativeRole, compiledScenes.length - 1, compiledScenes.length)
+      ) ||
+      lastPlanScene?.artDirection?.compositionRole === 'brand_reveal' ||
+      lastPlanScene?.layoutArchetype === 'brand_lockup' ||
+      lastPlanScene?.visualExecutionMode === 'brand_lockup_reveal';
+    if (isClosingOrBrand) {
+      const totalDur = Math.max(5, compiled.totalDurationSec || plan?.totalDurationSec || 30);
+      const profile = resolvePacingProfile({
+        totalDurationSec: totalDur,
+        aspectRatio: compiled.aspectRatio || plan?.aspectRatio,
+        platform: plan?.platform,
+        creativeIntent: plan?.creativeIntent,
+        language: plan?.language,
+        hasVoiceover: Boolean(lastScene.audioSpec?.narration?.hasVoiceover),
+      });
+      const voDur = lastScene.audioSpec?.narration?.measuredDurationSec || 0;
+      // Allow VO-driven closing scenes plus generous tolerance so long-form / brand films are never over-penalized
+      const allowedEndingSec = Math.max(profile.ctaMaxSec + 1.5, voDur > 0 ? voDur + 0.8 : 0);
+      if (lastScene.durationSec > allowedEndingSec) {
+        warnings.push({
+          sceneNumber: lastScene.sceneNumber,
+          sceneId: lastScene.sceneId,
+          code: 'EXCESSIVE_ENDING_DURATION',
+          severity: 'warning',
+          message: `Closing Scene #${lastScene.sceneNumber} (${lastScene.durationSec.toFixed(2)}s) exceeds ${profile.profileName} ending budget (${allowedEndingSec.toFixed(2)}s for ${totalDur.toFixed(1)}s ${compiled.aspectRatio || '16:9'}).`,
+        });
+      }
     }
   }
 

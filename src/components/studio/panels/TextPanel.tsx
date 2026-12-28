@@ -35,6 +35,7 @@ interface TextPanelProps {
     onUpdateText?: (content: string, style: any) => void;
     onSeek?: (time: number) => void;
     onSelectItem?: (id: string) => void;
+    onVideoTrackUpdate?: (newItems: any[]) => void;
 }
 
 const TextPanel: React.FC<TextPanelProps> = ({ 
@@ -46,6 +47,7 @@ const TextPanel: React.FC<TextPanelProps> = ({
     onUpdateText,
     onSeek,
     onSelectItem,
+    onVideoTrackUpdate,
 }) => {
     // Top Navigation Tabs
     const [activeCategoryTab, setActiveCategoryTab] = useState<'captions' | 'presets' | 'timeline' | 'ai' | 'all'>('captions');
@@ -77,7 +79,7 @@ const TextPanel: React.FC<TextPanelProps> = ({
         { 
             type: 'heading',    
             tag: 'H1',
-            tagColor: 'from-purple-500 to-indigo-600',
+            tagColor: 'from-sky-500 to-indigo-600',
             label: 'عنوان رئيسي جريء (Title)',
             subLabel: 'Cairo Black 900 • 60px',
             content: 'عنوان رئيسي',             
@@ -134,7 +136,7 @@ const TextPanel: React.FC<TextPanelProps> = ({
             content: 'GRADIENT',
             style: { fontSize: 54, fontWeight: '900', color: '#ec4899', textTransform: 'uppercase' },
             borderGlow: 'hover:border-pink-500/80 hover:shadow-[0_0_25px_rgba(236,72,153,0.35)]',
-            preview: <span className="font-black text-sm uppercase bg-gradient-to-r from-pink-500 via-purple-500 to-indigo-400 bg-clip-text text-transparent">GRADIENT</span>,
+            preview: <span className="font-black text-sm uppercase bg-gradient-to-r from-pink-500 via-sky-500 to-indigo-400 bg-clip-text text-transparent">GRADIENT</span>,
         },
         { 
             id: 'retro',
@@ -268,8 +270,189 @@ const TextPanel: React.FC<TextPanelProps> = ({
         (item) => (item.type === 'text' || item.type === 'subtitle') && item.content
     );
 
+    const sampleCaption = appliedTextItems[0];
+    const currentAllFontSize = Math.round(
+        Number(sampleCaption?.textStyle?.fontSize ?? sampleCaption?.style?.fontSize ?? 36)
+    );
+    const currentAllY = Math.round(Number(sampleCaption?.transform?.y ?? 85));
+    const currentAllBgOpacity = Math.round(
+        Number(sampleCaption?.textStyle?.backgroundOpacity ?? 0.75) * 100
+    );
+
+    const updateAllCaptions = (updater: (item: any) => any) => {
+        if (!onVideoTrackUpdate || appliedTextItems.length === 0) return;
+        const nextItems = videoTrackItems.map((item) =>
+            item.type === 'subtitle' || item.type === 'text' ? updater(item) : item
+        );
+        onVideoTrackUpdate(nextItems);
+    };
+
     return (
         <div className="h-full flex flex-col p-4 gap-4 overflow-y-auto custom-scrollbar bg-studio-panel text-white">
+
+            {/* Bulk Control Card for ALL Existing Captions / Text */}
+            {appliedTextItems.length > 0 && onVideoTrackUpdate && (
+                <div className="shrink-0 rounded-xl bg-[#0b0e14] border border-[#252c3b] p-3 space-y-3" dir="rtl">
+                    <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+                            <Sliders className="w-3.5 h-3.5 text-[#3b82f6]" />
+                            <span>تحكم سريع في كل الكابشنات</span>
+                        </div>
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#2563eb]/20 text-[#93c5fd] border border-[#3b82f6]/30">
+                            {appliedTextItems.length} مقطع
+                        </span>
+                    </div>
+
+                    {/* Font Size for ALL */}
+                    <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                            <span className="text-[#94a3b8]">حجم الخط للكل</span>
+                            <div className="flex items-center gap-1" dir="ltr">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const next = Math.max(16, currentAllFontSize - 4);
+                                        updateAllCaptions((it) => ({
+                                            ...it,
+                                            textStyle: { ...(it.textStyle || {}), fontSize: next },
+                                        }));
+                                    }}
+                                    className="w-6 h-5 rounded bg-[#181c26] hover:bg-[#252c3b] border border-[#252c3b] text-white text-xs font-bold flex items-center justify-center"
+                                >
+                                    -
+                                </button>
+                                <span className="text-[11px] font-mono text-white w-10 text-center">
+                                    {currentAllFontSize}px
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const next = Math.min(110, currentAllFontSize + 4);
+                                        updateAllCaptions((it) => ({
+                                            ...it,
+                                            textStyle: { ...(it.textStyle || {}), fontSize: next },
+                                        }));
+                                    }}
+                                    className="w-6 h-5 rounded bg-[#181c26] hover:bg-[#252c3b] border border-[#252c3b] text-white text-xs font-bold flex items-center justify-center"
+                                >
+                                    +
+                                </button>
+                            </div>
+                        </div>
+                        <input
+                            dir="ltr"
+                            type="range"
+                            min={16}
+                            max={110}
+                            step={2}
+                            value={currentAllFontSize}
+                            onChange={(e) => {
+                                const next = parseInt(e.target.value, 10);
+                                updateAllCaptions((it) => ({
+                                    ...it,
+                                    textStyle: { ...(it.textStyle || {}), fontSize: next },
+                                }));
+                            }}
+                            className="w-full h-1.5 accent-[#2563eb] cursor-pointer bg-[#1f242d] rounded-lg appearance-none"
+                        />
+                    </div>
+
+                    {/* Vertical Position (Y%) for ALL */}
+                    <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                            <span className="text-[#94a3b8]">المكان العمودي للكل</span>
+                            <div className="flex items-center gap-1">
+                                {[
+                                    { label: 'أعلى', y: 18 },
+                                    { label: 'وسط', y: 50 },
+                                    { label: 'أسفل', y: 85 },
+                                ].map((pos) => (
+                                    <button
+                                        key={pos.y}
+                                        type="button"
+                                        onClick={() =>
+                                            updateAllCaptions((it) => ({
+                                                ...it,
+                                                transform: { ...(it.transform || { x: 50, scale: 1, rotation: 0 }), y: pos.y },
+                                            }))
+                                        }
+                                        className={`px-2 py-0.5 rounded text-[10px] border transition-colors ${
+                                            Math.abs(currentAllY - pos.y) <= 4
+                                                ? 'bg-[#2563eb] border-[#3b82f6] text-white font-semibold'
+                                                : 'bg-[#181c26] border-[#252c3b] text-[#94a3b8] hover:text-white'
+                                        }`}
+                                    >
+                                        {pos.label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                        <input
+                            dir="ltr"
+                            type="range"
+                            min={10}
+                            max={95}
+                            step={1}
+                            value={currentAllY}
+                            onChange={(e) => {
+                                const nextY = parseInt(e.target.value, 10);
+                                updateAllCaptions((it) => ({
+                                    ...it,
+                                    transform: { ...(it.transform || { x: 50, scale: 1, rotation: 0 }), y: nextY },
+                                }));
+                            }}
+                            className="w-full h-1.5 accent-[#2563eb] cursor-pointer bg-[#1f242d] rounded-lg appearance-none"
+                        />
+                    </div>
+
+                    {/* Text Color & Background Opacity for ALL */}
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#1f242d]">
+                        <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] text-[#94a3b8]">لون النص</span>
+                            <input
+                                type="color"
+                                value={sampleCaption?.textStyle?.color || '#FFFFFF'}
+                                onChange={(e) => {
+                                    const nextColor = e.target.value;
+                                    updateAllCaptions((it) => ({
+                                        ...it,
+                                        textStyle: { ...(it.textStyle || {}), color: nextColor },
+                                    }));
+                                }}
+                                className="w-6 h-6 rounded border border-[#252c3b] bg-transparent cursor-pointer"
+                                title="تغيير لون نص كل الكابشنات"
+                            />
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-1">
+                            <span className="text-[10px] text-[#94a3b8] shrink-0">خلفية</span>
+                            <input
+                                dir="ltr"
+                                type="range"
+                                min={0}
+                                max={100}
+                                step={5}
+                                value={currentAllBgOpacity}
+                                onChange={(e) => {
+                                    const alpha = parseInt(e.target.value, 10) / 100;
+                                    updateAllCaptions((it) => ({
+                                        ...it,
+                                        textStyle: {
+                                            ...(it.textStyle || {}),
+                                            backgroundColor: it.textStyle?.backgroundColor || '#000000',
+                                            backgroundOpacity: alpha,
+                                        },
+                                    }));
+                                }}
+                                className="flex-1 h-1 accent-[#2563eb] cursor-pointer bg-[#1f242d] rounded-lg appearance-none"
+                                title="شفافية خلفية كل الكابشنات"
+                            />
+                            <span className="text-[10px] font-mono text-[#94a3b8] w-8 text-left" dir="ltr">
+                                {currentAllBgOpacity}%
+                            </span>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* Quick Category Filter Tabs */}
             <div className="flex items-center gap-1.5 p-1 bg-black/40 border border-white/10 rounded-xl overflow-x-auto no-scrollbar shrink-0 text-xs font-semibold">
@@ -278,7 +461,7 @@ const TextPanel: React.FC<TextPanelProps> = ({
                     onClick={() => setActiveCategoryTab('captions')}
                     className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all shrink-0 ${
                         activeCategoryTab === 'captions'
-                            ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md'
+                            ? 'bg-gradient-to-r from-sky-600 to-indigo-600 text-white shadow-md'
                             : 'text-gray-400 hover:text-white hover:bg-white/5'
                     }`}
                 >
@@ -290,7 +473,7 @@ const TextPanel: React.FC<TextPanelProps> = ({
                     onClick={() => setActiveCategoryTab('presets')}
                     className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all shrink-0 ${
                         activeCategoryTab === 'presets'
-                            ? 'bg-purple-600 text-white shadow-md'
+                            ? 'bg-sky-600 text-white shadow-md'
                             : 'text-gray-400 hover:text-white hover:bg-white/5'
                     }`}
                 >
@@ -302,7 +485,7 @@ const TextPanel: React.FC<TextPanelProps> = ({
                     onClick={() => setActiveCategoryTab('timeline')}
                     className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all shrink-0 ${
                         activeCategoryTab === 'timeline'
-                            ? 'bg-purple-600 text-white shadow-md'
+                            ? 'bg-sky-600 text-white shadow-md'
                             : 'text-gray-400 hover:text-white hover:bg-white/5'
                     }`}
                 >
@@ -314,7 +497,7 @@ const TextPanel: React.FC<TextPanelProps> = ({
                     onClick={() => setActiveCategoryTab('ai')}
                     className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all shrink-0 ${
                         activeCategoryTab === 'ai'
-                            ? 'bg-purple-600 text-white shadow-md'
+                            ? 'bg-sky-600 text-white shadow-md'
                             : 'text-gray-400 hover:text-white hover:bg-white/5'
                     }`}
                 >
@@ -326,7 +509,7 @@ const TextPanel: React.FC<TextPanelProps> = ({
                     onClick={() => setActiveCategoryTab('all')}
                     className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg transition-all shrink-0 ${
                         activeCategoryTab === 'all'
-                            ? 'bg-purple-600 text-white shadow-md'
+                            ? 'bg-sky-600 text-white shadow-md'
                             : 'text-gray-400 hover:text-white hover:bg-white/5'
                     }`}
                 >
@@ -430,13 +613,13 @@ const TextPanel: React.FC<TextPanelProps> = ({
                                             key={item.id || idx}
                                             className={`p-2.5 rounded-xl border transition-all text-right flex items-center justify-between gap-2 ${
                                                 isSelected 
-                                                    ? 'bg-purple-950/40 border-purple-500/80 shadow-md ring-1 ring-purple-500' 
+                                                    ? 'bg-sky-950/40 border-sky-500/80 shadow-md ring-1 ring-sky-500' 
                                                     : 'bg-black/30 border-white/10 hover:border-white/20'
                                             }`}
                                         >
                                             <div className="min-w-0 flex-1">
                                                 <div className="flex items-center gap-1.5 mb-1">
-                                                    <span className="text-[9px] bg-purple-500/20 text-purple-300 px-1.5 py-0.2 rounded font-mono">
+                                                    <span className="text-[9px] bg-sky-500/20 text-sky-300 px-1.5 py-0.2 rounded font-mono">
                                                         #{idx + 1}
                                                     </span>
                                                     <span className="text-[10px] text-gray-400 font-mono" dir="ltr">
@@ -460,10 +643,10 @@ const TextPanel: React.FC<TextPanelProps> = ({
                                                         onSelectItem?.(item.id);
                                                         toast.success(`تم القفز للكابشن #${idx + 1} بالمعاينة`);
                                                     }}
-                                                    className="px-2 py-1 bg-white/5 hover:bg-purple-600/40 text-gray-300 hover:text-purple-200 rounded-lg border border-transparent hover:border-purple-500/30 transition-all flex items-center gap-1 text-[10px] cursor-pointer"
+                                                    className="px-2 py-1 bg-white/5 hover:bg-sky-600/40 text-gray-300 hover:text-sky-200 rounded-lg border border-transparent hover:border-sky-500/30 transition-all flex items-center gap-1 text-[10px] cursor-pointer"
                                                     title="معاينة في شاشة الفيديو"
                                                 >
-                                                    <Eye className="w-3.5 h-3.5 text-purple-400" />
+                                                    <Eye className="w-3.5 h-3.5 text-sky-400" />
                                                     <span>معاينة</span>
                                                 </button>
                                             </div>
@@ -492,21 +675,21 @@ const TextPanel: React.FC<TextPanelProps> = ({
                     </div>
 
                     {/* AI Smart Scene Title Generator */}
-                    <div className="border border-purple-500/30 bg-purple-950/20 rounded-xl overflow-hidden p-3.5 space-y-3">
+                    <div className="border border-sky-500/30 bg-sky-950/20 rounded-xl overflow-hidden p-3.5 space-y-3">
                         <button
                             type="button"
                             onClick={() => setIsAiOpen(!isAiOpen)}
                             className="w-full flex items-center justify-between text-left"
                         >
-                            <div className="flex items-center gap-2 font-semibold text-xs text-purple-300">
-                                <Sparkles className="w-4 h-4 text-purple-400 animate-pulse" />
+                            <div className="flex items-center gap-2 font-semibold text-xs text-sky-300">
+                                <Sparkles className="w-4 h-4 text-sky-400 animate-pulse" />
                                 <span>توليد عنوان ذكي للمشهد (AI Smart Title)</span>
                             </div>
-                            {isAiOpen ? <ChevronUp className="w-4 h-4 text-purple-400" /> : <ChevronDown className="w-4 h-4 text-purple-400" />}
+                            {isAiOpen ? <ChevronUp className="w-4 h-4 text-sky-400" /> : <ChevronDown className="w-4 h-4 text-sky-400" />}
                         </button>
 
                         {isAiOpen && (
-                            <div className="space-y-3 pt-2 border-t border-purple-500/20">
+                            <div className="space-y-3 pt-2 border-t border-sky-500/20">
                                 <div>
                                     <label className="text-[11px] text-gray-400 block mb-1">موضوع المشهد أو الفكرة (اختياري)</label>
                                     <input
@@ -514,7 +697,7 @@ const TextPanel: React.FC<TextPanelProps> = ({
                                         value={sceneTopic}
                                         onChange={(e) => setSceneTopic(e.target.value)}
                                         placeholder="مثال: مقدمة عن الذكاء الاصطناعي، نصائح برمجية..."
-                                        className="w-full bg-[#111] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-purple-500"
+                                        className="w-full bg-[#111] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-sky-500"
                                         dir="rtl"
                                     />
                                 </div>
@@ -534,7 +717,7 @@ const TextPanel: React.FC<TextPanelProps> = ({
                                                 onClick={() => setTitleStyle(s.id as any)}
                                                 className={`px-2 py-1.5 rounded text-[11px] transition-all text-center ${
                                                     titleStyle === s.id
-                                                        ? 'bg-purple-600 text-white font-medium shadow-sm'
+                                                        ? 'bg-sky-600 text-white font-medium shadow-sm'
                                                         : 'bg-white/5 text-gray-400 hover:bg-white/10'
                                                 }`}
                                             >
@@ -548,7 +731,7 @@ const TextPanel: React.FC<TextPanelProps> = ({
                                     type="button"
                                     onClick={handleGenerateTitles}
                                     disabled={isGenerating}
-                                    className="w-full flex items-center justify-center gap-2 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 disabled:opacity-50 text-white text-xs font-medium rounded-lg shadow transition-all"
+                                    className="w-full flex items-center justify-center gap-2 py-2 bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 disabled:opacity-50 text-white text-xs font-medium rounded-lg shadow transition-all"
                                 >
                                     {isGenerating ? (
                                         <>
@@ -565,22 +748,22 @@ const TextPanel: React.FC<TextPanelProps> = ({
 
                                 {suggestions.length > 0 && (
                                     <div className="space-y-2 pt-2">
-                                        <label className="text-[11px] font-medium text-purple-300 block">العناوين المقترحة (اضغط للإضافة):</label>
+                                        <label className="text-[11px] font-medium text-sky-300 block">العناوين المقترحة (اضغط للإضافة):</label>
                                         {suggestions.map((sug, idx) => (
                                             <div
                                                 key={idx}
-                                                className="p-2.5 bg-black/40 border border-purple-500/20 rounded-lg hover:border-purple-400/50 transition-all group"
+                                                className="p-2.5 bg-black/40 border border-sky-500/20 rounded-lg hover:border-sky-400/50 transition-all group"
                                             >
                                                 <div className="flex items-start justify-between gap-2">
                                                     <div className="flex-1 text-right" dir="rtl">
-                                                        <div className="font-bold text-xs text-white group-hover:text-purple-200">{sug.title}</div>
-                                                        {sug.subtitle && <div className="text-[11px] text-purple-300 mt-0.5">{sug.subtitle}</div>}
+                                                        <div className="font-bold text-xs text-white group-hover:text-sky-200">{sug.title}</div>
+                                                        {sug.subtitle && <div className="text-[11px] text-sky-300 mt-0.5">{sug.subtitle}</div>}
                                                         <div className="text-[10px] text-gray-400 mt-0.5">{sug.explanation}</div>
                                                     </div>
                                                     <button
                                                         type="button"
                                                         onClick={() => handleAddSuggestionToTimeline(sug)}
-                                                        className="px-2 py-1 bg-purple-600/80 hover:bg-purple-600 text-white rounded text-[10px] flex items-center gap-1 shrink-0"
+                                                        className="px-2 py-1 bg-sky-600/80 hover:bg-sky-600 text-white rounded text-[10px] flex items-center gap-1 shrink-0"
                                                         title="إضافة للتايملاين"
                                                     >
                                                         <Plus className="w-3 h-3" />
@@ -609,14 +792,14 @@ const TextPanel: React.FC<TextPanelProps> = ({
                                     key={idx}
                                     type="button"
                                     onClick={() => onAddText?.(preset.type, preset.style, preset.content)}
-                                    className="w-full group p-3 rounded-xl bg-gradient-to-r from-white/[0.04] to-white/[0.01] hover:from-white/[0.09] hover:to-white/[0.03] border border-white/10 hover:border-purple-500/50 transition-all flex items-center justify-between text-right"
+                                    className="w-full group p-3 rounded-xl bg-gradient-to-r from-white/[0.04] to-white/[0.01] hover:from-white/[0.09] hover:to-white/[0.03] border border-white/10 hover:border-sky-500/50 transition-all flex items-center justify-between text-right"
                                 >
                                     <div className="flex items-center gap-3">
                                         <div className={`w-9 h-9 rounded-lg bg-gradient-to-br ${preset.tagColor} flex items-center justify-center font-bold text-white text-xs shadow-md group-hover:scale-105 transition-transform shrink-0`}>
                                             {preset.tag}
                                         </div>
                                         <div className="text-right">
-                                            <div className="text-xs font-bold text-white group-hover:text-purple-200 transition-colors">
+                                            <div className="text-xs font-bold text-white group-hover:text-sky-200 transition-colors">
                                                 {preset.label}
                                             </div>
                                             <div className="text-[10px] text-gray-400 mt-0.5">
@@ -624,7 +807,7 @@ const TextPanel: React.FC<TextPanelProps> = ({
                                             </div>
                                         </div>
                                     </div>
-                                    <div className="w-7 h-7 rounded-lg bg-white/5 group-hover:bg-purple-600/30 text-gray-400 group-hover:text-purple-300 flex items-center justify-center transition-all border border-transparent group-hover:border-purple-500/30 shrink-0">
+                                    <div className="w-7 h-7 rounded-lg bg-white/5 group-hover:bg-sky-600/30 text-gray-400 group-hover:text-sky-300 flex items-center justify-center transition-all border border-transparent group-hover:border-sky-500/30 shrink-0">
                                         <Plus className="w-4 h-4" />
                                     </div>
                                 </button>

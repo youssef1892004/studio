@@ -10,7 +10,7 @@ import {
 } from '@/server/credits/synchronous-ai-billing';
 
 export const maxDuration = 60;
-const MAX_SAMPLES = 8;
+const MAX_SAMPLES = 12;
 const MAX_SHEET_CHARS = 6 * 1024 * 1024;
 const MAX_TIMELINE_ITEMS = 500;
 
@@ -55,6 +55,11 @@ export async function POST(request: NextRequest) {
         timestampBasis: raw?.timestampBasis === 'browser_current_time_after_seek' ? raw.timestampBasis : undefined,
         sha256: /^[a-f0-9]{64}$/i.test(String(raw?.sha256 || '')) ? String(raw.sha256).toLowerCase() : undefined,
         blackPixelRatio: Number.isFinite(Number(raw?.blackPixelRatio)) ? Math.max(0, Math.min(1, Number(raw.blackPixelRatio))) : 0,
+        sampleRole: typeof raw?.sampleRole === 'string' ? raw.sampleRole : undefined,
+        pairId: typeof raw?.pairId === 'string' ? raw.pairId.slice(0, 80) : undefined,
+        width: Number.isFinite(Number(raw?.width)) ? Number(raw.width) : undefined,
+        height: Number.isFinite(Number(raw?.height)) ? Number(raw.height) : undefined,
+        meanLuma: Number.isFinite(Number(raw?.meanLuma)) ? Math.max(0, Math.min(1, Number(raw.meanLuma))) : undefined,
         sceneId,
       };
     });
@@ -80,6 +85,10 @@ export async function POST(request: NextRequest) {
       samples,
       contract: safeContract,
       timelineItems,
+      audioSummary: body.audioSummary && typeof body.audioSummary === 'object' ? body.audioSummary : null,
+      pacingConfig: body.pacingConfig && typeof body.pacingConfig === 'object' ? body.pacingConfig : undefined,
+      language: typeof body.language === 'string' ? body.language : undefined,
+      direction: body.direction === 'rtl' || body.direction === 'ltr' ? body.direction : undefined,
       attempts: body.attempts,
       maxAttempts: body.maxAttempts,
       triedFindingIds: Array.isArray(body.triedFindingIds) ? body.triedFindingIds : [],

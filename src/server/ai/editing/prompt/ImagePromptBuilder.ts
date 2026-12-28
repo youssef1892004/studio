@@ -2,6 +2,9 @@
  * ImagePromptBuilder:
  * Prepares and enhances prompts for FLUX.2 Klein 4B image generation.
  */
+import { ASSET_PRIORITY_RULE } from '../../prompts/demo-production-doctrine';
+
+export const IMAGE_PLATE_DOCTRINE_NOTE = ASSET_PRIORITY_RULE;
 
 export interface PromptBuildOptions {
   userPrompt?: string;
@@ -37,6 +40,12 @@ export class ImagePromptBuilder {
     }
 
     const enhancements: string[] = [];
+
+    if (options.negativeHints && options.negativeHints.length > 0) {
+      enhancements.push(`avoid: ${options.negativeHints.join(', ')}`);
+    } else {
+      enhancements.push('clean commercial frame, zero watermarks, zero gibberish text');
+    }
 
     switch (style) {
       case 'cinematic':

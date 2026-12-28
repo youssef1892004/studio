@@ -169,10 +169,11 @@ class MockPostgresProjectStore {
           }
 
           const jsonArgs = this.extractBase64JsonLiterals(sql);
-          // buildDeepMergedMetaSqlExpr embeds aiDeltaExpr multiple times; timelineJsonExpr is the last distinct timeline object
-          const aiDelta = jsonArgs[0] || {};
+          // cur_norm binds timeline_owned and patch_meta once each
           const timelineOwned =
             jsonArgs.find((j) => j && j.kind === 'projectData' && Array.isArray(j.layers)) || {};
+          const aiDelta =
+            jsonArgs.find((j) => !j || j.kind !== 'projectData' || !Array.isArray(j.layers)) || {};
 
           const baseWithoutTransient = { ...currentRow };
           delete baseWithoutTransient.scenes;

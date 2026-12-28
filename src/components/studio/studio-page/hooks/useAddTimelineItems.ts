@@ -429,6 +429,8 @@ export function useAddTimelineItems(
       type: string;
       assetId?: string;
       generationId?: string;
+      localMediaId?: string;
+      storageMode?: "local" | "cloud";
     }) => {
       const rawType = (file.type || "").toLowerCase();
       const isAudio =
@@ -482,6 +484,9 @@ export function useAddTimelineItems(
             audioUrl: file.url,
             url: file.url,
             generationId: file.generationId,
+            localMediaId: file.localMediaId,
+            storageMode: file.storageMode,
+            uploadStatus: file.storageMode === "local" ? "local" : undefined,
             volume: 1,
             layerId,
             layerIndex,
@@ -572,6 +577,9 @@ export function useAddTimelineItems(
           duration: defaultDur,
           content: clipLabel,
           url: file.url,
+          localMediaId: file.localMediaId,
+          storageMode: file.storageMode,
+          uploadStatus: file.storageMode === "local" ? "local" : undefined,
           fit: initialFit,
           transform: {
             x: 50,

@@ -60,6 +60,8 @@ export async function POST(req: NextRequest) {
     const jobType = body?.jobType as CreationProductionJobType;
     const engine: CreationAIEngine =
       body?.engine === 'classic_director' ? 'classic_director' : 'creative_brain';
+    const pipelineMode =
+      body?.pipelineMode === 'progressive_live' ? 'progressive_live' : 'standard';
 
     const ownership = await verifyProjectOwnership(req, projectId);
     if (!ownership.authorized || !ownership.userId) {
@@ -105,10 +107,16 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       } else if (engine === 'creative_brain' && !effectivePlan) {
-        return NextResponse.json(
-          { error: 'Missing CreativeProductionPlan to run video production.' },
-          { status: 400 }
-        );
+        const briefText = String(body?.briefInput?.brief || '').trim();
+        if (pipelineMode === 'progressive_live' && briefText.length >= 5) {
+          // Validate strict Creative Brain model policy up front for live progressive sessions
+          resolveCreativeBrainModel();
+        } else {
+          return NextResponse.json(
+            { error: 'Missing CreativeProductionPlan to run video production.' },
+            { status: 400 }
+          );
+        }
       }
     }
 
@@ -169,8 +177,15 @@ export async function POST(req: NextRequest) {
 
     let jobPersisted = false;
     try {
+      const generationSessionId =
+        typeof body?.generationSessionId === 'string' && body.generationSessionId.trim()
+          ? body.generationSessionId.trim()
+          : `gs_${candidateJobId.slice(0, 8)}`;
+
       const inputPayload = {
         engine,
+        pipelineMode,
+        generationSessionId,
         projectTitle: body?.projectTitle || undefined,
         uiLocale: body?.uiLocale === 'en' ? 'en' : 'ar',
         briefInput: body?.briefInput || undefined,

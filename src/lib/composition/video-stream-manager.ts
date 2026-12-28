@@ -110,12 +110,37 @@ export class VideoLayerStreamManager {
     }
 
     // Await the primed sample (which was decoding in background during previous frame's compose/encode)
+    // Guard against decoder stalls (e.g., screen sleep / background tab GPU suspension) with a 15s timeout.
+    const pendingPromise = stream.nextSamplePromise;
     let sampleResult: IteratorResult<VideoSample | null, void>;
+    let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
     try {
-      sampleResult = await stream.nextSamplePromise;
+      sampleResult = await Promise.race([
+        pendingPromise,
+        new Promise<IteratorResult<VideoSample | null, void>>((_, reject) => {
+          timeoutHandle = setTimeout(() => {
+            reject(new Error(`Video decode timeout (15s) at frame ${frameNumber} for layer '${layer.id}'`));
+          }, 15_000);
+        }),
+      ]);
     } catch (err) {
       console.error(`[VideoStreamManager] Iterator failure at frame ${frameNumber} for layer '${layer.id}':`, err);
+      // Close any late sample that resolves after timeout to prevent VideoSample GC leak.
+      pendingPromise
+        .then((res) => {
+          if (res && !res.done && res.value) {
+            try {
+              res.value.close();
+            } catch {}
+          }
+        })
+        .catch(() => {});
+      await this.closeStream(layer.id);
       throw err;
+    } finally {
+      if (timeoutHandle !== null) {
+        clearTimeout(timeoutHandle);
+      }
     }
 
     // Prime lookahead for next frame IMMEDIATELY before caller starts compositing
@@ -151,6 +176,22 @@ export class VideoLayerStreamManager {
     if (!stream || stream.isClosed) return;
 
     stream.isClosed = true;
+    const pending = stream.nextSamplePromise;
+    stream.nextSamplePromise = null;
+
+    // Close any unconsumed lookahead VideoSample so it is never left to GC.
+    if (pending) {
+      pending
+        .then((res) => {
+          if (res && !res.done && res.value) {
+            try {
+              res.value.close();
+            } catch {}
+          }
+        })
+        .catch(() => {});
+    }
+
     try {
       if (stream.iterator && typeof stream.iterator.return === 'function') {
         await stream.iterator.return();

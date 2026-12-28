@@ -339,12 +339,12 @@ export const AITextAssistant: React.FC<AITextAssistantProps> = ({
               <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
                 floatingProgress.isCompleted 
                   ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' 
-                  : 'bg-purple-500/20 text-purple-400 border border-purple-500/30'
+                  : 'bg-sky-500/20 text-sky-400 border border-sky-500/30'
               }`}>
                 {floatingProgress.isCompleted ? (
                   <CheckCircle2 className="w-5 h-5 text-emerald-400 animate-pulse" />
                 ) : (
-                  <Sparkles className="w-5 h-5 text-purple-400 animate-spin" />
+                  <Sparkles className="w-5 h-5 text-sky-400 animate-spin" />
                 )}
               </div>
               <div>
@@ -372,13 +372,13 @@ export const AITextAssistant: React.FC<AITextAssistantProps> = ({
             <div className="space-y-2 pt-1 border-t border-white/10">
               <div className="flex items-center justify-between text-[10px] text-gray-400">
                 <span className="flex items-center gap-1.5 font-medium">
-                  <Clock className="w-3.5 h-3.5 text-purple-400 animate-spin" />
-                  الوقت المستغرق: <strong className="text-purple-300 font-mono text-xs">{floatingProgress.elapsedSeconds} ثانية</strong>
+                  <Clock className="w-3.5 h-3.5 text-sky-400 animate-spin" />
+                  الوقت المستغرق: <strong className="text-sky-300 font-mono text-xs">{floatingProgress.elapsedSeconds} ثانية</strong>
                 </span>
-                <span className="text-purple-300 font-medium">المرحلة {floatingProgress.stepNumber} من {floatingProgress.totalSteps}</span>
+                <span className="text-sky-300 font-medium">المرحلة {floatingProgress.stepNumber} من {floatingProgress.totalSteps}</span>
               </div>
               <div className="w-full bg-white/10 h-1.5 rounded-full overflow-hidden relative">
-                <div className="h-full w-full bg-gradient-to-r from-purple-500 via-indigo-500 to-cyan-400 rounded-full animate-pulse" />
+                <div className="h-full w-full bg-gradient-to-r from-sky-500 via-indigo-500 to-cyan-400 rounded-full animate-pulse" />
               </div>
             </div>
           ) : (
@@ -396,22 +396,22 @@ export const AITextAssistant: React.FC<AITextAssistantProps> = ({
         document.body
       )}
 
-      <div className="border border-purple-500/30 bg-purple-950/10 rounded-xl overflow-hidden my-3">
+      <div className="border border-sky-500/30 bg-sky-950/10 rounded-xl overflow-hidden my-3">
       {/* Header Toggle */}
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="w-full flex items-center justify-between p-3 bg-gradient-to-r from-purple-900/30 via-indigo-900/20 to-transparent hover:from-purple-900/40 text-purple-200 transition-colors"
+        className="w-full flex items-center justify-between p-3 bg-gradient-to-r from-sky-900/30 via-indigo-900/20 to-transparent hover:from-sky-900/40 text-sky-200 transition-colors"
       >
         <div className="flex items-center gap-2 font-semibold text-xs">
-          <Sparkles className="w-4 h-4 text-purple-400 animate-pulse" />
+          <Sparkles className="w-4 h-4 text-sky-400 animate-pulse" />
           <span>مساعد ومصمم الكابشن الذكي (AI Caption Designer)</span>
         </div>
         {isOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
       </button>
 
       {isOpen && (
-        <div className="p-3 space-y-3.5 border-t border-purple-500/20 bg-black/30">
+        <div className="p-3 space-y-3.5 border-t border-sky-500/20 bg-black/30">
           {/* Main Mode Tabs: Caption Designer vs Text Edit */}
           <div className="flex rounded-lg p-1 bg-black/40 border border-white/10">
             <button
@@ -419,7 +419,7 @@ export const AITextAssistant: React.FC<AITextAssistantProps> = ({
               onClick={() => setActiveTab('design')}
               className={`flex-1 py-1.5 text-xs font-semibold rounded-md flex items-center justify-center gap-1.5 transition-all ${
                 activeTab === 'design'
-                  ? 'bg-purple-600 text-white shadow'
+                  ? 'bg-sky-600 text-white shadow'
                   : 'text-gray-400 hover:text-white'
               }`}
             >
@@ -431,11 +431,11 @@ export const AITextAssistant: React.FC<AITextAssistantProps> = ({
               onClick={() => setActiveTab('text')}
               className={`flex-1 py-1.5 text-xs font-semibold rounded-md flex items-center justify-center gap-1.5 transition-all ${
                 activeTab === 'text'
-                  ? 'bg-purple-600 text-white shadow'
+                  ? 'bg-sky-600 text-white shadow'
                   : 'text-gray-400 hover:text-white'
               }`}
             >
-              <Wand2 className="w-3.5 h-3.5 text-purple-300" />
+              <Wand2 className="w-3.5 h-3.5 text-sky-300" />
               <span>تعديل المحتوى والصياغة ✍️</span>
             </button>
           </div>
@@ -452,7 +452,7 @@ export const AITextAssistant: React.FC<AITextAssistantProps> = ({
                     onClick={() => setDesignScope('all')}
                     className={`py-1.5 px-2.5 rounded-lg border text-right transition-all ${
                       designScope === 'all'
-                        ? 'bg-purple-600/30 border-purple-500 text-white font-medium shadow-sm'
+                        ? 'bg-sky-600/30 border-sky-500 text-white font-medium shadow-sm'
                         : 'bg-black/20 border-white/10 text-gray-400 hover:bg-white/5'
                     }`}
                   >
@@ -464,7 +464,7 @@ export const AITextAssistant: React.FC<AITextAssistantProps> = ({
                     onClick={() => setDesignScope('single')}
                     className={`py-1.5 px-2.5 rounded-lg border text-right transition-all ${
                       designScope === 'single'
-                        ? 'bg-purple-600/30 border-purple-500 text-white font-medium shadow-sm'
+                        ? 'bg-sky-600/30 border-sky-500 text-white font-medium shadow-sm'
                         : 'bg-black/20 border-white/10 text-gray-400 hover:bg-white/5'
                     }`}
                   >
@@ -488,17 +488,17 @@ export const AITextAssistant: React.FC<AITextAssistantProps> = ({
                         onClick={() => setDesignPreset(p.id)}
                         className={`w-full text-right p-2 rounded-lg border transition-all flex items-start gap-2.5 ${
                           isSelected
-                            ? 'bg-purple-900/40 border-purple-500 text-white shadow-sm'
+                            ? 'bg-sky-900/40 border-sky-500 text-white shadow-sm'
                             : 'bg-black/20 border-white/5 text-gray-300 hover:bg-white/5'
                         }`}
                       >
-                        <div className={`p-1.5 rounded-md shrink-0 ${isSelected ? 'bg-purple-600 text-white' : 'bg-white/5 text-gray-400'}`}>
+                        <div className={`p-1.5 rounded-md shrink-0 ${isSelected ? 'bg-sky-600 text-white' : 'bg-white/5 text-gray-400'}`}>
                           <Icon className="w-3.5 h-3.5" />
                         </div>
                         <div className="flex-1 min-w-0">
                           <div className="font-semibold text-xs flex items-center justify-between">
                             <span>{p.label}</span>
-                            {isSelected && <span className="text-[10px] text-purple-300 font-mono">مختار</span>}
+                            {isSelected && <span className="text-[10px] text-sky-300 font-mono">مختار</span>}
                           </div>
                           <div className="text-[10px] text-gray-400 mt-0.5 leading-snug">{p.desc}</div>
                         </div>
@@ -516,7 +516,7 @@ export const AITextAssistant: React.FC<AITextAssistantProps> = ({
                   value={userDesignPreferences}
                   onChange={(e) => setUserDesignPreferences(e.target.value)}
                   placeholder="مثال: أبرز النسب المئوية بالأصفر، خلفية نصف شفافة..."
-                  className="w-full bg-[#111] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-purple-500"
+                  className="w-full bg-[#111] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-sky-500"
                   dir="rtl"
                 />
               </div>
@@ -546,16 +546,16 @@ export const AITextAssistant: React.FC<AITextAssistantProps> = ({
                   type="button"
                   onClick={() => handleGenerateCaptionDesign(false)}
                   disabled={isDesignLoading}
-                  className="w-full py-2 bg-purple-950/40 hover:bg-purple-900/40 border border-purple-500/30 disabled:opacity-50 text-purple-200 font-medium text-xs rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                  className="w-full py-2 bg-sky-950/40 hover:bg-sky-900/40 border border-sky-500/30 disabled:opacity-50 text-sky-200 font-medium text-xs rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                 >
-                  <Eye className="w-3.5 h-3.5 text-purple-400" />
+                  <Eye className="w-3.5 h-3.5 text-sky-400" />
                   <span>معاينة المقترحات أولاً قبل التطبيق 👁️</span>
                 </button>
               </div>
 
               {/* DESIGN PLAN REVIEW & PREVIEW */}
               {designPlan && (
-                <div className="space-y-3 pt-3 border-t border-purple-500/20 animate-in fade-in duration-200">
+                <div className="space-y-3 pt-3 border-t border-sky-500/20 animate-in fade-in duration-200">
                   {/* Status Banner */}
                   <div className="p-2.5 bg-amber-950/40 border border-amber-500/40 rounded-lg text-amber-200 text-[11px] flex items-center gap-2" dir="rtl">
                     <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
@@ -566,7 +566,7 @@ export const AITextAssistant: React.FC<AITextAssistantProps> = ({
                   <div className="grid grid-cols-3 gap-2 text-center bg-black/40 p-2 rounded-lg border border-white/10 text-xs">
                     <div>
                       <div className="text-[10px] text-gray-400">إجمالي الكابشن</div>
-                      <div className="font-bold text-purple-300">{designPlan.summary.totalCaptions}</div>
+                      <div className="font-bold text-sky-300">{designPlan.summary.totalCaptions}</div>
                     </div>
                     <div>
                       <div className="text-[10px] text-gray-400">كلمات مميزة</div>
@@ -580,11 +580,11 @@ export const AITextAssistant: React.FC<AITextAssistantProps> = ({
 
                   {/* Caption Navigation & Inspection */}
                   {currentCapDesign && (
-                    <div className="p-3 bg-black/50 border border-purple-500/30 rounded-xl space-y-2.5">
+                    <div className="p-3 bg-black/50 border border-sky-500/30 rounded-xl space-y-2.5">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-purple-300 flex items-center gap-1.5">
+                        <span className="font-semibold text-sky-300 flex items-center gap-1.5">
                           <span>معاينة الكابشن #{activePreviewIndex + 1}</span>
-                          <span className="px-1.5 py-0.5 rounded text-[10px] bg-purple-950 text-purple-300 border border-purple-500/30">
+                          <span className="px-1.5 py-0.5 rounded text-[10px] bg-sky-950 text-sky-300 border border-sky-500/30">
                             {currentCapDesign.semanticRole}
                           </span>
                         </span>
@@ -739,7 +739,7 @@ export const AITextAssistant: React.FC<AITextAssistantProps> = ({
                         onClick={() => setOperation(op.id)}
                         className={`p-2 rounded-lg border text-right transition-all flex items-start gap-1.5 ${
                           operation === op.id
-                            ? 'bg-purple-600 border-purple-500 text-white font-medium shadow-sm'
+                            ? 'bg-sky-600 border-sky-500 text-white font-medium shadow-sm'
                             : 'bg-[#111] border-white/5 text-gray-400 hover:bg-white/5 hover:text-gray-200'
                         }`}
                       >
@@ -760,7 +760,7 @@ export const AITextAssistant: React.FC<AITextAssistantProps> = ({
                   value={customInstruction}
                   onChange={(e) => setCustomInstruction(e.target.value)}
                   placeholder="مثال: حافظ على اللهجة المصرية، بسط للمبتدئين..."
-                  className="w-full bg-[#111] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-purple-500"
+                  className="w-full bg-[#111] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-sky-500"
                   dir="rtl"
                 />
               </div>
@@ -769,7 +769,7 @@ export const AITextAssistant: React.FC<AITextAssistantProps> = ({
                 type="button"
                 onClick={handleGenerateTextEdit}
                 disabled={isTextLoading}
-                className="w-full py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 disabled:opacity-50 text-white font-medium text-xs rounded-lg shadow flex items-center justify-center gap-2 transition-all"
+                className="w-full py-2 bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 disabled:opacity-50 text-white font-medium text-xs rounded-lg shadow flex items-center justify-center gap-2 transition-all"
               >
                 {isTextLoading ? (
                   <>
@@ -785,24 +785,24 @@ export const AITextAssistant: React.FC<AITextAssistantProps> = ({
               </button>
 
               {textResult && (
-                <div className="space-y-3 pt-2 border-t border-purple-500/20">
+                <div className="space-y-3 pt-2 border-t border-sky-500/20">
                   <div className="p-2.5 bg-black/40 border border-white/10 rounded-lg text-xs space-y-1">
                     <span className="text-[10px] text-gray-400 block">النص الأصلي:</span>
                     <div className="text-gray-300 font-medium" dir="rtl">{textResult.originalText}</div>
                   </div>
 
                   <div className="space-y-1">
-                    <span className="text-[10px] text-purple-300 font-semibold block">المقترح المقترح (قابل للتعديل قبل التطبيق):</span>
+                    <span className="text-[10px] text-sky-300 font-semibold block">المقترح المقترح (قابل للتعديل قبل التطبيق):</span>
                     <textarea
                       value={editedProposal}
                       onChange={(e) => setEditedProposal(e.target.value)}
                       rows={2}
-                      className="w-full bg-[#111] border border-purple-500/50 rounded-lg p-2 text-xs text-white focus:outline-none focus:border-purple-400 resize-none"
+                      className="w-full bg-[#111] border border-sky-500/50 rounded-lg p-2 text-xs text-white focus:outline-none focus:border-sky-400 resize-none"
                       dir="rtl"
                     />
                   </div>
 
-                  <div className="text-[11px] text-gray-300 bg-purple-950/30 p-2 rounded-lg border border-purple-500/20" dir="rtl">
+                  <div className="text-[11px] text-gray-300 bg-sky-950/30 p-2 rounded-lg border border-sky-500/20" dir="rtl">
                     💡 {textResult.explanation}
                   </div>
 

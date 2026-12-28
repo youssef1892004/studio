@@ -481,7 +481,7 @@ export const CodeAuthoredPreviewFrame: React.FC<CodeAuthoredPreviewFrameProps> =
               }}
               className={`px-2 py-0.5 rounded text-[10px] font-bold flex items-center gap-1 transition-all ${
                 renderMode === 'html_iframe'
-                  ? 'bg-violet-500 text-white shadow-sm'
+                  ? 'bg-sky-500 text-white shadow-sm'
                   : 'text-white/60 hover:text-white'
               }`}
               title="معاينة إطار HTML/CSS/JS المعزول داخل Sandbox"

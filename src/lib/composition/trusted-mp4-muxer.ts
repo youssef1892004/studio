@@ -47,6 +47,9 @@ export class TrustedMP4Muxer {
   private audioPacketCount = 0;
   private firstVideoMetadataPassed = false;
   private firstAudioMetadataPassed = false;
+  private isHevc = false;
+  private videoWriteChain: Promise<void> = Promise.resolve();
+  private videoWriteError: Error | null = null;
 
   constructor(private readonly config: TrustedMuxerConfig) {
     this.target = new BufferTarget();
@@ -57,8 +60,11 @@ export class TrustedMP4Muxer {
       target: this.target,
     });
 
-    // 1. Video Track
-    this.videoSource = new EncodedVideoPacketSource('avc');
+    const codecLower = String(config.codec || '').toLowerCase();
+    this.isHevc = codecLower.startsWith('hvc1') || codecLower.startsWith('hev1') || codecLower === 'hevc' || codecLower === 'h265';
+
+    // 1. Video Track (supports both H.264/AVC and H.265/HEVC)
+    this.videoSource = new EncodedVideoPacketSource(this.isHevc ? 'hevc' : 'avc');
     this.output.addVideoTrack(this.videoSource, {
       frameRate: config.fps,
     });
@@ -67,6 +73,29 @@ export class TrustedMP4Muxer {
     if (config.hasAudio) {
       this.audioSource = new EncodedAudioPacketSource('aac');
       this.output.addAudioTrack(this.audioSource);
+    }
+  }
+
+  /**
+   * Queues a video chunk for ordered streaming muxing (prevents RAM buildup
+   * from holding all encoded chunks in memory during long 2K/4K exports).
+   */
+  public enqueueVideoChunk(chunk: any, metadata?: any): void {
+    if (this.videoWriteError || this.isFinalized) return;
+    this.videoWriteChain = this.videoWriteChain
+      .then(() => this.addVideoChunk(chunk, metadata))
+      .catch((err) => {
+        this.videoWriteError = err instanceof Error ? err : new Error(String(err));
+      });
+  }
+
+  /**
+   * Awaits all queued streaming video chunks and rethrows any write error.
+   */
+  public async drainVideoQueue(): Promise<void> {
+    await this.videoWriteChain;
+    if (this.videoWriteError) {
+      throw this.videoWriteError;
     }
   }
 
@@ -103,8 +132,8 @@ export class TrustedMP4Muxer {
       let payload = new Uint8Array(byteLen);
       chunk.copyTo(payload);
 
-      // Normalize AVCC length prefixes to Annex-B start codes for Mediabunny's parser if no description
-      if (payload.length >= 4 && !metadata?.decoderConfig?.description) {
+      // Normalize AVCC length prefixes to Annex-B start codes for Mediabunny's parser if no description (AVC only)
+      if (!this.isHevc && payload.length >= 4 && !metadata?.decoderConfig?.description) {
         const isAnnexB = (payload[0] === 0 && payload[1] === 0 && (payload[2] === 1 || (payload[2] === 0 && payload[3] === 1)));
         if (!isAnnexB) {
           const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
@@ -138,7 +167,7 @@ export class TrustedMP4Muxer {
     } else if (chunk?.data instanceof Uint8Array) {
       // Raw byte buffer object
       let payload = chunk.data;
-      if (payload.length >= 4 && !metadata?.decoderConfig?.description) {
+      if (!this.isHevc && payload.length >= 4 && !metadata?.decoderConfig?.description) {
         const isAnnexB = (payload[0] === 0 && payload[1] === 0 && (payload[2] === 1 || (payload[2] === 0 && payload[3] === 1)));
         if (!isAnnexB) {
           const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
@@ -273,6 +302,7 @@ export class TrustedMP4Muxer {
     if (!this.isStarted) {
       await this.start();
     }
+    await this.drainVideoQueue();
     if (!this.isFinalized) {
       await this.output.finalize();
       this.isFinalized = true;

@@ -7,6 +7,7 @@ import {
   DollarSign,
   FilePlus,
   FileText,
+  Film,
   Folder,
   HelpCircle,
   Home,
@@ -22,6 +23,12 @@ import { AnimatePresence, motion } from "framer-motion";
 import { usePathname } from "next/navigation";
 import { Translations, AuthUser } from "./types";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { GlobalToolsRail } from "@/components/tools/GlobalToolsRail";
+import {
+  getVideoStudioHref,
+  getVideoStudioLabel,
+  isVoiceLedDemoSurfaceEnabled,
+} from "@/lib/voice-led-demo/feature-flag";
 
 function YouTubeNavIcon({ className = "w-4 h-4" }: { className?: string }) {
   return (
@@ -106,10 +113,12 @@ export function ProjectsSidebar({
   const pathname = usePathname();
   const { locale } = useLanguage();
   const isYouTubeActive = pathname?.includes('/youtube');
+  const isVideoStudioActive = pathname?.includes('/demo');
   const isProjectsActive = (pathname === '/projects' || pathname === '/ar/projects' || pathname === '/en/projects') && !isYouTubeActive;
   const isSettingsActive = pathname?.includes('/settings');
   const isPricingActive = pathname?.includes('/pricing');
   const isDocsActive = pathname?.includes('/docs');
+  const videoStudioEnabled = isVoiceLedDemoSurfaceEnabled();
 
   return (
     <>
@@ -175,6 +184,14 @@ export function ProjectsSidebar({
             href="/projects"
             active={isProjectsActive}
           />
+          {videoStudioEnabled && (
+            <SidebarItem
+              icon={Film}
+              label={getVideoStudioLabel(locale)}
+              href={getVideoStudioHref(locale)}
+              active={isVideoStudioActive}
+            />
+          )}
           <SidebarItem
             icon={LayoutTemplate}
             label={locale === "ar" ? "قوالبي الشخصية" : "Personal Templates"}
@@ -190,11 +207,6 @@ export function ProjectsSidebar({
           <SidebarItem
             icon={Search}
             label={t.projects.search}
-            badge={t.projects.Soon}
-          />
-          <SidebarItem
-            icon={Sparkles}
-            label={t.projects.aiTools}
             badge={t.projects.Soon}
           />
           <SidebarItem
@@ -214,6 +226,11 @@ export function ProjectsSidebar({
             label={t.projects.docs}
             href="/docs"
             active={isDocsActive}
+          />
+
+          <GlobalToolsRail
+            locale={locale === "en" ? "en" : "ar"}
+            embedded
           />
 
           <div className="pt-6 pb-2">

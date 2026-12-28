@@ -472,7 +472,7 @@ export const ThumbnailStudioModal: React.FC<ThumbnailStudioModalProps> = ({
               <X className="w-5 h-5" />
             </button>
             <div className="flex items-center gap-2">
-              <div className="p-1.5 rounded-lg bg-gradient-to-tr from-[#00A6FB] to-purple-600 text-black shadow-md">
+              <div className="p-1.5 rounded-lg bg-gradient-to-tr from-[#00A6FB] to-sky-600 text-black shadow-md">
                 <Sparkles className="w-4 h-4 fill-current" />
               </div>
               <div>

@@ -17,7 +17,7 @@ export default function PersistentTaskIndicator({ controller }: PersistentTaskIn
       <button
         type="button"
         onClick={() => openCenter(runningJob.id)}
-        className="h-8 px-3 rounded-xl bg-gradient-to-r from-[#00B4D8]/20 via-purple-500/20 to-[#00B4D8]/20 border border-[#00B4D8]/50 hover:border-[#00B4D8] text-white flex items-center gap-2 text-xs font-semibold shadow-lg shadow-[#00B4D8]/10 animate-pulse transition-all shrink-0"
+        className="h-8 px-3 rounded-xl bg-gradient-to-r from-[#00B4D8]/20 via-sky-500/20 to-[#00B4D8]/20 border border-[#00B4D8]/50 hover:border-[#00B4D8] text-white flex items-center gap-2 text-xs font-semibold shadow-lg shadow-[#00B4D8]/10 animate-pulse transition-all shrink-0"
         title="انقر لفتح مركز عمليات الذكاء الاصطناعي ومتابعة التقدم"
       >
         <Loader2 className="w-3.5 h-3.5 text-[#00B4D8] animate-spin shrink-0" />

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   CheckCircle2,
@@ -1101,11 +1102,11 @@ export const EgyptianVoiceLibraryModal: React.FC<EgyptianVoiceLibraryModalProps>
   ...panelProps
 }) => {
   const isAr = uiLocale === 'ar';
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
       data-testid="egyptian-voice-library-modal"
     >
@@ -1144,6 +1145,7 @@ export const EgyptianVoiceLibraryModal: React.FC<EgyptianVoiceLibraryModalProps>
           />
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

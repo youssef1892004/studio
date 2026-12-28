@@ -1,5 +1,9 @@
 import type { TimelineItem } from '@/lib/types';
-import type { CreativeProductionPlan, CreativeScenePlan } from '@/lib/creative-brain/types';
+import type {
+  CreativeProductionPlan,
+  CreativeScenePlan,
+  SceneContinuityBridge,
+} from '@/lib/creative-brain/types';
 import type { CompiledCreativeProject } from '@/lib/creative-brain/compiler/types';
 import type { GeneratedDirectorPlan, GeneratedDirectorScene } from '@/server/ai/director/SceneDirectorService';
 
@@ -66,6 +70,7 @@ export interface CreativePlanSceneInstruction {
   durationSec: number | null;
   durationRationale: string | null;
   shotContinuity: string | null;
+  continuityBridge?: SceneContinuityBridge | null;
   movementInstructions: string | null;
   transition: string | null;
   assetDecisionIds: string[];
@@ -201,12 +206,26 @@ function finalize(contract: CreativePlanContract): CreativePlanContractResult {
   return { contract, validation: validateContract(contract) };
 }
 
+export interface NormalizeCreativeBrainPlanOptions {
+  appliedTimelineItems?: TimelineItem[];
+  appliedScenes?: Array<{
+    sceneId: string;
+    timelineItemIds?: string[];
+    start?: number;
+    duration?: number;
+  }>;
+  assetStatusOverrides?: Record<string, CreativeAssetDecision['status']>;
+  assetSourceOverrides?: Record<string, string>;
+}
+
 function mapCreativeBrainAssetDecisions(
   scene: CreativeScenePlan,
-  compiled?: CompiledCreativeProject
+  compiled?: CompiledCreativeProject,
+  options?: NormalizeCreativeBrainPlanOptions
 ): CreativeAssetDecision[] {
   const bindings = compiled?.scenes.find((candidate) => candidate.sceneId === scene.sceneId)?.assetBindings || [];
   return (scene.requiredAssets || []).map((requirement) => {
+    const decisionId = `${scene.sceneId}:${requirement.assetRequirementId}`;
     const binding = bindings.find((candidate) => candidate.assetRequirementId === requirement.assetRequirementId);
     const origin: CreativeAssetOrigin = requirement.assetKind === 'voiceover' ? 'voice'
       : requirement.assetKind === 'music_stem' ? 'music'
@@ -216,17 +235,24 @@ function mapCreativeBrainAssetDecisions(
       : binding?.resolutionMode === 'procedural_vector_substrate' || binding?.resolutionMode === 'native_motion_primitive' ? 'procedural'
       : binding?.generationPrompt ? 'generated'
       : 'unknown';
+    const overrideStatus = options?.assetStatusOverrides?.[decisionId];
+    const overrideSource = options?.assetSourceOverrides?.[decisionId];
+    const defaultStatus: CreativeAssetDecision['status'] = binding
+      ? 'resolved'
+      : requirement.matchedUserAssetId
+        ? 'selected'
+        : 'planned';
     return {
-      decisionId: `${scene.sceneId}:${requirement.assetRequirementId}`,
+      decisionId,
       sceneId: scene.sceneId,
       assetType: requirement.assetKind,
       selectedAssetId: requirement.matchedUserAssetId || binding?.matchedUserAssetId || binding?.providerAssetId || null,
       origin,
-      status: binding ? 'resolved' : requirement.matchedUserAssetId ? 'selected' : 'planned',
+      status: overrideStatus || defaultStatus,
       rationale: clean(binding?.matchReasons?.join('; ')) || clean(requirement.description),
       provider: binding?.provider || null,
       providerAssetId: binding?.providerAssetId || null,
-      sourceReference: binding?.sourcePageUrl || binding?.resolvedUrl || requirement.matchedUserAssetId || null,
+      sourceReference: overrideSource || binding?.sourcePageUrl || binding?.resolvedUrl || requirement.matchedUserAssetId || null,
       license: null,
     };
   });
@@ -234,32 +260,101 @@ function mapCreativeBrainAssetDecisions(
 
 export function normalizeCreativeBrainPlan(
   plan: CreativeProductionPlan,
-  compiled?: CompiledCreativeProject
+  compiled?: CompiledCreativeProject,
+  options?: NormalizeCreativeBrainPlanOptions
 ): CreativePlanContractResult {
-  const allAssets = (plan.scenes || []).flatMap((scene) => mapCreativeBrainAssetDecisions(scene, compiled));
+  const allAssets = (plan.scenes || []).flatMap((scene) => mapCreativeBrainAssetDecisions(scene, compiled, options));
   const compiledScenes = compiled?.scenes || [];
   const timelineItemsById = new Map<string, TimelineItem>();
-  for (const item of compiled?.masterTimelineItems || []) timelineItemsById.set(item.id, item);
-  for (const scene of compiledScenes) {
-    for (const item of scene.timelineItems || []) timelineItemsById.set(item.id, item);
+  if (Array.isArray(options?.appliedTimelineItems)) {
+    for (const item of options.appliedTimelineItems) {
+      if (item?.id) timelineItemsById.set(item.id, item);
+    }
+  } else {
+    for (const item of compiled?.masterTimelineItems || []) timelineItemsById.set(item.id, item);
+    for (const scene of compiledScenes) {
+      for (const item of scene.timelineItems || []) timelineItemsById.set(item.id, item);
+    }
   }
   const timelineItems = [...timelineItemsById.values()];
+  const appliedScenesList = options?.appliedScenes || [];
   const scenes: CreativePlanSceneInstruction[] = (plan.scenes || []).map((scene) => {
     const beat = (plan.storyboard?.progressionBeats || []).find((item) => item.sceneIndex === scene.sceneNumber)
       || (plan.storyboard?.progressionBeats || []).find((item) => item.sceneIndex === scene.sceneNumber - 1);
-    const sceneItems = compiledScenes.find((item) => item.sceneId === scene.sceneId)?.timelineItems;
+    let sceneItems: TimelineItem[] | undefined;
+    if (Array.isArray(options?.appliedTimelineItems)) {
+      const appliedSceneRef = appliedScenesList.find((candidate) => candidate.sceneId === scene.sceneId);
+      const idSet = new Set(appliedSceneRef?.timelineItemIds || []);
+      sceneItems = timelineItems.filter((item) => item.sceneId === scene.sceneId || idSet.has(item.id));
+    } else {
+      sceneItems = compiledScenes.find((item) => item.sceneId === scene.sceneId)?.timelineItems;
+    }
     const timelineMapping = makeTimelineMapping(scene.sceneId, timelineItems, sceneItems);
+    const resolvedShotContinuity =
+      clean(scene.shotContinuity) ||
+      clean(scene.continuityBridge?.shotContinuity) ||
+      (clean(scene.transitionToNext?.visualBridgeDescription) ? 'transition' : null);
+    const hasBridgeFields = Boolean(
+      scene.continuityBridge ||
+        clean(scene.transitionToNext?.visualBridgeDescription) ||
+        clean(scene.artDirection?.negativeSpaceZone)
+    );
+    const normalizedContinuityBridge: SceneContinuityBridge | null = hasBridgeFields
+      ? {
+          ...(clean(scene.continuityBridge?.incomingBridge)
+            ? { incomingBridge: clean(scene.continuityBridge?.incomingBridge)! }
+            : {}),
+          ...(clean(scene.continuityBridge?.outgoingBridge) || clean(scene.transitionToNext?.visualBridgeDescription)
+            ? {
+                outgoingBridge:
+                  clean(scene.continuityBridge?.outgoingBridge) ||
+                  clean(scene.transitionToNext?.visualBridgeDescription)!,
+              }
+            : {}),
+          ...(clean(scene.continuityBridge?.focalAnchor)
+            ? { focalAnchor: clean(scene.continuityBridge?.focalAnchor)! }
+            : {}),
+          ...(typeof scene.continuityBridge?.intensityLevel === 'number' &&
+          Number.isFinite(scene.continuityBridge.intensityLevel)
+            ? { intensityLevel: scene.continuityBridge.intensityLevel }
+            : typeof scene.intensityLevel === 'number' && Number.isFinite(scene.intensityLevel)
+              ? { intensityLevel: scene.intensityLevel }
+              : typeof scene.audioInstructions?.musicCue?.energyLevel === 'number' &&
+                  Number.isFinite(scene.audioInstructions.musicCue.energyLevel)
+                ? { intensityLevel: scene.audioInstructions.musicCue.energyLevel }
+                : {}),
+          ...(clean(scene.continuityBridge?.relationshipToPrevious)
+            ? { relationshipToPrevious: clean(scene.continuityBridge?.relationshipToPrevious)! }
+            : {}),
+          ...(clean(scene.continuityBridge?.relationshipToNext)
+            ? { relationshipToNext: clean(scene.continuityBridge?.relationshipToNext)! }
+            : {}),
+          ...(resolvedShotContinuity === 'continuous' ||
+          resolvedShotContinuity === 'new_visual' ||
+          resolvedShotContinuity === 'transition'
+            ? { shotContinuity: resolvedShotContinuity }
+            : {}),
+        }
+      : null;
+    const finalBridge =
+      normalizedContinuityBridge && Object.keys(normalizedContinuityBridge).length > 0
+        ? normalizedContinuityBridge
+        : null;
     return {
       sceneId: scene.sceneId,
       narrativeBeatId: `beat:${scene.sceneId}`,
-      beatRelationship: clean(beat?.beatName) || clean(scene.narrativeRole),
+      beatRelationship:
+        clean(scene.continuityBridge?.relationshipToPrevious) ||
+        clean(beat?.beatName) ||
+        clean(scene.narrativeRole),
       purpose: clean(scene.objective),
       coreMessage: clean(beat?.cognitiveGoal),
       creativeRationale: clean(scene.creativeRationale),
       visualConcept: clean(scene.visualConcept),
       durationSec: Number.isFinite(scene.durationSec) ? scene.durationSec : null,
-      durationRationale: null,
-      shotContinuity: null,
+      durationRationale: clean(scene.durationRationale),
+      shotContinuity: resolvedShotContinuity,
+      ...(finalBridge ? { continuityBridge: finalBridge } : {}),
       movementInstructions: clean(scene.cameraMovement?.motionPathDescription) || clean(scene.cameraMovement?.movementType),
       transition: clean(scene.transitionToNext?.type),
       assetDecisionIds: allAssets.filter((asset) => asset.sceneId === scene.sceneId).map((asset) => asset.decisionId),
@@ -271,12 +366,13 @@ export function normalizeCreativeBrainPlan(
     source: 'creative_brain',
     sourcePlanId: clean(plan.planId) || '',
     direction: {
-      creativeIntent: clean(plan.creativeDirection?.overallCreativeConcept),
-      targetAudience: null,
+      creativeIntent: clean(plan.creativeIntent) || clean(plan.creativeDirection?.overallCreativeConcept),
+      targetAudience: clean(plan.targetAudience),
       narrativeArc: clean(plan.storyboard?.narrativeArc),
       pacingStrategy: clean(plan.storyboard?.pacingBreakdown) || clean(plan.creativeDirection?.editingRhythm?.rhythmNotes),
       emotionalProgression: (plan.storyboard?.progressionBeats || []).map((beat) => beat.emotionalShift).filter(Boolean),
-      visualDiversityStrategy: null,
+      visualDiversityStrategy:
+        clean(plan.visualDiversityStrategy) || clean(plan.creativeDirection?.visualStorytellingApproach),
       rationale: clean(plan.creativeDirection?.creativeThesisRationale) || clean(plan.storyboard?.sceneCountRationale),
     },
     scenes,
@@ -409,4 +505,116 @@ export function normalizeSceneDirectorPlan(
 
 export function validateCreativePlanContract(contract: CreativePlanContract): CreativePlanContractValidation {
   return validateContract(contract);
+}
+
+export interface ProvisionalStoryboardBeatInput {
+  sceneNumber: number;
+  sceneId?: string;
+  title: string;
+  narrativeRole: string;
+  objective: string;
+  durationSec: number;
+  durationRationale?: string;
+  startTimeSec: number;
+  endTimeSec: number;
+  visualSeed?: string;
+  intensityLevel?: number;
+  focalAnchor?: string;
+  shotContinuity?: 'continuous' | 'new_visual' | 'transition';
+  incomingBridge?: string;
+  outgoingBridge?: string;
+}
+
+export interface NormalizeProvisionalStoryboardInput {
+  planId: string;
+  macro: {
+    title?: string;
+    logline?: string;
+    creativeDirection?: Partial<CreativeProductionPlan['creativeDirection']>;
+    storyboard?: Partial<CreativeProductionPlan['storyboard']>;
+    audioDirection?: Partial<CreativeProductionPlan['audioDirection']>;
+  };
+  timedBeats: ProvisionalStoryboardBeatInput[];
+  targetAudience?: string;
+  creativeIntent?: string;
+  appliedTimelineItems?: TimelineItem[];
+}
+
+/**
+ * Normalizes a Stage 1 Macro + timed storyboard beat blueprint into a valid
+ * `CreativePlanContract` immediately upon `storyboard_ready`, before Stage 2
+ * scene expansion finishes — allowing progressive Native Timeline upsert to
+ * attach a valid contract from the first provisional storyboard frame.
+ */
+export function normalizeProvisionalStoryboard(
+  params: NormalizeProvisionalStoryboardInput
+): CreativePlanContractResult {
+  const { planId, macro, timedBeats, targetAudience, creativeIntent, appliedTimelineItems = [] } = params;
+  const timelineItems = appliedTimelineItems.filter((item) => Boolean(item?.id));
+  const progressionBeats = macro.storyboard?.progressionBeats || [];
+
+  const scenes: CreativePlanSceneInstruction[] = (timedBeats || []).map((beat, idx) => {
+    const sceneNumber = Number.isFinite(beat.sceneNumber) && beat.sceneNumber >= 1 ? beat.sceneNumber : idx + 1;
+    const sceneId = clean(beat.sceneId) || `scene_${String(sceneNumber).padStart(2, '0')}`;
+    const progBeat =
+      progressionBeats.find((item) => item.sceneIndex === sceneNumber) ||
+      progressionBeats.find((item) => item.sceneIndex === sceneNumber - 1);
+    const scopedItems = timelineItems.filter((item) => item.sceneId === sceneId);
+    const timelineMapping = makeTimelineMapping(sceneId, timelineItems, scopedItems);
+    const resolvedShotContinuity = clean(beat.shotContinuity) || (clean(beat.outgoingBridge) ? 'transition' : null);
+    const bridge: SceneContinuityBridge = {
+      ...(clean(beat.incomingBridge) ? { incomingBridge: clean(beat.incomingBridge)! } : {}),
+      ...(clean(beat.outgoingBridge) ? { outgoingBridge: clean(beat.outgoingBridge)! } : {}),
+      ...(clean(beat.focalAnchor) ? { focalAnchor: clean(beat.focalAnchor)! } : {}),
+      ...(typeof beat.intensityLevel === 'number' && Number.isFinite(beat.intensityLevel)
+        ? { intensityLevel: beat.intensityLevel }
+        : {}),
+      ...(resolvedShotContinuity === 'continuous' ||
+      resolvedShotContinuity === 'new_visual' ||
+      resolvedShotContinuity === 'transition'
+        ? { shotContinuity: resolvedShotContinuity }
+        : {}),
+    };
+
+    return {
+      sceneId,
+      narrativeBeatId: `beat:${sceneId}`,
+      beatRelationship: clean(progBeat?.beatName) || clean(beat.narrativeRole),
+      purpose: clean(beat.objective),
+      coreMessage: clean(progBeat?.cognitiveGoal) || clean(beat.title),
+      creativeRationale: clean(beat.durationRationale) || clean(beat.objective),
+      visualConcept: clean(beat.visualSeed) || clean(beat.title),
+      durationSec: Number.isFinite(beat.durationSec) ? beat.durationSec : null,
+      durationRationale: clean(beat.durationRationale),
+      shotContinuity: resolvedShotContinuity,
+      ...(Object.keys(bridge).length > 0 ? { continuityBridge: bridge } : {}),
+      movementInstructions: null,
+      transition: clean(beat.outgoingBridge),
+      assetDecisionIds: [],
+      timelineMapping,
+    };
+  });
+
+  const contract: CreativePlanContract = {
+    contractVersion: CREATIVE_PLAN_CONTRACT_VERSION,
+    source: 'creative_brain',
+    sourcePlanId: clean(planId) || '',
+    direction: {
+      creativeIntent: clean(creativeIntent) || clean(macro.creativeDirection?.overallCreativeConcept) || clean(macro.logline),
+      targetAudience: clean(targetAudience),
+      narrativeArc: clean(macro.storyboard?.narrativeArc) || clean(macro.logline),
+      pacingStrategy:
+        clean(macro.storyboard?.pacingBreakdown) ||
+        clean(macro.creativeDirection?.editingRhythm?.rhythmNotes) ||
+        clean(macro.creativeDirection?.editingRhythm?.pacingProfile),
+      emotionalProgression: progressionBeats.map((beat) => beat.emotionalShift).filter(Boolean),
+      visualDiversityStrategy: clean(macro.creativeDirection?.visualStorytellingApproach),
+      rationale: clean(macro.creativeDirection?.creativeThesisRationale) || clean(macro.storyboard?.sceneCountRationale),
+    },
+    scenes,
+    assetDecisions: [],
+    timelineItemIds: timelineItems.map((item) => item.id),
+  };
+
+  return finalize(contract);
 }

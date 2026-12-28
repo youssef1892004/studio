@@ -88,10 +88,18 @@ export function TimelineArea({ studio }: TimelineAreaProps) {
         onZoomOut={handleZoomOut}
         onZoomChange={setZoomLevel}
         onFitToTimeline={() => {
-          const duration = Math.max(studio.projectDuration || 10, 5);
-          const availableWidth = Math.max(window.innerWidth - 260, 400);
-          const optimalZoom = Math.floor((availableWidth / (duration + 2)) / 5) * 5;
+          const itemEnd = videoTrackItems.reduce(
+            (m, it) => Math.max(m, (it.start || 0) + (it.duration || 0)),
+            0
+          );
+          const duration = Math.max(studio.projectDuration || 0, itemEnd, 5);
+          const measuredViewport =
+            timelineRef.current?.getViewportWidth?.() ||
+            Math.max(window.innerWidth - (studio.leftPanelWidth || 320) - 240, 360);
+          const availableWidth = Math.max(measuredViewport - 24, 320);
+          const optimalZoom = Math.floor(availableWidth / (duration + 1));
           setZoomLevel(Math.min(200, Math.max(10, optimalZoom)));
+          timelineRef.current?.scrollToStart?.();
         }}
         activeTool={activeTool}
         onToolChange={setActiveTool}
@@ -102,7 +110,10 @@ export function TimelineArea({ studio }: TimelineAreaProps) {
         onDelete={handleDeleteSelection}
         onSplit={handleSplitAtPlayhead}
         canSplit={canSplitAtPlayhead}
-        onAddLayer={handleAddLayer}
+        onAddLayer={() => {
+          if (handleRequestAddLayer) handleRequestAddLayer('visual');
+          else handleAddLayer();
+        }}
         currentTime={currentTime}
         totalDuration={studio.projectDuration}
         isCreatorMode={isCreatorMode}
@@ -119,8 +130,7 @@ export function TimelineArea({ studio }: TimelineAreaProps) {
           isBlocksProcessing={isGenerating}
           onBlockClick={(id) => {
             handleBlockClick(id);
-            setActiveLeftTool("add"); // Voice block edits are in 'add' > 'voice'
-            setSubTool("voice");
+            setActiveLeftTool("voice");
           }}
           onAddBlock={addNewBlock}
           videoTrackItems={videoTrackItems}

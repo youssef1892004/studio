@@ -359,7 +359,7 @@ export default function VoiceStudioPanel({
     <div className="flex flex-col h-full bg-studio-panel text-white overflow-hidden w-full">
       <div className="p-4 border-b border-[#2A2A2A] bg-studio-bg flex items-center justify-between sticky top-0 z-10 shrink-0">
         <h2 className="text-sm font-semibold flex items-center">
-          <Mic className="w-4 h-4 mr-2 text-[#8B5CF6]" />
+          <Mic className="w-4 h-4 mr-2 text-[#00A6FB]" />
           AI Voice Generator
         </h2>
       </div>
@@ -457,7 +457,7 @@ export default function VoiceStudioPanel({
                   setSelectedPublicOwnerId(found?.publicOwnerId);
                 }}
                 disabled={isLoadingVoices || isGenerating}
-                className="w-full bg-studio-bg border border-[#3A3A3A] text-sm rounded-md p-2 focus:border-[#8B5CF6] focus:outline-none focus:ring-1 focus:ring-[#8B5CF6] disabled:opacity-50"
+                className="w-full bg-studio-bg border border-[#3A3A3A] text-sm rounded-md p-2 focus:border-[#00A6FB] focus:outline-none focus:ring-1 focus:ring-[#00A6FB] disabled:opacity-50"
               >
                 {isLoadingVoices ? (
                   <option>Loading voices...</option>
@@ -482,7 +482,7 @@ export default function VoiceStudioPanel({
                 onChange={(e) => setText(e.target.value)}
                 disabled={isGenerating}
                 placeholder="Type what you want the AI to say..."
-                className="w-full h-32 bg-studio-bg border border-[#3A3A3A] text-sm rounded-md p-3 resize-none focus:border-[#8B5CF6] focus:outline-none focus:ring-1 focus:ring-[#8B5CF6] disabled:opacity-50"
+                className="w-full h-32 bg-studio-bg border border-[#3A3A3A] text-sm rounded-md p-3 resize-none focus:border-[#00A6FB] focus:outline-none focus:ring-1 focus:ring-[#00A6FB] disabled:opacity-50"
               />
               <div className="flex justify-between items-center text-[10px]">
                 <span
@@ -506,7 +506,7 @@ export default function VoiceStudioPanel({
               className={`w-full text-white py-2 rounded-md transition-colors flex items-center justify-center font-medium ${
                 isInsufficientCredits
                   ? "bg-amber-600 hover:bg-amber-700"
-                  : "bg-[#8B5CF6] hover:bg-[#7C3AED]"
+                  : "bg-[#00A6FB] hover:bg-[#7C3AED]"
               }`}
             >
               {isGenerating ? (
@@ -617,7 +617,7 @@ export default function VoiceStudioPanel({
                       <Button
                         onClick={() => handleAddClick(item, true)}
                         disabled={!item.assetUrl || isDeleting[item.id]}
-                        className="flex-1 bg-[#8B5CF6] hover:bg-[#7C3AED] text-white h-8 py-0 rounded flex items-center justify-center text-xs font-medium"
+                        className="flex-1 bg-[#00A6FB] hover:bg-[#7C3AED] text-white h-8 py-0 rounded flex items-center justify-center text-xs font-medium"
                       >
                         <Plus className="w-3 h-3 mr-1" />
                         Add

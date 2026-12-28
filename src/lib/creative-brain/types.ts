@@ -51,6 +51,20 @@ export interface CreativeAvailableAssetInput {
 /**
  * Structured input sent to the AI Creative Brain.
  */
+export interface CreativeVoiceoverTranscriptSegment {
+  id?: string;
+  text: string;
+  startSec: number;
+  endSec: number;
+  durationSec?: number;
+}
+
+export interface CreativeVoiceoverTranscriptInput {
+  durationSec: number;
+  assetUrl?: string;
+  segments: CreativeVoiceoverTranscriptSegment[];
+}
+
 export interface CreativeBriefInput {
   brief: string;
   targetAudience: string;
@@ -58,11 +72,15 @@ export interface CreativeBriefInput {
   language: CreativeLanguage;
   durationSec: number;
   platform: string;
+  targetPlatform?: string;
+  creativeIntent?: string;
   aspectRatio: CreativeAspectRatio;
   brandIdentity?: CreativeBrandIdentityInput;
   visualPreferences?: CreativeVisualPreferencesInput;
   availableAssets?: CreativeAvailableAssetInput[];
   projectId?: string;
+  voiceLed?: boolean;
+  voiceoverTranscript?: CreativeVoiceoverTranscriptInput;
 }
 
 export interface CreativeColorPaletteSpec {
@@ -139,6 +157,41 @@ export type CreativeAssetKind =
   | 'music_stem'
   | 'sfx';
 
+export interface SceneAssetIntent {
+  coreSubjectAction: string;
+  synthesizableFx?: string[];
+  framingAngle?: string;
+  optionalAesthetics?: string;
+}
+
+export interface ScreenshotFocusRegion {
+  x: number;      // 0..100 (% from left)
+  y: number;      // 0..100 (% from top)
+  width: number;  // 5..100 (% width)
+  height: number; // 5..100 (% height)
+}
+
+export type SceneVisualMode =
+  | 'screen_hero'
+  | 'screen_detail'
+  | 'kinetic_text'
+  | 'footage'
+  | 'brand_reveal';
+
+export interface SceneScreenshotPlan {
+  assetId?: string;
+  focusRegion: ScreenshotFocusRegion;
+  readableElement?: string;
+  presentationMode?: 'crop_fill' | 'browser_frame_pan' | 'full_frame_hold';
+}
+
+export interface SceneCameraMovePlan {
+  type: 'push_in' | 'pan_lr' | 'pan_rl' | 'pull_out' | 'hold';
+  fromScale?: number;
+  toScale?: number;
+  motivatedBy?: string;
+}
+
 export interface SceneRequiredAsset {
   assetRequirementId: string;
   assetKind: CreativeAssetKind;
@@ -149,6 +202,8 @@ export interface SceneRequiredAsset {
   generationPrompt?: string;
   matchedUserAssetId?: string;
   priority: 'essential' | 'recommended' | 'optional';
+  assetIntent?: SceneAssetIntent;
+  focusRegion?: ScreenshotFocusRegion;
 }
 
 export interface SpatialCompositionZone {
@@ -326,6 +381,107 @@ export interface SceneArtDirection {
   avoidMotifs?: string[];
 }
 
+export const VISUAL_EXECUTION_MODES = [
+  'typographic_hero',
+  'editorial_ui_showcase',
+  'ai_art_plate_with_typography',
+  'data_story_cards',
+  'stock_footage_broll',
+  'brand_lockup_reveal',
+] as const;
+
+export type VisualExecutionMode = (typeof VISUAL_EXECUTION_MODES)[number];
+
+export const EXECUTABLE_LAYOUT_ARCHETYPES = [
+  'centered_hero',
+  'split_editorial',
+  'layered_glass_cards',
+  'product_showcase',
+  'kinetic_type',
+  'brand_lockup',
+] as const;
+
+export type ExecutableLayoutArchetype = (typeof EXECUTABLE_LAYOUT_ARCHETYPES)[number];
+
+export interface ScenePaletteSpec {
+  background: string;
+  surface: string;
+  primary: string;
+  secondary: string;
+  textPrimary: string;
+  accent?: string;
+  textMuted?: string;
+}
+
+export const EXECUTABLE_TEXT_HIERARCHIES = [
+  'hero_headline',
+  'editorial_lead',
+  'minimal_caption',
+  'brand_wordmark',
+  'breathing_pause',
+] as const;
+
+export type ExecutableTextHierarchy = (typeof EXECUTABLE_TEXT_HIERARCHIES)[number];
+
+export const EXECUTABLE_TEXT_ENTRY_ANIMATIONS = [
+  'fade_in',
+  'slide_in_up',
+  'slide_in_left',
+  'slide_in_right',
+  'pop_in',
+  'scale_up',
+  'overshoot_in',
+  'wipe_reveal_up',
+  'wipe_reveal_left',
+  'typewriter_reveal',
+  'curtain_reveal',
+] as const;
+
+export type ExecutableTextEntryAnimation = (typeof EXECUTABLE_TEXT_ENTRY_ANIMATIONS)[number];
+
+export const EXECUTABLE_TEXT_PLACEMENTS = [
+  'center',
+  'left',
+  'right',
+  'top',
+  'bottom_lower_third',
+  'top_left',
+  'top_right',
+  'bottom_left',
+  'bottom_right',
+] as const;
+
+export type ExecutableTextPlacement = (typeof EXECUTABLE_TEXT_PLACEMENTS)[number];
+
+export interface ExecutableTypographySpec {
+  headline?: string;
+  supportingCopy?: string;
+  highlightWords?: string[];
+  hierarchy: ExecutableTextHierarchy;
+  entryAnimation: ExecutableTextEntryAnimation;
+  placement: ExecutableTextPlacement;
+  minFontSizePx?: number;
+}
+
+export type SceneFocalAnchor = 'left' | 'right' | 'center' | 'top' | 'bottom';
+export type SceneShotContinuity = 'continuous' | 'new_visual' | 'transition';
+
+export interface SceneContinuityBridge {
+  incomingBridge?: string;
+  outgoingBridge?: string;
+  focalAnchor?: SceneFocalAnchor | string;
+  intensityLevel?: number; // 1..10
+  relationshipToPrevious?: string;
+  relationshipToNext?: string;
+  shotContinuity?: SceneShotContinuity;
+}
+
+export interface SceneUIShowcaseCard {
+  title: string;
+  subtitle?: string;
+  badge?: string;
+}
+
 /**
  * Section C: Complete Self-Contained Scene Plan
  * Devised freely by AI from content — never bound to fixed template IDs.
@@ -337,10 +493,22 @@ export interface CreativeScenePlan {
   narrativeRole: string;
   objective: string;
   durationSec: number;
+  durationRationale?: string;
+  shotContinuity?: SceneShotContinuity;
+  intensityLevel?: number;
   startTimeSec: number;
   endTimeSec: number;
   visualConcept: string;
   artDirection?: SceneArtDirection;
+  scenePalette?: ScenePaletteSpec;
+  visualExecutionMode?: VisualExecutionMode;
+  visualMode?: SceneVisualMode;
+  screenshotPlan?: SceneScreenshotPlan;
+  cameraMove?: SceneCameraMovePlan;
+  layoutArchetype?: ExecutableLayoutArchetype;
+  typography?: ExecutableTypographySpec;
+  continuityBridge?: SceneContinuityBridge;
+  uiShowcaseCards?: SceneUIShowcaseCard[];
   layoutDecisions: SceneLayoutDecisions;
   requiredAssets: SceneRequiredAsset[];
   layeringAndDepth: SceneLayeringAndDepth;
@@ -437,6 +605,11 @@ export interface CreativeProductionPlan {
   };
   requestedDurationSec?: number;
   totalDurationSec: number;
+  voiceLed?: boolean;
+  targetAudience?: string;
+  creativeIntent?: string;
+  visualDiversityStrategy?: string;
+  brandIdentity?: CreativeBrandIdentityInput;
   modelAttribution: ModelAttributionMeta;
   creativeDirection: CreativeDirectionSpec;
   storyboard: StoryboardArchitecture;

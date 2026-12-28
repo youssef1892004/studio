@@ -322,7 +322,7 @@ export async function acquireOrJoinPlanRequest(params: {
     revisionNumber = Number(revRes.rows?.[0]?.[0]) || 1;
   }
 
-  // 3. Atomic INSERT ... ON CONFLICT returning PostgreSQL (xmax = 0) to know exact ownership
+  // 3. Atomic INSERT ... ON CONFLICT DO NOTHING (OrioleDB/CuminDB compatible; no xmax)
   const insertSql = `
     INSERT INTO "Voice_Studio"."creative_plan_requests" (
       idempotency_key, request_fingerprint, user_id, project_id, status,
@@ -338,43 +338,49 @@ export async function acquireOrJoinPlanRequest(params: {
       ${params.isExplicitRegeneration ? 'TRUE' : 'FALSE'},
       NOW() + INTERVAL '12 minutes'
     )
-    ON CONFLICT (idempotency_key)
-    DO UPDATE SET
-      status = CASE
-        WHEN "Voice_Studio"."creative_plan_requests".status = 'failed'
-          OR ("Voice_Studio"."creative_plan_requests".status = 'running' AND "Voice_Studio"."creative_plan_requests".lease_expires_at < NOW())
-        THEN 'running'
-        ELSE "Voice_Studio"."creative_plan_requests".status
-      END,
-      lease_expires_at = CASE
-        WHEN "Voice_Studio"."creative_plan_requests".status = 'failed'
-          OR ("Voice_Studio"."creative_plan_requests".status = 'running' AND "Voice_Studio"."creative_plan_requests".lease_expires_at < NOW())
-        THEN NOW() + INTERVAL '12 minutes'
-        ELSE "Voice_Studio"."creative_plan_requests".lease_expires_at
-      END,
-      updated_at = NOW()
-    RETURNING
-      ${SELECT_COLS},
-      (xmax = 0) AS inserted_fresh,
-      (status = 'running' AND updated_at >= NOW() - INTERVAL '2 seconds' AND error_message IS NOT NULL) AS reclaimed_failed;
+    ON CONFLICT (idempotency_key) DO NOTHING
+    RETURNING ${SELECT_COLS};
   `;
 
-  const res = await runSql(insertSql, false);
-  if (res.rows.length === 0) {
-    throw new Error('Failed to acquire creative plan request lock.');
+  const insertRes = await runSql(insertSql, false);
+  if (insertRes.rows.length > 0) {
+    return {
+      record: mapRow(insertRes.columns, insertRes.rows[0]),
+      isOwner: true,
+    };
   }
 
-  const cols = res.columns;
-  const row = res.rows[0];
-  const insertedFreshIdx = cols.indexOf('inserted_fresh');
-  const reclaimedIdx = cols.indexOf('reclaimed_failed');
-  const insertedFresh = row[insertedFreshIdx] === 't' || row[insertedFreshIdx] === 'true';
-  const reclaimed = row[reclaimedIdx] === 't' || row[reclaimedIdx] === 'true';
+  // 4. Conflict: try to atomically reclaim if failed or lease expired
+  const reclaimSql = `
+    UPDATE "Voice_Studio"."creative_plan_requests"
+    SET status = 'running',
+        lease_expires_at = NOW() + INTERVAL '12 minutes',
+        error_message = NULL,
+        updated_at = NOW()
+    WHERE idempotency_key = ${idemExpr}
+      AND (
+        status = 'failed'
+        OR (status = 'running' AND lease_expires_at < NOW())
+      )
+    RETURNING ${SELECT_COLS};
+  `;
 
-  const record = mapRow(cols, row);
+  const reclaimRes = await runSql(reclaimSql, false);
+  if (reclaimRes.rows.length > 0) {
+    return {
+      record: mapRow(reclaimRes.columns, reclaimRes.rows[0]),
+      isOwner: true,
+    };
+  }
+
+  // 5. Otherwise, another active/completed request owns this idempotency key
+  const existing = await getPlanRequestByIdempotencyKey(params.idempotencyKey);
+  if (!existing) {
+    throw new Error('Failed to acquire creative plan request lock.');
+  }
   return {
-    record,
-    isOwner: insertedFresh || reclaimed,
+    record: existing,
+    isOwner: false,
   };
 }
 

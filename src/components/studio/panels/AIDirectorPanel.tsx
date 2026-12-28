@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import Link from 'next/link';
@@ -164,6 +164,45 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
       setWorkspaceMode('creative_brain');
     }
   }, []);
+
+  // Auto-switch to Creative Brain workspace on Studio reload if an active/paused live progressive session exists
+  useEffect(() => {
+    const projectId = studio.projectId;
+    if (!projectId) return;
+    let cancelled = false;
+
+    const checkActiveProgressiveSession = async () => {
+      try {
+        const headers: Record<string, string> = {};
+        if (studio.token) headers.Authorization = `Bearer ${studio.token}`;
+        const res = await fetch(
+          `/api/creation-chat/jobs?projectId=${encodeURIComponent(projectId)}`,
+          { method: 'GET', headers, cache: 'no-store' }
+        );
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
+        const hasActiveProgressive = jobs.some(
+          (j: any) =>
+            j?.jobType === 'video_production' &&
+            j?.inputPayload?.pipelineMode === 'progressive_live' &&
+            (j?.status === 'queued' ||
+              j?.status === 'running' ||
+              j?.checkpoint?.sessionState === 'paused')
+        );
+        if (hasActiveProgressive && !cancelled) {
+          setWorkspaceMode('creative_brain');
+        }
+      } catch {
+        // Non-blocking best-effort check
+      }
+    };
+
+    void checkActiveProgressiveSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [studio.projectId, studio.token]);
 
   // 3-Stage Simplified Workflow: 'brief' (Stage 1) | 'assets' (Stage 2) | 'review' (Stage 3)
   const [stage, setStage] = useState<'brief' | 'assets' | 'review'>('brief');
@@ -1912,7 +1951,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
             type="button"
             onClick={() => setWorkspaceMode('creative_brain')}
             className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-all flex items-center justify-center gap-1.5 ${workspaceMode === 'creative_brain'
-                ? 'bg-violet-500/20 text-violet-200 border border-violet-400/40'
+                ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
                 : 'text-gray-400 hover:text-white border border-transparent'
               }`}
           >
@@ -1928,7 +1967,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
               type="button"
               onClick={() => setStage('brief')}
               className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-all flex items-center justify-center gap-1.5 ${stage === 'brief'
-                  ? 'bg-[#00B4D8] text-[#07131E] shadow-sm'
+                  ? 'bg-[#00B4D8] text-[#0b0e14] shadow-sm'
                   : 'text-gray-400 hover:text-white'
                 }`}
             >
@@ -1940,7 +1979,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
               type="button"
               onClick={() => setStage('assets')}
               className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-all flex items-center justify-center gap-1.5 ${stage === 'assets'
-                  ? 'bg-[#00B4D8] text-[#07131E] shadow-sm'
+                  ? 'bg-[#00B4D8] text-[#0b0e14] shadow-sm'
                   : 'text-gray-400 hover:text-white'
                 }`}
             >
@@ -1948,7 +1987,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
               <span className="truncate">{t('الهوية والصور', 'Brand & Media')}</span>
               {assetSummaryStats.total > 0 && (
                 <span
-                  className={`px-1 py-0.2 rounded text-[9px] font-mono ${stage === 'assets' ? 'bg-black/20 text-[#07131E]' : 'bg-[#00B4D8]/20 text-[#00B4D8]'
+                  className={`px-1 py-0.2 rounded text-[9px] font-mono ${stage === 'assets' ? 'bg-black/20 text-[#0b0e14]' : 'bg-[#00B4D8]/20 text-[#00B4D8]'
                     }`}
                 >
                   {assetSummaryStats.total}
@@ -1961,7 +2000,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
               disabled={!generatedPlan}
               onClick={() => generatedPlan && setStage('review')}
               className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-all flex items-center justify-center gap-1.5 ${stage === 'review'
-                  ? 'bg-[#00B4D8] text-[#07131E] shadow-sm'
+                  ? 'bg-[#00B4D8] text-[#0b0e14] shadow-sm'
                   : generatedPlan
                     ? 'text-gray-300 hover:text-white'
                     : 'text-gray-600 cursor-not-allowed'
@@ -1976,7 +2015,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
 
       {/* 8-Step Production Progress Overlay Modal when Generating */}
       {workspaceMode === 'director' && isGenerating && (
-        <div className="p-4 bg-[#0B1524] border-b border-[#00B4D8]/30 space-y-3 shrink-0 animate-fadeIn">
+        <div className="p-4 bg-[#12151c] border-b border-[#00B4D8]/30 space-y-3 shrink-0 animate-fadeIn">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Loader2 className="w-4 h-4 text-[#00B4D8] animate-spin" />
@@ -2063,7 +2102,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
           {stage === 'brief' && (
             <div className="space-y-4">
               {/* Primary Prompt Card */}
-              <div className="p-3.5 rounded-2xl bg-[#111B2B]/90 border border-white/10 space-y-3 shadow-inner">
+              <div className="p-3.5 rounded-2xl bg-[#181c26]/90 border border-white/10 space-y-3 shadow-inner">
                 <div className="flex items-center justify-between">
                   <label className="text-sm font-bold text-white flex items-center gap-1.5">
                     <Sparkles className="w-4 h-4 text-[#00B4D8]" />
@@ -2088,7 +2127,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                     'اكتب فكرة الفيديو، أو الصق السكريبت، أو صف منتجك وجمهورك المستهدف...\nمثال: إعلان لمدة 30 ثانية عن استوديو معجم يوضح سهولة مونتاج الفيديو بالذكاء الاصطناعي.',
                     'Describe your video idea, paste a script, or explain your product and target audience...\nExample: A 30-second promo for Muejam Studio showcasing AI-powered video editing.'
                   )}
-                  className="w-full rounded-xl bg-[#090F18] border border-white/10 focus:border-[#00B4D8] focus:ring-1 focus:ring-[#00B4D8]/30 p-3 text-xs text-white placeholder-gray-500 leading-relaxed resize-none outline-none transition-all"
+                  className="w-full rounded-xl bg-[#0b0e14] border border-white/10 focus:border-[#00B4D8] focus:ring-1 focus:ring-[#00B4D8]/30 p-3 text-xs text-white placeholder-gray-500 leading-relaxed resize-none outline-none transition-all"
                 />
 
                 {/* 5 Quick Suggestion Chips */}
@@ -2114,7 +2153,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
               {/* Automatic Project Assets Intelligence Pill (Links to Stage 2) */}
               <div
                 onClick={() => setStage('assets')}
-                className="p-3 rounded-xl bg-gradient-to-r from-[#00B4D8]/10 via-[#111B2B] to-emerald-500/10 border border-[#00B4D8]/25 hover:border-[#00B4D8]/50 cursor-pointer transition-all flex items-center justify-between gap-2"
+                className="p-3 rounded-xl bg-gradient-to-r from-[#00B4D8]/10 via-[#181c26] to-emerald-500/10 border border-[#00B4D8]/25 hover:border-[#00B4D8]/50 cursor-pointer transition-all flex items-center justify-between gap-2"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="p-2 rounded-lg bg-[#00B4D8]/15 text-[#00B4D8] shrink-0">
@@ -2153,7 +2192,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
               </div>
 
               {/* Basic Optional Choices: Platform / Aspect Ratio & Duration */}
-              <div className="grid grid-cols-1 gap-3 p-3.5 rounded-2xl bg-[#111B2B]/60 border border-white/[0.07]">
+              <div className="grid grid-cols-1 gap-3 p-3.5 rounded-2xl bg-[#181c26]/60 border border-white/[0.07]">
                 {/* Aspect Ratio */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
@@ -2173,7 +2212,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                         onClick={() => setAspectRatio(ar.id)}
                         className={`p-2 rounded-xl border text-center transition-all ${aspectRatio === ar.id
                             ? 'bg-[#00B4D8]/15 border-[#00B4D8] text-white'
-                            : 'bg-[#090F18] border-white/10 text-gray-400 hover:text-white'
+                            : 'bg-[#0b0e14] border-white/10 text-gray-400 hover:text-white'
                           }`}
                       >
                         <div className="text-[11px] font-bold">{isAr ? ar.labelAr : ar.labelEn}</div>
@@ -2201,8 +2240,8 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                         type="button"
                         onClick={() => setDuration(d)}
                         className={`py-1.5 rounded-lg text-xs font-mono font-semibold border transition-all ${duration === d
-                            ? 'bg-[#00B4D8] border-[#00B4D8] text-[#07131E]'
-                            : 'bg-[#090F18] border-white/10 text-gray-400 hover:text-white'
+                            ? 'bg-[#00B4D8] border-[#00B4D8] text-[#0b0e14]'
+                            : 'bg-[#0b0e14] border-white/10 text-gray-400 hover:text-white'
                           }`}
                       >
                         {d}s
@@ -2246,7 +2285,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                             onClick={() => setStylePreset(st.id)}
                             className={`p-2 rounded-xl border text-start transition-all ${stylePreset === st.id
                                 ? 'bg-[#00B4D8]/15 border-[#00B4D8] text-white'
-                                : 'bg-[#090F18] border-white/10 text-gray-400 hover:text-white'
+                                : 'bg-[#0b0e14] border-white/10 text-gray-400 hover:text-white'
                               }`}
                           >
                             <div className="text-[11px] font-bold">{isAr ? st.labelAr : st.labelEn}</div>
@@ -2257,7 +2296,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                     </div>
 
                     {/* 2. Reference Video Style (Gemma 4 Vision) */}
-                    <div className="p-3 rounded-xl bg-[#090F18] border border-white/10 space-y-2.5">
+                    <div className="p-3 rounded-xl bg-[#0b0e14] border border-white/10 space-y-2.5">
                       <div className="flex items-center justify-between">
                         <span className="text-[11px] font-bold text-[#90E0EF] flex items-center gap-1.5">
                           <Video className="w-3.5 h-3.5 text-[#00B4D8]" />
@@ -2295,7 +2334,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                                 type="button"
                                 disabled={isAnalyzingReference}
                                 onClick={handleAnalyzeReferenceVideo}
-                                className="px-2.5 py-1 rounded-lg bg-[#00B4D8] text-[#07131E] font-bold text-[10px] flex items-center gap-1"
+                                className="px-2.5 py-1 rounded-lg bg-[#00B4D8] text-[#0b0e14] font-bold text-[10px] flex items-center gap-1"
                               >
                                 {isAnalyzingReference ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
                                 <span>{t('تحليل الأسلوب', 'Analyze Style')}</span>
@@ -2327,7 +2366,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                     </div>
 
                     {/* 3. Voiceover & Curated ElevenLabs Voice Selection */}
-                    <div className="p-3 rounded-xl bg-[#090F18] border border-white/10 space-y-3">
+                    <div className="p-3 rounded-xl bg-[#0b0e14] border border-white/10 space-y-3">
                       <div className="flex items-center justify-between">
                         <span className="text-[11px] font-bold text-gray-200 flex items-center gap-1.5">
                           <Mic className="w-3.5 h-3.5 text-[#00B4D8]" />
@@ -2377,7 +2416,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                             }}
                             className={`p-2.5 rounded-xl border cursor-pointer transition-all ${selectedVoiceId === defaultMaleArabicVoice.voiceId
                                 ? 'bg-[#00B4D8]/10 border-[#00B4D8] ring-1 ring-[#00B4D8]/40'
-                                : 'bg-[#111B2B] border-white/10 hover:border-white/20'
+                                : 'bg-[#181c26] border-white/10 hover:border-white/20'
                               }`}
                           >
                             <div className="flex items-start justify-between gap-2">
@@ -2425,7 +2464,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                             }}
                             className={`p-2.5 rounded-xl border cursor-pointer transition-all ${selectedVoiceId === defaultFemaleArabicVoice.voiceId
                                 ? 'bg-[#00B4D8]/10 border-[#00B4D8] ring-1 ring-[#00B4D8]/40'
-                                : 'bg-[#111B2B] border-white/10 hover:border-white/20'
+                                : 'bg-[#181c26] border-white/10 hover:border-white/20'
                               }`}
                           >
                             <div className="flex items-start justify-between gap-2">
@@ -2434,7 +2473,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                                   <span className="font-bold text-xs text-white">
                                     {defaultFemaleArabicVoice.name}
                                   </span>
-                                  <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                                  <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30">
                                     {t('صوت نسائي واثق', 'Confident Female Voice')}
                                   </span>
                                 </div>
@@ -2487,10 +2526,10 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                                       setSelectedVoicePublicOwnerId(v.publicOwnerId);
                                     }
                                   }}
-                                  className="w-full mt-1.5 rounded-lg bg-[#111B2B] border border-white/10 px-2.5 py-1.5 text-xs text-white outline-none"
+                                  className="w-full mt-1.5 rounded-lg bg-[#181c26] border border-white/10 px-2.5 py-1.5 text-xs text-white outline-none"
                                 >
                                   {voices.map((v) => (
-                                    <option key={v.voiceId} value={v.voiceId} className="bg-[#111B2B]">
+                                    <option key={v.voiceId} value={v.voiceId} className="bg-[#181c26]">
                                       {v.name}
                                     </option>
                                   ))}
@@ -2518,7 +2557,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                     </div>
 
                     {/* 4. Stock Media & Brand Logo Placement */}
-                    <div className="p-3 rounded-xl bg-[#090F18] border border-white/10 space-y-2.5">
+                    <div className="p-3 rounded-xl bg-[#0b0e14] border border-white/10 space-y-2.5">
                       <label className="flex items-center justify-between cursor-pointer">
                         <span className="text-[11px] text-gray-300">
                           {t('استخدام لقطات مساندة من مكتبة Pixabay عند الحاجة', 'Use Stock Media (Pixabay) when needed')}
@@ -2538,7 +2577,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                         <select
                           value={logoPlacement}
                           onChange={(e) => setLogoPlacement(e.target.value as any)}
-                          className="rounded-lg bg-[#111B2B] border border-white/10 px-2 py-1 text-[11px] text-white outline-none"
+                          className="rounded-lg bg-[#181c26] border border-white/10 px-2 py-1 text-[11px] text-white outline-none"
                         >
                           <option value="top-right">{t('أعلى اليمين', 'Top Right')}</option>
                           <option value="top-left">{t('أعلى اليسار', 'Top Left')}</option>
@@ -2610,13 +2649,13 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
           {stage === 'assets' && (
             <div className="space-y-4">
               {/* Automatic Detection Summary Banner */}
-              <div className="p-3.5 rounded-2xl bg-gradient-to-br from-[#00B4D8]/15 via-[#111B2B] to-emerald-500/10 border border-[#00B4D8]/30 space-y-2">
+              <div className="p-3.5 rounded-2xl bg-gradient-to-br from-[#00B4D8]/15 via-[#181c26] to-emerald-500/10 border border-[#00B4D8]/30 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-white flex items-center gap-1.5">
                     <Sparkles className="w-4 h-4 text-[#00B4D8]" />
                     {t('ملخص فهم أصول المشروع والهوية البصرية', 'Project Brand & Media Intelligence')}
                   </span>
-                  <label className="px-2.5 py-1 rounded-lg bg-[#00B4D8] hover:bg-[#0096C7] text-[#07131E] font-bold text-[10px] cursor-pointer flex items-center gap-1 transition-colors">
+                  <label className="px-2.5 py-1 rounded-lg bg-[#00B4D8] hover:bg-[#0096C7] text-[#0b0e14] font-bold text-[10px] cursor-pointer flex items-center gap-1 transition-colors">
                     {isUploadingAsset ? <Loader2 className="w-3 h-3 animate-spin" /> : <UploadCloud className="w-3 h-3" />}
                     <span>{t('+ رفع صور للمشروع', '+ Upload Images')}</span>
                     <input
@@ -2681,8 +2720,8 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                       <div
                         key={item.assetId}
                         className={`p-3 rounded-xl border transition-all flex items-start gap-3 ${isIncluded
-                            ? 'bg-[#111B2B]/90 border-white/15'
-                            : 'bg-[#090F18]/60 border-white/5 opacity-55'
+                            ? 'bg-[#181c26]/90 border-white/15'
+                            : 'bg-[#0b0e14]/60 border-white/5 opacity-55'
                           }`}
                       >
                         {/* Thumbnail */}
@@ -2758,7 +2797,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                                   {roleBadgeLabel(vision.detectedRole)}
                                 </span>
                                 {vision.brandName && (
-                                  <span className="text-[10px] px-2 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30 font-semibold">
+                                  <span className="text-[10px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold">
                                     {t('العلامة:', 'Brand:')} {vision.brandName}
                                   </span>
                                 )}
@@ -2847,7 +2886,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
           {stage === 'review' && generatedPlan && (
             <div className="space-y-4">
               {/* Concise Creative Summary Card */}
-              <div className="p-3.5 rounded-2xl bg-gradient-to-br from-[#00B4D8]/15 via-[#111B2B] to-[#0A121D] border border-[#00B4D8]/30 space-y-2.5">
+              <div className="p-3.5 rounded-2xl bg-gradient-to-br from-[#00B4D8]/15 via-[#181c26] to-[#0A121D] border border-[#00B4D8]/30 space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <span className="text-[10px] font-bold uppercase tracking-wider text-[#00B4D8] block">
@@ -2871,8 +2910,8 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                     🎙️ {t('التعليق الصوتي:', 'Voiceover:')} {generatedPlan.audioSummary?.generatedNarrationCount || 0}/{generatedPlan.audioSummary?.totalNarrationSegments || 0}
                   </span>
                   {generatedPlan.selectedBrandLogoId && (
-                    <span className="px-2 py-0.5 rounded bg-purple-500/15 border border-purple-500/30 text-purple-200 flex items-center gap-1">
-                      <ShieldCheck className="w-3 h-3 text-purple-300" />
+                    <span className="px-2 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-200 flex items-center gap-1">
+                      <ShieldCheck className="w-3 h-3 text-sky-300" />
                       {t('تم اختيار الشعار المطابق للهوية', 'Matched Brand Logo Selected')}
                     </span>
                   )}
@@ -2944,7 +2983,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                             {roleBadgeLabel(diag.detectedRole)}
                           </span>
                           {diag.brandName && (
-                            <span className="px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300">
+                            <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300">
                               {diag.brandName}
                             </span>
                           )}
@@ -2974,7 +3013,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                   return (
                     <div
                       key={scene.sceneId}
-                      className="p-3 rounded-xl bg-[#111B2B]/90 border border-white/10 space-y-2.5"
+                      className="p-3 rounded-xl bg-[#181c26]/90 border border-white/10 space-y-2.5"
                     >
                       {/* Scene Header */}
                       <div className="flex items-center justify-between gap-2">
@@ -3004,7 +3043,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
 
                       {/* Headline & Script Segment */}
                       {scene.headlineText && (
-                        <div className="text-[11px] font-semibold text-[#90E0EF] bg-[#090F18] px-2.5 py-1.5 rounded-lg border border-white/5">
+                        <div className="text-[11px] font-semibold text-[#90E0EF] bg-[#0b0e14] px-2.5 py-1.5 rounded-lg border border-white/5">
                           {scene.headlineText}
                         </div>
                       )}
@@ -3158,13 +3197,13 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
               </div>
 
               {/* Replace / Append Mode & Primary "Create My Video" CTA */}
-              <div className="p-3.5 rounded-2xl bg-[#111B2B] border border-[#00B4D8]/30 space-y-3 sticky bottom-0 shadow-xl">
+              <div className="p-3.5 rounded-2xl bg-[#181c26] border border-[#00B4D8]/30 space-y-3 sticky bottom-0 shadow-xl">
                 {studio.videoTrackItems.length > 0 && (
-                  <div className="grid grid-cols-2 gap-1.5 bg-[#090F18] p-1 rounded-lg border border-white/10">
+                  <div className="grid grid-cols-2 gap-1.5 bg-[#0b0e14] p-1 rounded-lg border border-white/10">
                     <button
                       type="button"
                       onClick={() => setApplyMode('replace')}
-                      className={`py-1 rounded text-[10px] font-bold transition-colors ${applyMode === 'replace' ? 'bg-[#00B4D8] text-[#07131E]' : 'text-gray-400 hover:text-white'
+                      className={`py-1 rounded text-[10px] font-bold transition-colors ${applyMode === 'replace' ? 'bg-[#00B4D8] text-[#0b0e14]' : 'text-gray-400 hover:text-white'
                         }`}
                     >
                       {t('استبدال التايم لاين الحالي', 'Replace Current Timeline')}
@@ -3172,7 +3211,7 @@ export function AIDirectorPanel({ studio }: AIDirectorPanelProps) {
                     <button
                       type="button"
                       onClick={() => setApplyMode('append')}
-                      className={`py-1 rounded text-[10px] font-bold transition-colors ${applyMode === 'append' ? 'bg-[#00B4D8] text-[#07131E]' : 'text-gray-400 hover:text-white'
+                      className={`py-1 rounded text-[10px] font-bold transition-colors ${applyMode === 'append' ? 'bg-[#00B4D8] text-[#0b0e14]' : 'text-gray-400 hover:text-white'
                         }`}
                     >
                       {t('إضافة في نهاية التايم لاين', 'Append to Timeline')}

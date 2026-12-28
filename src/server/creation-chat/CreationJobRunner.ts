@@ -18,7 +18,11 @@ import type {
   CreationJobStepKey,
   CreationProductionJobRecord,
 } from '@/lib/types';
-import type { CreativeBriefInput, CreativeProductionPlan } from '@/lib/creative-brain/types';
+import type {
+  CreativeBriefInput,
+  CreativeProductionPlan,
+  CreativeScenePlan,
+} from '@/lib/creative-brain/types';
 import {
   buildInitialJobSteps,
   computeOverallJobProgress,
@@ -54,8 +58,11 @@ import {
 import {
   claimNextCreationJob,
   claimSpecificCreationJob,
+  appendCreationJobSessionEventAtomic,
+  finalizePausedCreationJob,
   getCreationJobById,
   isCreationJobCancellationRequested,
+  isCreationJobPauseRequested,
   listCreationJobsForProject,
   mergeProjectAiMetadataAtomic,
   persistClassicDirectorProjectBlocksAtomic,
@@ -65,7 +72,34 @@ import {
   requestCreationJobCancellation,
   updateCreationJobProgress,
 } from './creation-jobs-db';
+import {
+  createEmptySessionTelemetry,
+  type CreationSessionEvent,
+  type CreationSessionEventInput,
+  type SceneSlotStatus,
+  type SessionPerformanceTelemetry,
+} from '@/lib/creation-chat/session-events';
+import { normalizeProvisionalStoryboard } from '@/lib/creative-plan-contract';
+import {
+  SceneCompiler,
+  type ProvisionalPlanStub,
+} from '@/lib/creative-brain/compiler/SceneCompiler';
+import type {
+  CompiledSceneResult,
+  ResolvedExternalAsset,
+  ResolvedSfxTrack,
+  ResolvedVoiceoverTrack,
+} from '@/lib/creative-brain/compiler/types';
 import { TargetedSceneCorrector } from '@/server/ai/creative-brain/TargetedSceneCorrector';
+import type {
+  AssetResolutionContext,
+  AssetResolutionEvent,
+  SceneAssetReadinessReport,
+  SceneReadinessStatus,
+  SfxProvenance,
+  VisualAssetProvenance,
+  VoiceoverProvenance,
+} from '@/server/ai/creative-brain/CreativeAssetIntelligenceService';
 import {
   calculateVisionCostUsd,
   createEmptyJobCostAccounting,
@@ -130,6 +164,152 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+class JobPausedInterrupt extends Error {
+  public readonly code = 'JOB_PAUSED';
+  constructor() {
+    super('JOB_PAUSED');
+    this.name = 'JobPausedInterrupt';
+  }
+}
+
+function mapReadinessToSceneStatus(status: SceneReadinessStatus | string | undefined): SceneSlotStatus {
+  switch (status) {
+    case 'ready':
+      return 'READY';
+    case 'ready_with_optional_degradation':
+      return 'DEGRADED_OPTIONAL';
+    case 'blocked_critical':
+      return 'BLOCKED_REQUIRED';
+    case 'provisional':
+      return 'PREVIEWABLE';
+    default:
+      return 'ASSET_PENDING';
+  }
+}
+
+function mapAssetEventToSlotPatch(
+  ev: Extract<AssetResolutionEvent, { type: 'asset_resolved' }>,
+  generationSessionId: string
+): import('@/lib/creative-brain/compiler/SceneCompiler').SceneAssetSlotPatch | null {
+  const isVo =
+    ev.requirementId === 'voiceover' ||
+    ev.requirementId === `voiceover_${ev.sceneId}` ||
+    'spokenScript' in (ev.provenance || {});
+  if (isVo) {
+    const voAsset = ev.asset as ResolvedVoiceoverTrack;
+    const url = (voAsset?.proxyUrl || voAsset?.url || '').trim();
+    if (!url) return null;
+    return {
+      kind: 'voiceover',
+      requirementId: ev.requirementId,
+      url: voAsset.url || url,
+      proxyUrl: voAsset.proxyUrl,
+      mediaType: 'audio',
+      provider: ev.provider,
+      durationSec: voAsset.durationSec,
+      generationSessionId,
+    };
+  }
+
+  const isSfx =
+    'cueIndex' in (ev.provenance || {}) || ev.requirementId.includes('sfx');
+  if (isSfx) {
+    const sfxAsset = ev.asset as ResolvedSfxTrack;
+    const sfxProv = ev.provenance as SfxProvenance;
+    const url = (sfxAsset?.proxyUrl || sfxAsset?.url || '').trim();
+    if (!url) return null;
+    return {
+      kind: 'sfx',
+      requirementId: ev.requirementId,
+      url: sfxAsset.url || url,
+      proxyUrl: sfxAsset.proxyUrl,
+      mediaType: 'audio',
+      provider: ev.provider,
+      providerAssetId: sfxProv.providerAssetId,
+      title: sfxAsset.title || sfxProv.title,
+      license: sfxAsset.license || sfxProv.license,
+      rankingScore: sfxProv.rankingScore,
+      matchReasons: sfxProv.matchReasons,
+      durationSec: sfxAsset.durationSec,
+      sfxIndex: sfxProv.cueIndex,
+      sfxDescription: sfxProv.description,
+      cueTimeOffsetSec: sfxProv.cueTimeOffsetSec,
+      generationSessionId,
+    };
+  }
+
+  const ext = ev.asset as ResolvedExternalAsset;
+  const visProv = ev.provenance as VisualAssetProvenance;
+  const url = (ext?.proxyUrl || ext?.url || '').trim();
+  if (!url) return null;
+
+  let kind: import('@/lib/creative-brain/compiler/SceneCompiler').SceneAssetSlotPatch['kind'] = 'visual';
+  if (
+    ev.requirementId.startsWith('atmospheric_broll_') ||
+    ev.requirementId.startsWith('art_plate_') ||
+    visProv?.layerRole === 'atmospheric_backdrop'
+  ) {
+    kind = 'backdrop';
+  } else if (visProv?.layerRole === 'motion_overlay' || ev.requirementId.startsWith('motion_video_')) {
+    kind = 'motion_video';
+  } else if (ev.requirementId.includes('logo')) {
+    kind = 'brand_logo';
+  } else if (visProv?.decision === 'product_ui') {
+    kind = 'product_media';
+  }
+
+  return {
+    kind,
+    requirementId: ev.requirementId,
+    url: ext.url || url,
+    proxyUrl: ext.proxyUrl,
+    mediaType: ext.mediaType,
+    provider: ev.provider || ext.provider,
+    providerAssetId: ext.providerAssetId,
+    sourcePageUrl: ext.sourcePageUrl,
+    title: ext.title,
+    rankingScore: ext.rankingScore,
+    matchReasons: ext.matchReasons,
+    generationSessionId,
+  };
+}
+
+function buildAssetCheckpointFromContext(ctx: AssetResolutionContext) {
+  const mergedVisuals: VisualAssetProvenance[] = [...ctx.visualDecisions];
+  const mergedSfx: SfxProvenance[] = [...ctx.sfxResolutions];
+  const mergedVos: VoiceoverProvenance[] = [...ctx.voiceoverResolutions];
+
+  const coveredSceneNums = new Set<number>(Array.from(ctx.perSceneResults.keys()));
+  const baseVisuals = mergedVisuals.filter((d) => !coveredSceneNums.has(d.sceneNumber));
+  const baseSfx = mergedSfx.filter((s) => !coveredSceneNums.has(s.sceneNumber));
+  const baseVos = mergedVos.filter((v) => !coveredSceneNums.has(v.sceneNumber));
+
+  const sortedSceneNums = Array.from(ctx.perSceneResults.keys()).sort((a, b) => a - b);
+  for (const num of sortedSceneNums) {
+    const res = ctx.perSceneResults.get(num);
+    if (!res) continue;
+    baseVisuals.push(...res.visualDecisions);
+    baseSfx.push(...res.sfxResolutions);
+    baseVos.push(...res.voiceoverResolutions);
+  }
+
+  return {
+    resolvedAssets: { ...ctx.resolvedAssets },
+    resolvedSceneBackdrops: { ...ctx.resolvedSceneBackdrops },
+    resolvedSceneMotionVideos: { ...ctx.resolvedSceneMotionVideos },
+    resolvedVoiceovers: { ...ctx.resolvedVoiceovers },
+    resolvedSfx: { ...ctx.resolvedSfx },
+    ...(ctx.resolvedMusic ? { resolvedMusic: ctx.resolvedMusic } : {}),
+    processedSceneNumbers: Array.from(ctx.alreadyDoneScenes).sort((a, b) => a - b),
+    visualDecisions: baseVisuals,
+    sfxResolutions: baseSfx,
+    voiceoverResolutions: baseVos,
+    usedStockIds: [...ctx.usedStockIds],
+    usedSfxIds: [...ctx.usedSfxIds],
+    sceneVisualAudits: { ...ctx.sceneVisualAudits },
+  };
+}
+
 export class CreationJobRunner {
   /**
    * Starts periodic recovery loop (idempotent across HMR & multiple callers).
@@ -159,6 +339,13 @@ export class CreationJobRunner {
     });
   }
 
+  public static nudge(): void {
+    CreationJobRunner.ensureStarted();
+    setImmediate(() => {
+      void CreationJobRunner.pumpQueue();
+    });
+  }
+
   public static async cancelJob(jobId: string): Promise<CreationProductionJobRecord | null> {
     let updated = await requestCreationJobCancellation(jobId);
     const ctrl = activeAbortControllers.get(jobId);
@@ -168,6 +355,28 @@ export class CreationJobRunner {
     // If the job was still 'queued', it transitioned directly to terminal 'cancelled'
     // without an active worker — immediately release its credit reservation.
     if (updated?.status === 'cancelled') {
+      const cp = (updated.checkpoint || {}) as Record<string, any>;
+      if (cp.generationSessionId || updated.inputPayload?.pipelineMode === 'progressive_live') {
+        const genSessionId = String(
+          cp.generationSessionId || updated.inputPayload?.generationSessionId || updated.id
+        );
+        const evRes = await appendCreationJobSessionEventAtomic(
+          updated.id,
+          {
+            generationSessionId: genSessionId,
+            jobId: updated.id,
+            projectId: updated.projectId,
+            type: 'generation_cancelled',
+            payload: { cancelledAt: nowIso(), immediate: true },
+          },
+          undefined,
+          { sessionState: 'cancelled' }
+        ).catch(() => null);
+        if (evRes) {
+          updated = evRes.job;
+          creationJobEvents.emit(`job_event:${updated.id}`, evRes.event);
+        }
+      }
       const reconciled = await reconcileCreationJobBillingOnce(jobId, WORKER_ID);
       if (reconciled) {
         updated = reconciled;
@@ -301,8 +510,15 @@ export class CreationJobRunner {
     let steps = [...(job.steps || [])];
     if (steps.length === 0) {
       steps = buildInitialJobSteps(job.jobType, {
+        engine: job.engine,
+        pipelineMode: job.inputPayload?.pipelineMode,
         hasAttachments: Boolean(job.inputPayload?.attachments?.length),
         plan: job.inputPayload?.plan || null,
+        classicPlan: job.inputPayload?.classicPlan || null,
+        briefInput: job.inputPayload?.briefInput || null,
+        includeStockMedia: job.inputPayload?.includeStockMedia,
+        includeSfx: job.inputPayload?.includeSfx,
+        generateVoiceover: job.inputPayload?.generateVoiceover,
       });
     }
 
@@ -347,7 +563,9 @@ export class CreationJobRunner {
       : null;
     let leaseLost = false;
     let jobFinalized = false;
+    let jobPaused = false;
     let progressChain: Promise<CreationProductionJobRecord | null> = Promise.resolve(null);
+    let sessionEventChain: Promise<void> = Promise.resolve();
     let heartbeatTicks = 0;
 
     const leaseInterval = setInterval(async () => {
@@ -414,9 +632,51 @@ export class CreationJobRunner {
       return nextOp;
     };
 
+    const emitSessionEvent = (
+      eventWithoutSeq: CreationSessionEventInput,
+      extraCheckpointPatch?: Record<string, any>,
+      options?: { bypassAbortGuard?: boolean }
+    ): Promise<CreationSessionEvent | null> => {
+      let emitted: CreationSessionEvent | null = null;
+      const next = sessionEventChain
+        .then(async () => {
+          if (leaseLost || (!options?.bypassAbortGuard && controller.signal.aborted)) {
+            return;
+          }
+          await progressChain.catch(() => null);
+          const mergedExtra =
+            extraCheckpointPatch || currentCheckpoint
+              ? {
+                  ...(currentCheckpoint || {}),
+                  ...(extraCheckpointPatch || {}),
+                }
+              : undefined;
+          const res = await appendCreationJobSessionEventAtomic(
+            job.id,
+            eventWithoutSeq,
+            WORKER_ID,
+            mergedExtra
+          );
+          if (res) {
+            emitted = res.event;
+            if (res.job.checkpoint) {
+              currentCheckpoint = { ...res.job.checkpoint };
+            }
+            job = res.job;
+            creationJobEvents.emit(`job_event:${job.id}`, res.event);
+            broadcastJobUpdate(res.job);
+          }
+        })
+        .catch((err) => {
+          console.warn(`[CreationJobRunner] Session event warning for job ${job.id}:`, err);
+        });
+      sessionEventChain = next;
+      return next.then(() => emitted);
+    };
+
     try {
       const markTerminalReady = async () => {
-        await progressChain;
+        await Promise.all([progressChain, sessionEventChain]);
         if (controller.signal.aborted || (await isCreationJobCancellationRequested(job.id))) {
           throw new Error('JOB_CANCELLED');
         }
@@ -450,13 +710,39 @@ export class CreationJobRunner {
           steps,
           signal: controller.signal,
           commitProgress,
+          emitSessionEvent,
+          syncCheckpoint: (cpPatch: Record<string, any>) => {
+            currentCheckpoint = { ...(currentCheckpoint || {}), ...cpPatch };
+          },
           markTerminalReady,
         });
       }
     } catch (err: any) {
-      await progressChain.catch(() => null);
-      jobFinalized = true;
-      if (!leaseLost) {
+      await Promise.all([progressChain.catch(() => null), sessionEventChain.catch(() => null)]);
+      const isPaused =
+        err instanceof JobPausedInterrupt ||
+        err?.code === 'JOB_PAUSED' ||
+        err?.message === 'JOB_PAUSED';
+
+      if (!leaseLost && isPaused) {
+        // Cooperative pause yields safely back to queued state while preserving active credit reservation.
+        jobPaused = true;
+        jobFinalized = true;
+        const latestPaused = await getCreationJobById(job.id).catch(() => null);
+        if (latestPaused) {
+          const latestCp = (latestPaused.checkpoint || {}) as Record<string, any>;
+          const events = Array.isArray(latestCp.sessionEvents) ? latestCp.sessionEvents : [];
+          const pausedEv = events[events.length - 1];
+          if (pausedEv?.type === 'generation_paused') {
+            creationJobEvents.emit(`job_event:${job.id}`, pausedEv);
+          }
+          broadcastJobUpdate(latestPaused);
+        }
+      } else {
+        jobFinalized = true;
+      }
+
+      if (!leaseLost && !isPaused) {
         const isCancelled =
           controller.signal.aborted ||
           (err instanceof CreativeBrainError && err.code === 'CANCELLED') ||
@@ -464,8 +750,40 @@ export class CreationJobRunner {
           err?.code === 'CANCELLED' ||
           err?.message === 'JOB_CANCELLED';
 
+        const isProgressive = Boolean(
+          currentCheckpoint?.generationSessionId || job.inputPayload?.pipelineMode === 'progressive_live'
+        );
+        const genSessionId = String(
+          currentCheckpoint?.generationSessionId ||
+            job.inputPayload?.generationSessionId ||
+            job.id
+        );
+
         const ts = nowIso();
         if (isCancelled) {
+          if (isProgressive) {
+            // Preserve already-completed plan/scenes on cancel so no user work is lost
+            if (currentCheckpoint?.completedPlan) {
+              await mergeProjectAiMetadataAtomic(job.projectId, {
+                activeCreationEngine: 'creative_brain',
+                creativeProductionPlan: currentCheckpoint.completedPlan,
+              }).catch(() => null);
+            }
+            await emitSessionEvent(
+              {
+                generationSessionId: genSessionId,
+                jobId: job.id,
+                projectId: job.projectId,
+                type: 'generation_cancelled',
+                payload: {
+                  cancelledAt: ts,
+                  preservedSceneCount: Object.keys(currentCheckpoint?.compiledScenes || {}).length,
+                },
+              },
+              { sessionState: 'cancelled' },
+              { bypassAbortGuard: true }
+            );
+          }
           steps = steps.map((s) =>
             s.status === 'running' ? { ...s, status: 'failed', endedAt: ts, errorMessage: 'Cancelled by user' } : s
           );
@@ -498,6 +816,23 @@ export class CreationJobRunner {
           const errorCode = isVoiceErr
             ? err?.code || 'VOICE_UNAVAILABLE'
             : err?.code || 'JOB_EXECUTION_FAILED';
+          if (isProgressive) {
+            await emitSessionEvent(
+              {
+                generationSessionId: genSessionId,
+                jobId: job.id,
+                projectId: job.projectId,
+                type: 'generation_failed',
+                payload: {
+                  errorCode,
+                  errorMessage: message,
+                  failedAt: ts,
+                },
+              },
+              { sessionState: 'failed' },
+              { bypassAbortGuard: true }
+            );
+          }
           const activeKey =
             steps.find((s) => s.status === 'running')?.key || job.currentStepKey || steps[0]?.key;
           steps = steps.map((s) =>
@@ -523,7 +858,7 @@ export class CreationJobRunner {
     } finally {
       clearInterval(leaseInterval);
       activeAbortControllers.delete(job.id);
-      if (!leaseLost) {
+      if (!leaseLost && !jobPaused) {
         // Settle or release reservation ONLY AFTER final output and terminal job state are persisted
         try {
           const reconciledJob = await reconcileCreationJobBillingOnce(job.id, WORKER_ID);
@@ -558,12 +893,88 @@ export class CreationJobRunner {
       payload.engine === 'classic_director' || job.engine === 'classic_director'
         ? 'classic_director'
         : 'creative_brain';
-    const briefInput: CreativeBriefInput = payload.briefInput;
+    const rawBriefInput: CreativeBriefInput = payload.briefInput;
     const uiLocale: 'ar' | 'en' = payload.uiLocale === 'en' ? 'en' : 'ar';
 
-    if (!briefInput?.brief) {
+    if (!rawBriefInput?.brief) {
       throw new Error('Missing video brief input inside queued creative analysis job.');
     }
+
+    const attachments: CreationChatAttachment[] = Array.isArray(payload.attachments) ? payload.attachments : [];
+    const prep = buildCreativeBriefFromChat({
+      projectId: job.projectId,
+      projectTitle: payload.projectTitle,
+      briefText: rawBriefInput.brief,
+      attachments,
+      durationSec: rawBriefInput.durationSec,
+      aspectRatio: rawBriefInput.aspectRatio || payload.aspectRatio,
+      language: rawBriefInput.language,
+      targetAudience: rawBriefInput.targetAudience,
+      videoPurpose: rawBriefInput.creativeIntent || payload.creativeIntent || rawBriefInput.videoPurpose,
+      brandName: rawBriefInput.brandIdentity?.brandName,
+      primaryColor: rawBriefInput.brandIdentity?.primaryColor,
+      accentColor: rawBriefInput.brandIdentity?.accentColor,
+    });
+
+    const mergeBrandIdentity = (
+      inferred?: CreativeBriefInput['brandIdentity'],
+      explicit?: CreativeBriefInput['brandIdentity']
+    ): CreativeBriefInput['brandIdentity'] | undefined => {
+      const merged = {
+        ...(inferred || {}),
+        ...(explicit
+          ? Object.fromEntries(
+              Object.entries(explicit).filter(
+                ([, v]) => v !== undefined && v !== null && (typeof v !== 'string' || v.trim().length > 0)
+              )
+            )
+          : {}),
+      };
+      return Object.keys(merged).length > 0 ? merged : undefined;
+    };
+
+    const mergedAvailableAssetsMap = new Map<string, NonNullable<CreativeBriefInput['availableAssets']>[number]>();
+    for (const a of prep.input.availableAssets || []) {
+      if (a?.id) mergedAvailableAssetsMap.set(a.id, a);
+    }
+    for (const a of rawBriefInput.availableAssets || []) {
+      if (a?.id) mergedAvailableAssetsMap.set(a.id, a);
+    }
+    const mergedAvailableAssets = Array.from(mergedAvailableAssetsMap.values());
+
+    const resolvedAspectRatio =
+      rawBriefInput.aspectRatio || payload.aspectRatio || prep.input.aspectRatio || '16:9';
+    const resolvedTargetPlatform =
+      rawBriefInput.targetPlatform ||
+      payload.targetPlatform ||
+      rawBriefInput.platform ||
+      prep.input.platform ||
+      'youtube';
+    const resolvedCreativeIntent =
+      rawBriefInput.creativeIntent ||
+      payload.creativeIntent ||
+      rawBriefInput.videoPurpose ||
+      prep.input.videoPurpose;
+
+    const briefInput: CreativeBriefInput = {
+      ...prep.input,
+      ...rawBriefInput,
+      aspectRatio: resolvedAspectRatio,
+      platform: rawBriefInput.platform || resolvedTargetPlatform,
+      targetPlatform: resolvedTargetPlatform,
+      creativeIntent: resolvedCreativeIntent,
+      videoPurpose: rawBriefInput.videoPurpose || resolvedCreativeIntent,
+      brandIdentity: mergeBrandIdentity(prep.input.brandIdentity, rawBriefInput.brandIdentity),
+      visualPreferences:
+        rawBriefInput.visualPreferences || prep.input.visualPreferences
+          ? {
+              ...(prep.input.visualPreferences || {}),
+              ...(rawBriefInput.visualPreferences || {}),
+            }
+          : undefined,
+      availableAssets: mergedAvailableAssets.length > 0 ? mergedAvailableAssets : undefined,
+      projectId: rawBriefInput.projectId || job.projectId,
+    };
 
     // Step 1: Understanding brief
     if (steps.some((s) => s.key === 'understanding_brief' && s.status !== 'completed')) {
@@ -588,17 +999,6 @@ export class CreationJobRunner {
 
     // Step 2: Analyzing/mapping attachments (only if present in job steps)
     if (steps.some((s) => s.key === 'analyzing_attachments' && s.status !== 'completed')) {
-      const attachments: CreationChatAttachment[] = Array.isArray(payload.attachments) ? payload.attachments : [];
-      const prep = buildCreativeBriefFromChat({
-        projectId: job.projectId,
-        projectTitle: payload.projectTitle,
-        briefText: briefInput.brief,
-        attachments,
-        durationSec: briefInput.durationSec,
-        aspectRatio: briefInput.aspectRatio,
-        language: briefInput.language,
-      });
-
       steps = withStepPatch(steps, 'analyzing_attachments', (s) => ({
         ...s,
         status: 'running',
@@ -977,8 +1377,15 @@ export class CreationJobRunner {
     commitProgress: (patch: {
       steps?: CreationJobStep[];
       currentStepKey?: CreationJobStepKey | null;
+      progressPercent?: number;
       checkpoint?: Record<string, any>;
     }) => Promise<CreationProductionJobRecord | null>;
+    emitSessionEvent?: (
+      eventWithoutSeq: CreationSessionEventInput,
+      extraCheckpointPatch?: Record<string, any>,
+      options?: { bypassAbortGuard?: boolean }
+    ) => Promise<CreationSessionEvent | null>;
+    syncCheckpoint?: (cpPatch: Record<string, any>) => void;
     markTerminalReady?: () => Promise<void>;
   }) {
     const { job, signal, commitProgress } = params;
@@ -1217,6 +1624,10 @@ export class CreationJobRunner {
     // -------------------------------------------------------------------------
     // Engine Branch B: AI Creative Brain Production & Scene Compilation
     // -------------------------------------------------------------------------
+    if (payload.pipelineMode === 'progressive_live') {
+      return CreationJobRunner.executeProgressiveLiveProduction(params);
+    }
+
     const blocksSnapshot = (await readProjectBlocksRawSql(job.projectId)) || {};
     let plan: CreativeProductionPlan | null = payload.plan || null;
     if (!plan) {
@@ -1643,6 +2054,1207 @@ export class CreationJobRunner {
         voiceoversGenerated: resolutionReport.summary?.voiceoversGenerated || 0,
         sfxBound: resolutionReport.summary?.sfxBound || 0,
         costAccounting: combinedCostAccounting,
+      },
+    });
+    if (completedJob) broadcastJobUpdate(completedJob);
+  }
+
+  private static async executeProgressiveLiveProduction(params: {
+    job: CreationProductionJobRecord;
+    steps: CreationJobStep[];
+    signal: AbortSignal;
+    commitProgress: (patch: {
+      steps?: CreationJobStep[];
+      currentStepKey?: CreationJobStepKey | null;
+      progressPercent?: number;
+      checkpoint?: Record<string, any>;
+    }) => Promise<CreationProductionJobRecord | null>;
+    emitSessionEvent?: (
+      eventWithoutSeq: CreationSessionEventInput,
+      extraCheckpointPatch?: Record<string, any>,
+      options?: { bypassAbortGuard?: boolean }
+    ) => Promise<CreationSessionEvent | null>;
+    syncCheckpoint?: (cpPatch: Record<string, any>) => void;
+    markTerminalReady?: () => Promise<void>;
+  }) {
+    const { job, signal, commitProgress } = params;
+    const payload = job.inputPayload || {};
+    const uiLocale: 'ar' | 'en' = payload.uiLocale === 'en' ? 'en' : 'ar';
+    const generationSessionId = String(
+      job.checkpoint?.generationSessionId || payload.generationSessionId || job.id
+    );
+    const sessionStartedAtMs = Date.now();
+    const blocksSnapshot = (await readProjectBlocksRawSql(job.projectId)) || {};
+
+    let steps: CreationJobStep[] = [...params.steps];
+    if (!steps.some((s) => s.key === 'understanding_brief') && !(payload.plan || job.checkpoint?.completedPlan)) {
+      steps = buildInitialJobSteps('video_production', {
+        engine: 'creative_brain',
+        pipelineMode: 'progressive_live',
+        hasAttachments: Boolean(payload.attachments?.length),
+        plan: null,
+        briefInput: payload.briefInput || null,
+        includeStockMedia: payload.includeStockMedia,
+        includeSfx: payload.includeSfx,
+        generateVoiceover: payload.generateVoiceover,
+      });
+    }
+
+    let ttfsMs: number | null = job.checkpoint?.telemetry?.ttfsMs ?? null;
+    let ttfpMs: number | null = job.checkpoint?.telemetry?.ttfpMs ?? null;
+    let stage1CompletedMs = 0;
+    let stage2StartedMs = 0;
+    let stage2CompletedMs = 0;
+    let stage3CompletedMs = 0;
+
+    let completedPlan: CreativeProductionPlan | null =
+      payload.plan || job.checkpoint?.completedPlan || null;
+    let analysisCostAccounting: JobCostAccounting | null =
+      job.checkpoint?.completedAnalysisCostAccounting || null;
+    const compiledScenesById: Record<string, CompiledSceneResult> = {
+      ...(job.checkpoint?.compiledScenes || {}),
+    };
+    const sceneStatuses: Record<string, SceneSlotStatus> = {
+      ...(job.checkpoint?.sceneStatuses || {}),
+    };
+    let latestCreativeCheckpoint: any = job.checkpoint?.creativeBrainCheckpoint || null;
+    let activeAssetCtx: AssetResolutionContext | null = null;
+
+    const emitEvent = async (
+      type: CreationSessionEvent['type'],
+      eventPayload: Record<string, any>,
+      extra?: {
+        sceneId?: string;
+        requirementId?: string;
+        checkpointPatch?: Record<string, any>;
+        bypassAbortGuard?: boolean;
+      }
+    ) => {
+      if (params.emitSessionEvent) {
+        return params.emitSessionEvent(
+          {
+            generationSessionId,
+            jobId: job.id,
+            projectId: job.projectId,
+            type,
+            ...(extra?.sceneId ? { sceneId: extra.sceneId } : {}),
+            ...(extra?.requirementId ? { requirementId: extra.requirementId } : {}),
+            payload: eventPayload,
+          },
+          extra?.checkpointPatch,
+          extra?.bypassAbortGuard ? { bypassAbortGuard: true } : undefined
+        );
+      }
+      const res = await appendCreationJobSessionEventAtomic(
+        job.id,
+        {
+          generationSessionId,
+          jobId: job.id,
+          projectId: job.projectId,
+          type,
+          ...(extra?.sceneId ? { sceneId: extra.sceneId } : {}),
+          ...(extra?.requirementId ? { requirementId: extra.requirementId } : {}),
+          payload: eventPayload,
+        },
+        WORKER_ID,
+        extra?.checkpointPatch
+      );
+      if (res) {
+        creationJobEvents.emit(`job_event:${job.id}`, res.event);
+        broadcastJobUpdate(res.job);
+        return res.event;
+      }
+      return null;
+    };
+
+    const buildTelemetrySnapshot = (
+      combinedCostAcc?: JobCostAccounting,
+      ctx?: AssetResolutionContext | null
+    ): SessionPerformanceTelemetry => {
+      const seenFreshStockQueries = new Set<string>();
+      let duplicateStockQueries = 0;
+      const allVisualDecisions = ctx
+        ? buildAssetCheckpointFromContext(ctx).visualDecisions
+        : (job.checkpoint?.assetResolutionCheckpoint?.visualDecisions as VisualAssetProvenance[] | undefined) || [];
+      for (const vd of allVisualDecisions) {
+        if (vd.reusedFromS3 || vd.decision !== 'pixabay_stock_to_s3') continue;
+        for (const q of vd.queriesSearched || []) {
+          const norm = q.trim().toLowerCase();
+          if (!norm) continue;
+          if (seenFreshStockQueries.has(norm)) {
+            duplicateStockQueries += 1;
+          } else {
+            seenFreshStockQueries.add(norm);
+          }
+        }
+      }
+      const snap = ctx ? buildAssetCheckpointFromContext(ctx) : job.checkpoint?.assetResolutionCheckpoint;
+      const reusedVisuals = (snap?.visualDecisions || []).filter((v: any) => Boolean(v?.reusedFromS3)).length;
+      const reusedVos = (snap?.voiceoverResolutions || []).filter((v: any) => Boolean(v?.reusedFromS3)).length;
+      const reusedSfx = (snap?.sfxResolutions || []).filter((s: any) => Boolean(s?.reusedFromS3)).length;
+      const cooldownHits = (ctx?.warnings || []).filter((w) => w.toLowerCase().includes('cooldown')).length;
+
+      return {
+        ...createEmptySessionTelemetry(generationSessionId, sessionStartedAtMs),
+        ttfsMs,
+        ttfpMs,
+        totalElapsedMs: Date.now() - sessionStartedAtMs,
+        stageLatenciesMs: {
+          ...(stage1CompletedMs > 0 ? { stage1Ms: stage1CompletedMs } : {}),
+          ...(stage2CompletedMs > 0 && stage2StartedMs > 0
+            ? { stage2Ms: stage2CompletedMs - stage2StartedMs }
+            : {}),
+          ...(stage3CompletedMs > 0 && stage1CompletedMs > 0
+            ? { stage3AssetsAndCompileMs: stage3CompletedMs - stage1CompletedMs }
+            : {}),
+        },
+        duplicateStockQueries,
+        duplicateVisionAudits: 0,
+        cacheHits: {
+          planCacheHit: Boolean(analysisCostAccounting?.deepseek?.planCacheHit),
+          s3AssetsReused: reusedVisuals + reusedVos + reusedSfx + (ctx?.musicCacheHit ? 1 : 0),
+          sfxCooldownFastPaths: cooldownHits,
+        },
+        ...(combinedCostAcc ? { costAccounting: combinedCostAcc } : {}),
+      };
+    };
+
+    const assertNotCancelled = async () => {
+      if (signal.aborted || (await isCreationJobCancellationRequested(job.id))) {
+        throw new Error('JOB_CANCELLED');
+      }
+    };
+
+    const yieldPausedCleanly = async (
+      activePlan: CreativeProductionPlan | null,
+      ctx: AssetResolutionContext | null
+    ): Promise<never> => {
+      // Cooperative pause: any already-started paid HTTP request settled cleanly before reaching this boundary.
+      const assetCp = ctx
+        ? buildAssetCheckpointFromContext(ctx)
+        : job.checkpoint?.assetResolutionCheckpoint;
+      const pausePatch: Record<string, any> = {
+        generationSessionId,
+        compiledScenes: { ...compiledScenesById },
+        sceneStatuses: { ...sceneStatuses },
+        sceneReadinessBySceneId: ctx
+          ? { ...ctx.sceneReadinessBySceneId }
+          : job.checkpoint?.sceneReadinessBySceneId || {},
+        ...(activePlan ? { completedPlan: activePlan } : {}),
+        ...(latestCreativeCheckpoint ? { creativeBrainCheckpoint: latestCreativeCheckpoint } : {}),
+        ...(assetCp ? { assetResolutionCheckpoint: assetCp } : {}),
+        ...(analysisCostAccounting ? { completedAnalysisCostAccounting: analysisCostAccounting } : {}),
+        telemetry: buildTelemetrySnapshot(analysisCostAccounting || undefined, ctx),
+      };
+      params.syncCheckpoint?.(pausePatch);
+      await finalizePausedCreationJob(job.id, WORKER_ID, pausePatch);
+      throw new JobPausedInterrupt();
+    };
+
+    const attachments: CreationChatAttachment[] = Array.isArray(payload.attachments)
+      ? payload.attachments
+      : [];
+    const userMusic = extractUserMusicAttachment(attachments);
+    const effectiveVoiceSettings =
+      payload.voiceSettings || blocksSnapshot?.aiMetadata?.voiceSettings || undefined;
+
+    const requestedDurationSec = Math.max(
+      5,
+      Number(
+        payload.requestedDurationSec ??
+          payload.briefInput?.durationSec ??
+          completedPlan?.requestedDurationSec ??
+          blocksSnapshot?.aiMetadata?.creationChat?.activeBrief?.durationSec ??
+          completedPlan?.totalDurationSec
+      ) || 30
+    );
+
+    const buildAssetOptions = (resumeAssetCp?: any) => ({
+      projectId: job.projectId,
+      requestedDurationSec,
+      includeStockMedia: payload.includeStockMedia !== false,
+      includeSfx: payload.includeSfx !== false,
+      generateVoiceover: payload.generateVoiceover !== false,
+      adjustDurationToVoiceover: true,
+      voiceId: effectiveVoiceSettings?.defaultVoiceId,
+      voiceName: effectiveVoiceSettings?.defaultVoiceName,
+      voicePublicOwnerId: effectiveVoiceSettings?.defaultPublicOwnerId,
+      narrationControls: effectiveVoiceSettings?.narrationControls,
+      perSceneVoiceOverrides: effectiveVoiceSettings?.perSceneOverrides,
+      userMusicUrl: userMusic?.url,
+      userMusicTitle: userMusic?.name,
+      userMusicDurationSec: userMusic?.durationSec,
+      existingResolvedAssets: payload.existingResolvedAssets || undefined,
+      ...(payload.providers ? { providers: payload.providers } : {}),
+      signal,
+      resumeCheckpoint: resumeAssetCp,
+      onAssetEvent: async (ev: AssetResolutionEvent) => {
+        if (ev.type === 'asset_resolution_started') {
+          sceneStatuses[ev.sceneId] = 'ASSET_PENDING';
+          await emitEvent(
+            'asset_resolution_started',
+            {
+              sceneNumber: ev.sceneNumber,
+              assetKind: ev.assetKind,
+              required: ev.required,
+              tier: ev.tier,
+            },
+            { sceneId: ev.sceneId, requirementId: ev.requirementId }
+          );
+          return;
+        }
+        if (ev.type === 'asset_resolved') {
+          const patch = mapAssetEventToSlotPatch(ev, generationSessionId);
+          if (patch && compiledScenesById[ev.sceneId]) {
+            compiledScenesById[ev.sceneId] = SceneCompiler.patchSceneResolvedAsset(
+              compiledScenesById[ev.sceneId],
+              patch
+            );
+          }
+          await emitEvent(
+            'asset_resolved',
+            {
+              sceneNumber: ev.sceneNumber,
+              required: ev.required,
+              patchKind: patch?.kind,
+              assetKind:
+                patch?.kind === 'sfx'
+                  ? 'sfx'
+                  : patch?.kind === 'voiceover'
+                    ? 'voiceover'
+                    : (ev.provenance as { assetKind?: string } | undefined)?.assetKind,
+              provider: ev.provider,
+              asset: ev.asset,
+              provenance: ev.provenance,
+            },
+            { sceneId: ev.sceneId, requirementId: ev.requirementId }
+          );
+          return;
+        }
+        if (ev.type === 'asset_rejected') {
+          await emitEvent(
+            'asset_rejected',
+            {
+              sceneNumber: ev.sceneNumber,
+              required: ev.required,
+              candidateId: ev.candidateId,
+              reason: ev.reason,
+              hardBlockers: ev.hardBlockers,
+              willRetry: ev.willRetry,
+            },
+            { sceneId: ev.sceneId, requirementId: ev.requirementId }
+          );
+          return;
+        }
+        if (ev.type === 'scene_updated') {
+          sceneStatuses[ev.sceneId] =
+            ev.unresolvedRequiredCount === 0 ? 'PREVIEWABLE' : 'ASSET_PENDING';
+          await emitEvent(
+            'scene_updated',
+            {
+              sceneNumber: ev.sceneNumber,
+              patchKind: ev.patchKind,
+              unresolvedRequiredCount: ev.unresolvedRequiredCount,
+              unresolvedOptionalCount: ev.unresolvedOptionalCount,
+              compiledScene: compiledScenesById[ev.sceneId],
+            },
+            {
+              sceneId: ev.sceneId,
+              checkpointPatch: {
+                compiledScenes: { ...compiledScenesById },
+                sceneStatuses: { ...sceneStatuses },
+              },
+            }
+          );
+          return;
+        }
+        if (ev.type === 'scene_ready') {
+          const mappedStatus = mapReadinessToSceneStatus(ev.status);
+          sceneStatuses[ev.sceneId] = mappedStatus;
+          const assetCpSnap = activeAssetCtx
+            ? buildAssetCheckpointFromContext(activeAssetCtx)
+            : undefined;
+          await emitEvent(
+            'scene_ready',
+            {
+              sceneNumber: ev.sceneNumber,
+              status: mappedStatus,
+              readinessStatus: ev.status,
+              unresolvedRequiredIds: ev.unresolvedRequiredIds,
+              degradedOptionalIds: ev.degradedOptionalIds,
+              summary: ev.summary,
+              compiledScene: compiledScenesById[ev.sceneId],
+            },
+            {
+              sceneId: ev.sceneId,
+              checkpointPatch: {
+                compiledScenes: { ...compiledScenesById },
+                sceneStatuses: { ...sceneStatuses },
+                ...(assetCpSnap ? { assetResolutionCheckpoint: assetCpSnap } : {}),
+                ...(activeAssetCtx
+                  ? { sceneReadinessBySceneId: { ...activeAssetCtx.sceneReadinessBySceneId } }
+                  : {}),
+              },
+            }
+          );
+        }
+      },
+    });
+
+    const retryScope = job.checkpoint?.retryScope as
+      | { scope?: 'scene' | 'asset' | 'full'; sceneId?: string; requirementId?: string }
+      | undefined;
+
+    await emitEvent('generation_started', {
+      pipelineMode: 'progressive_live',
+      generationSessionId,
+      resumed: Boolean(completedPlan || latestCreativeCheckpoint),
+      ...(retryScope ? { retryScope } : {}),
+    });
+
+    await assertNotCancelled();
+    if (await isCreationJobPauseRequested(job.id).catch(() => false)) {
+      await yieldPausedCleanly(completedPlan, activeAssetCtx);
+    }
+
+    // -------------------------------------------------------------------------
+    // Path 1: Scoped single-scene / single-asset retry without re-running Stage 1/2 or healthy scenes
+    // -------------------------------------------------------------------------
+    if (
+      completedPlan &&
+      retryScope &&
+      (retryScope.scope === 'scene' || retryScope.scope === 'asset') &&
+      retryScope.sceneId
+    ) {
+      const targetScene = (completedPlan.scenes || []).find((s) => s.sceneId === retryScope.sceneId);
+      if (!targetScene) {
+        throw new Error(`Retry scene "${retryScope.sceneId}" not found in checkpointed plan.`);
+      }
+
+      if (!compiledScenesById[targetScene.sceneId]) {
+        const sceneIdx = Math.max(0, targetScene.sceneNumber - 1);
+        compiledScenesById[targetScene.sceneId] = SceneCompiler.compileProvisionalScene(
+          completedPlan,
+          targetScene,
+          {
+            sceneIndex: sceneIdx,
+            expectedSceneCount: completedPlan.scenes.length,
+            generationSessionId,
+            aiSourceRevision: 1,
+            provisional: true,
+            isFinalScene: sceneIdx === completedPlan.scenes.length - 1,
+          }
+        );
+      }
+
+      const opts = buildAssetOptions(job.checkpoint?.assetResolutionCheckpoint || null);
+      const ctx = CreativeAssetIntelligenceService.createAssetResolutionContext(completedPlan, opts);
+      activeAssetCtx = ctx;
+
+      if (retryScope.scope === 'asset' && retryScope.requirementId) {
+        await CreativeAssetIntelligenceService.retrySingleAssetRequirement(
+          completedPlan,
+          retryScope.sceneId,
+          retryScope.requirementId,
+          ctx,
+          opts
+        );
+      } else {
+        ctx.alreadyDoneScenes.delete(targetScene.sceneNumber);
+        await CreativeAssetIntelligenceService.resolveSingleSceneAssets(
+          completedPlan,
+          targetScene,
+          ctx,
+          opts
+        );
+      }
+      ctx.alreadyDoneScenes.add(targetScene.sceneNumber);
+
+      for (const sc of completedPlan.scenes || []) {
+        if (sc.sceneNumber !== targetScene.sceneNumber && !ctx.alreadyDoneScenes.has(sc.sceneNumber)) {
+          ctx.alreadyDoneScenes.add(sc.sceneNumber);
+        }
+      }
+    } else {
+      // -----------------------------------------------------------------------
+      // Path 2: Fresh or Paused-Resumed Full Progressive Generation
+      // -----------------------------------------------------------------------
+      const rawBriefInput: CreativeBriefInput | undefined =
+        payload.briefInput ||
+        blocksSnapshot?.aiMetadata?.creationChat?.activeBrief ||
+        undefined;
+
+      if (!completedPlan && !rawBriefInput?.brief) {
+        throw new Error('Missing CreativeBriefInput or CreativeProductionPlan for progressive job.');
+      }
+
+      // Maintain incremental provisional plan stub for concurrent provisional scene compilation & asset queue
+      const macroForStub = latestCreativeCheckpoint?.macro || null;
+      let planStub: CreativeProductionPlan | null = completedPlan
+        ? { ...completedPlan }
+        : macroForStub
+          ? {
+              schemaVersion: '1.0.0',
+              planId: latestCreativeCheckpoint.planId || `plan_${job.id}`,
+              createdAt: nowIso(),
+              title: macroForStub.title || payload.projectTitle || 'Untitled Video',
+              logline: macroForStub.logline || '',
+              briefSummary: rawBriefInput?.brief || '',
+              language:
+                macroForStub.language ||
+                (rawBriefInput?.language === 'en' ? 'en' : 'ar'),
+              textDirection:
+                (macroForStub.language || rawBriefInput?.language) === 'en' ? 'ltr' : 'rtl',
+              platform: rawBriefInput?.platform || 'youtube',
+              aspectRatio: rawBriefInput?.aspectRatio || '16:9',
+              resolution:
+                (rawBriefInput?.aspectRatio || '16:9') === '9:16'
+                  ? { width: 1080, height: 1920, fps: 30 }
+                  : (rawBriefInput?.aspectRatio || '16:9') === '1:1'
+                    ? { width: 1080, height: 1080, fps: 30 }
+                    : { width: 1920, height: 1080, fps: 30 },
+              requestedDurationSec,
+              totalDurationSec: Number(latestCreativeCheckpoint.timeCursor) || requestedDurationSec,
+              modelAttribution: {
+                provider: 'deepinfra',
+                model: resolveCreativeBrainModel(),
+                requestedModel: resolveCreativeBrainModel(),
+                returnedModel: resolveCreativeBrainModel(),
+                latencyMs: 0,
+                attempts: 1,
+              },
+              creativeDirection: macroForStub.creativeDirection,
+              storyboard: macroForStub.storyboard,
+              scenes: Array.isArray(latestCreativeCheckpoint.expandedScenes)
+                ? [...latestCreativeCheckpoint.expandedScenes]
+                : [],
+              audioDirection: macroForStub.audioDirection,
+              downstreamIntegrationPath: {
+                engine: 'remotion_direct',
+                motionEngine: 'AIMotionDirectorEngine',
+                compiler: 'SceneCompiler',
+              } as any,
+            }
+          : null;
+
+      const pendingAssetQueue: Array<{ scene: CreativeScenePlan; sceneIndex: number }> = [];
+      const enqueuedSceneNumbers = new Set<number>();
+      let activeWorkerCount = 0;
+      let pauseTriggered = false;
+      let workerFatalError: unknown = null;
+      let drainResolvers: Array<() => void> = [];
+
+      const baseOpts = buildAssetOptions(job.checkpoint?.assetResolutionCheckpoint || null);
+      const ensureAssetContext = (): AssetResolutionContext => {
+        if (activeAssetCtx) return activeAssetCtx;
+        const seedPlan = planStub || completedPlan;
+        if (!seedPlan) {
+          throw new Error('Cannot initialize AssetResolutionContext before storyboard is ready.');
+        }
+        activeAssetCtx = CreativeAssetIntelligenceService.createAssetResolutionContext(
+          seedPlan,
+          baseOpts
+        );
+        return activeAssetCtx;
+      };
+
+      const checkNotifyDrain = () => {
+        if (activeWorkerCount === 0 && (pendingAssetQueue.length === 0 || pauseTriggered)) {
+          const resolvers = drainResolvers;
+          drainResolvers = [];
+          for (const r of resolvers) r();
+        }
+      };
+
+      const ASSET_CONCURRENCY = 2;
+      const pumpAssetWorkers = () => {
+        if (workerFatalError || pauseTriggered || signal.aborted) {
+          checkNotifyDrain();
+          return;
+        }
+        const ctx = ensureAssetContext();
+        while (
+          !pauseTriggered &&
+          !signal.aborted &&
+          !workerFatalError &&
+          activeWorkerCount < ASSET_CONCURRENCY &&
+          pendingAssetQueue.length > 0
+        ) {
+          const item = pendingAssetQueue.shift()!;
+          if (ctx.alreadyDoneScenes.has(item.scene.sceneNumber)) {
+            continue;
+          }
+          activeWorkerCount += 1;
+          void (async () => {
+            try {
+              if (await isCreationJobPauseRequested(job.id).catch(() => false)) {
+                pauseTriggered = true;
+                pendingAssetQueue.unshift(item);
+                return;
+              }
+              await assertNotCancelled();
+              const currentPlan = completedPlan || planStub!;
+              await CreativeAssetIntelligenceService.resolveSingleSceneAssets(
+                currentPlan,
+                item.scene,
+                ctx,
+                baseOpts
+              );
+              ctx.alreadyDoneScenes.add(item.scene.sceneNumber);
+            } catch (err) {
+              if (!workerFatalError) {
+                workerFatalError = err;
+              }
+            } finally {
+              activeWorkerCount -= 1;
+              pumpAssetWorkers();
+            }
+          })();
+        }
+        checkNotifyDrain();
+      };
+
+      const enqueueSceneForAssets = (scene: CreativeScenePlan, sceneIndex: number) => {
+        if (enqueuedSceneNumbers.has(scene.sceneNumber)) return;
+        enqueuedSceneNumbers.add(scene.sceneNumber);
+        pendingAssetQueue.push({ scene, sceneIndex });
+        pumpAssetWorkers();
+      };
+
+      const waitForAssetQueueDrain = async () => {
+        pumpAssetWorkers();
+        if (activeWorkerCount === 0 && (pendingAssetQueue.length === 0 || pauseTriggered)) {
+          return;
+        }
+        await new Promise<void>((resolve) => {
+          drainResolvers.push(resolve);
+        });
+      };
+
+      const processedSceneNumSet = new Set<number>(
+        Array.isArray(job.checkpoint?.assetResolutionCheckpoint?.processedSceneNumbers)
+          ? job.checkpoint.assetResolutionCheckpoint.processedSceneNumbers
+          : []
+      );
+
+      const enqueueCompiledSceneMaterialization = async (
+        scene: CreativeScenePlan,
+        sceneIndex: number,
+        totalScenes: number
+      ) => {
+        if (planStub) {
+          const withoutDup = (planStub.scenes || []).filter((s) => s.sceneId !== scene.sceneId);
+          planStub.scenes = [...withoutDup, scene].sort((a, b) => a.sceneNumber - b.sceneNumber);
+        }
+        if (compiledScenesById[scene.sceneId] && processedSceneNumSet.has(scene.sceneNumber)) {
+          enqueuedSceneNumbers.add(scene.sceneNumber);
+          return;
+        }
+        sceneStatuses[scene.sceneId] = 'COMPOSING';
+        const compiledScene =
+          compiledScenesById[scene.sceneId] ||
+          SceneCompiler.compileProvisionalScene(planStub || completedPlan!, scene, {
+            sceneIndex,
+            expectedSceneCount: totalScenes,
+            generationSessionId,
+            aiSourceRevision: 1,
+            provisional: true,
+            isFinalScene: sceneIndex === totalScenes - 1,
+          });
+        compiledScenesById[scene.sceneId] = compiledScene;
+        sceneStatuses[scene.sceneId] = 'ASSET_PENDING';
+        if (ttfpMs === null) {
+          ttfpMs = Date.now() - sessionStartedAtMs;
+        }
+        await emitEvent(
+          'scene_materialized',
+          {
+            sceneNumber: scene.sceneNumber,
+            sceneIndex,
+            totalScenes,
+            compiledScene,
+          },
+          {
+            sceneId: scene.sceneId,
+            checkpointPatch: {
+              compiledScenes: { ...compiledScenesById },
+              sceneStatuses: { ...sceneStatuses },
+              telemetry: buildTelemetrySnapshot(analysisCostAccounting || undefined, activeAssetCtx),
+            },
+          }
+        );
+        enqueueSceneForAssets(scene, sceneIndex);
+      };
+
+      // If resuming cleanly from an already-completed or partial checkpoint, materialize any ready scenes first
+      if (completedPlan) {
+        const scenes = completedPlan.scenes || [];
+        for (let i = 0; i < scenes.length; i++) {
+          await enqueueCompiledSceneMaterialization(scenes[i], i, scenes.length);
+        }
+      } else {
+        if (latestCreativeCheckpoint?.expandedScenes?.length && planStub) {
+          const total =
+            latestCreativeCheckpoint.timedBeats?.length ||
+            latestCreativeCheckpoint.expandedScenes.length;
+          for (const sc of latestCreativeCheckpoint.expandedScenes as CreativeScenePlan[]) {
+            await enqueueCompiledSceneMaterialization(
+              sc,
+              Math.max(0, sc.sceneNumber - 1),
+              total
+            );
+          }
+        }
+
+        // Prepare CreativeBriefInput cleanly using the same chat/attachment helper as analysis jobs
+        const prep = buildCreativeBriefFromChat({
+          projectId: job.projectId,
+          projectTitle: payload.projectTitle,
+          briefText: rawBriefInput!.brief,
+          attachments,
+          durationSec: rawBriefInput!.durationSec ?? requestedDurationSec,
+          aspectRatio: rawBriefInput!.aspectRatio || payload.aspectRatio,
+          language: rawBriefInput!.language,
+          targetAudience: rawBriefInput!.targetAudience,
+          videoPurpose:
+            rawBriefInput!.creativeIntent || payload.creativeIntent || rawBriefInput!.videoPurpose,
+          brandName: rawBriefInput!.brandIdentity?.brandName,
+          primaryColor: rawBriefInput!.brandIdentity?.primaryColor,
+          accentColor: rawBriefInput!.brandIdentity?.accentColor,
+        });
+        const briefInput: CreativeBriefInput = {
+          ...prep.input,
+          ...rawBriefInput!,
+          aspectRatio:
+            rawBriefInput!.aspectRatio || payload.aspectRatio || prep.input.aspectRatio || '16:9',
+          availableAssets:
+            rawBriefInput!.availableAssets || prep.input.availableAssets,
+        };
+
+        const tsStart = nowIso();
+        steps = withStepPatch(steps, 'understanding_brief', (s) => ({
+          ...s,
+          status: 'running',
+          startedAt: tsStart,
+          progressPercent: 40,
+        }));
+        await commitProgress({ steps, currentStepKey: 'understanding_brief' });
+
+        // Local abort controller separates cooperative pause from user cancel so settled batches survive pause cleanly
+        const stageAbortController = new AbortController();
+        const onParentAbort = () => stageAbortController.abort();
+        signal.addEventListener('abort', onParentAbort, { once: true });
+
+        try {
+          const planResult = await CreativeBrainService.generateProductionPlan(briefInput, {
+            generationSessionId,
+            modelOverride: resolveCreativeBrainModel(),
+            provider: payload.llmProvider,
+            signal: stageAbortController.signal,
+            resumeCheckpoint: latestCreativeCheckpoint,
+            onProgressiveEvent: async (ev) => {
+              const evTs = nowIso();
+              if (ev.type === 'brief_analyzed') {
+                steps = withStepPatch(steps, 'understanding_brief', (s) => ({
+                  ...s,
+                  status: 'completed',
+                  startedAt: s.startedAt || evTs,
+                  endedAt: evTs,
+                  progressPercent: 100,
+                }));
+                steps = withStepPatch(steps, 'building_creative_vision', (s) => ({
+                  ...s,
+                  status: 'completed',
+                  startedAt: s.startedAt || evTs,
+                  endedAt: evTs,
+                  progressPercent: 100,
+                }));
+                steps = withStepPatch(steps, 'designing_storyboard', (s) => ({
+                  ...s,
+                  status: 'running',
+                  startedAt: s.startedAt || evTs,
+                  progressPercent: 25,
+                }));
+                await emitEvent('brief_analyzed', {
+                  title: ev.title,
+                  logline: ev.logline,
+                  aspectRatio: ev.aspectRatio,
+                  language: ev.language,
+                  totalDurationSec: ev.totalDurationSec,
+                  requiresVoiceover: ev.requiresVoiceover,
+                  creativeDirection: ev.creativeDirection,
+                });
+                return;
+              }
+
+              if (ev.type === 'storyboard_ready') {
+                stage1CompletedMs = Date.now() - sessionStartedAtMs;
+                ttfsMs = stage1CompletedMs;
+                stage2StartedMs = Date.now();
+                const ar = briefInput.aspectRatio || '16:9';
+                planStub = {
+                  schemaVersion: '1.0.0',
+                  planId: ev.planId,
+                  createdAt: evTs,
+                  title: ev.macro.title,
+                  logline: ev.macro.logline,
+                  briefSummary: briefInput.brief,
+                  language:
+                    ev.macro.language || (briefInput.language === 'en' ? 'en' : 'ar'),
+                  textDirection:
+                    (ev.macro.language || briefInput.language) === 'en' ? 'ltr' : 'rtl',
+                  platform: briefInput.platform || 'youtube',
+                  aspectRatio: ar,
+                  resolution:
+                    ar === '9:16'
+                      ? { width: 1080, height: 1920, fps: 30 }
+                      : ar === '1:1'
+                        ? { width: 1080, height: 1080, fps: 30 }
+                        : { width: 1920, height: 1080, fps: 30 },
+                  requestedDurationSec,
+                  totalDurationSec: ev.timedBeats.reduce((sum, b) => sum + b.durationSec, 0),
+                  modelAttribution: {
+                    provider: 'deepinfra',
+                    model: resolveCreativeBrainModel(),
+                    requestedModel: resolveCreativeBrainModel(),
+                    returnedModel: resolveCreativeBrainModel(),
+                    latencyMs: stage1CompletedMs,
+                    attempts: 1,
+                  },
+                  creativeDirection: ev.macro.creativeDirection,
+                  storyboard: ev.macro.storyboard,
+                  scenes: [],
+                  audioDirection: ev.macro.audioDirection,
+                  downstreamIntegrationPath: {
+                    engine: 'remotion_direct',
+                    motionEngine: 'AIMotionDirectorEngine',
+                    compiler: 'SceneCompiler',
+                  } as any,
+                };
+                for (const beat of ev.timedBeats) {
+                  const sid =
+                    (beat as { sceneId?: string }).sceneId ||
+                    `scene_${String(beat.sceneNumber).padStart(2, '0')}`;
+                  sceneStatuses[sid] = 'PLANNED';
+                }
+                if (!latestCreativeCheckpoint) {
+                  latestCreativeCheckpoint = {
+                    macro: ev.macro,
+                    timedBeats: ev.timedBeats,
+                    timeCursor: ev.timedBeats.reduce((sum, b) => sum + b.durationSec, 0),
+                    expandedScenes: [],
+                    acc: {
+                      promptTokens: 0,
+                      completionTokens: 0,
+                      reasoningTokens: 0,
+                      promptCacheHitTokens: 0,
+                      promptCacheMissTokens: 0,
+                      totalTokens: 0,
+                      providerCalls: 1,
+                      retryCount: 0,
+                      latencyMs: stage1CompletedMs,
+                      costUsd: 0,
+                    },
+                  };
+                  params.syncCheckpoint?.({ creativeBrainCheckpoint: latestCreativeCheckpoint });
+                }
+                await emitEvent(
+                  'storyboard_ready',
+                  {
+                    planId: ev.planId,
+                    macro: ev.macro,
+                    timedBeats: ev.timedBeats,
+                    requiresVoiceover: ev.requiresVoiceover,
+                    provisionalContract: ev.provisionalContract,
+                  },
+                  {
+                    checkpointPatch: {
+                      sceneStatuses: { ...sceneStatuses },
+                      telemetry: buildTelemetrySnapshot(),
+                    },
+                  }
+                );
+                await emitEvent(
+                  'scene_slots_created',
+                  {
+                    planId: ev.planId,
+                    slots: ev.timedBeats.map((b) => ({
+                      sceneId:
+                        (b as { sceneId?: string }).sceneId ||
+                        `scene_${String(b.sceneNumber).padStart(2, '0')}`,
+                      sceneNumber: b.sceneNumber,
+                      durationSec: b.durationSec,
+                      startTimeSec: b.startTimeSec,
+                      endTimeSec: b.endTimeSec,
+                      status: 'PLANNED',
+                    })),
+                  },
+                  { checkpointPatch: { sceneStatuses: { ...sceneStatuses } } }
+                );
+                if (await isCreationJobPauseRequested(job.id).catch(() => false)) {
+                  pauseTriggered = true;
+                  stageAbortController.abort();
+                }
+                return;
+              }
+
+              if (ev.type === 'scene_planning_started') {
+                await emitEvent('scene_planning_started', {
+                  batchIndex: ev.batchIndex,
+                  sceneNumbers: ev.sceneNumbers,
+                  sceneIds: ev.sceneIds,
+                });
+                return;
+              }
+
+              if (ev.type === 'scene_plan_ready') {
+                if (latestCreativeCheckpoint) {
+                  const prevExpanded = Array.isArray(latestCreativeCheckpoint.expandedScenes)
+                    ? latestCreativeCheckpoint.expandedScenes
+                    : [];
+                  latestCreativeCheckpoint = {
+                    ...latestCreativeCheckpoint,
+                    expandedScenes: [
+                      ...prevExpanded.filter((s: CreativeScenePlan) => s.sceneId !== ev.scene.sceneId),
+                      ev.scene,
+                    ].sort((a: CreativeScenePlan, b: CreativeScenePlan) => a.sceneNumber - b.sceneNumber),
+                  };
+                }
+                await emitEvent(
+                  'scene_plan_ready',
+                  {
+                    sceneNumber: ev.scene.sceneNumber,
+                    sceneIndex: ev.sceneIndex,
+                    totalScenes: ev.totalScenes,
+                    batchIndex: ev.batchIndex,
+                    scene: ev.scene,
+                  },
+                  { sceneId: ev.scene.sceneId }
+                );
+                await enqueueCompiledSceneMaterialization(
+                  ev.scene,
+                  ev.sceneIndex,
+                  ev.totalScenes
+                );
+                return;
+              }
+
+              if (ev.type === 'scene_batch_ready') {
+                if (await isCreationJobPauseRequested(job.id).catch(() => false)) {
+                  pauseTriggered = true;
+                  stageAbortController.abort();
+                }
+              }
+            },
+            onEvent: async (legacyEv) => {
+              if (legacyEv.checkpoint) {
+                latestCreativeCheckpoint = legacyEv.checkpoint;
+                params.syncCheckpoint?.({ creativeBrainCheckpoint: legacyEv.checkpoint });
+              }
+            },
+          });
+
+          stage2CompletedMs = Date.now();
+          completedPlan = planResult.plan;
+          const tStats = planResult.telemetry;
+          const pTok = tStats?.promptTokens || 0;
+          const cTok = tStats?.completionTokens || 0;
+          const totTok = tStats?.totalTokens || pTok + cTok;
+          const hitTok = tStats?.promptCacheHitTokens || 0;
+          const missTok = tStats?.promptCacheMissTokens ?? Math.max(0, pTok - hitTok);
+          const deepseekEst = calculateDeepSeekCost({
+            prompt_tokens: pTok,
+            completion_tokens: cTok,
+            total_tokens: totTok,
+            prompt_cache_hit_tokens: hitTok,
+            prompt_cache_miss_tokens: missTok,
+          });
+          const acc = createEmptyJobCostAccounting();
+          acc.deepseek = {
+            calls: tStats?.providerCalls || planResult.attempts || 1,
+            retries: tStats?.retryCount ?? Math.max(0, (planResult.attempts || 1) - 1),
+            promptTokens: pTok,
+            completionTokens: cTok,
+            reasoningTokens: tStats?.reasoningTokens || 0,
+            promptCacheHitTokens: hitTok,
+            promptCacheMissTokens: missTok,
+            totalTokens: totTok,
+            planCacheHit: false,
+            costUsd: deepseekEst.totalCost,
+          };
+          analysisCostAccounting = finalizeJobCostAccounting(acc);
+
+          const tsDonePlan = nowIso();
+          steps = withStepPatch(steps, 'designing_storyboard', (s) => ({
+            ...s,
+            status: 'completed',
+            startedAt: s.startedAt || tsDonePlan,
+            endedAt: tsDonePlan,
+            progressPercent: 100,
+          }));
+          await commitProgress({
+            steps,
+            currentStepKey: 'searching_visual_assets',
+            checkpoint: {
+              completedPlan,
+              completedAnalysisCostAccounting: analysisCostAccounting,
+            },
+          });
+
+          // Ensure any scene not yet queued is queued now
+          for (let i = 0; i < completedPlan.scenes.length; i++) {
+            const sc = completedPlan.scenes[i];
+            if (!enqueuedSceneNumbers.has(sc.sceneNumber)) {
+              await enqueueCompiledSceneMaterialization(sc, i, completedPlan.scenes.length);
+            }
+          }
+        } catch (stageErr) {
+          if (pauseTriggered && !signal.aborted) {
+            await waitForAssetQueueDrain();
+            await yieldPausedCleanly(completedPlan, activeAssetCtx);
+          }
+          throw stageErr;
+        } finally {
+          signal.removeEventListener('abort', onParentAbort);
+        }
+      }
+
+      await waitForAssetQueueDrain();
+      if (workerFatalError) {
+        throw workerFatalError;
+      }
+      if (pauseTriggered || (await isCreationJobPauseRequested(job.id).catch(() => false))) {
+        await yieldPausedCleanly(completedPlan, activeAssetCtx);
+      }
+    }
+
+    if (!completedPlan) {
+      throw new Error('Completed production plan unavailable after Stage 2.');
+    }
+
+    await assertNotCancelled();
+    if (await isCreationJobPauseRequested(job.id).catch(() => false)) {
+      await yieldPausedCleanly(completedPlan, activeAssetCtx);
+    }
+
+    // Build authoritative AssetResolutionCheckpoint from progressive context so resolveAndCompilePlan
+    // reuses 100% of already-resolved assets while completing music synthesis, duration fit,
+    // PreRenderSceneReviewer, TargetedSceneCorrector, and master document assembly.
+    const ctxRef = activeAssetCtx as AssetResolutionContext | null;
+    const mergedResumeCheckpoint = ctxRef
+      ? buildAssetCheckpointFromContext(ctxRef)
+      : job.checkpoint?.assetResolutionCheckpoint || null;
+
+    const finalCompileOpts = {
+      ...buildAssetOptions(mergedResumeCheckpoint),
+      ...(ctxRef && !payload.providers
+        ? {
+            providers: {
+              stockProvider: ctxRef.stockProvider,
+              imageProvider: ctxRef.deepInfraImage,
+              visionProvider: ctxRef.deepInfraVision,
+              sfxProvider: ctxRef.sfxProvider,
+              elevenLabs: ctxRef.elevenLabs,
+            },
+          }
+        : {}),
+    };
+
+    const { compiledProject, resolutionReport, assetState } =
+      await CreativeAssetIntelligenceService.resolveAndCompilePlan(
+        completedPlan,
+        finalCompileOpts
+      );
+
+    stage3CompletedMs = Date.now();
+    const combinedCostAccounting = mergeJobCostAccounting(
+      analysisCostAccounting,
+      resolutionReport?.costAccounting
+    );
+    const telemetrySnapshot = buildTelemetrySnapshot(combinedCostAccounting, ctxRef);
+
+    const qualityGate = compiledProject?.qualityGate || resolutionReport?.qualityGate;
+    const audioPassed = compiledProject?.audioAudit?.passed !== false;
+    const readyForDelivery =
+      (qualityGate ? qualityGate.readyForDelivery && qualityGate.passed : true) && audioPassed;
+
+    const finalCheckpointPatch = {
+      generationSessionId,
+      completedPlan,
+      ...(analysisCostAccounting ? { completedAnalysisCostAccounting: analysisCostAccounting } : {}),
+      compiledScenes: { ...compiledScenesById },
+      sceneStatuses: { ...sceneStatuses },
+      sceneReadinessBySceneId: resolutionReport?.sceneReadinessBySceneId || ctxRef?.sceneReadinessBySceneId || {},
+      completedProduction: { compiledProject, resolutionReport },
+      ...(assetState ? { assetState } : {}),
+      ...(mergedResumeCheckpoint ? { assetResolutionCheckpoint: mergedResumeCheckpoint } : {}),
+      failingSceneIds: qualityGate?.failingSceneIds || [],
+      recommendedRepairsByScene: qualityGate?.recommendedRepairsByScene || {},
+      unresolvedCriticalDefects: qualityGate?.unresolvedCriticalDefects || [],
+      retryScope: null,
+      telemetry: telemetrySnapshot,
+      sessionState: readyForDelivery ? 'completed' : 'failed',
+    };
+
+    await emitEvent('telemetry', { telemetry: telemetrySnapshot }, { checkpointPatch: finalCheckpointPatch });
+
+    const ts = nowIso();
+    if (!readyForDelivery) {
+      const failingNums = (qualityGate?.unresolvedCriticalDefects || [])
+        .map((d: any) => (d.sceneNumber > 0 ? `#${d.sceneNumber}` : null))
+        .filter(Boolean);
+      const uniqueNumsStr = Array.from(new Set(failingNums)).join(', ');
+      const friendlyBlockerMsg =
+        uiLocale === 'ar'
+          ? `توقّف تجهيز الفيديو النهائي لأن ${uniqueNumsStr ? `المشهد (${uniqueNumsStr})` : 'أحد المشاهد'} يحتوي على خلل بصري أو صوتي حرج لم يُعالج بعد. اضغط "إعادة المحاولة" لإصلاح المشهد المتأثر فقط دون إعادة إنشاء المشروع بالكامل.`
+          : `Final delivery was paused because ${uniqueNumsStr ? `scene(s) ${uniqueNumsStr}` : 'one or more scenes'} still has an unresolved critical quality defect. Retry to repair only the affected scene(s).`;
+
+      await CreationJobRunner.persistBlockedQualityResultToProject({
+        projectId: job.projectId,
+        jobId: job.id,
+        plan: completedPlan,
+        compiledProject,
+        costAccounting: combinedCostAccounting,
+        message: friendlyBlockerMsg,
+      });
+
+      await emitEvent(
+        'generation_failed',
+        {
+          errorCode: 'CRITICAL_VISUAL_DEFECT_UNRESOLVED',
+          errorMessage: friendlyBlockerMsg,
+          failingSceneIds: qualityGate?.failingSceneIds || [],
+          telemetry: telemetrySnapshot,
+        },
+        { checkpointPatch: finalCheckpointPatch }
+      );
+
+      steps = withStepPatch(steps, 'preparing_preview', (s) => ({
+        ...s,
+        status: 'failed',
+        endedAt: ts,
+        progressPercent: 95,
+        detailAr: friendlyBlockerMsg,
+        detailEn: friendlyBlockerMsg,
+      }));
+      const failedJob = await updateCreationJobProgress(job.id, {
+        status: 'failed',
+        currentStepKey: 'preparing_preview',
+        steps,
+        progressPercent: 95,
+        completedAt: ts,
+        expectedWorkerId: WORKER_ID,
+        errorCode: 'CRITICAL_VISUAL_DEFECT_UNRESOLVED',
+        errorMessage: friendlyBlockerMsg,
+        resultSummary: {
+          engine: 'creative_brain',
+          pipelineMode: 'progressive_live',
+          planId: completedPlan.planId,
+          sceneCount: compiledProject.scenes.length,
+          requestedDurationSec,
+          totalDurationSec: compiledProject.totalDurationSec,
+          qualityGatePassed: false,
+          readyForDelivery: false,
+          preRenderScore: qualityGate?.score ?? 0,
+          failingSceneIds: qualityGate?.failingSceneIds || [],
+          unresolvedCriticalDefects: qualityGate?.unresolvedCriticalDefects || [],
+          repairableSingleSceneOnly: true,
+          costAccounting: combinedCostAccounting,
+          telemetry: telemetrySnapshot,
+        },
+      });
+      if (failedJob) broadcastJobUpdate(failedJob);
+      return;
+    }
+
+    await params.markTerminalReady?.();
+    steps = steps.map((s) =>
+      s.status === 'completed'
+        ? s
+        : {
+            ...s,
+            status: 'completed',
+            progressPercent: 100,
+            startedAt: s.startedAt || ts,
+            endedAt: ts,
+          }
+    );
+
+    await CreationJobRunner.persistProductionResultToProject({
+      projectId: job.projectId,
+      jobId: job.id,
+      engine: 'creative_brain',
+      plan: completedPlan,
+      compiledProject,
+      resolutionReport,
+      costAccounting: combinedCostAccounting,
+      uiLocale,
+    });
+
+    const resolvedMusicObj: any =
+      assetState?.resolvedMusic ||
+      (() => {
+        const musicIt = (compiledProject.masterTimelineItems || []).find(
+          (it: any) => it.type === 'music' && (it.audioUrl || it.url)
+        );
+        return musicIt
+          ? {
+              url: musicIt.audioUrl || musicIt.url,
+              name: musicIt.name || 'Background Music',
+              content: musicIt.content || 'Background Music',
+              durationSec: musicIt.sourceDuration || musicIt.duration,
+              volume: musicIt.volume ?? 0.3,
+            }
+          : undefined;
+      })();
+
+    await emitEvent(
+      'generation_completed',
+      {
+        planId: completedPlan.planId,
+        plan: completedPlan,
+        compiledScenes: compiledProject.scenes,
+        ...(resolvedMusicObj?.url
+          ? {
+              masterMusic: {
+                url: resolvedMusicObj.proxyUrl || resolvedMusicObj.url,
+                name: resolvedMusicObj.title || resolvedMusicObj.name || 'Background Music',
+                content: resolvedMusicObj.content || 'Background Music',
+                durationSec: resolvedMusicObj.durationSec,
+                volume: resolvedMusicObj.volume ?? 0.3,
+              },
+            }
+          : {}),
+        sceneCount: compiledProject.scenes.length,
+        totalDurationSec: compiledProject.totalDurationSec,
+        telemetry: telemetrySnapshot,
+      },
+      { checkpointPatch: finalCheckpointPatch, bypassAbortGuard: true }
+    );
+
+    const completedJob = await updateCreationJobProgress(job.id, {
+      status: 'completed',
+      currentStepKey: steps[steps.length - 1]?.key || null,
+      steps,
+      progressPercent: 100,
+      completedAt: ts,
+      expectedWorkerId: WORKER_ID,
+      resultSummary: {
+        engine: 'creative_brain',
+        pipelineMode: 'progressive_live',
+        planId: completedPlan.planId,
+        sceneCount: compiledProject.scenes.length,
+        requestedDurationSec,
+        totalDurationSec: compiledProject.totalDurationSec,
+        qualityGatePassed: true,
+        readyForDelivery: true,
+        preRenderScore: qualityGate?.score ?? resolutionReport?.summary?.preRenderScore ?? 100,
+        voiceoverCoveragePercent: compiledProject.audioAudit?.voiceoverCoveragePercent ?? 100,
+        realVisualsBound: resolutionReport.summary?.realVisualsBound || 0,
+        voiceoversGenerated: resolutionReport.summary?.voiceoversGenerated || 0,
+        sfxBound: resolutionReport.summary?.sfxBound || 0,
+        costAccounting: combinedCostAccounting,
+        telemetry: telemetrySnapshot,
       },
     });
     if (completedJob) broadcastJobUpdate(completedJob);

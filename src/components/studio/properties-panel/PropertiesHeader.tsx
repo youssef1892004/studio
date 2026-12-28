@@ -37,7 +37,7 @@ const TYPE_META: Record<
     },
     voice: {
         label: 'Voiceover',
-        badgeClass: 'bg-violet-500/15 text-violet-400 border-violet-500/30',
+        badgeClass: 'bg-sky-500/15 text-sky-400 border-sky-500/30',
         Icon: Mic,
     },
     music: {

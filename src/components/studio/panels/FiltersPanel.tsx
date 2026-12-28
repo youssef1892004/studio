@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+﻿import React, { useState } from 'react';
 import { Plus, Check } from 'lucide-react';
 
 interface FiltersPanelProps {
@@ -7,13 +7,13 @@ interface FiltersPanelProps {
 }
 
 // ─── Design tokens ───────────────────────────────────────────────
-const BG_MAIN   = '#0A1C29';
-const BG_SECOND = '#03131F';
+const BG_MAIN   = '#12151c';
+const BG_SECOND = '#0b0e14';
 const BORDER    = 'rgba(228,235,240,0.7)';
 // ─────────────────────────────────────────────────────────────────
 
 const PRESET_FILTERS = [
-    { name: 'None',          value: 'none',                                              preview: 'linear-gradient(45deg, #0A1C29, #03131F)' },
+    { name: 'None',          value: 'none',                                              preview: 'linear-gradient(45deg, #12151c, #0b0e14)' },
     { name: 'Grayscale',     value: 'grayscale(100%)',                                   preview: 'linear-gradient(45deg, #333, #999)' },
     { name: 'Sepia',         value: 'sepia(100%)',                                       preview: 'linear-gradient(45deg, #704214, #C0C080)' },
     { name: 'Vintage',       value: 'sepia(0.5) contrast(1.2) brightness(0.9)',          preview: 'linear-gradient(45deg, #503020, #A08060)' },
@@ -30,8 +30,13 @@ const FiltersPanel: React.FC<FiltersPanelProps> = ({ activeFilter, onUpdateFilte
     const [sepia, setSepia] = useState(0);
     const [blur, setBlur] = useState(0);
 
-    const applyCustomFilter = () => {
-        const filterString = `brightness(${brightness}%) contrast(${contrast}%) saturate(${saturate}%) sepia(${sepia}%) blur(${blur}px)`;
+    const applyCustomFilter = (next?: { b?: number; c?: number; s?: number; sep?: number; bl?: number }) => {
+        const b = next?.b ?? brightness;
+        const c = next?.c ?? contrast;
+        const s = next?.s ?? saturate;
+        const sep = next?.sep ?? sepia;
+        const bl = next?.bl ?? blur;
+        const filterString = `brightness(${b}%) contrast(${c}%) saturate(${s}%) sepia(${sep}%) blur(${bl}px)`;
         onUpdateFilter(filterString);
     };
 
@@ -41,11 +46,11 @@ const FiltersPanel: React.FC<FiltersPanelProps> = ({ activeFilter, onUpdateFilte
     };
 
     const sliders = [
-        { label: 'Brightness', value: brightness, setter: setBrightness, min: 0, max: 200, step: 1 },
-        { label: 'Contrast',   value: contrast,   setter: setContrast,   min: 0, max: 200, step: 1 },
-        { label: 'Saturation', value: saturate,   setter: setSaturate,   min: 0, max: 200, step: 1 },
-        { label: 'Sepia',      value: sepia,      setter: setSepia,      min: 0, max: 100, step: 1 },
-        { label: 'Blur',       value: blur,       setter: setBlur,       min: 0, max: 10,  step: 0.5, unit: 'px' },
+        { key: 'b' as const, label: 'Brightness (السطوع)', value: brightness, setter: setBrightness, min: 0, max: 200, step: 1 },
+        { key: 'c' as const, label: 'Contrast (التباين)',   value: contrast,   setter: setContrast,   min: 0, max: 200, step: 1 },
+        { key: 's' as const, label: 'Saturation (التشبع)', value: saturate,   setter: setSaturate,   min: 0, max: 200, step: 1 },
+        { key: 'sep' as const, label: 'Sepia (سيبيا)',    value: sepia,      setter: setSepia,      min: 0, max: 100, step: 1 },
+        { key: 'bl' as const, label: 'Blur (ضبابية)',      value: blur,       setter: setBlur,       min: 0, max: 10,  step: 0.5, unit: 'px' },
     ];
 
     return (
@@ -53,7 +58,9 @@ const FiltersPanel: React.FC<FiltersPanelProps> = ({ activeFilter, onUpdateFilte
 
             {/* Header */}
             <div className="px-4 pt-4 pb-3" style={{ borderBottom: `1px solid ${BORDER}` }}>
-                <p className="text-sm" style={{ color: 'rgba(255,255,255,0.55)' }}>Apply global timeline effects</p>
+                <p className="text-xs" style={{ color: 'rgba(255,255,255,0.65)' }} dir="auto">
+                    فلاتر ومؤثرات لونية شاملة على المعاينة والتصدير النهائي
+                </p>
             </div>
 
             {/* Body */}
@@ -82,7 +89,7 @@ const FiltersPanel: React.FC<FiltersPanelProps> = ({ activeFilter, onUpdateFilte
                                         <span className="text-xs font-medium text-white">{preset.name}</span>
                                     </div>
                                     {activeFilter === preset.value && (
-                                        <div className="absolute top-2 right-2 p-1 rounded-full z-20" style={{ backgroundColor: '#0A1C29', border: `1px solid ${BORDER}` }}>
+                                        <div className="absolute top-2 right-2 p-1 rounded-full z-20" style={{ backgroundColor: '#12151c', border: `1px solid ${BORDER}` }}>
                                             <Check className="w-3 h-3 text-white" />
                                         </div>
                                     )}
@@ -113,7 +120,7 @@ const FiltersPanel: React.FC<FiltersPanelProps> = ({ activeFilter, onUpdateFilte
                         </div>
 
                         <div className="space-y-4">
-                            {sliders.map(({ label, value, setter, min, max, step, unit }) => (
+                            {sliders.map(({ key, label, value, setter, min, max, step, unit }) => (
                                 <div key={label} className="space-y-2">
                                     <div className="flex justify-between text-xs" style={{ color: 'rgba(255,255,255,0.55)' }}>
                                         <span>{label}</span>
@@ -121,8 +128,12 @@ const FiltersPanel: React.FC<FiltersPanelProps> = ({ activeFilter, onUpdateFilte
                                     </div>
                                     <input
                                         type="range" min={min} max={max} step={step} value={value}
-                                        onChange={(e) => { setter(Number(e.target.value)); applyCustomFilter(); }}
-                                        onMouseUp={applyCustomFilter}
+                                        onChange={(e) => {
+                                            const nextVal = Number(e.target.value);
+                                            setter(nextVal);
+                                            applyCustomFilter({ [key]: nextVal });
+                                        }}
+                                        onMouseUp={() => applyCustomFilter()}
                                         className="w-full h-1 rounded-lg appearance-none cursor-pointer"
                                         style={{ background: `rgba(228,235,240,0.3)`, accentColor: '#FFFFFF' }}
                                     />

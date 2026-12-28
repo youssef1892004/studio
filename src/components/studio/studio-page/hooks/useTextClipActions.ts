@@ -1,4 +1,8 @@
 import { useCallback } from "react";
+import {
+  diffModifiedFields,
+  stampUserModifiedFields,
+} from "@/lib/creative-brain/user-edit-protection";
 import type { StudioState } from "./useStudioState";
 
 /**
@@ -22,11 +26,15 @@ export function useTextClipActions(
 
   const handleTextUpdate = useCallback((id: string, newStyle: any) => {
     setVideoTrackItems((prev) => {
-      const next = prev.map((item) =>
-        item.id === id && !isItemLayerLocked(item.layerId)
-          ? { ...item, textStyle: newStyle }
-          : item,
-      );
+      const next = prev.map((item) => {
+        if (item.id !== id || isItemLayerLocked(item.layerId)) return item;
+        const nextItem = { ...item, textStyle: newStyle };
+        const changed = diffModifiedFields(item, nextItem);
+        return stampUserModifiedFields(
+          nextItem,
+          changed.length > 0 ? changed : ["textStyle"],
+        );
+      });
       history?.recordHistory(undefined, next);
       persistence?.saveTimeline(next, { force: true }).catch((err) => {
         console.error("[Persistence] Error auto-saving text update:", err);
@@ -52,11 +60,15 @@ export function useTextClipActions(
           if (!targetIds.has(item.id)) return item;
           if (item.type !== "text" && item.type !== "subtitle") return item;
           if (isItemLayerLocked(item.layerId)) return item;
-          return {
+          const nextItem = {
             ...item,
             content: isMulti && item.id !== activeVideoId ? item.content : content,
             textStyle: { ...(item.textStyle || {}), ...style },
           };
+          const changed = diffModifiedFields(item, nextItem);
+          return changed.length > 0
+            ? stampUserModifiedFields(nextItem, changed)
+            : nextItem;
         });
         if (isCommit) {
           history?.recordHistory(undefined, next);
@@ -80,13 +92,18 @@ export function useTextClipActions(
 
       const next = prev.map((item) => {
         if (item.type === "text" || item.type === "subtitle") {
-          return {
+          const nextItem = {
             ...item,
             textStyle: {
               ...item.textStyle,
               ...activeItem.textStyle,
             },
           };
+          const changed = diffModifiedFields(item, nextItem);
+          return stampUserModifiedFields(
+            nextItem,
+            changed.length > 0 ? changed : ["textStyle"],
+          );
         }
         return item;
       });
@@ -112,10 +129,15 @@ export function useTextClipActions(
         const next = prev.map((item) => {
           if (!targetIds.has(item.id)) return item;
           if (isItemLayerLocked(item.layerId)) return item;
-          return {
+          const nextItem = {
             ...item,
             animation: newAnimation,
           };
+          const changed = diffModifiedFields(item, nextItem);
+          return stampUserModifiedFields(
+            nextItem,
+            changed.length > 0 ? changed : ["animation"],
+          );
         });
         if (isCommit) {
           history?.recordHistory(undefined, next);
@@ -187,13 +209,17 @@ export function useTextClipActions(
 
           appliedCount++;
 
-          return {
+          const nextItem = {
             ...item,
             content: item.content, // Content strictly preserved
             textStyle: mergedTextStyle,
             transform: mergedTransform,
             animation: newAnimation,
           };
+          const changed = diffModifiedFields(item, nextItem);
+          return changed.length > 0
+            ? stampUserModifiedFields(nextItem, changed)
+            : nextItem;
         });
 
         console.log(`[CaptionDesigner] Applied design to ${appliedCount} text/subtitle clips.`);

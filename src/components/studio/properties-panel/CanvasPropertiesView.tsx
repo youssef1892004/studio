@@ -1,12 +1,9 @@
 import { Palette } from "lucide-react";
 import {
   FaBan,
-  FaGlobe,
   FaTiktok,
   FaYoutube,
   FaInstagram,
-  FaLinkedinIn,
-  FaXTwitter,
 } from "react-icons/fa6";
 import type { PropertiesPanelProps } from "./types";
 import { AccordionItem } from "./AccordionItem";
@@ -159,7 +156,7 @@ export function CanvasPropertiesView({
                 "#F59E0B",
                 "#10B981",
                 "#3B82F6",
-                "#8B5CF6",
+                "#00A6FB",
               ].map((color) => (
                 <button
                   key={color}
@@ -217,38 +214,30 @@ export function CanvasPropertiesView({
         {/* Safe Zones */}
         <AccordionItem
           title="Safe Zones"
-          isOpen={openSections.includes("safeZones") || true}
+          isOpen={openSections.includes("safeZones")}
           onToggle={() => toggleSection("safeZones")}
         >
           <div className="flex flex-wrap gap-2 pt-1">
             {[
               {
                 id: "none",
-                icon: <FaBan size={16} title="None" />,
-              },
-              {
-                id: "all",
-                icon: <FaGlobe size={16} title="All Platforms" />,
+                label: "None",
+                icon: <FaBan size={14} title="None" />,
               },
               {
                 id: "tiktok",
-                icon: <FaTiktok size={16} title="TikTok" />,
+                label: "TikTok",
+                icon: <FaTiktok size={14} title="TikTok 9:16 Safe Zone" />,
               },
               {
-                id: "youtube",
-                icon: <FaYoutube size={16} title="YouTube Shorts" />,
+                id: "shorts",
+                label: "Shorts",
+                icon: <FaYoutube size={14} title="YouTube Shorts Safe Zone" />,
               },
               {
-                id: "instagram",
-                icon: <FaInstagram size={16} title="Instagram Reels" />,
-              },
-              {
-                id: "linkedin",
-                icon: <FaLinkedinIn size={16} title="LinkedIn" />,
-              },
-              {
-                id: "x",
-                icon: <FaXTwitter size={16} title="X (Twitter)" />,
+                id: "reels",
+                label: "Reels",
+                icon: <FaInstagram size={14} title="Instagram Reels Safe Zone" />,
               },
             ].map((opt) => (
               <button
@@ -259,9 +248,10 @@ export function CanvasPropertiesView({
                     safeZone: opt.id,
                   })
                 }
-                className={`flex items-center justify-center h-8 w-10 rounded-md transition-colors ${canvasSettings?.safeZone === opt.id ? "bg-[#333] text-white shadow-sm" : "hover:bg-white/5 text-gray-400 hover:text-gray-200"}`}
+                className={`flex items-center justify-center gap-1.5 px-2.5 h-8 rounded-md text-xs transition-colors ${(canvasSettings?.safeZone || "none") === opt.id ? "bg-[#00B4D8]/25 border border-[#00B4D8]/60 text-white shadow-sm" : "border border-transparent hover:bg-white/5 text-gray-400 hover:text-gray-200"}`}
               >
                 {opt.icon}
+                <span>{opt.label}</span>
               </button>
             ))}
           </div>
@@ -270,7 +260,7 @@ export function CanvasPropertiesView({
         {/* Expand Padding */}
         <AccordionItem
           title="Expand Padding"
-          isOpen={openSections.includes("padding") || true}
+          isOpen={openSections.includes("padding")}
           onToggle={() => toggleSection("padding")}
         >
           <div className="flex gap-3 justify-between pt-1 opacity-70 hover:opacity-100 transition-opacity">

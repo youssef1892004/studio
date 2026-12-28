@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+﻿import React, { useState, useMemo } from 'react';
 import { Image, Wand2, Sparkles, Plus, Loader2, CheckCircle2, DollarSign, Layers } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { resolvePlayableMediaUrl } from '../preview/VideoLayerRenderer';
@@ -167,7 +167,7 @@ const ImageGenerationPanel: React.FC<ImageGenerationPanelProps> = ({
         <div className="flex-1">
           <div className="flex items-center gap-2">
             <h2 className="text-xl font-bold text-white">توليد الصور الذكي</h2>
-            <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 font-mono">
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#00B4D8]/15 text-[#38bdf8] border border-[#00B4D8]/35 font-mono">
               FLUX.2 Klein 4B
             </span>
           </div>
@@ -177,7 +177,7 @@ const ImageGenerationPanel: React.FC<ImageGenerationPanelProps> = ({
 
       {/* AI Thumbnail Studio Quick Access Card */}
       {onOpenThumbnailStudio && (
-        <div className="p-3.5 rounded-xl bg-gradient-to-r from-[#00A6FB]/20 via-purple-600/15 to-[#0A1C29] border border-[#00A6FB]/40 flex items-center justify-between gap-3 shadow-lg">
+        <div className="p-3.5 rounded-xl bg-gradient-to-r from-[#00A6FB]/20 via-[#00B4D8]/15 to-[#12151c] border border-[#00A6FB]/40 flex items-center justify-between gap-3 shadow-lg">
           <div className="space-y-0.5 text-right flex-1">
             <div className="text-xs font-black text-white flex items-center gap-1.5 justify-end">
               <span className="text-[10px] bg-[#00A6FB] text-black px-1.5 py-0.5 rounded font-extrabold">جديد</span>
@@ -201,7 +201,7 @@ const ImageGenerationPanel: React.FC<ImageGenerationPanelProps> = ({
       {/* Model & Provider Info */}
       <div className="p-3 rounded-xl bg-studio-bg/60 border border-studio-ui-border/60 text-xs flex items-center justify-between">
         <div className="flex items-center gap-2 text-white/70">
-          <Sparkles className="w-4 h-4 text-purple-400" />
+          <Sparkles className="w-4 h-4 text-[#00B4D8]" />
           <span>المزود: <strong>DeepInfra</strong></span>
           <span className="text-white/30">•</span>
           <span>النموذج: <strong>FLUX.2 Klein 4B</strong></span>
@@ -240,7 +240,7 @@ const ImageGenerationPanel: React.FC<ImageGenerationPanelProps> = ({
               className={[
                 'px-3 py-2 rounded-lg text-xs font-medium transition-all border text-center',
                 style === s.id
-                  ? 'bg-purple-600/30 border-purple-500 text-white'
+                  ? 'bg-[#00B4D8]/20 border-[#00B4D8] text-white'
                   : 'bg-studio-bg border-studio-ui-border text-white/70 hover:border-white/40',
               ].join(' ')}
             >
@@ -267,7 +267,7 @@ const ImageGenerationPanel: React.FC<ImageGenerationPanelProps> = ({
               className={[
                 'px-3 py-2.5 rounded-xl transition-all font-medium text-xs text-white border flex items-center justify-between',
                 aspectRatio === ratio.value
-                  ? 'bg-studio-panel border-purple-500 shadow-sm'
+                  ? 'bg-studio-panel border-[#00B4D8] shadow-sm'
                   : 'bg-studio-bg border-studio-ui-border hover:border-white/50',
               ].join(' ')}
             >
@@ -282,7 +282,7 @@ const ImageGenerationPanel: React.FC<ImageGenerationPanelProps> = ({
 
       {/* Latest Generated Image Preview */}
       {lastGenerated && (
-        <div className="space-y-3 p-4 rounded-xl bg-studio-bg border border-purple-500/30 animate-in fade-in">
+        <div className="space-y-3 p-4 rounded-xl bg-studio-bg border border-[#00B4D8]/35 animate-in fade-in">
           <div className="flex items-center justify-between text-xs text-white/70">
             <span className="flex items-center gap-1.5 text-emerald-400 font-medium">
               <CheckCircle2 className="w-4 h-4" /> تم التوليد بنجاح
@@ -307,7 +307,7 @@ const ImageGenerationPanel: React.FC<ImageGenerationPanelProps> = ({
               e.dataTransfer.setData("text/plain", payload);
               e.dataTransfer.effectAllowed = "copy";
             }}
-            className="relative rounded-lg overflow-hidden border border-studio-ui-border bg-black/40 aspect-video flex items-center justify-center cursor-grab active:cursor-grabbing hover:border-purple-500/50 transition-colors group select-none"
+            className="relative rounded-lg overflow-hidden border border-studio-ui-border bg-black/40 aspect-video flex items-center justify-center cursor-grab active:cursor-grabbing hover:border-[#00B4D8]/50 transition-colors group select-none"
             title="اسحب وأفلت في التايملاين (Drag & Drop to Timeline)"
           >
             <img
@@ -342,7 +342,7 @@ const ImageGenerationPanel: React.FC<ImageGenerationPanelProps> = ({
       <button
         onClick={handleGenerate}
         disabled={!prompt.trim() || isGenerating}
-        className="w-full flex items-center justify-center gap-2 px-6 py-4 font-bold rounded-xl transition-all duration-300 mt-auto text-white bg-purple-600 hover:bg-purple-500 disabled:opacity-40 disabled:cursor-not-allowed shadow-lg"
+        className="w-full flex items-center justify-center gap-2 px-6 py-4 font-bold rounded-xl transition-all duration-300 mt-auto text-slate-950 bg-[#00A6FB] hover:bg-[#00B4D8] disabled:opacity-40 disabled:cursor-not-allowed shadow-lg"
       >
         {isGenerating ? (
           <>

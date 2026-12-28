@@ -206,7 +206,7 @@ export const AIMotionSceneCreatorModal: React.FC<AIMotionSceneCreatorModalProps>
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-white/10 bg-white/[0.02]">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#00B4D8] to-[#8B5CF6] flex items-center justify-center shadow-lg shadow-[#00B4D8]/20">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#00B4D8] to-[#00A6FB] flex items-center justify-center shadow-lg shadow-[#00B4D8]/20">
               <Sparkles className="w-5 h-5 text-black" />
             </div>
             <div>
@@ -373,7 +373,7 @@ export const AIMotionSceneCreatorModal: React.FC<AIMotionSceneCreatorModalProps>
             <button
               onClick={handleGenerate}
               disabled={isGenerating || !prompt.trim()}
-              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#00B4D8] to-[#8B5CF6] hover:from-[#38BDF8] hover:to-[#A855F7] text-black font-extrabold text-sm flex items-center justify-center gap-2 transition-all shadow-lg shadow-[#00B4D8]/20 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#00B4D8] to-[#00A6FB] hover:from-[#38BDF8] hover:to-[#A855F7] text-black font-extrabold text-sm flex items-center justify-center gap-2 transition-all shadow-lg shadow-[#00B4D8]/20 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {isGenerating ? (
                 <>
@@ -423,10 +423,10 @@ export const AIMotionSceneCreatorModal: React.FC<AIMotionSceneCreatorModalProps>
                   {/* Explicit Provider Attribution Badge */}
                   {generatedResult.providerUsed === 'deepseek-chat' ? (
                     <span
-                      className="text-[10px] font-mono text-purple-300 bg-purple-500/15 px-2 py-0.5 rounded border border-purple-500/30 flex items-center gap-1"
+                      className="text-[10px] font-mono text-sky-300 bg-sky-500/15 px-2 py-0.5 rounded border border-sky-500/30 flex items-center gap-1"
                       title="تم التوليد بنجاح عبر نموذج DeepSeek Chat"
                     >
-                      <Cpu className="w-3 h-3 text-purple-400" />
+                      <Cpu className="w-3 h-3 text-sky-400" />
                       <span>DeepSeek LLM</span>
                     </span>
                   ) : generatedResult.providerUsed === 'builtin_template' ? (

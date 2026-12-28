@@ -30,6 +30,7 @@ export function PropertiesPanelContainer({
     activeVideoId,
     selectedItem,
     handleUpdateVolume,
+    handleApplyVolumeToTrack,
     handleDetachAudio,
     handleDeleteSelection,
     handleSplitAtPlayhead,
@@ -93,6 +94,7 @@ export function PropertiesPanelContainer({
       onUpdatePreset={setActivePresetId}
       currentGlobalSpeed={selectedItem?.playbackRate ?? playbackRate}
       onUpdateVolume={handleUpdateVolume}
+      onApplyVolumeToTrack={handleApplyVolumeToTrack}
       onUpdateSpeed={handleUpdateItemSpeed}
       onDelete={handleDeleteSelection}
       onClearSelection={() => {

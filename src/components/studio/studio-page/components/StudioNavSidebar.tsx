@@ -1,3 +1,4 @@
+import { useParams } from "next/navigation";
 import StudioSidebar from "@/components/studio/Sidebar";
 import type { StudioController } from "../hooks/useStudioController";
 
@@ -22,6 +23,7 @@ export function StudioNavSidebar({ studio }: StudioNavSidebarProps) {
     router,
     handleManualSave,
   } = studio;
+  const locale = (useParams()?.locale as string) || "ar";
 
   return (
     <div className="flex-shrink-0  z-40 ">
@@ -40,7 +42,7 @@ export function StudioNavSidebar({ studio }: StudioNavSidebarProps) {
         canUndo={canUndo}
         canRedo={canRedo}
         onExportVideo={handleExportClick}
-        onBack={() => router.push("/projects")}
+        onBack={() => router.push(`/${locale}/projects`)}
         onSave={handleManualSave}
         hasActiveAiJob={Boolean(studio.aiGenerationCenter?.activeJobCount && studio.aiGenerationCenter.activeJobCount > 0)}
       />

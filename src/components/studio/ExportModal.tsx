@@ -26,13 +26,13 @@ import { ExportPresetId } from '@/lib/export-presets';
 import { useVideoThumbnail } from './hooks/useVideoThumbnail';
 import { YouTubePublishDialog } from './youtube/YouTubePublishDialog';
 
-export type ExportResolutionTier = '720p' | '1080p' | '2k';
+export type ExportResolutionTier = '720p' | '1080p' | '2k' | '4k';
 export type ExportFpsOption = 24 | 25 | 30 | 50 | 60;
 export type ExportQualityProfile = 'fast' | 'balanced' | 'pro';
 
 export interface ExportSettings {
   presetId: ExportPresetId;
-  resolution: '720p' | '1080p' | '2k' | '480p' | 'native';
+  resolution: '720p' | '1080p' | '2k' | '4k' | '480p' | 'native';
   format: 'mp4';
   width?: number;
   height?: number;
@@ -58,6 +58,7 @@ export interface ExportModalProps {
   elapsedSeconds?: number;
   estimatedRemainingSeconds?: number | null;
   onResetState?: () => void;
+  onCancelExport?: () => void;
   nativeDimensions?: { width: number; height: number };
   aspectRatio?: string | number;
   durationSeconds?: number;
@@ -98,6 +99,7 @@ export default function ExportModal({
   elapsedSeconds = 0,
   estimatedRemainingSeconds = null,
   onResetState,
+  onCancelExport,
   nativeDimensions,
   aspectRatio = '16:9',
   durationSeconds = 10,
@@ -183,12 +185,13 @@ export default function ExportModal({
       '720p': computeDims(720),
       '1080p': computeDims(1080),
       '2k': computeDims(1440),
+      '4k': computeDims(2160),
     };
   }, [parsedRatio]);
 
   const activeDimensions = dimensionsMap[resolutionTier];
 
-  // 3. Map Quality Profile to Technical Parameters
+  // 3. Map Quality Profile to Technical Parameters (VBR perceptual calibration)
   const qualityDetails = useMemo(() => {
     switch (qualityProfile) {
       case 'fast':
@@ -196,16 +199,16 @@ export default function ExportModal({
           crf: 30,
           presetName: 'ultrafast',
           label: 'سريع (Fast)',
-          description: 'أسرع ترميز للمراجعة السريعة وتوفير المساحة',
-          estimatedMbPerMin: 15,
+          description: 'أسرع ترميز وأصغر حجم للمراجعة السريعة',
+          estimatedMbPerMin: 16,
         };
       case 'pro':
         return {
           crf: 18,
           presetName: 'slow',
           label: 'احترافي (Master)',
-          description: 'أعلى نقاء بصري بأعلى جودة معالجة بدقة كاملة',
-          estimatedMbPerMin: 65,
+          description: 'أعلى نقاء بصري بضغط VBR ذكي يقلل الحجم بدون فقدان الجودة',
+          estimatedMbPerMin: 48,
         };
       case 'balanced':
       default:
@@ -213,7 +216,7 @@ export default function ExportModal({
           crf: 23,
           presetName: 'veryfast',
           label: 'متوازن (Recommended ⭐)',
-          description: 'المعيار الذهبي لجودة النشر على يوتيوب وشبكات التواصل',
+          description: 'المعيار الذهبي لجودة النشر وحجم مثالي على يوتيوب وشبكات التواصل',
           estimatedMbPerMin: 30,
         };
     }
@@ -236,9 +239,13 @@ export default function ExportModal({
 
   const estimatedSizeMb = useMemo(() => {
     const minutes = Math.max(0.05, durationSeconds / 60);
-    const est = Math.round(minutes * qualityDetails.estimatedMbPerMin * 10) / 10;
+    const areaRatio = (activeDimensions.width * activeDimensions.height) / (1920 * 1080);
+    const resScale = Math.max(0.45, Math.min(3.5, Math.pow(areaRatio, 0.78)));
+    const fpsScale = selectedFps > 45 ? 1.25 : 1.0;
+    const codecScale = videoCodec === 'hevc' ? 0.62 : 1.0;
+    const est = Math.round(minutes * qualityDetails.estimatedMbPerMin * resScale * fpsScale * codecScale * 10) / 10;
     return est < 1 ? '< 1 MB' : `~${est} MB`;
-  }, [durationSeconds, qualityDetails]);
+  }, [durationSeconds, qualityDetails, activeDimensions, selectedFps, videoCodec]);
 
   // 5. Build Preset ID for backward compatibility
   const computedPresetId: ExportPresetId = useMemo(() => {
@@ -358,9 +365,15 @@ export default function ExportModal({
                     : 'تصدير الفيديو النهائي'}
                 </h2>
                 <p className="text-xs text-zinc-400">
-                  {exportStage === 'exporting'
-                    ? `${projectName} • ${activeDimensions.width} × ${activeDimensions.height} px • ${selectedFps} FPS`
-                    : exportStage === 'completed'
+                  {exportStage === 'exporting' ? (
+                    <>
+                      <span>{projectName}</span>
+                      <span className="mx-1.5">•</span>
+                      <span dir="ltr" className="font-mono inline-block">
+                        {activeDimensions.width} × {activeDimensions.height} px • {selectedFps} FPS
+                      </span>
+                    </>
+                  ) : exportStage === 'completed'
                     ? `${projectName} • جاهز للتحميل والمشاركة`
                     : exportStage === 'failed'
                     ? 'حدث خطأ أثناء معالجة المشروع، يرجى إعادة المحاولة'
@@ -370,8 +383,8 @@ export default function ExportModal({
             </div>
 
             {exportStage === 'exporting' ? (
-              <div className="px-3 py-1.5 rounded-full bg-primary/15 text-primary border border-primary/25 text-xs font-semibold flex items-center gap-1.5 animate-pulse">
-                <span className="w-2 h-2 rounded-full bg-primary" />
+              <div className="px-3 py-1.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-400/35 text-xs font-semibold flex items-center gap-1.5 animate-pulse">
+                <span className="w-2 h-2 rounded-full bg-sky-400" />
                 جارٍ التصدير
               </div>
             ) : (
@@ -400,13 +413,13 @@ export default function ExportModal({
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                     {(
                       [
                         {
                           id: '720p',
                           name: '720p HD',
-                          desc: 'مناسب لملفات أصغر وتصدير أسرع',
+                          desc: 'ملف أصغر وتصدير أسرع',
                           isDefault: false,
                         },
                         {
@@ -418,7 +431,13 @@ export default function ExportModal({
                         {
                           id: '2k',
                           name: '2K QHD',
-                          desc: 'تصدير عالي الدقة وفائق الوضوح',
+                          desc: 'وضوح عالي للشاشات الكبيرة',
+                          isDefault: false,
+                        },
+                        {
+                          id: '4k',
+                          name: '4K UHD',
+                          desc: 'أقصى دقة احترافية (GPU قوي)',
                           isDefault: false,
                         },
                       ] as const
@@ -613,6 +632,7 @@ export default function ExportModal({
                           className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-200 text-xs focus:outline-none focus:border-primary"
                         >
                           <option value="libx264">H.264 / AVC (التوافق القياسي الشامل)</option>
+                          <option value="hevc">H.265 / HEVC (حجم أصغر ~38% — Fallback تلقائي لـ H.264)</option>
                           <option value="libvpx-vp9">VP9 (WebM Optimized)</option>
                         </select>
                       </div>
@@ -708,7 +728,7 @@ export default function ExportModal({
                 >
                   <defs>
                     <linearGradient id="exportRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#8b5cf6" />
+                      <stop offset="0%" stopColor="#00A6FB" />
                       <stop offset="100%" stopColor="#10b981" />
                     </linearGradient>
                   </defs>
@@ -760,7 +780,7 @@ export default function ExportModal({
                   <span className="text-4xl sm:text-5xl font-black text-white font-mono tracking-tight drop-shadow-sm">
                     {safeProgress}
                   </span>
-                  <span className="text-2xl font-bold text-primary font-mono">%</span>
+                  <span className="text-2xl font-bold text-sky-400 font-mono">%</span>
                 </div>
 
                 {/* Current Export Status & Contextual Message */}
@@ -768,20 +788,20 @@ export default function ExportModal({
                   <h3 className="text-base sm:text-lg font-bold text-zinc-100">
                     جارٍ تصدير الفيديو
                   </h3>
-                  <p className="text-xs text-primary font-medium min-h-[1.25rem]">
+                  <p className="text-xs text-sky-300 font-medium min-h-[1.25rem] bg-transparent">
                     {exportStageMessage || 'جارٍ معالجة وتجميع الإطارات...'}
                   </p>
                 </div>
 
                 {/* Resolution, Frame Rate & Quality Metadata Badges */}
                 <div className="flex items-center justify-center gap-2 flex-wrap">
-                  <span className="text-[11px] px-2.5 py-1 rounded-full bg-zinc-900 border border-zinc-800 text-zinc-300 font-mono font-medium">
+                  <span dir="ltr" className="text-[11px] px-2.5 py-1 rounded-full bg-zinc-900 border border-zinc-700 text-zinc-200 font-mono font-medium">
                     {activeDimensions.width} × {activeDimensions.height}
                   </span>
-                  <span className="text-[11px] px-2.5 py-1 rounded-full bg-zinc-900 border border-zinc-800 text-zinc-300 font-mono font-medium">
+                  <span dir="ltr" className="text-[11px] px-2.5 py-1 rounded-full bg-zinc-900 border border-zinc-700 text-zinc-200 font-mono font-medium">
                     {selectedFps} FPS
                   </span>
-                  <span className="text-[11px] px-2.5 py-1 rounded-full bg-primary/10 border border-primary/20 text-primary font-medium">
+                  <span className="text-[11px] px-2.5 py-1 rounded-full bg-sky-500/15 border border-sky-400/35 text-sky-300 font-medium">
                     {qualityProfile === 'pro' ? 'احترافي' : qualityProfile === 'fast' ? 'سريع' : 'متوازن'}
                   </span>
                 </div>
@@ -789,7 +809,7 @@ export default function ExportModal({
                 {/* Smooth Linear Progress Bar */}
                 <div className="w-72 sm:w-80 h-2 bg-zinc-900 border border-zinc-800/90 rounded-full overflow-hidden mx-auto shadow-inner">
                   <div
-                    className="h-full bg-gradient-to-r from-primary via-indigo-400 to-emerald-400 transition-all duration-300 ease-out rounded-full"
+                    className="h-full bg-gradient-to-r from-sky-400 via-cyan-400 to-emerald-400 transition-all duration-300 ease-out rounded-full"
                     style={{ width: `${safeProgress}%` }}
                   />
                 </div>
@@ -816,10 +836,19 @@ export default function ExportModal({
                   </div>
                 </div>
 
-                {/* Safety Reminder */}
+                {/* Safety Reminder & Cancel Action */}
                 <p className="text-[11px] text-zinc-500 pt-1">
                   يرجى عدم إغلاق نافذة المتصفح أثناء المعالجة لضمان اكتمال التصدير بنجاح.
                 </p>
+                {onCancelExport && (
+                  <button
+                    type="button"
+                    onClick={onCancelExport}
+                    className="mt-2 px-4 py-1.5 rounded-lg border border-zinc-700/80 hover:border-rose-500/50 hover:bg-rose-500/10 text-xs text-zinc-300 hover:text-rose-300 transition-colors"
+                  >
+                    إلغاء التصدير
+                  </button>
+                )}
               </div>
             </div>
           )}

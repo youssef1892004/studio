@@ -4,7 +4,10 @@ import path from "path";
 import { NextRequest, NextResponse } from "next/server";
 import { createTranscriptProvider } from "@/server/transcription/TranscriptProviderFactory";
 import { AssemblyAIProvider } from "@/server/transcription/AssemblyAIProvider";
-import { extractAudioFileForProTranscription } from "@/server/transcription/AudioExtractor";
+import {
+  extractAudioFileForProTranscription,
+  extractAudioFromUrlForProTranscription,
+} from "@/server/transcription/AudioExtractor";
 import {
   readBoundedTranscriptJsonBody,
   acquireSyncTranscriptionCapacity,
@@ -603,10 +606,13 @@ export async function POST(req: NextRequest) {
     const provider = createTranscriptProvider(requestedProvider);
     const isSyncProvider = Boolean(provider.requiresFileBuffer || provider.providerType === "sync");
 
-    // 3. Enforce per-process concurrency limit and minimum free /tmp disk space BEFORE reserving quota or credits
+    // 3. Enforce per-process concurrency limit and minimum free /tmp disk space BEFORE reserving quota or credits.
+    //    We use directStream=true because FFmpeg extracts only the compact 64kbps mono MP3 (~4MB for 8 min) straight
+    //    from a presigned Wasabi S3 URL instead of writing the entire raw MP4 to container /tmp.
     if (isSyncProvider) {
       const capacity = await acquireSyncTranscriptionCapacity({
         sourceSizeBytes: source.sizeBytes,
+        directStream: true,
       });
       if (!capacity.acquired) {
         return NextResponse.json(capacity.body, {
@@ -670,24 +676,56 @@ export async function POST(req: NextRequest) {
         const inputTempPath = path.join(jobTempDir, `source${safeExt}`);
         const outputTempPath = path.join(jobTempDir, "extracted_16k.mp3");
 
-        // Stream source media from Wasabi to temp file in bounded chunks (~64KB)
-        await streamS3ObjectToFile({
-          key: source.key,
-          bucketName: source.bucket,
-          destinationPath: inputTempPath,
-          maxBytes: maxAllowedBytes,
-          signal: req.signal,
-        });
+        // 6a. Preferred: stream audio directly from short-lived presigned Wasabi URL (zero full-video write to /tmp!)
+        let audioExtraction: Awaited<ReturnType<typeof extractAudioFileForProTranscription>> | null = null;
+        try {
+          const presignedStreamUrl = await createPresignedGetObjectUrl(
+            source.key,
+            600,
+            source.bucket
+          );
+          if (presignedStreamUrl) {
+            const streamed = await extractAudioFromUrlForProTranscription({
+              sourceUrl: presignedStreamUrl,
+              outputFilePath: outputTempPath,
+              originalFileName: source.fileName,
+              mimeType: source.mimeType,
+              sourceSizeBytes: source.sizeBytes,
+              signal: req.signal,
+            });
+            if (streamed.status === "extracted" || streamed.status === "no_audio_stream") {
+              audioExtraction = streamed;
+            }
+          }
+        } catch (streamErr: any) {
+          if (streamErr?.name === "AbortError" || req.signal?.aborted) {
+            throw streamErr;
+          }
+          console.warn(
+            "[Transcript] Presigned URL stream extraction skipped, falling back to temp file:",
+            redactPresignedUrls(String(streamErr?.message || streamErr))
+          );
+        }
 
-        // Disk-to-disk FFmpeg 16kHz mono 64kbps MP3 extraction (unlinks inputTempPath once extracted)
-        const audioExtraction = await extractAudioFileForProTranscription({
-          inputFilePath: inputTempPath,
-          outputFilePath: outputTempPath,
-          originalFileName: source.fileName,
-          mimeType: source.mimeType,
-          sourceSizeBytes: source.sizeBytes,
-          signal: req.signal,
-        });
+        // 6b. Fallback: download source object to /tmp and extract locally (only when streaming could not complete)
+        if (!audioExtraction) {
+          await streamS3ObjectToFile({
+            key: source.key,
+            bucketName: source.bucket,
+            destinationPath: inputTempPath,
+            maxBytes: maxAllowedBytes,
+            signal: req.signal,
+          });
+
+          audioExtraction = await extractAudioFileForProTranscription({
+            inputFilePath: inputTempPath,
+            outputFilePath: outputTempPath,
+            originalFileName: source.fileName,
+            mimeType: source.mimeType,
+            sourceSizeBytes: source.sizeBytes,
+            signal: req.signal,
+          });
+        }
 
         const hasValidAudioPayload =
           (audioExtraction.status === "extracted" || audioExtraction.status === "passthrough_audio") &&

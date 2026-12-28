@@ -48,6 +48,11 @@ export async function POST(req: NextRequest) {
           headers,
           body: JSON.stringify({ query, variables }),
         });
+        if (response.status >= 502 && response.status <= 504 && attempts === 0) {
+          attempts++;
+          await new Promise((r) => setTimeout(r, 600));
+          continue;
+        }
         break;
       } catch (err) {
         attempts++;
@@ -60,7 +65,23 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ errors: [{ message: 'Failed to connect to GraphQL backend' }] }, { status: 502 });
     }
 
-    const data = await response.json();
+    const rawText = await response.text();
+    let data: any = null;
+    try {
+      data = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      const status = response.status >= 500 ? response.status : 502;
+      return NextResponse.json(
+        {
+          errors: [
+            {
+              message: `GraphQL backend returned non-JSON HTTP ${response.status}: ${rawText.slice(0, 120).trim()}`,
+            },
+          ],
+        },
+        { status }
+      );
+    }
     return NextResponse.json(data, { status: response.status });
   } catch (err: any) {
     console.error('[/api/graphql] Proxy error:', err);

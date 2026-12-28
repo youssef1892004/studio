@@ -491,6 +491,7 @@ export class TimelineNormalizer {
           easing: item.animation.out.easing,
         } : undefined,
       } : undefined,
+      cameraRig: (item.metadata as any)?.cameraRig ?? (item as any).cameraRig,
       motionGraphics: item.motionGraphics,
       remotionScene: (item as any).remotionScene,
     };

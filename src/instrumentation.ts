@@ -1,5 +1,3 @@
-import { getPostHogClient } from '@/lib/posthog-server';
-
 export async function register() {
   if (process.env.NEXT_RUNTIME === 'nodejs') {
     try {
@@ -15,12 +13,6 @@ export async function register() {
     } catch (err) {
       console.warn('[Instrumentation] Failed to install Hasura fetch interceptor:', err);
     }
-
-    const posthog = getPostHogClient();
-    posthog.capture({
-      distinctId: 'system',
-      event: 'backend_started'
-    });
 
     if (process.env.NEXT_PHASE !== 'phase-production-build') {
       try {

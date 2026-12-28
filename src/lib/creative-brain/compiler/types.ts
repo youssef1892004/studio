@@ -15,12 +15,20 @@ import type { TimelineItem } from '@/lib/types';
 import type { CreativePlanContractResult } from '@/lib/creative-plan-contract';
 import {
   CreativeAssetKind,
+  CreativeBrandIdentityInput,
   CreativeProductionPlan,
   CreativeScenePlan,
   ModelAttributionMeta,
   SceneSoundEffectCue,
 } from '../types';
 import { AssetIntelligenceBriefItem } from '../handoff';
+
+export interface ResolvedAssetRegionBox {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
 
 export interface ResolvedExternalAsset {
   readonly assetId?: string;
@@ -41,6 +49,24 @@ export interface ResolvedExternalAsset {
   readonly sourcePageUrl?: string;
   readonly rankingScore?: number;
   readonly matchReasons?: string[];
+  readonly crop?: ResolvedAssetRegionBox;
+  readonly focusRegion?: ResolvedAssetRegionBox;
+  readonly suggestedFocusRegion?: ResolvedAssetRegionBox;
+  readonly primaryRegion?: ResolvedAssetRegionBox;
+  readonly readability?: 'crisp' | 'medium' | 'dense_small';
+  readonly naturalWidth?: number;
+  readonly naturalHeight?: number;
+  readonly backdropColor?: string;
+  readonly backdropAccentColor?: string;
+  readonly detectedRegions?: readonly {
+    readonly label?: string;
+    readonly text?: string;
+    readonly kind?: string;
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  }[];
 }
 
 export interface ResolvedVoiceoverTrack {
@@ -99,6 +125,8 @@ export interface CompileSceneOptions {
   readonly trimEndEpsilonSec?: number;
   /** Time offset (in seconds) when compiling into a stitched master timeline document */
   readonly masterTimeOffsetSec?: number;
+  /** Optional explicit project brand identity passed from studio/brief context */
+  readonly brandIdentity?: CreativeBrandIdentityInput;
 }
 
 export interface CompiledAssetBinding {
@@ -192,12 +220,13 @@ export interface CompiledQualityGateStatus {
     readonly recommendedAction:
       | 'adjust_layout_typography'
       | 'fix_logo_integration'
+      | 'reframe_shot'
       | 'regenerate_scene_visual'
       | 'revise_scene_plan';
   }>;
   readonly recommendedRepairsByScene: Record<
     string,
-    'adjust_layout_typography' | 'fix_logo_integration' | 'regenerate_scene_visual' | 'revise_scene_plan'
+    'adjust_layout_typography' | 'fix_logo_integration' | 'reframe_shot' | 'regenerate_scene_visual' | 'revise_scene_plan'
   >;
   readonly repairedSceneIds: string[];
 }

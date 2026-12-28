@@ -157,7 +157,7 @@ async function runAcceleratedExportMasterTests() {
   check(plan.totalFrames === 300, '8. Total frame count exactly matches 10s @ 30fps (300 frames)');
 
   // Gates 9-11: Queue Backpressure & Cleanup
-  check(WebCodecsAcceleratedExporter.MAX_ENCODE_QUEUE === 5, '9. Encoder queue backpressure threshold established at 5 frames');
+  check(WebCodecsAcceleratedExporter.MAX_ENCODE_QUEUE === 12, '9. Encoder queue backpressure threshold established at 12 frames');
 
   const compositedFrame = await compositor.renderFrame(comp, 0, 30);
   check(compositedFrame.timestampUs === 0, '10. VideoFrame rendered with correct microsecond timestamp');

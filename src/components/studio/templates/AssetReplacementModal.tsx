@@ -94,7 +94,7 @@ export default function AssetReplacementModal({
     return {
       code: 'preserved',
       label: 'مُحافظ عليه',
-      badgeClass: 'bg-purple-500/15 border-purple-500/40 text-purple-400',
+      badgeClass: 'bg-sky-500/15 border-sky-500/40 text-sky-400',
       icon: Sparkles,
     };
   };

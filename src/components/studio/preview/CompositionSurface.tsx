@@ -9,7 +9,55 @@ import { PreviewTransformHandles } from './PreviewTransformHandles';
 import { usePreviewInteraction } from './usePreviewInteraction';
 import { AdaptiveViewportEngine } from '@/lib/composition/adaptive-viewport';
 import { evaluateMotionSceneAtTime } from '@/lib/motion-graphics/evaluator';
+import type { EvaluatedCameraLayerTransform } from '@/lib/motion-graphics/types';
 import { RotateCw } from 'lucide-react';
+
+/**
+ * Inverts a composition-space pointer point (sceneX, sceneY) back into pre-camera
+ * element coordinates matching `DeterministicMotionGraphicsCanvasRenderer.renderElement`.
+ */
+function invertCameraLayerPoint(
+  sceneX: number,
+  sceneY: number,
+  cam?: EvaluatedCameraLayerTransform
+): { x: number; y: number } {
+  if (!cam) return { x: sceneX, y: sceneY };
+  let px = sceneX - (cam.originX + cam.txPx);
+  let py = sceneY - (cam.originY + cam.tyPx);
+  if (Math.abs(cam.rotateDeg) > 0.001) {
+    const rad = (-cam.rotateDeg * Math.PI) / 180;
+    const c = Math.cos(rad);
+    const s = Math.sin(rad);
+    const rx = px * c - py * s;
+    const ry = px * s + py * c;
+    px = rx;
+    py = ry;
+  }
+  const safeScale = Math.abs(cam.scale) > 0.001 ? cam.scale : 1;
+  return {
+    x: px / safeScale + cam.originX,
+    y: py / safeScale + cam.originY,
+  };
+}
+
+function invertCameraLayerDelta(
+  dx: number,
+  dy: number,
+  cam?: EvaluatedCameraLayerTransform
+): { dx: number; dy: number } {
+  if (!cam) return { dx, dy };
+  let rx = dx;
+  let ry = dy;
+  if (Math.abs(cam.rotateDeg) > 0.001) {
+    const rad = (-cam.rotateDeg * Math.PI) / 180;
+    const c = Math.cos(rad);
+    const s = Math.sin(rad);
+    rx = dx * c - dy * s;
+    ry = dx * s + dy * c;
+  }
+  const safeScale = Math.abs(cam.scale) > 0.001 ? cam.scale : 1;
+  return { dx: rx / safeScale, dy: ry / safeScale };
+}
 
 export interface CompositionSurfaceProps {
   readonly composition: CanonicalComposition;
@@ -23,6 +71,7 @@ export interface CompositionSurfaceProps {
   readonly onTransformCommit?: (transform: any) => void;
   readonly onTransformChange?: (transform: any) => void;
   readonly activeSafeZone?: string;
+  readonly globalFilter?: string;
   readonly upcomingVisualLayers?: readonly any[];
   readonly onBufferingChange?: (layerId: string, isBuffering: boolean) => void;
   // Phase 7D.5 / 7D.5.1 / 7D.5.2: Independent element-level selection & mouse manipulation
@@ -43,6 +92,7 @@ interface DragSession {
   initialH: number;
   initialRot: number;
   initialScale: number;
+  cameraTransform?: EvaluatedCameraLayerTransform;
 }
 
 export const CompositionSurface: React.FC<CompositionSurfaceProps> = ({
@@ -57,6 +107,7 @@ export const CompositionSurface: React.FC<CompositionSurfaceProps> = ({
   onTransformCommit,
   onTransformChange,
   activeSafeZone = 'none',
+  globalFilter,
   selectedMotionElementId,
   onSelectMotionElement,
   onUpdateMotionElement,
@@ -134,6 +185,7 @@ export const CompositionSurface: React.FC<CompositionSurfaceProps> = ({
           continue;
         }
 
+        const uncam = invertCameraLayerPoint(sceneX, sceneY, candidate.cameraTransform);
         const cx = candidate.x + candidate.width / 2;
         const cy = candidate.y + candidate.height / 2;
         const halfW = candidate.width / 2;
@@ -147,13 +199,13 @@ export const CompositionSurface: React.FC<CompositionSurfaceProps> = ({
         // Apply inverse transform for rotated elements
         if (rot !== 0) {
           const rad = (-rot * Math.PI) / 180;
-          const dx = sceneX - cx;
-          const dy = sceneY - cy;
+          const dx = uncam.x - cx;
+          const dy = uncam.y - cy;
           localX = (dx * Math.cos(rad) - dy * Math.sin(rad)) / scale;
           localY = (dx * Math.sin(rad) + dy * Math.cos(rad)) / scale;
         } else {
-          localX = (sceneX - cx) / scale;
-          localY = (sceneY - cy) / scale;
+          localX = (uncam.x - cx) / scale;
+          localY = (uncam.y - cy) / scale;
         }
 
         let isHit = false;
@@ -193,7 +245,16 @@ export const CompositionSurface: React.FC<CompositionSurfaceProps> = ({
     (
       e: React.PointerEvent,
       mode: DragSession['mode'],
-      explicitTarget?: { id: string; x: number; y: number; width: number; height: number; rotation?: number; scale?: number }
+      explicitTarget?: {
+        id: string;
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+        rotation?: number;
+        scale?: number;
+        cameraTransform?: EvaluatedCameraLayerTransform;
+      }
     ) => {
       if (!activeMotionVisual) return;
       e.stopPropagation();
@@ -206,6 +267,7 @@ export const CompositionSurface: React.FC<CompositionSurfaceProps> = ({
         height: activeMotionState.height,
         rotation: activeMotionState.rotation,
         scale: activeMotionState.scale,
+        cameraTransform: activeMotionState.cameraTransform,
       } : null);
 
       if (!targetEl || (activeMotionState?.isLocked)) return;
@@ -224,6 +286,7 @@ export const CompositionSurface: React.FC<CompositionSurfaceProps> = ({
         initialH: targetEl.height ?? 100,
         initialRot: targetEl.rotation ?? 0,
         initialScale: targetEl.scale ?? 1,
+        cameraTransform: targetEl.cameraTransform ?? activeMotionState?.cameraTransform,
       };
 
       const handleWindowPointerMove = (me: PointerEvent) => {
@@ -231,8 +294,12 @@ export const CompositionSurface: React.FC<CompositionSurfaceProps> = ({
         if (!session) return;
 
         const { sceneX: curX, sceneY: curY } = getSceneCoordinates(me.clientX, me.clientY);
-        const deltaX = curX - session.startSceneX;
-        const deltaY = curY - session.startSceneY;
+        const { dx: deltaX, dy: deltaY } = invertCameraLayerDelta(
+          curX - session.startSceneX,
+          curY - session.startSceneY,
+          session.cameraTransform
+        );
+        const uncamCur = invertCameraLayerPoint(curX, curY, session.cameraTransform);
 
         let nextTransform: any = {};
 
@@ -244,7 +311,7 @@ export const CompositionSurface: React.FC<CompositionSurfaceProps> = ({
         } else if (session.mode === 'rotate') {
           const cx = session.initialX + session.initialW / 2;
           const cy = session.initialY + session.initialH / 2;
-          const angleRad = Math.atan2(curY - cy, curX - cx);
+          const angleRad = Math.atan2(uncamCur.y - cy, uncamCur.x - cx);
           let deg = Math.round((angleRad * 180) / Math.PI) + 90;
           deg = ((deg % 360) + 360) % 360;
           for (const snap of [0, 45, 90, 135, 180, 225, 270, 315, 360]) {
@@ -295,8 +362,12 @@ export const CompositionSurface: React.FC<CompositionSurfaceProps> = ({
         if (!session) return;
 
         const { sceneX: curX, sceneY: curY } = getSceneCoordinates(ue.clientX, ue.clientY);
-        const deltaX = curX - session.startSceneX;
-        const deltaY = curY - session.startSceneY;
+        const { dx: deltaX, dy: deltaY } = invertCameraLayerDelta(
+          curX - session.startSceneX,
+          curY - session.startSceneY,
+          session.cameraTransform
+        );
+        const uncamCur = invertCameraLayerPoint(curX, curY, session.cameraTransform);
 
         let finalTransform: any = {};
         if (session.mode === 'drag') {
@@ -307,7 +378,7 @@ export const CompositionSurface: React.FC<CompositionSurfaceProps> = ({
         } else if (session.mode === 'rotate') {
           const cx = session.initialX + session.initialW / 2;
           const cy = session.initialY + session.initialH / 2;
-          const angleRad = Math.atan2(curY - cy, curX - cx);
+          const angleRad = Math.atan2(uncamCur.y - cy, uncamCur.x - cx);
           let deg = Math.round((angleRad * 180) / Math.PI) + 90;
           deg = ((deg % 360) + 360) % 360;
           for (const snap of [0, 45, 90, 135, 180, 225, 270, 315, 360]) {
@@ -376,6 +447,7 @@ export const CompositionSurface: React.FC<CompositionSurfaceProps> = ({
           height: hit.height,
           rotation: hit.rotation,
           scale: hit.scale,
+          cameraTransform: hit.cameraTransform,
         });
       } else {
         // Clicked inside stage bounds but not on any element: deselect element, keep scene selected
@@ -421,6 +493,7 @@ export const CompositionSurface: React.FC<CompositionSurfaceProps> = ({
     backgroundColor: composition.background.color || '#000000',
     overflow: 'hidden',
     boxShadow: '0 20px 50px rgba(0, 0, 0, 0.6)',
+    ...(globalFilter && globalFilter !== 'none' ? { filter: globalFilter } : {}),
   };
 
   return (
@@ -489,8 +562,32 @@ export const CompositionSurface: React.FC<CompositionSurfaceProps> = ({
         </div>
       )}
 
-      {/* 3. Section 4: Selection Bounding Box & Handles for Selected Motion Element */}
-      {activeMotionState && !activeMotionState.hidden && (
+      {/* 3. Section 4: Selection Bounding Box & Handles for Selected Motion Element (camera-transform aligned) */}
+      {activeMotionState && !activeMotionState.hidden && (() => {
+        const cam = activeMotionState.cameraTransform;
+        const camWrapperStyle: React.CSSProperties = cam
+          ? {
+              position: 'absolute',
+              left: 0,
+              top: 0,
+              width: `${compW}px`,
+              height: `${compH}px`,
+              transformOrigin: `${cam.originX}px ${cam.originY}px`,
+              transform: `translate(${cam.txPx}px, ${cam.tyPx}px) rotate(${cam.rotateDeg}deg) scale(${cam.scale})`,
+              pointerEvents: 'none',
+              zIndex: 1000,
+            }
+          : {
+              position: 'absolute',
+              left: 0,
+              top: 0,
+              width: `${compW}px`,
+              height: `${compH}px`,
+              pointerEvents: 'none',
+              zIndex: 1000,
+            };
+        return (
+        <div style={camWrapperStyle}>
         <div
           className="mg-selection-boundary select-none pointer-events-none"
           style={{
@@ -658,7 +755,9 @@ export const CompositionSurface: React.FC<CompositionSurfaceProps> = ({
             </>
           )}
         </div>
-      )}
+        </div>
+        );
+      })()}
 
       {/* 4. Non-Motion Graphics Standard Layer Transform Handles */}
       {selectedVisual && !selectedVisual.layer.motionGraphics && (

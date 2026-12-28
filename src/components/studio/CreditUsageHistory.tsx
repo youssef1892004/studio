@@ -51,7 +51,7 @@ export default function CreditUsageHistory() {
     <div className="bg-[#1A1A1A] border border-[#2A2A2A] rounded-xl p-5 space-y-4 text-white">
       <div className="flex items-center justify-between border-b border-[#2A2A2A] pb-3">
         <h3 className="text-sm font-semibold flex items-center gap-2">
-          <History className="w-4 h-4 text-[#8B5CF6]" />
+          <History className="w-4 h-4 text-[#00A6FB]" />
           سجل استهلاك الرصيد (Usage History)
         </h3>
         <button

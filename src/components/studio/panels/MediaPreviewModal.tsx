@@ -367,7 +367,7 @@ export function MediaPreviewModal({
     : isImage
       ? { label: "صورة • Image", icon: ImageIcon, color: "text-emerald-400 bg-emerald-500/15 border-emerald-500/30" }
       : asset.type === "voice"
-        ? { label: "تعليق صوتي • Voice", icon: Mic, color: "text-purple-400 bg-purple-500/15 border-purple-500/30" }
+        ? { label: "تعليق صوتي • Voice", icon: Mic, color: "text-sky-400 bg-sky-500/15 border-sky-500/30" }
         : { label: "ملف صوتي • Audio", icon: Music, color: "text-amber-400 bg-amber-500/15 border-amber-500/30" };
 
   const TypeIcon = typeBadge.icon;
@@ -573,7 +573,7 @@ export function MediaPreviewModal({
                 }}
               />
 
-              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-purple-500/20 to-blue-500/20 border border-white/10 flex items-center justify-center text-purple-300 shadow-inner">
+              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-sky-500/20 to-blue-500/20 border border-white/10 flex items-center justify-center text-sky-300 shadow-inner">
                 {asset.type === "voice" ? <Mic size={30} /> : <Music size={30} />}
               </div>
 
@@ -605,7 +605,7 @@ export function MediaPreviewModal({
                     style={{ height: `${bar.heightPct}%` }}
                     className={`flex-1 rounded-full transition-colors duration-150 ${
                       bar.isPlayed
-                        ? "bg-gradient-to-t from-blue-500 to-purple-400"
+                        ? "bg-gradient-to-t from-blue-500 to-sky-400"
                         : "bg-white/15 hover:bg-white/25"
                     }`}
                   />
@@ -740,7 +740,7 @@ export function MediaPreviewModal({
               </span>
             )}
             {asset.voiceName && (
-              <span className="px-2.5 py-1 rounded-md bg-purple-500/10 border border-purple-500/20 text-purple-300">
+              <span className="px-2.5 py-1 rounded-md bg-sky-500/10 border border-sky-500/20 text-sky-300">
                 الصوت: {asset.voiceName}
               </span>
             )}

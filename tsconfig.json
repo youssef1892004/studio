@@ -31,8 +31,15 @@
   "include": [
     "**/*.ts",
     "**/*.tsx",
+    ".next-prod-check-landing/types/**/*.ts",
+    ".next-prod-check-pay/types/**/*.ts",
+    ".next-prod-check-yt/types/**/*.ts",
+    ".next-verify-e2e/types/**/*.ts",
+    ".next-verify-landing/types/**/*.ts",
+    ".next-verify-pay/types/**/*.ts",
     ".next/types/**/*.ts",
-    "next-env.d.ts"
+    "next-env.d.ts",
+    ".next-prod-check-cine/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

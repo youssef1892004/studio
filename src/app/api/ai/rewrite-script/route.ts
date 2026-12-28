@@ -134,7 +134,7 @@ ${JSON.stringify(rewriteContext, null, 2)}
       userId,
       projectId: resolvedProjectId,
       operation: 'rewrite_script',
-      model: 'deepseek-v4-pro',
+      model: process.env.DEEPSEEK_MODEL || 'deepseek-flash',
       usage: completionResult.usage,
     });
 

@@ -220,6 +220,11 @@ export function prepareAssetsForCreativeBrain(
         provider: 'user_upload',
         layerRole: mappedRole === 'main_footage' ? 'atmospheric_backdrop' : 'replace_zone',
         ...(mappedRole === 'logo' ? { fit: 'contain' as const } : {}),
+        ...(att.analysis?.primaryRegion ? { primaryRegion: att.analysis.primaryRegion } : {}),
+        ...(att.analysis?.suggestedFocusRegion
+          ? { suggestedFocusRegion: att.analysis.suggestedFocusRegion }
+          : {}),
+        ...(att.analysis?.readability ? { readability: att.analysis.readability } : {}),
       };
       existingResolvedAssets[canonicalId] = resolvedObj;
       if (att.id !== canonicalId) {

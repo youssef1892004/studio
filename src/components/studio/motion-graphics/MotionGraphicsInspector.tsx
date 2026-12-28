@@ -12,6 +12,18 @@ import {
   MotionGraphicsBaseline,
 } from '@/lib/motion-graphics/types';
 import { compileMotionGraphicsDocument } from '@/lib/motion-graphics/compiler';
+import {
+  classifyProtectedField,
+  diffModifiedFields,
+  getPendingAiSuggestions,
+  getTargetFieldValue,
+  hasPendingAiSuggestions,
+  isElementUserProtected,
+  markAiElementDeleted,
+  resolveAllPendingAiSuggestions,
+  resolvePendingAiSuggestion,
+  stampUserModifiedFields,
+} from '@/lib/creative-brain/user-edit-protection';
 import { MotionSceneTimeline } from './MotionSceneTimeline';
 import { AIMotionSceneCreatorModal } from './AIMotionSceneCreatorModal';
 import toast from 'react-hot-toast';
@@ -97,6 +109,74 @@ const GRADIENT_PRESETS = [
   },
 ];
 
+const FIELD_LABEL_MAP: Record<string, string> = {
+  text: 'النص (Text)',
+  content: 'المحتوى (Content)',
+  mediaUrl: 'الوسائط (Asset)',
+  src: 'رابط الوسائط (Source)',
+  url: 'الرابط (URL)',
+  audioUrl: 'الصوت (Audio)',
+  startTime: 'وقت البداية (Start)',
+  start: 'وقت البداية (Start)',
+  duration: 'المدة (Duration)',
+  color: 'اللون (Color)',
+  textColor: 'لون النص (Text Color)',
+  backgroundColor: 'لون الخلفية (Background)',
+  fillColor: 'لون التعبئة (Fill)',
+  fontSize: 'حجم الخط (Font Size)',
+  fontFamily: 'الخط (Font)',
+  fontWeight: 'وزن الخط (Weight)',
+  animation: 'الحركة (Animation)',
+  animations: 'الحركات (Animations)',
+  keyframes: 'الكي فريمات (Keyframes)',
+  x: 'الموضع X',
+  y: 'الموضع Y',
+  width: 'العرض (Width)',
+  height: 'الارتفاع (Height)',
+  scale: 'الحجم (Scale)',
+  rotation: 'الدوران (Rotation)',
+  opacity: 'الشفافية (Opacity)',
+  mediaFit: 'نمط الملاءمة (Fit)',
+};
+
+function formatProtectedFieldLabel(field: string): string {
+  if (FIELD_LABEL_MAP[field]) return FIELD_LABEL_MAP[field];
+  const category = classifyProtectedField(field);
+  const categoryLabels: Record<string, string> = {
+    text: 'نص',
+    timing: 'توقيت',
+    style: 'مظهر',
+    asset: 'وسائط',
+    animation: 'حركة',
+    transform: 'موضع/أبعاد',
+    visibility: 'ظهور',
+    other: 'خاصية',
+  };
+  return `${categoryLabels[category] || 'خاصية'} (${field})`;
+}
+
+function formatSuggestionValuePreview(value: unknown): string {
+  if (value === null || value === undefined) return '—';
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return '""';
+    if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) {
+      const parts = trimmed.split('/');
+      const tail = parts[parts.length - 1] || trimmed;
+      return tail.length > 34 ? `${tail.slice(0, 31)}...` : tail;
+    }
+    return trimmed.length > 48 ? `${trimmed.slice(0, 45)}...` : trimmed;
+  }
+  if (typeof value === 'number') return String(Number(value.toFixed(2)));
+  if (typeof value === 'boolean') return value ? 'نعم' : 'لا';
+  try {
+    const json = JSON.stringify(value);
+    return json.length > 48 ? `${json.slice(0, 45)}...` : json;
+  } catch {
+    return String(value);
+  }
+}
+
 export const MotionGraphicsInspector: React.FC<MotionGraphicsInspectorProps> = ({
   item,
   onUpdateItem,
@@ -174,11 +254,19 @@ export const MotionGraphicsInspector: React.FC<MotionGraphicsInspectorProps> = (
         compiledJs: compiled.js,
       };
 
+      const mergedDeletedIds = Array.from(
+        new Set([
+          ...(item.metadata?.userDeletedElementIds || []),
+          ...(syncedDoc.metadata?.userDeletedElementIds || []),
+        ])
+      );
+
       const nextMetadata =
         item.metadata?.isCodeAuthored && item.metadata?.source
           ? {
               ...item.metadata,
               motionGraphicsBaseline: syncedDoc.baseline,
+              ...(mergedDeletedIds.length > 0 ? { userDeletedElementIds: mergedDeletedIds } : {}),
               source: {
                 html: compiled.html,
                 css: compiled.css,
@@ -189,6 +277,7 @@ export const MotionGraphicsInspector: React.FC<MotionGraphicsInspectorProps> = (
           : {
               ...(item.metadata || {}),
               motionGraphicsBaseline: syncedDoc.baseline,
+              ...(mergedDeletedIds.length > 0 ? { userDeletedElementIds: mergedDeletedIds } : {}),
             };
 
       onUpdateItem(
@@ -205,12 +294,31 @@ export const MotionGraphicsInspector: React.FC<MotionGraphicsInspectorProps> = (
   );
 
   const updateElement = useCallback(
-    (elementId: string, updates: Partial<MotionElement>, isCommit: boolean = true) => {
+    (
+      elementId: string,
+      updates: Partial<MotionElement>,
+      isCommit: boolean = true,
+      options?: { skipStamp?: boolean }
+    ) => {
       const updatedElements = doc.elements.map((el) => {
-        if (el.id === elementId) {
-          return { ...el, ...updates };
-        }
-        return el;
+        if (el.id !== elementId) return el;
+        const nextEl: MotionElement = { ...el, ...updates };
+        if (options?.skipStamp) return nextEl;
+
+        const explicitKeys = Object.keys(updates).filter(
+          (k) =>
+            (updates as Record<string, unknown>)[k] !== undefined &&
+            k !== 'ownership' &&
+            k !== 'userModifiedFields' &&
+            k !== 'pendingAiSuggestions' &&
+            k !== 'generationSessionId' &&
+            k !== 'aiSourceRevision'
+        );
+        const diffedKeys = diffModifiedFields(el, nextEl);
+        const fieldsToStamp = Array.from(new Set([...diffedKeys, ...explicitKeys]));
+        return fieldsToStamp.length > 0
+          ? stampUserModifiedFields(nextEl, fieldsToStamp)
+          : nextEl;
       });
 
       updateDoc(
@@ -222,6 +330,67 @@ export const MotionGraphicsInspector: React.FC<MotionGraphicsInspectorProps> = (
       );
     },
     [doc, updateDoc]
+  );
+
+  const handleResolveElementSuggestion = useCallback(
+    (elementId: string, field: string, decision: 'accept' | 'keep') => {
+      const updatedElements = doc.elements.map((el) =>
+        el.id === elementId ? resolvePendingAiSuggestion(el, field, decision) : el
+      );
+      updateDoc(
+        {
+          ...doc,
+          elements: updatedElements,
+        },
+        true
+      );
+      toast.success(
+        decision === 'accept'
+          ? 'تم قبول اقتراح الذكاء الاصطناعي وتحديث العنصر'
+          : 'تم الإبقاء على تعديلك وتجاهل اقتراح الذكاء'
+      );
+    },
+    [doc, updateDoc]
+  );
+
+  const handleResolveAllElementSuggestions = useCallback(
+    (elementId: string, decision: 'accept' | 'keep') => {
+      const updatedElements = doc.elements.map((el) =>
+        el.id === elementId ? resolveAllPendingAiSuggestions(el, decision) : el
+      );
+      updateDoc(
+        {
+          ...doc,
+          elements: updatedElements,
+        },
+        true
+      );
+      toast.success(
+        decision === 'accept'
+          ? 'تم قبول جميع اقتراحات الذكاء الاصطناعي لهذا العنصر'
+          : 'تم الإبقاء على جميع تعديلاتك لهذا العنصر'
+      );
+    },
+    [doc, updateDoc]
+  );
+
+  const handleResolveItemSuggestion = useCallback(
+    (field: string, decision: 'accept' | 'keep') => {
+      const resolvedItem = resolvePendingAiSuggestion(item, field, decision);
+      onUpdateItem(resolvedItem, true);
+      toast.success(
+        decision === 'accept'
+          ? 'تم قبول اقتراح الذكاء الاصطناعي للمشهد'
+          : 'تم الإبقاء على تعديلك للمشهد'
+      );
+    },
+    [item, onUpdateItem]
+  );
+
+  const itemPendingSuggestions = useMemo(() => getPendingAiSuggestions(item), [item]);
+  const selectedElementPendingSuggestions = useMemo(
+    () => (selectedElement ? getPendingAiSuggestions(selectedElement) : {}),
+    [selectedElement]
   );
 
   // Determine if selected element has a text-based capability
@@ -560,6 +729,7 @@ export const MotionGraphicsInspector: React.FC<MotionGraphicsInspectorProps> = (
       backgroundColor: type === 'card' ? 'rgba(15,23,42,0.85)' : type === 'badge' ? 'rgba(0,180,216,0.2)' : undefined,
       borderRadius: type === 'card' ? 24 : type === 'badge' ? 999 : 0,
       zIndex: doc.elements.length + 1,
+      ownership: 'user',
     };
 
     // Capture newly added element in baseline so it can be reset to its added initial state
@@ -580,16 +750,10 @@ export const MotionGraphicsInspector: React.FC<MotionGraphicsInspectorProps> = (
   };
 
   const handleDeleteElement = (id: string) => {
-    const filtered = doc.elements.filter((el) => el.id !== id);
-    updateDoc(
-      {
-        ...doc,
-        elements: filtered,
-      },
-      true
-    );
+    const tombstonedDoc = markAiElementDeleted(doc, id);
+    updateDoc(tombstonedDoc, true);
     if (selectedElementId === id) {
-      setSelectedElementId(filtered[0]?.id || null);
+      setSelectedElementId(tombstonedDoc.elements[0]?.id || null);
     }
   };
 
@@ -602,6 +766,8 @@ export const MotionGraphicsInspector: React.FC<MotionGraphicsInspectorProps> = (
       x: (el.x ?? 0) + 30,
       y: (el.y ?? 0) + 30,
       zIndex: (el.zIndex ?? 1) + 1,
+      ownership: 'user',
+      pendingAiSuggestions: undefined,
     };
 
     // Duplicate's reset state is its own duplicated initial state
@@ -758,7 +924,7 @@ export const MotionGraphicsInspector: React.FC<MotionGraphicsInspectorProps> = (
           {/* AI Scene Creator Modal Trigger (Phase 7E) */}
           <button
             onClick={() => setShowAiModal(true)}
-            className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#00B4D8]/20 to-[#8B5CF6]/20 hover:from-[#00B4D8]/30 hover:to-[#8B5CF6]/30 text-[#00B4D8] border border-[#00B4D8]/40 text-[10px] font-bold flex items-center gap-1.5 transition-colors shadow-sm"
+            className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#00B4D8]/20 to-[#00A6FB]/20 hover:from-[#00B4D8]/30 hover:to-[#00A6FB]/30 text-[#00B4D8] border border-[#00B4D8]/40 text-[10px] font-bold flex items-center gap-1.5 transition-colors shadow-sm"
             title="إنشاء مشهد موشن جرافيك جديد بالذكاء الاصطناعي (HTML/CSS/JS)"
           >
             <Wand2 className="w-3 h-3 text-amber-300" />
@@ -1000,7 +1166,7 @@ export const MotionGraphicsInspector: React.FC<MotionGraphicsInspectorProps> = (
             </button>
             <button
               onClick={() => handleAddElement('card')}
-              className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-violet-500 hover:text-white text-[10px] transition-colors"
+              className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-sky-500 hover:text-white text-[10px] transition-colors"
               title="+ بطاقة"
             >
               + بطاقة
@@ -1050,6 +1216,7 @@ export const MotionGraphicsInspector: React.FC<MotionGraphicsInspectorProps> = (
         <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-1 bg-black/20 rounded-lg border border-white/5">
           {filteredElements.map((el) => {
             const isSelected = el.id === selectedElement?.id;
+            const hasPending = hasPendingAiSuggestions(el);
             return (
               <button
                 key={el.id}
@@ -1063,13 +1230,80 @@ export const MotionGraphicsInspector: React.FC<MotionGraphicsInspectorProps> = (
                 {el.type === 'text' && <Type className="w-3 h-3" />}
                 {el.type === 'image' && <ImageIcon className="w-3 h-3 text-emerald-400" />}
                 {el.type === 'counter' && <Hash className="w-3 h-3 text-amber-400" />}
-                {el.type === 'card' && <Sliders className="w-3 h-3 text-violet-400" />}
+                {el.type === 'card' && <Sliders className="w-3 h-3 text-sky-400" />}
                 <span className="truncate max-w-[85px]">{el.name || el.id}</span>
+                {hasPending && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-amber-400 shrink-0"
+                    title="اقتراح ذكاء اصطناعي معلق (AI Suggestion Pending)"
+                  />
+                )}
               </button>
             );
           })}
         </div>
       </div>
+
+      {/* Top-Level Scene/Layer Pending AI Suggestions Banner */}
+      {Object.keys(itemPendingSuggestions).length > 0 && (
+        <div
+          data-testid="item-pending-ai-suggestions-panel"
+          className="p-2.5 bg-amber-950/35 border border-amber-500/40 rounded-xl space-y-2"
+        >
+          <div className="flex items-center justify-between text-[11px] font-bold text-amber-300">
+            <div className="flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+              <span>اقتراح ذكاء اصطناعي معلق للمشهد (AI Suggestion Pending)</span>
+            </div>
+            <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200">
+              {Object.keys(itemPendingSuggestions).length}
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            {Object.entries(itemPendingSuggestions).map(([field, suggestion]) => (
+              <div
+                key={field}
+                className="p-2 rounded-lg bg-black/40 border border-white/10 space-y-1.5"
+              >
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-semibold text-white">{formatProtectedFieldLabel(field)}</span>
+                  <span className="text-[9px] font-mono text-amber-300/80">
+                    rev #{suggestion.aiSourceRevision}
+                  </span>
+                </div>
+                <div className="text-[10px] text-white/60 space-y-0.5">
+                  <div className="truncate">
+                    <span className="text-white/40">تعديلك: </span>
+                    <span className="text-white/90">{formatSuggestionValuePreview(getTargetFieldValue(item, field))}</span>
+                  </div>
+                  <div className="truncate">
+                    <span className="text-amber-300/70">اقتراح الذكاء: </span>
+                    <span className="text-amber-200">{formatSuggestionValuePreview(suggestion.value)}</span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 pt-0.5">
+                  <button
+                    data-testid={`accept-ai-item-suggestion-${field}`}
+                    onClick={() => handleResolveItemSuggestion(field, 'accept')}
+                    className="flex-1 py-1 px-2 rounded bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold flex items-center justify-center gap-1 transition-colors"
+                  >
+                    <Check className="w-3 h-3" />
+                    <span>قبول الذكاء (Accept AI)</span>
+                  </button>
+                  <button
+                    data-testid={`keep-mine-item-suggestion-${field}`}
+                    onClick={() => handleResolveItemSuggestion(field, 'keep')}
+                    className="flex-1 py-1 px-2 rounded bg-white/10 hover:bg-white/20 text-white border border-white/15 text-[10px] font-medium flex items-center justify-center gap-1 transition-colors"
+                  >
+                    <X className="w-3 h-3" />
+                    <span>الإبقاء على تعديلي (Keep Mine)</span>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Selected Element Editing Workspace */}
       {selectedElement && (
@@ -1083,6 +1317,15 @@ export const MotionGraphicsInspector: React.FC<MotionGraphicsInspectorProps> = (
               <span className="text-[9px] uppercase px-1.5 py-0.2 rounded bg-white/10 text-white/70 font-mono">
                 {selectedElement.type}
               </span>
+              {isElementUserProtected(selectedElement) && (
+                <span
+                  data-testid="element-user-protected-badge"
+                  className="text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 shrink-0"
+                  title="تعديلاتك على هذا العنصر محمية من الكتابة التلقائية بالذكاء الاصطناعي"
+                >
+                  محمي بتعديلك
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-1">
@@ -1126,6 +1369,93 @@ export const MotionGraphicsInspector: React.FC<MotionGraphicsInspectorProps> = (
               </button>
             </div>
           </div>
+
+          {/* Non-Blocking AI Suggestion Pending Panel (Accept AI / Keep Mine) */}
+          {Object.keys(selectedElementPendingSuggestions).length > 0 && (
+            <div
+              data-testid="pending-ai-suggestions-panel"
+              className="p-2.5 bg-amber-950/35 border border-amber-500/40 rounded-xl space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-300">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>اقتراح ذكاء اصطناعي معلق (AI Suggestion Pending)</span>
+                </div>
+                {Object.keys(selectedElementPendingSuggestions).length > 1 && (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      data-testid="accept-all-ai-suggestions"
+                      onClick={() => handleResolveAllElementSuggestions(selectedElement.id, 'accept')}
+                      className="px-1.5 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 text-[9px] font-bold"
+                    >
+                      قبول الكل
+                    </button>
+                    <button
+                      data-testid="keep-all-mine-suggestions"
+                      onClick={() => handleResolveAllElementSuggestions(selectedElement.id, 'keep')}
+                      className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white/80 text-[9px]"
+                    >
+                      إبقاء تعديلاتي
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <p className="text-[10px] text-amber-200/75 leading-relaxed">
+                أنت عدّلت هذا العنصر يدوياً، لذلك تم تأجيل تحديث الذكاء الاصطناعي لحماية تعديلك. اختر قبول اقتراح الذكاء أو الإبقاء على تعديلك.
+              </p>
+
+              <div className="space-y-1.5">
+                {Object.entries(selectedElementPendingSuggestions).map(([field, suggestion]) => (
+                  <div
+                    key={field}
+                    className="p-2 rounded-lg bg-black/45 border border-white/10 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="font-semibold text-white">
+                        {formatProtectedFieldLabel(field)}
+                      </span>
+                      <span className="text-[9px] font-mono text-amber-300/80">
+                        rev #{suggestion.aiSourceRevision}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-white/60 space-y-0.5">
+                      <div className="truncate">
+                        <span className="text-white/40">تعديلك الحالي: </span>
+                        <span className="text-white/90">
+                          {formatSuggestionValuePreview(getTargetFieldValue(selectedElement, field))}
+                        </span>
+                      </div>
+                      <div className="truncate">
+                        <span className="text-amber-300/70">اقتراح الذكاء: </span>
+                        <span className="text-amber-200">
+                          {formatSuggestionValuePreview(suggestion.value)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      <button
+                        data-testid={`accept-ai-suggestion-${field}`}
+                        onClick={() => handleResolveElementSuggestion(selectedElement.id, field, 'accept')}
+                        className="flex-1 py-1 px-2 rounded bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold flex items-center justify-center gap-1 transition-colors"
+                      >
+                        <Check className="w-3 h-3" />
+                        <span>قبول الذكاء (Accept AI)</span>
+                      </button>
+                      <button
+                        data-testid={`keep-mine-suggestion-${field}`}
+                        onClick={() => handleResolveElementSuggestion(selectedElement.id, field, 'keep')}
+                        className="flex-1 py-1 px-2 rounded bg-white/10 hover:bg-white/20 text-white border border-white/15 text-[10px] font-medium flex items-center justify-center gap-1 transition-colors"
+                      >
+                        <X className="w-3 h-3" />
+                        <span>الإبقاء على تعديلي (Keep Mine)</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* DEDICATED REAL TEXT CONTENT EDITOR (Phase 7D.5.3) */}
           {isTextElement && (

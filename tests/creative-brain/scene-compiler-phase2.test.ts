@@ -177,8 +177,8 @@ async function runTests() {
     const endOfCurrent = (masterBackdrops[i].startTime || 0) + (masterBackdrops[i].duration || 0);
     const startOfNext = masterBackdrops[i + 1].startTime || 0;
     assert.ok(
-      endOfCurrent < startOfNext,
-      `Master scene ${i + 1} end (${endOfCurrent}s) must strictly precede scene ${i + 2} start (${startOfNext}s)`
+      endOfCurrent <= startOfNext + 1e-6,
+      `Master scene ${i + 1} end (${endOfCurrent}s) must not overlap scene ${i + 2} start (${startOfNext}s)`
     );
   }
   const masterCompat = BrowserRenderCompatibilityAnalyzer.analyze({

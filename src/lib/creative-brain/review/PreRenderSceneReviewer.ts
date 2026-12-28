@@ -9,11 +9,13 @@ import { auditCompiledAudioComposition, type AudioQualityGateResult } from '@/li
 import { validateCompiledComposition, type CompositionValidationIssue } from '@/lib/creative-brain/compiler/CompositionValidator';
 import type { CompiledCreativeProject } from '@/lib/creative-brain/compiler/types';
 import type { CreativeProductionPlan } from '@/lib/creative-brain/types';
+import { detectCrossSceneRepetition } from '@/lib/creative-brain/validator';
 import type { MotionElement } from '@/lib/motion-graphics/types';
 
 export type PreRenderRepairAction =
   | 'adjust_layout_typography'
   | 'fix_logo_integration'
+  | 'reframe_shot'
   | 'regenerate_scene_visual'
   | 'revise_scene_plan';
 
@@ -46,6 +48,7 @@ export interface PreRenderReviewReport {
 const ACTION_PRIORITY: Record<PreRenderRepairAction, number> = {
   revise_scene_plan: 4,
   regenerate_scene_visual: 3,
+  reframe_shot: 2,
   fix_logo_integration: 2,
   adjust_layout_typography: 1,
 };
@@ -58,6 +61,8 @@ function mapValidationIssueToAction(code: CompositionValidationIssue['code']): P
       return 'fix_logo_integration';
     case 'ELEMENT_OUT_OF_BOUNDS':
     case 'TEXT_OVERLAP':
+    case 'TEXT_METADATA_LEAK':
+    case 'EXCESSIVE_ENDING_DURATION':
       return 'adjust_layout_typography';
     case 'WEAK_DARK_OPENING':
     case 'EMPTY_SCENE':
@@ -249,6 +254,25 @@ export class PreRenderSceneReviewer {
           recommendedAction: 'regenerate_scene_visual',
           elementIds: mediaEls.map((e) => e.id),
         });
+      }
+    }
+
+    // Cross-scene repetition audit (flag duplicated adjacent visual concepts / headlines cleanly)
+    if (planScenes.length >= 2) {
+      const repetitionFindings = detectCrossSceneRepetition(planScenes, 0.65);
+      for (const rep of repetitionFindings) {
+        const isAdjacent = Math.abs(rep.sceneB.sceneNumber - rep.sceneA.sceneNumber) === 1;
+        const isHighImpact = rep.field === 'headline' || rep.field === 'visualConcept';
+        if (isAdjacent && isHighImpact) {
+          warnings.push({
+            sceneNumber: rep.sceneB.sceneNumber,
+            sceneId: rep.sceneB.sceneId,
+            code: rep.field === 'headline' ? 'REPEATED_ADJACENT_HEADLINE' : 'REPEATED_ADJACENT_VISUAL_CONCEPT',
+            severity: 'warning',
+            message: rep.message,
+            recommendedAction: rep.field === 'headline' ? 'adjust_layout_typography' : 'revise_scene_plan',
+          });
+        }
       }
     }
 

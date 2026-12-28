@@ -9,8 +9,8 @@ const globalBlobCache = new Map<string, string>();
 const pendingDownloads = new Map<string, Promise<string>>();
 const blobRefCount = new Map<string, number>();
 const blobAccessList: string[] = [];
-const MAX_CACHED_BLOBS = 25; // Strict bound on in-memory Blob URLs
-const MAX_BLOB_DOWNLOAD_BYTES = 25 * 1024 * 1024; // 25MB ceiling for in-memory ArrayBuffer downloads
+const MAX_CACHED_BLOBS = 35; // Strict bound on in-memory Blob URLs
+const MAX_BLOB_DOWNLOAD_BYTES = 80 * 1024 * 1024; // 80MB ceiling for smooth instant-seek caching
 
 /**
  * Checks whether a URL points to a streamable video file.
@@ -112,6 +112,39 @@ function evictUnusedBlobs(): void {
 export interface AssetBufferOptions {
     asBlob?: boolean;
     maxSizeBytes?: number;
+}
+
+let activePrefetchToken = 0;
+
+/**
+ * Quietly pre-warms timeline audio & video assets (up to MAX_BLOB_DOWNLOAD_BYTES) into
+ * local Blob URLs in the background so playback and seeking to any timestamp are instant (0ms).
+ * Large videos (> 80MB) skip RAM caching and stream smoothly via the 12MB Range proxy.
+ */
+export function prefetchTimelineMedia(rawUrls: string[]): void {
+    if (typeof window === 'undefined' || !rawUrls.length) return;
+    const uniqueUrls = Array.from(
+        new Set(
+            rawUrls
+                .map((u) => (typeof u === 'string' ? u.trim() : ''))
+                .filter((u) => u && isActualMediaUrl(u) && !u.startsWith('blob:') && !u.startsWith('data:'))
+                .filter((u) => !globalBlobCache.has(u) && !pendingDownloads.has(u))
+        )
+    );
+    if (uniqueUrls.length === 0) return;
+
+    const myToken = ++activePrefetchToken;
+    (async () => {
+        for (const url of uniqueUrls) {
+            if (myToken !== activePrefetchToken) return;
+            if (globalBlobCache.has(url)) continue;
+            try {
+                await ensureAssetBuffered(url, { asBlob: true, maxSizeBytes: MAX_BLOB_DOWNLOAD_BYTES });
+            } catch {
+                // Non-fatal: playback still falls back to Range streaming
+            }
+        }
+    })();
 }
 
 /**

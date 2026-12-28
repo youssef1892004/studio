@@ -1,13 +1,19 @@
 import { LLMMessage } from '../../../providers/llm/ILLMProvider';
 import { GenerateCaptionDesignPlanRequest } from './caption-design.types';
 import { CAPTION_PRESET_CONFIGS } from './CaptionDesignPresets';
+import { computeAspectSafeZones } from '../../prompts/demo-production-doctrine';
 
 export class CaptionDesignPromptBuilder {
   public static buildPlanPrompt(req: GenerateCaptionDesignPlanRequest): LLMMessage[] {
     const { preset, captions, userPreferences, aspectRatio, videoTopic } = req;
     const presetConfig = CAPTION_PRESET_CONFIGS[preset] || CAPTION_PRESET_CONFIGS.clean_professional;
+    const safeZones = computeAspectSafeZones(
+      aspectRatio === '9:16' || aspectRatio === '1:1' ? 1080 : 1920,
+      aspectRatio === '9:16' ? 1920 : 1080,
+      aspectRatio
+    );
 
-    const systemPrompt = `You are an ultra-fast bilingual Video Motion Designer and Caption Stylist in Muejam Studio.
+    const systemPrompt = `You are an ultra-fast bilingual Video Motion Designer and Caption Stylist in Muejam Studio (canvas safe bottom clearance: ${safeZones.bottomMarginPercent}%).
 Your mission is to assign semantic visual roles and keyword highlights to video captions.
 
 CRITICAL RULES:

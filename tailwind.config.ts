@@ -51,17 +51,17 @@ const config: Config = {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
-        // Fixed Studio Colors from User
+        // Unified Studio Dark Charcoal Palette (matches Timeline & Properties)
         studio: {
-          bg: '#03131F',
-          panel: '#0A1C29',
-          border: '#0A2D47',
-          'ui-border': '#E4EBF0',
-          accent: '#0A2D47',
-          highlight: '#284B63',
+          bg: '#0b0e14',
+          panel: '#12151c',
+          border: '#1f242d',
+          'ui-border': '#252c3b',
+          accent: '#1b202b',
+          highlight: '#252c3b',
           text: {
-            DEFAULT: '#E4EBF0',
-            muted: '#6F777B',
+            DEFAULT: '#e2e8f0',
+            muted: '#8b95a5',
           },
         },
       },

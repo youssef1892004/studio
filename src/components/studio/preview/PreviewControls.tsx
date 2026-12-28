@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import React, { useCallback } from 'react';
 import { ZoomPreset, PreviewTransformEngine, FrameTime } from '@/lib/composition';
@@ -77,12 +77,12 @@ export const PreviewControls: React.FC<PreviewControlsProps> = ({
   }, [zoomMode, onZoomChange]);
 
   return (
-    <div className="flex items-center justify-between px-3 py-1.5 bg-[#03101C]/90 backdrop-blur-md border border-[#00B4D8]/20 rounded-lg text-xs text-[#E0E1DD] select-none shadow-xl gap-4">
+    <div className="flex items-center justify-between px-3 py-1.5 bg-[#0e1015]/90 backdrop-blur-md border border-[#00B4D8]/20 rounded-lg text-xs text-[#E0E1DD] select-none shadow-xl gap-4">
       {/* GROUP A: COMPOSITION CONTROLS (Project Level) */}
       <div className="flex items-center gap-2.5 flex-wrap">
         {/* 1. Composition Aspect Ratio & Resolution Preset */}
         {onPresetChange ? (
-          <div className="flex items-center gap-1.5 bg-[#0A2540]/90 px-2.5 py-1 rounded-md border border-[#00B4D8]/30 shadow-sm hover:border-[#00B4D8]/60 transition-colors">
+          <div className="flex items-center gap-1.5 bg-[#181c26]/90 px-2.5 py-1 rounded-md border border-[#00B4D8]/30 shadow-sm hover:border-[#00B4D8]/60 transition-colors">
             <LayoutTemplate className="w-3.5 h-3.5 text-[#00B4D8]" />
             <select
               value={activePresetId}
@@ -91,14 +91,14 @@ export const PreviewControls: React.FC<PreviewControlsProps> = ({
               title="Project Composition & Aspect Ratio"
             >
               {ASPECT_RATIO_PRESETS.map((p) => (
-                <option key={p.id} value={p.id} className="bg-[#03131F] text-gray-200">
+                <option key={p.id} value={p.id} className="bg-[#0b0e14] text-gray-200">
                   {p.name} ({p.width}×{p.height})
                 </option>
               ))}
             </select>
           </div>
         ) : (
-          <span className="px-2.5 py-1 rounded-md bg-[#0A2540]/90 text-[#00B4D8] font-mono font-bold border border-[#00B4D8]/30">
+          <span className="px-2.5 py-1 rounded-md bg-[#181c26]/90 text-[#00B4D8] font-mono font-bold border border-[#00B4D8]/30">
             {compositionWidth} × {compositionHeight}
           </span>
         )}
@@ -110,7 +110,7 @@ export const PreviewControls: React.FC<PreviewControlsProps> = ({
 
         {/* 3. Platform Guides / Safe Zones */}
         {onSafeZoneChange && (
-          <div className="flex items-center gap-1 bg-[#0A2540]/60 px-2 py-1 rounded-md border border-[#00B4D8]/15 hover:border-[#00B4D8]/30 transition-colors">
+          <div className="flex items-center gap-1 bg-[#181c26]/60 px-2 py-1 rounded-md border border-[#00B4D8]/15 hover:border-[#00B4D8]/30 transition-colors">
             <Shield className="w-3.5 h-3.5 text-[#00B4D8]" />
             <select
               value={activeSafeZone}
@@ -118,10 +118,10 @@ export const PreviewControls: React.FC<PreviewControlsProps> = ({
               className="bg-transparent text-xs text-gray-300 outline-none cursor-pointer pr-1"
               title="Safe Zone Guides Overlay"
             >
-              <option value="none" className="bg-[#03131F] text-gray-300">Guides: Off</option>
-              <option value="tiktok" className="bg-[#03131F] text-gray-300">TikTok</option>
-              <option value="shorts" className="bg-[#03131F] text-gray-300">Shorts</option>
-              <option value="reels" className="bg-[#03131F] text-gray-300">Reels</option>
+              <option value="none" className="bg-[#0b0e14] text-gray-300">Guides: Off</option>
+              <option value="tiktok" className="bg-[#0b0e14] text-gray-300">TikTok</option>
+              <option value="shorts" className="bg-[#0b0e14] text-gray-300">Shorts</option>
+              <option value="reels" className="bg-[#0b0e14] text-gray-300">Reels</option>
             </select>
           </div>
         )}
@@ -143,7 +143,7 @@ export const PreviewControls: React.FC<PreviewControlsProps> = ({
         </button>
 
         {/* Zoom Preset Selector [ 100% ▼ ] */}
-        <div className="flex items-center gap-1 bg-[#0A2540]/60 px-2 py-1 rounded-md border border-[#00B4D8]/15">
+        <div className="flex items-center gap-1 bg-[#181c26]/60 px-2 py-1 rounded-md border border-[#00B4D8]/15">
           <ZoomIn className="w-3.5 h-3.5 text-[#00B4D8]" />
           <select
             value={zoomMode}
@@ -156,7 +156,7 @@ export const PreviewControls: React.FC<PreviewControlsProps> = ({
             title="Viewport Zoom Level"
           >
             {PreviewTransformEngine.ZOOM_PRESETS.map((p) => (
-              <option key={String(p.id)} value={p.id} className="bg-[#03131F] text-gray-300">
+              <option key={String(p.id)} value={p.id} className="bg-[#0b0e14] text-gray-300">
                 {p.label}
               </option>
             ))}

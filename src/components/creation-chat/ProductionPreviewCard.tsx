@@ -14,8 +14,7 @@ import {
 import type { CompiledCreativeProject } from '@/lib/creative-brain/compiler/types';
 import type { ClassicDirectorProductionSnapshot, CreationAIEngine } from '@/lib/types';
 import { buildClassicPreviewDocument } from '@/lib/creation-chat/classic-director-adapter';
-import { RemotionPlayerBridge } from '@/remotion/components/RemotionPlayerBridge';
-import { RemotionWebExportCard } from '@/remotion/components/RemotionWebExportCard';
+import { CanvasPlanPreviewPlayer } from '@/components/studio/motion-graphics/CanvasPlanPreviewPlayer';
 import { getEngineDisplayLabel } from './AIEngineSelector';
 
 export interface ProductionPreviewCardProps {
@@ -35,7 +34,6 @@ export const ProductionPreviewCard: React.FC<ProductionPreviewCardProps> = ({
 }) => {
   const isAr = uiLocale === 'ar';
   const [selectedTarget, setSelectedTarget] = useState<'master' | string>('master');
-  const [showExportDrawer, setShowExportDrawer] = useState(false);
 
   const effectiveEngine: CreationAIEngine =
     engine === 'classic_director' && classicDirectorProduction ? 'classic_director' : 'creative_brain';
@@ -140,6 +138,7 @@ export const ProductionPreviewCard: React.FC<ProductionPreviewCardProps> = ({
     effectiveEngine === 'classic_director'
       ? `/${uiLocale}/studio/${projectId}?tool=ai_director`
       : `/${uiLocale}/studio/${projectId}?tool=ai_director&mode=creative_brain`;
+  const studioExportHref = `/${uiLocale}/studio/${projectId}?openExport=1`;
 
   return (
     <div
@@ -229,10 +228,9 @@ export const ProductionPreviewCard: React.FC<ProductionPreviewCardProps> = ({
         ))}
       </div>
 
-      {/* Real Remotion Preview Stage (Explicit LTR isolation for accurate coordinates) */}
+      {/* Unified Canvas Preview Stage (Explicit LTR isolation for accurate coordinates) */}
       <div dir="ltr" className="rounded-xl overflow-hidden border border-white/10 bg-black">
-        <RemotionPlayerBridge
-          key={`chat_preview_${activeDoc.id}_${activeTimelineItems.length}`}
+        <CanvasPlanPreviewPlayer
           document={activeDoc}
           timelineItems={activeTimelineItems}
           uiLocale={uiLocale}
@@ -240,48 +238,28 @@ export const ProductionPreviewCard: React.FC<ProductionPreviewCardProps> = ({
         />
       </div>
 
-      {/* Primary Actions: Direct Export & Open in Professional Studio */}
+      {/* Primary Actions: Official Studio Export & Open in Professional Studio */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
-        <button
-          type="button"
-          data-testid="toggle-chat-export-btn"
-          onClick={() => setShowExportDrawer((v) => !v)}
+        <Link
+          href={studioExportHref}
+          data-testid="open-studio-export-link"
           className="px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-xs sm:text-sm font-bold flex items-center gap-2 shadow-lg shadow-cyan-950/50 transition-all"
         >
           <Download className="w-4 h-4" />
           <span>
-            {showExportDrawer
-              ? isAr
-                ? 'إخفاء نافذة التصدير'
-                : 'Hide Export Panel'
-              : isAr
-                ? 'تصدير MP4 داخل المتصفح'
-                : 'Export MP4 in Browser'}
+            {isAr ? 'تصدير MP4 في الاستوديو' : 'Export MP4 in Studio'}
           </span>
-        </button>
+        </Link>
 
         <Link
           href={studioHref}
           data-testid="open-in-studio-link"
-          className="hidden md:flex px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-gray-100 text-xs sm:text-sm font-semibold items-center gap-2 transition-colors"
+          className="flex px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-gray-100 text-xs sm:text-sm font-semibold items-center gap-2 transition-colors"
         >
           <ExternalLink className="w-4 h-4 text-cyan-400" />
           <span>{isAr ? 'فتح في الاستوديو الاحترافي' : 'Open in Studio'}</span>
         </Link>
       </div>
-
-      {/* Direct In-Browser Remotion WebCodecs Exporter */}
-      {showExportDrawer && (
-        <div className="pt-2 border-t border-white/10">
-          <RemotionWebExportCard
-            key={`chat_export_${activeDoc.id}_${activeTimelineItems.length}`}
-            document={activeDoc}
-            timelineItems={activeTimelineItems}
-            title={activeDoc.name}
-            uiLocale={uiLocale}
-          />
-        </div>
-      )}
     </div>
   );
 };

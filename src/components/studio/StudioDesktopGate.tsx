@@ -3,7 +3,8 @@
 import React, { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { Monitor, Sparkles, ArrowLeft, ArrowRight, Loader2 } from 'lucide-react';
+import { Monitor, Sparkles, ArrowLeft, ArrowRight } from 'lucide-react';
+import { StudioLoadingOverlay } from '@/components/studio/studio-page/components/StudioLoadingOverlay';
 import { useLanguage } from '@/contexts/LanguageContext';
 import {
   STUDIO_DESKTOP_MIN_WIDTH_PX,
@@ -15,9 +16,7 @@ const StudioPageClient = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="h-screen w-screen bg-[#0F172A] flex items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin text-[#00A6FB]" />
-      </div>
+      <StudioLoadingOverlay loadingProgress={65} loadingMessage="Studio muejam..." />
     ),
   }
 );
@@ -72,11 +71,8 @@ export function StudioDesktopGate({ projectId, locale }: StudioDesktopGateProps)
 
   if (viewportState === 'checking') {
     return (
-      <div
-        data-testid="studio-viewport-checking"
-        className="h-screen w-screen bg-[#0F172A] flex items-center justify-center"
-      >
-        <Loader2 className="w-7 h-7 animate-spin text-[#00A6FB]" />
+      <div data-testid="studio-viewport-checking">
+        <StudioLoadingOverlay loadingProgress={25} loadingMessage="Studio muejam..." />
       </div>
     );
   }

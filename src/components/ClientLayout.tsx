@@ -5,7 +5,7 @@ import { AuthProvider } from "@/contexts/AuthContext";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import { Toaster } from "react-hot-toast";
-import { PHProvider, PostHogPageview } from "@/components/Providers";
+import { PageviewTracker } from "@/components/Providers";
 import { usePathname } from "next/navigation";
 import ThemeToggle from "@/components/ThemeToggle";
 import NextTopLoader from "nextjs-toploader";
@@ -24,13 +24,23 @@ export default function ClientLayout({ children }: ClientLayoutProps) {
   const normalizedPath = pathname?.replace(/^\/(ar|en)/, '') || '/';
 
   const isStudio = normalizedPath.startsWith("/studio");
+  const isToolsWorkspace = normalizedPath.startsWith("/tools");
+  const isYouTubeWorkspace = normalizedPath.startsWith("/youtube");
+  const isSubscriptionWorkspace = normalizedPath.startsWith("/subscription");
   const isCreationChat = /^\/projects\/[^/]+\/create(?:\/|$)/.test(normalizedPath);
   const isAuthPage = normalizedPath === "/login" || normalizedPath === "/register";
   const isHome = normalizedPath === "/projects";
+  const hideMarketingChrome =
+    isAuthPage ||
+    isHome ||
+    isStudio ||
+    isToolsWorkspace ||
+    isYouTubeWorkspace ||
+    isSubscriptionWorkspace ||
+    isCreationChat;
 
   return (
     <AuthProvider>
-      <PHProvider>
         <NextTopLoader 
             color="#EAB308" 
             height={3} 
@@ -39,9 +49,9 @@ export default function ClientLayout({ children }: ClientLayoutProps) {
             speed={200}
         />
         <Suspense fallback={null}>
-          <PostHogPageview />
+          <PageviewTracker />
         </Suspense>
-        {!isAuthPage && !isHome && !isStudio && !isCreationChat && <Navbar />}
+        {!hideMarketingChrome && <Navbar />}
         <main
           className={
             isCreationChat
@@ -51,7 +61,7 @@ export default function ClientLayout({ children }: ClientLayoutProps) {
         >
           {children}
         </main>
-        {!isAuthPage && !isStudio && !isHome && !isCreationChat && <Footer />}
+        {!hideMarketingChrome && <Footer />}
 
         {!isCreationChat && <CookieConsent />}
         {!isCreationChat && <ScrollToTop />}
@@ -106,7 +116,6 @@ export default function ClientLayout({ children }: ClientLayoutProps) {
             },
           }}
         />
-      </PHProvider>
     </AuthProvider>
   );
 }

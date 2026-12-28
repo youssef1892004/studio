@@ -111,6 +111,25 @@ function findBestLogoAssetFromMap(
   return undefined;
 }
 
+function mapNegZoneToExecutablePlacement(
+  neg: NonNullable<CreativeScenePlan['artDirection']>['negativeSpaceZone']
+): NonNullable<CreativeScenePlan['typography']>['placement'] {
+  switch (neg) {
+    case 'right':
+      return 'right';
+    case 'top':
+      return 'top';
+    case 'bottom':
+    case 'lower_third':
+      return 'bottom_lower_third';
+    case 'center':
+      return 'center';
+    case 'left':
+    default:
+      return 'left';
+  }
+}
+
 function adjustSceneLayoutDeterministically(
   scene: CreativeScenePlan,
   previousScene?: CreativeScenePlan
@@ -129,24 +148,53 @@ function adjustSceneLayoutDeterministically(
     next.artDirection.negativeSpaceZone = nextNeg;
   }
 
-  // Ensure placement notes respect rotated negative space and never push text off-edge
-  if (next.textAndTypography?.headline) {
-    const rawHeadline = next.textAndTypography.headline.text.trim();
-    if (rawHeadline.length > 64) {
-      // Compress overly long display headline cleanly on word boundary so text never wraps off canvas
-      const truncated = rawHeadline.slice(0, 60).replace(/\s+\S*$/, '').trim();
-      if (truncated.length >= 16) {
-        next.textAndTypography.headline.text = truncated;
-      }
+  const nextPlacementNote =
+    nextNeg === 'right'
+      ? 'right-column editorial safe margin'
+      : nextNeg === 'top'
+        ? 'top-left safe header band'
+        : nextNeg === 'bottom'
+          ? 'bottom-left safe band'
+          : 'left-column lower safe margin';
+  const nextExecPlacement = mapNegZoneToExecutablePlacement(nextNeg);
+
+  // Synchronize repaired headline text + placement across BOTH `typography` and `textAndTypography`
+  const rawHeadline = (
+    next.typography?.headline?.trim() ||
+    next.textAndTypography?.headline?.text?.trim() ||
+    ''
+  );
+  let repairedHeadline = rawHeadline;
+  if (repairedHeadline.length > 64) {
+    // Compress overly long display headline cleanly on word boundary so text never wraps off canvas
+    const truncated = repairedHeadline.slice(0, 60).replace(/\s+\S*$/, '').trim();
+    if (truncated.length >= 16) {
+      repairedHeadline = truncated;
     }
-    next.textAndTypography.headline.placementNotes =
-      nextNeg === 'right'
-        ? 'right-column editorial safe margin'
-        : nextNeg === 'top'
-          ? 'top-left safe header band'
-          : nextNeg === 'bottom'
-            ? 'bottom-left safe band'
-            : 'left-column lower safe margin';
+  }
+
+  if (next.textAndTypography?.headline) {
+    if (repairedHeadline) {
+      next.textAndTypography.headline.text = repairedHeadline;
+    }
+    next.textAndTypography.headline.placementNotes = nextPlacementNote;
+  }
+
+  if (next.typography) {
+    if (repairedHeadline) {
+      next.typography.headline = repairedHeadline;
+    }
+    next.typography.placement = nextExecPlacement;
+  } else if (repairedHeadline) {
+    next.typography = {
+      headline: repairedHeadline,
+      ...(next.textAndTypography?.subtext?.text?.trim()
+        ? { supportingCopy: next.textAndTypography.subtext.text.trim() }
+        : {}),
+      hierarchy: next.sceneNumber === 1 ? 'hero_headline' : 'editorial_lead',
+      entryAnimation: 'slide_in_up',
+      placement: nextExecPlacement,
+    };
   }
 
   if (Array.isArray(next.textAndTypography?.calloutElements) && next.textAndTypography.calloutElements.length > 2) {
@@ -155,7 +203,7 @@ function adjustSceneLayoutDeterministically(
 
   return {
     scene: next,
-    note: `Scene #${scene.sceneNumber} layout & typography adjusted deterministically (anchor=${nextNeg}).`,
+    note: `Scene #${scene.sceneNumber} layout & typography adjusted deterministically across typography + textAndTypography (anchor=${nextNeg}).`,
   };
 }
 
@@ -202,9 +250,12 @@ function fixSceneLogoDeterministically(params: {
       layerRole: 'replace_zone',
     };
 
-    // Ensure headline leaves room in closing/brand reveal scenes
+    // Ensure headline leaves room in closing/brand reveal scenes across both typography & textAndTypography
     if (next.textAndTypography?.headline) {
       next.textAndTypography.headline.placementNotes = 'bottom-center clear below logo safe area';
+    }
+    if (next.typography) {
+      next.typography.placement = 'bottom_lower_third';
     }
   }
 
@@ -216,8 +267,53 @@ function fixSceneLogoDeterministically(params: {
   };
 }
 
+function reframeSceneDeterministically(params: {
+  scene: CreativeScenePlan;
+  reframeSpec?: {
+    focusRegion: { x: number; y: number; width: number; height: number };
+    suggestedMove?: 'push_in' | 'pan_lr' | 'pan_rl' | 'pull_out' | 'hold';
+    readableElement?: string;
+  };
+  resolvedAssets: Record<string, ResolvedExternalAsset>;
+  resolvedSceneBackdrops: Record<string, ResolvedExternalAsset>;
+}): { scene: CreativeScenePlan; note: string } {
+  const { scene, reframeSpec, resolvedAssets, resolvedSceneBackdrops } = params;
+  const matchedReq = (scene.requiredAssets || []).find(
+    (r) =>
+      r.assetKind === 'ui_screen' ||
+      r.assetKind === 'product_visual' ||
+      Boolean(r.matchedUserAssetId)
+  );
+  const candidateAsset =
+    (matchedReq?.matchedUserAssetId ? resolvedAssets[matchedReq.matchedUserAssetId] : undefined) ||
+    (matchedReq ? resolvedAssets[`${scene.sceneId}::${matchedReq.assetRequirementId}`] : undefined) ||
+    resolvedSceneBackdrops[scene.sceneId];
+
+  const focusRegion = reframeSpec?.focusRegion ||
+    scene.screenshotPlan?.focusRegion ||
+    candidateAsset?.suggestedFocusRegion ||
+    candidateAsset?.primaryRegion || { x: 10, y: 12, width: 78, height: 62 };
+
+  const reframed = CreativeBrainService.reframeScene({
+    scene,
+    focusRegion,
+    suggestedMove: reframeSpec?.suggestedMove || scene.cameraMove?.type || 'push_in',
+    readableElement: reframeSpec?.readableElement || scene.screenshotPlan?.readableElement,
+    assetId: matchedReq?.matchedUserAssetId || matchedReq?.assetRequirementId,
+  });
+
+  return {
+    scene: reframed,
+    note: `Scene #${scene.sceneNumber} reframed into screen_detail crop (${focusRegion.x}%, ${focusRegion.y}%, ${focusRegion.width}%x${focusRegion.height}%) for legibility.`,
+  };
+}
+
 export class TargetedSceneCorrector {
-  /** Applies an approved, reversible repair to only contract-mapped Native Timeline text items. */
+  /**
+   * Applies an approved, reversible repair to only contract-mapped Native Timeline items
+   * (supporting `'text' | 'subtitle'` items AND `type === 'scene'` `MotionGraphicsDocument`
+   * items across `reduce_text_size`, `boost_opening_opacity`, and `trim_ending_card`).
+   */
   public static applyApprovedNativeTimelineRepair(params: {
     finding: PostRenderFinding;
     contract: CreativePlanContract;
@@ -226,18 +322,206 @@ export class TargetedSceneCorrector {
   }): TimelineItem[] | null {
     const { finding, contract, timelineItems, proposal } = params;
     if (!validateCreativePlanContract(contract).valid) return null;
-    if (!finding.observedDefect || !finding.requiresApproval || finding.unresolved || finding.category !== 'text_clipping') return null;
+    if (!finding.observedDefect || !finding.requiresApproval || finding.unresolved) return null;
     if (finding.findingId !== proposal.findingId || finding.sceneId !== proposal.sceneId) return null;
+
+    const repairAction =
+      (proposal as { action?: string }).action ||
+      finding.recommendedCorrection ||
+      (finding.category === 'text_clipping' ? 'reduce_text_size' : undefined);
+
+    const allowedAction =
+      repairAction === 'reduce_text_size' ||
+      repairAction === 'boost_opening_opacity' ||
+      repairAction === 'trim_ending_card';
+    if (!allowedAction) return null;
+
+    const categoryMatchesAction =
+      (repairAction === 'reduce_text_size' && finding.category === 'text_clipping') ||
+      (repairAction === 'boost_opening_opacity' && finding.category === 'black_frame') ||
+      (repairAction === 'trim_ending_card' &&
+        (finding.category === 'ending_duration' || finding.category === 'technical_duration'));
+    if (!categoryMatchesAction) return null;
+
     const scene = contract.scenes.find((candidate) => candidate.sceneId === finding.sceneId);
     if (!scene?.timelineMapping || !scene.timelineMapping.items.length) return null;
     const mappedIds = new Set(scene.timelineMapping.items.map((item) => item.timelineItemId));
     const findingItemIds = new Set(finding.timelineItemIds);
-    if (proposal.itemChanges.some((change) => !mappedIds.has(change.itemId) || !findingItemIds.has(change.itemId))) return null;
-    const timestampMapped = scene.timelineMapping.items.some((item) =>
-      finding.timestampSec >= item.startSec && finding.timestampSec <= item.startSec + item.durationSec
+    const proposalItemChanges = Array.isArray(proposal.itemChanges) ? proposal.itemChanges : [];
+    if (proposalItemChanges.length === 0) return null;
+    if (
+      proposalItemChanges.some(
+        (change) => !mappedIds.has(change.itemId) || !findingItemIds.has(change.itemId)
+      )
+    ) {
+      return null;
+    }
+
+    const timestampMapped = scene.timelineMapping.items.some(
+      (item) => finding.timestampSec >= item.startSec - 0.05 && finding.timestampSec <= item.startSec + item.durationSec + 0.05
     );
     if (!timestampMapped) return null;
-    return applyApprovedTextRepair(timelineItems, proposal);
+
+    // Reject if any targeted item is missing or locked
+    const byId = new Map(timelineItems.map((it) => [it.id, it]));
+    for (const change of proposalItemChanges) {
+      const targetItem = byId.get(change.itemId);
+      if (!targetItem || targetItem.locked) return null;
+    }
+
+    // Prefer canonical applyApprovedTextRepair (handles text/subtitle and scene items once upgraded)
+    const canonicalResult = applyApprovedTextRepair(timelineItems, proposal);
+    if (canonicalResult) {
+      return canonicalResult;
+    }
+
+    // Deterministic MotionGraphicsDocument (`type === 'scene'`) repair preserving baseline & metadata.executableTypography
+    const changeMap = new Map(proposalItemChanges.map((c) => [c.itemId, c as Record<string, any>]));
+    let appliedCount = 0;
+
+    const repairedItems = timelineItems.map((item) => {
+      const change = changeMap.get(item.id);
+      if (!change || item.type !== 'scene' || !item.motionGraphics || item.locked) {
+        return item;
+      }
+
+      const nextDoc = structuredClone(item.motionGraphics);
+      const syncBaselineElements = (
+        mutateFn: (els: NonNullable<typeof nextDoc.elements>) => boolean
+      ): boolean => {
+        const changedMain = mutateFn(nextDoc.elements || []);
+        if (nextDoc.baseline && Array.isArray(nextDoc.baseline.elements)) {
+          mutateFn(nextDoc.baseline.elements);
+        }
+        return changedMain;
+      };
+
+      if (repairAction === 'reduce_text_size') {
+        const targetElementId = typeof change.elementId === 'string' ? change.elementId : undefined;
+        const fromSize = Number(change.fromFontSize);
+        const toSize = Number(change.toFontSize);
+        const ratio =
+          Number.isFinite(fromSize) && fromSize > 0 && Number.isFinite(toSize) && toSize > 0 && toSize < fromSize
+            ? toSize / fromSize
+            : 0.9;
+        const changed = syncBaselineElements((els) => {
+          let hit = false;
+          for (const el of els) {
+            if (el.type !== 'text') continue;
+            if (targetElementId && el.id !== targetElementId) continue;
+            const cur = Number(el.fontSize) || 48;
+            const nextSize =
+              targetElementId && Number.isFinite(toSize) && toSize > 0
+                ? Math.max(12, Math.round(toSize))
+                : Math.max(12, Math.round(cur * ratio));
+            if (nextSize < cur) {
+              el.fontSize = nextSize;
+              hit = true;
+            }
+          }
+          return hit;
+        });
+        if (!changed) return item;
+        appliedCount++;
+        return {
+          ...item,
+          motionGraphics: nextDoc,
+          metadata: {
+            ...(item.metadata || {}),
+            ...(nextDoc.metadata?.executableTypography
+              ? { executableTypography: nextDoc.metadata.executableTypography }
+              : {}),
+          },
+        };
+      }
+
+      if (repairAction === 'boost_opening_opacity') {
+        const targetOpacity =
+          typeof change.toOpacity === 'number' && Number.isFinite(change.toOpacity)
+            ? Math.max(0.85, Math.min(1, change.toOpacity))
+            : 0.96;
+        const changed = syncBaselineElements((els) => {
+          let hit = false;
+          for (const el of els) {
+            if (!['text', 'image', 'video', 'card', 'shape'].includes(el.type)) continue;
+            const idLower = (el.id || '').toLowerCase();
+            if (idLower.includes('scrim_')) continue;
+            if ((el.startTime ?? 0) > 0 && (el.startTime ?? 0) <= 0.6) {
+              el.startTime = 0;
+              hit = true;
+            }
+            if ((el.opacity ?? 1) < targetOpacity) {
+              el.opacity = targetOpacity;
+              hit = true;
+            }
+            if (el.animation?.entrance?.type === 'fade_in') {
+              el.animation.entrance = {
+                ...el.animation.entrance,
+                type: 'slide_in_up',
+                params: { ...(el.animation.entrance.params || {}), initialOpacity: targetOpacity },
+              };
+              hit = true;
+            } else if (el.animation?.entrance) {
+              el.animation.entrance = {
+                ...el.animation.entrance,
+                params: { ...(el.animation.entrance.params || {}), initialOpacity: targetOpacity },
+              };
+              hit = true;
+            }
+          }
+          return hit;
+        });
+        if (!changed) return item;
+        appliedCount++;
+        return {
+          ...item,
+          motionGraphics: nextDoc,
+          metadata: {
+            ...(item.metadata || {}),
+            ...(nextDoc.metadata?.executableTypography
+              ? { executableTypography: nextDoc.metadata.executableTypography }
+              : {}),
+          },
+        };
+      }
+
+      if (repairAction === 'trim_ending_card') {
+        const currentDur = Number(item.duration) || Number(nextDoc.duration) || 0;
+        const targetDur = Number(change.toDurationSec ?? change.toDuration);
+        if (!Number.isFinite(targetDur) || targetDur < 1.2 || targetDur >= currentDur) {
+          return item;
+        }
+        const trimmedDur = Number(targetDur.toFixed(3));
+        nextDoc.duration = trimmedDur;
+        if (nextDoc.baseline) {
+          nextDoc.baseline.duration = trimmedDur;
+        }
+        syncBaselineElements((els) => {
+          for (const el of els) {
+            const st = Math.min(Math.max(0, el.startTime ?? 0), Math.max(0, trimmedDur - 0.3));
+            el.startTime = st;
+            el.duration = Number(Math.max(0.3, Math.min(el.duration ?? trimmedDur, trimmedDur - st)).toFixed(3));
+          }
+          return true;
+        });
+        appliedCount++;
+        return {
+          ...item,
+          duration: trimmedDur,
+          motionGraphics: nextDoc,
+          metadata: {
+            ...(item.metadata || {}),
+            ...(nextDoc.metadata?.executableTypography
+              ? { executableTypography: nextDoc.metadata.executableTypography }
+              : {}),
+          },
+        };
+      }
+
+      return item;
+    });
+
+    return appliedCount === changeMap.size ? repairedItems : null;
   }
 
   /**
@@ -250,6 +534,14 @@ export class TargetedSceneCorrector {
     compiledProject: CompiledCreativeProject;
     preRenderReport: PreRenderReviewReport;
     requestedDurationSec?: number;
+    reframeByScene?: Record<
+      string,
+      {
+        focusRegion: { x: number; y: number; width: number; height: number };
+        suggestedMove?: 'push_in' | 'pan_lr' | 'pan_rl' | 'pull_out' | 'hold';
+        readableElement?: string;
+      }
+    >;
     sceneVisualAudits?: Record<
       string,
       { passed: boolean; hasBakedInText?: boolean; reason?: string; score?: number }
@@ -276,7 +568,12 @@ export class TargetedSceneCorrector {
 
     for (const sceneId of params.preRenderReport.failingSceneIds) {
       const action = params.preRenderReport.recommendedRepairsByScene[sceneId];
-      if (!action || (action !== 'adjust_layout_typography' && action !== 'fix_logo_integration')) {
+      if (
+        !action ||
+        (action !== 'adjust_layout_typography' &&
+          action !== 'fix_logo_integration' &&
+          action !== 'reframe_shot')
+      ) {
         continue;
       }
 
@@ -298,7 +595,14 @@ export class TargetedSceneCorrector {
               resolvedAssets: workingAssets,
               resolvedSceneBackdrops: workingBackdrops,
             })
-          : adjustSceneLayoutDeterministically(target, idx > 0 ? workingPlan.scenes[idx - 1] : undefined);
+          : action === 'reframe_shot'
+            ? reframeSceneDeterministically({
+                scene: target,
+                reframeSpec: params.reframeByScene?.[sceneId],
+                resolvedAssets: workingAssets,
+                resolvedSceneBackdrops: workingBackdrops,
+              })
+            : adjustSceneLayoutDeterministically(target, idx > 0 ? workingPlan.scenes[idx - 1] : undefined);
 
       workingPlan.scenes[idx] = res.scene;
       repairedSceneIds.push(sceneId);
@@ -399,6 +703,14 @@ export class TargetedSceneCorrector {
     recommendedRepairsByScene: Record<string, PreRenderRepairAction>;
     repairNotesByScene?: Record<string, string>;
     requestedDurationSec?: number;
+    reframeByScene?: Record<
+      string,
+      {
+        focusRegion: { x: number; y: number; width: number; height: number };
+        suggestedMove?: 'push_in' | 'pan_lr' | 'pan_rl' | 'pull_out' | 'hold';
+        readableElement?: string;
+      }
+    >;
     sceneVisualAudits?: Record<
       string,
       { passed: boolean; hasBakedInText?: boolean; reason?: string; score?: number }
@@ -480,6 +792,20 @@ export class TargetedSceneCorrector {
           scene,
           idx > 0 ? workingPlan.scenes[idx - 1] : undefined
         );
+        workingPlan.scenes[idx] = res.scene;
+        repairedSceneIds.push(sceneId);
+        actionsApplied.push({ sceneId, sceneNumber: scene.sceneNumber, action, note: res.note });
+        notes.push(res.note);
+        continue;
+      }
+
+      if (action === 'reframe_shot') {
+        const res = reframeSceneDeterministically({
+          scene,
+          reframeSpec: params.reframeByScene?.[sceneId],
+          resolvedAssets: workingAssets,
+          resolvedSceneBackdrops: workingBackdrops,
+        });
         workingPlan.scenes[idx] = res.scene;
         repairedSceneIds.push(sceneId);
         actionsApplied.push({ sceneId, sceneNumber: scene.sceneNumber, action, note: res.note });

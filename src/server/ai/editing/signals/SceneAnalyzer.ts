@@ -6,6 +6,7 @@ import {
   NarrativeStage 
 } from '../editing-intelligence.types';
 import { SemanticVisualClassifier } from './SemanticVisualClassifier';
+import { VOICEOVER_MASTER_CLOCK_RULE } from '../../prompts/demo-production-doctrine';
 
 export interface SceneAnalysisDiagnostics {
   scenes: SemanticScene[];
@@ -237,12 +238,13 @@ export class SceneAnalyzer {
 Analyze the following video transcript window (window ${windowIdx}/${totalWindows}, spanning ${windowStart.toFixed(1)}s to ${windowEnd.toFixed(1)}s) and partition it into coherent semantic scenes.
 
 Rules:
-1. Every scene MUST have:
+1. Every scene MUST align to complete spoken sentence boundaries from the transcript (${VOICEOVER_MASTER_CLOCK_RULE.split('\n')[2]}) and have:
    - "id": string (e.g. "scene_w${windowIdx}_01")
-   - "start": number (seconds, >= ${windowStart.toFixed(1)})
-   - "end": number (seconds, <= ${windowEnd.toFixed(1)})
+   - "start": number (seconds, >= ${windowStart.toFixed(1)}, never mid-sentence)
+   - "end": number (seconds, <= ${windowEnd.toFixed(1)}, never mid-sentence)
    - "topic": concise summary of scene topic (Arabic or English matching source)
    - "stage": one of ["hook", "setup", "core_explanation", "climax", "payoff", "cta"]
+   - "focusHint": optional short visual/UI focus hint when speech highlights a screen panel or action
    - "entities": array of extracted persons, objects, places, organizations, or technologies
    - "visualOpportunities": array of 1-3 specific visual B-roll concepts ACTUALLY mentioned in this passage
 2. Do NOT hallucinate visual opportunities unrelated to the speech in this window.

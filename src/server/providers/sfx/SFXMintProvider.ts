@@ -1,20 +1,76 @@
 import { AudioFormat, ISfxProvider, SfxCandidate, SfxSearchQuery } from './ISfxProvider';
 
+export interface SfxSearchWithMetaResult {
+  readonly candidates: SfxCandidate[];
+  readonly rateLimited: boolean;
+  readonly retryAfterMs: number;
+  readonly errorMessage?: string;
+}
+
+interface SfxMintGlobalRuntimeState {
+  rateLimitedUntil: number;
+  lastRateLimitMessage: string | null;
+  inFlight: Map<string, Promise<SfxSearchWithMetaResult>>;
+  queryCache: Map<string, { ts: number; result: SfxSearchWithMetaResult }>;
+}
+
+const GLOBAL_SFXMINT_STATE_KEY = '__muejamSfxMintRuntimeState_v1';
+const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 10 * 60 * 1000;
+const MIN_RATE_LIMIT_COOLDOWN_MS = 30 * 1000;
+const MAX_RATE_LIMIT_COOLDOWN_MS = 30 * 60 * 1000;
+const QUERY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+
+function getSfxMintGlobalState(): SfxMintGlobalRuntimeState {
+  const g = globalThis as unknown as Record<string, SfxMintGlobalRuntimeState | undefined>;
+  if (!g[GLOBAL_SFXMINT_STATE_KEY]) {
+    g[GLOBAL_SFXMINT_STATE_KEY] = {
+      rateLimitedUntil: 0,
+      lastRateLimitMessage: null,
+      inFlight: new Map(),
+      queryCache: new Map(),
+    };
+  }
+  return g[GLOBAL_SFXMINT_STATE_KEY]!;
+}
+
+function parseRetryAfterMs(headerVal: string | null): number {
+  if (!headerVal) return DEFAULT_RATE_LIMIT_COOLDOWN_MS;
+  const trimmed = headerVal.trim();
+  const numericSec = Number(trimmed);
+  if (Number.isFinite(numericSec) && numericSec > 0) {
+    return Math.max(
+      MIN_RATE_LIMIT_COOLDOWN_MS,
+      Math.min(MAX_RATE_LIMIT_COOLDOWN_MS, Math.round(numericSec * 1000))
+    );
+  }
+  const parsedDateMs = Date.parse(trimmed);
+  if (Number.isFinite(parsedDateMs)) {
+    const delta = parsedDateMs - Date.now();
+    if (delta > 0) {
+      return Math.max(MIN_RATE_LIMIT_COOLDOWN_MS, Math.min(MAX_RATE_LIMIT_COOLDOWN_MS, delta));
+    }
+  }
+  return DEFAULT_RATE_LIMIT_COOLDOWN_MS;
+}
+
 /**
  * SFXMint Audio Provider Client
- * 
+ *
  * Official library search API:
  * GET https://sfxmint.com/api/v1/search
- * 
- * Search and download do not require an API key.
- * All sound assets are licensed CC0 1.0 Universal.
+ *
+ * Concurrency & Rate-Limit Safety:
+ * - Returns immutable `{ candidates, rateLimited, retryAfterMs }` from `searchWithMeta()`
+ *   with zero shared mutable per-request state races.
+ * - Persists HTTP 429 cooldown across Next.js HMR/route reloads on `globalThis`.
+ * - Coalesces identical concurrent in-flight SFX queries.
+ * - All sound assets are licensed CC0 1.0 Universal.
  */
 export class SFXMintProvider implements ISfxProvider {
   public readonly name = 'sfxmint' as const;
   private baseUrl: string;
   private defaultTimeoutMs: number;
   private apiKey: string;
-  public lastRateLimitError: string | null = null;
 
   constructor(options?: { baseUrl?: string; timeoutMs?: number; apiKey?: string }) {
     this.baseUrl = options?.baseUrl || 'https://sfxmint.com/api/v1/search';
@@ -22,67 +78,181 @@ export class SFXMintProvider implements ISfxProvider {
     this.apiKey = options?.apiKey || process.env.SFXMINT_API_KEY || '';
   }
 
+  /** Backward-compatible read-only view of active global 429 cooldown */
+  public get lastRateLimitError(): string | null {
+    const state = getSfxMintGlobalState();
+    return Date.now() < state.rateLimitedUntil ? state.lastRateLimitMessage : null;
+  }
+
+  public static getCooldownRemainingMs(): number {
+    const state = getSfxMintGlobalState();
+    return Math.max(0, state.rateLimitedUntil - Date.now());
+  }
+
+  public static resetGlobalStateForTests(): void {
+    const state = getSfxMintGlobalState();
+    state.rateLimitedUntil = 0;
+    state.lastRateLimitMessage = null;
+    state.inFlight.clear();
+    state.queryCache.clear();
+  }
+
   /**
-   * Searches the SFXMint library using SfxSearchQuery
+   * Backward-compatible ISfxProvider method returning candidate array.
    */
   public async search(query: SfxSearchQuery): Promise<SfxCandidate[]> {
+    const result = await this.searchWithMeta(query);
+    return result.candidates;
+  }
+
+  /**
+   * Concurrency-safe search returning immutable candidates + rate-limit metadata.
+   */
+  public async searchWithMeta(query: SfxSearchQuery): Promise<SfxSearchWithMetaResult> {
     if (query.signal?.aborted) {
       const abortErr = new Error('JOB_CANCELLED');
       abortErr.name = 'AbortError';
       throw abortErr;
     }
-    this.lastRateLimitError = null;
-    const queries = (query.queries || []).filter((q) => typeof q === 'string' && q.trim().length > 0);
+
+    const queries = (query.queries || [])
+      .filter((q) => typeof q === 'string' && q.trim().length > 0)
+      .map((q) => q.trim());
     if (queries.length === 0) {
-      return [];
+      return { candidates: [], rateLimited: false, retryAfterMs: 0 };
     }
 
+    const state = getSfxMintGlobalState();
     const limit = Math.min(Math.max(query.limit || 10, 1), 30);
     const format: AudioFormat = query.format || 'mp3';
-    const maxDurationMs = query.maxDurationMs || (query.targetDuration ? Math.round(query.targetDuration * 1000 * 1.5) : undefined);
+    const maxDurationMs =
+      query.maxDurationMs ||
+      (query.targetDuration ? Math.round(query.targetDuration * 1000 * 1.5) : undefined);
 
-    const candidatesBySlug = new Map<string, SfxCandidate>();
+    const cacheKey = [
+      this.baseUrl,
+      queries.map((q) => q.toLowerCase()).join('|'),
+      format,
+      query.category || '',
+      String(limit),
+      String(maxDurationMs || 0),
+    ].join('::');
 
-    // Query primary first and short-circuit immediately once candidates exist (conserves lookup quota)
-    for (const q of queries) {
-      if (query.signal?.aborted) {
-        const abortErr = new Error('JOB_CANCELLED');
-        abortErr.name = 'AbortError';
-        throw abortErr;
-      }
-      if (candidatesBySlug.size >= Math.min(limit, 3)) break;
+    // 1. Check cached successful result first (serves even during 429 cooldown)
+    const cached = state.queryCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < QUERY_CACHE_TTL_MS && cached.result.candidates.length > 0) {
+      return {
+        ...cached.result,
+        candidates: [...cached.result.candidates],
+      };
+    }
 
-      try {
-        const results = await this.executeSearchRequest({
-          q: q.trim(),
-          limit,
-          format,
-          category: query.category,
-          maxDurationMs,
-          signal: query.signal,
-        });
+    // 2. Respect active global HTTP 429 cooldown without firing network requests
+    const cooldownRemainingMs = state.rateLimitedUntil - Date.now();
+    if (cooldownRemainingMs > 0) {
+      return {
+        candidates: [],
+        rateLimited: true,
+        retryAfterMs: cooldownRemainingMs,
+        errorMessage: state.lastRateLimitMessage || 'SFXMint rate-limit cooldown active (HTTP 429)',
+      };
+    }
 
-        for (const candidate of results) {
-          if (!candidatesBySlug.has(candidate.providerAssetId)) {
-            candidatesBySlug.set(candidate.providerAssetId, candidate);
-          }
-        }
-      } catch (err: any) {
-        if (query.signal?.aborted || err?.message === 'JOB_CANCELLED') {
+    // 3. Coalesce identical concurrent in-flight SFX queries across parallel scenes
+    const existingInFlight = state.inFlight.get(cacheKey);
+    if (existingInFlight) {
+      return existingInFlight;
+    }
+
+    const runPromise = (async (): Promise<SfxSearchWithMetaResult> => {
+      const candidatesBySlug = new Map<string, SfxCandidate>();
+      let rateLimited = false;
+      let retryAfterMs = 0;
+      let errorMessage: string | undefined;
+
+      for (const q of queries) {
+        if (query.signal?.aborted) {
           const abortErr = new Error('JOB_CANCELLED');
           abortErr.name = 'AbortError';
           throw abortErr;
         }
-        const msg = String(err?.message || err);
-        console.warn(`[SFXMintProvider] Search error for query "${q}":`, msg);
-        if (msg.includes('429')) {
-          this.lastRateLimitError = msg;
+        if (candidatesBySlug.size >= Math.min(limit, 3)) break;
+
+        // Re-check global cooldown between loop steps in case a concurrent query just tripped 429
+        const activeCooldown = state.rateLimitedUntil - Date.now();
+        if (activeCooldown > 0) {
+          rateLimited = true;
+          retryAfterMs = activeCooldown;
+          errorMessage = state.lastRateLimitMessage || 'SFXMint rate-limit cooldown active (HTTP 429)';
           break;
         }
-      }
-    }
 
-    return Array.from(candidatesBySlug.values()).slice(0, limit);
+        try {
+          const res = await this.executeSearchRequest({
+            q,
+            limit,
+            format,
+            category: query.category,
+            maxDurationMs,
+            signal: query.signal,
+          });
+
+          if (res.rateLimited) {
+            rateLimited = true;
+            retryAfterMs = res.retryAfterMs;
+            errorMessage = res.errorMessage;
+            state.rateLimitedUntil = Date.now() + res.retryAfterMs;
+            state.lastRateLimitMessage =
+              res.errorMessage || 'SFXMint API returned HTTP 429: Too Many Requests';
+            console.warn(
+              `[SFXMintProvider] HTTP 429 on "${q}" — pausing live SFXMint calls for ${Math.round(res.retryAfterMs / 1000)}s.`
+            );
+            break;
+          }
+
+          for (const candidate of res.candidates) {
+            if (!candidatesBySlug.has(candidate.providerAssetId)) {
+              candidatesBySlug.set(candidate.providerAssetId, candidate);
+            }
+          }
+        } catch (err: any) {
+          if (query.signal?.aborted || err?.message === 'JOB_CANCELLED') {
+            const abortErr = new Error('JOB_CANCELLED');
+            abortErr.name = 'AbortError';
+            throw abortErr;
+          }
+          const msg = String(err?.message || err);
+          errorMessage = msg;
+          console.warn(`[SFXMintProvider] Search error for query "${q}":`, msg);
+          if (msg.includes('429')) {
+            rateLimited = true;
+            retryAfterMs = DEFAULT_RATE_LIMIT_COOLDOWN_MS;
+            state.rateLimitedUntil = Date.now() + retryAfterMs;
+            state.lastRateLimitMessage = msg;
+            break;
+          }
+        }
+      }
+
+      const finalResult: SfxSearchWithMetaResult = {
+        candidates: Array.from(candidatesBySlug.values()).slice(0, limit),
+        rateLimited,
+        retryAfterMs,
+        ...(errorMessage ? { errorMessage } : {}),
+      };
+
+      if (finalResult.candidates.length > 0 && !rateLimited) {
+        state.queryCache.set(cacheKey, { ts: Date.now(), result: finalResult });
+      }
+      return finalResult;
+    })();
+
+    state.inFlight.set(cacheKey, runPromise);
+    try {
+      return await runPromise;
+    } finally {
+      state.inFlight.delete(cacheKey);
+    }
   }
 
   /**
@@ -95,7 +265,7 @@ export class SFXMintProvider implements ISfxProvider {
     category?: string;
     maxDurationMs?: number;
     signal?: AbortSignal;
-  }): Promise<SfxCandidate[]> {
+  }): Promise<SfxSearchWithMetaResult> {
     if (params.signal?.aborted) {
       const abortErr = new Error('JOB_CANCELLED');
       abortErr.name = 'AbortError';
@@ -149,6 +319,16 @@ export class SFXMintProvider implements ISfxProvider {
       }
     }
 
+    if (response.status === 429) {
+      const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after') ?? null);
+      return {
+        candidates: [],
+        rateLimited: true,
+        retryAfterMs,
+        errorMessage: `SFXMint API returned HTTP 429: ${response.statusText || 'Too Many Requests'}`,
+      };
+    }
+
     if (!response.ok) {
       throw new Error(`SFXMint API returned HTTP ${response.status}: ${response.statusText}`);
     }
@@ -160,7 +340,11 @@ export class SFXMintProvider implements ISfxProvider {
       throw new Error('SFXMint API returned malformed JSON');
     }
 
-    return this.normalizeApiResponse(payload, params.format);
+    return {
+      candidates: this.normalizeApiResponse(payload, params.format),
+      rateLimited: false,
+      retryAfterMs: 0,
+    };
   }
 
   /**

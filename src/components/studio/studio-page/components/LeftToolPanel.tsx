@@ -35,11 +35,15 @@ export function LeftToolPanel({ studio }: LeftToolPanelProps) {
     activeLeftTool === "ai_director" ||
     activeLeftTool === "scenes" ||
     activeLeftTool === "motion" ||
+    activeLeftTool === "audio" ||
+    activeLeftTool === "templates" ||
     currentDynamicToolName === "ai_audit" ||
     currentDynamicToolName === "transcript" ||
     currentDynamicToolName === "ai_director" ||
     currentDynamicToolName === "scenes" ||
-    currentDynamicToolName === "motion";
+    currentDynamicToolName === "motion" ||
+    currentDynamicToolName === "audio" ||
+    currentDynamicToolName === "templates";
 
   const isAiDirector =
     activeLeftTool === "ai_director" ||
@@ -63,28 +67,28 @@ export function LeftToolPanel({ studio }: LeftToolPanelProps) {
       className={`flex-shrink-0 flex flex-col h-full overflow-hidden transition-[width] duration-75 relative z-10 max-md:!w-[95vw] max-md:!min-w-0 ${!isSidebarOpen ? "hidden" : ""}`}
       style={panelWidthStyle}
     >
-      {/* Resize Handle (Right edge in LTR, interactive with visible grip indicator) */}
+      {/* Resize Handle */}
       <div
         onMouseDown={handleStartResize}
-        title="اسحب لتغيير عرض اللوحة (520px – 720px)"
+        title={isAiDirector ? "اسحب لتغيير عرض اللوحة (520px – 720px)" : "اسحب لتغيير عرض اللوحة (260px – 560px)"}
         className={`absolute right-0 top-0 bottom-0 w-2.5 cursor-col-resize z-50 group flex items-center justify-center transition-colors ${
           isResizing
-            ? "bg-[#00B4D8]/30"
-            : "hover:bg-[#00B4D8]/20"
+            ? "bg-[#2563eb]/30"
+            : "hover:bg-[#2563eb]/20"
         }`}
       >
         <div
           className={`w-1 h-12 rounded-full transition-all ${
             isResizing
-              ? "bg-[#00B4D8] h-16 shadow-[0_0_8px_#00B4D8]"
-              : "bg-white/25 group-hover:bg-[#00B4D8] group-hover:h-14"
+              ? "bg-[#3b82f6] h-16 shadow-[0_0_8px_#2563eb]"
+              : "bg-white/20 group-hover:bg-[#3b82f6] group-hover:h-14"
           }`}
         />
       </div>
 
       {/* Panel Header & Container */}
-      <div className="h-full flex-1 min-h-0 flex flex-col border border-[#e4ebf04d] m-1 rounded-lg overflow-hidden">
-        <div className="h-12 border-b border-border flex items-center px-4 justify-between bg-muted/10 shrink-0">
+      <div className="h-full flex-1 min-h-0 flex flex-col bg-[#12151c] border-r border-[#1f242d] overflow-hidden">
+        <div className="h-12 border-b border-[#1f242d] flex items-center px-4 justify-between bg-[#0e1015] shrink-0">
           <LeftPanelTitle studio={studio} />
           <button
             onClick={() => setIsSidebarOpen(false)}
@@ -95,35 +99,39 @@ export function LeftToolPanel({ studio }: LeftToolPanelProps) {
           </button>
         </div>
 
-        {/* Panel Body */}
+        {/* Panel Body: keep DynamicToolPanel (incl. AIDirectorPanel) mounted via display:none during Properties so live SSE streaming & edits survive */}
         <div
-          className={`flex-1 min-h-0 flex flex-col ${isFullHeight ? "overflow-hidden p-0" : "overflow-y-auto custom-scrollbar border-t border-[#e4ebf034] mt-2 pb-16"}`}
+          className="flex-1 min-h-0 flex flex-col overflow-hidden p-0"
         >
-          {activeLeftTool === "properties" ? (
-            <PropertiesPanelContainer studio={studio} />
-          ) : (
-            <>
-              {/* Sub-Tabs for Add */}
-              {activeLeftTool === "add" && (
-                <SubToolTabs
-                  tabs={ADD_SUB_TOOLS}
-                  activeId={subTool}
-                  onSelect={setSubTool}
-                />
-              )}
-
-              {/* Sub-Tabs for Library */}
-              {activeLeftTool === "library" && (
-                <SubToolTabs
-                  tabs={LIBRARY_SUB_TOOLS}
-                  activeId={librarySubTool}
-                  onSelect={setLibrarySubTool}
-                />
-              )}
-
-              <DynamicToolPanel studio={studio} isFullHeight={isFullHeight} />
-            </>
+          {activeLeftTool === "properties" && (
+            <div className="flex-1 min-h-0 flex flex-col overflow-y-auto custom-scrollbar">
+              <PropertiesPanelContainer studio={studio} />
+            </div>
           )}
+          <div
+            style={{ display: activeLeftTool === "properties" ? "none" : "flex" }}
+            className="flex-1 min-h-0 flex flex-col"
+          >
+            {/* Sub-Tabs for Add */}
+            {activeLeftTool === "add" && (
+              <SubToolTabs
+                tabs={ADD_SUB_TOOLS}
+                activeId={subTool}
+                onSelect={setSubTool}
+              />
+            )}
+
+            {/* Sub-Tabs for Library */}
+            {activeLeftTool === "library" && (
+              <SubToolTabs
+                tabs={LIBRARY_SUB_TOOLS}
+                activeId={librarySubTool}
+                onSelect={setLibrarySubTool}
+              />
+            )}
+
+            <DynamicToolPanel studio={studio} isFullHeight={isFullHeight} />
+          </div>
         </div>
       </div>
     </div>

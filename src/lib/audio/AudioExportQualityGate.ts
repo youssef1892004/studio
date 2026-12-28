@@ -11,6 +11,7 @@
 import type { CompiledCreativeProject } from '@/lib/creative-brain/compiler/types';
 import type { CreativeProductionPlan } from '@/lib/creative-brain/types';
 import type { TimelineItem } from '@/lib/types';
+import { AudioCurveEngine } from '@/lib/composition/audio-curves';
 
 export interface AudioQualityGateResult {
   passed: boolean;
@@ -24,6 +25,8 @@ export interface AudioQualityGateResult {
   totalDurationSec: number;
   requestedDurationSec: number;
   durationDeviationSec: number;
+  audioEndGapSec: number;
+  trailingSilenceSec: number;
   loudnessTarget: {
     integratedLufs: number;
     truePeakMaxDbTp: number;
@@ -191,6 +194,57 @@ export function auditCompiledAudioComposition(params: {
     );
   }
 
+  // Enforce audio-end alignment (> 0.5s short of video end when music is bound/expected)
+  // and trailing silence (> 1.5s when VO or music is active).
+  const audibleAudioItems = [...validVoiceItems, ...musicItems, ...sfxItems].filter(
+    (a) => !a.isMuted && (a.volume ?? 1) > 0 && (Number(a.duration) || 0) > 0
+  );
+  let latestAudioEndSec = 0;
+  for (const item of audibleAudioItems) {
+    const start = Math.max(0, Number(item.start) || 0);
+    const dur = Math.max(0, Number(item.duration) || 0);
+    const rate = Number(item.playbackRate) > 0 ? Number(item.playbackRate) : 1.0;
+    const isLoopingMusic = item.type === 'music' || Boolean((item as any).loop);
+    const effectiveDur =
+      !isLoopingMusic && typeof item.sourceDuration === 'number' && item.sourceDuration > 0
+        ? Math.min(dur, AudioCurveEngine.evaluateEffectivePlaybackDuration(item.sourceDuration, rate))
+        : dur;
+    latestAudioEndSec = Math.max(latestAudioEndSec, start + effectiveDur);
+  }
+
+  const audioEndGapSec =
+    totalDurationSec > 0 && audibleAudioItems.length > 0
+      ? Number(Math.max(0, totalDurationSec - latestAudioEndSec).toFixed(3))
+      : 0;
+
+  // Measure trailing silence from latest audible audio end (or latest VO end if no music covers the tail)
+  const trailingSilenceSec = audioEndGapSec;
+
+  if (totalDurationSec > 0 && musicItems.length > 0) {
+    const latestMusicEnd = musicItems
+      .filter((m) => !m.isMuted && (m.volume ?? 1) > 0)
+      .reduce((max, m) => Math.max(max, (Number(m.start) || 0) + (Number(m.duration) || 0)), 0);
+    const musicGap = Number(Math.max(0, totalDurationSec - latestMusicEnd).toFixed(3));
+    if (musicGap > 0.5) {
+      fatalErrors.push(
+        `Background music ends ${musicGap.toFixed(2)}s before video end (${latestMusicEnd.toFixed(2)}s vs ${totalDurationSec.toFixed(2)}s; max allowed gap 0.50s).`
+      );
+    }
+  } else if (totalDurationSec > 0 && hasMusicCue && audibleAudioItems.length > 0 && audioEndGapSec > 0.5) {
+    warnings.push(
+      `Audio ends ${audioEndGapSec.toFixed(2)}s before video end (${latestAudioEndSec.toFixed(2)}s vs ${totalDurationSec.toFixed(2)}s).`
+    );
+  }
+
+  if (totalDurationSec > 2.0 && audibleAudioItems.length > 0 && trailingSilenceSec > 1.5) {
+    const msg = `Excessive trailing silence at end of video (${trailingSilenceSec.toFixed(2)}s > 1.50s limit).`;
+    if (musicItems.length > 0 || (requireAllPlannedVoiceovers && expectedVoiceovers > 0)) {
+      fatalErrors.push(msg);
+    } else {
+      warnings.push(msg);
+    }
+  }
+
   return {
     passed: fatalErrors.length === 0,
     fatalErrors,
@@ -203,6 +257,8 @@ export function auditCompiledAudioComposition(params: {
     totalDurationSec,
     requestedDurationSec,
     durationDeviationSec,
+    audioEndGapSec,
+    trailingSilenceSec,
     loudnessTarget: {
       integratedLufs: -16,
       truePeakMaxDbTp: -1,

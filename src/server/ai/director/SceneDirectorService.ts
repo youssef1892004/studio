@@ -26,6 +26,11 @@ import { AudioAssetService } from '../../services/AudioAssetService';
 import { DeepInfraImageProvider } from '../../providers/image/DeepInfraImageProvider';
 import { VisionAnalysisResult } from '../../providers/vision/DeepInfraVisionProvider';
 import {
+  ASSET_PRIORITY_RULE,
+  buildDemoProductionDoctrine,
+  VOICEOVER_MASTER_CLOCK_RULE,
+} from '../prompts/demo-production-doctrine';
+import {
   buildDeterministicDirectorAssetKey,
   buildDirectorFluxPrompt,
   computeDirectorNarrationFingerprint,
@@ -1456,8 +1461,23 @@ STRICT SEPARATION OF STYLE FROM CONTENT:
 
     const isCloudBrand = brand.isCloudInfrastructure || brand.brandKey === 'ghaymah';
 
+    const canvasDims =
+      params.aspectRatio === '9:16'
+        ? { width: 1080, height: 1920 }
+        : params.aspectRatio === '1:1'
+          ? { width: 1080, height: 1080 }
+          : { width: 1920, height: 1080 };
+    const sharedDoctrine = buildDemoProductionDoctrine({
+      width: canvasDims.width,
+      height: canvasDims.height,
+      aspectRatio: params.aspectRatio,
+      includeClassicCardMode: true,
+    });
+
     const systemPrompt = `You are the master AI Video Director of Muejam Studio — a professional video editing and AI media platform.
 Your task is to take the user's Creative Brief and generate an authoritative, scene-by-scene video blueprint with visual direction and audio intent.
+
+${sharedDoctrine}
 
 Client Brand Identity: ${brand.brandName} (${brand.brandNameEn})
 Official Brand Website: ${brand.websiteUrl}
@@ -1507,8 +1527,10 @@ CRITICAL BRIEF ISOLATION & BRAND MANDATES:
    - If the brief calls for an outro, resolve its call-to-action naturally before the final frame.
 
 5. BRAND ASSET BINDING:
+   ${ASSET_PRIORITY_RULE}
+   - ${VOICEOVER_MASTER_CLOCK_RULE}
    - If user brand assets are provided, you MUST bind them to the appropriate scenes using "assignedAssetId": "<asset id>".
-   - An asset with role 'ui_screenshot' or 'product_image' MUST be assigned to the demonstration scene.
+   - When featuring a UI screenshot full-bleed inside a vertical/tight frame, optionally include "focusRegion": { "x", "y", "width", "height" } and "cameraMoveType": "push_in" | "pan_lr" | "pan_rl" | "pull_out" | "hold" in "visualDesign". Keep classic card / device-frame layouts available when the brief prefers device frames.
    - Assign a logo asset only when the plan includes an appropriate brand scene.
 
 6. STORY-DRIVEN SCENE COUNT AND PACING:
@@ -1634,6 +1656,8 @@ JSON Schema format:
       "visualAssetType": "motion",
       "visualDesign": {
         "compositionLayout": "hero_showcase",
+        "focusRegion": { "x": 10, "y": 15, "width": 75, "height": 55 },
+        "cameraMoveType": "push_in",
         "backgroundStyle": "ambient_glow",
         "captionSpec": {
           "preset": "dynamic_creator",

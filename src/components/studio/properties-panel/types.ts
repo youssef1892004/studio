@@ -60,6 +60,7 @@ export interface PropertiesPanelProps {
     currentGlobalSpeed: number;
     onUpdateMotionGraphics?: (doc: any, isCommit?: boolean) => void;
     onUpdateVolume: (val: number, isCommit?: boolean) => void;
+    onApplyVolumeToTrack?: (val: number) => void;
     onUpdateSpeed: (val: number, isCommit?: boolean) => void;
     onDelete: (id?: string) => void;
     onUpdateText?: (content: string, style: any, isCommit?: boolean) => void;

@@ -4,6 +4,8 @@
  * strictly comply with Muejam Studio design specifications.
  */
 
+import { computeAspectSafeZones, computeReadableTypeFloors } from './prompts/demo-production-doctrine';
+
 export interface DesignSafeZone {
   topMarginPercent: number;     // e.g. 10% from top
   bottomMarginPercent: number;  // e.g. 20% reserved for subtitles / controls
@@ -12,36 +14,41 @@ export interface DesignSafeZone {
   subtitleClearancePercent: number; // minimum distance from bottom subtitle area
 }
 
+const portraitZones = computeAspectSafeZones(1080, 1920, '9:16');
+const landscapeZones = computeAspectSafeZones(1920, 1080, '16:9');
+const squareZones = computeAspectSafeZones(1080, 1080, '1:1');
+const defaultFloors = computeReadableTypeFloors(1080, 1080);
+
 export const DESIGN_SAFE_ZONES: Record<'landscape' | 'portrait' | 'square', DesignSafeZone> = {
   landscape: {
-    topMarginPercent: 10,
-    bottomMarginPercent: 22,
-    leftMarginPercent: 8,
-    rightMarginPercent: 8,
-    subtitleClearancePercent: 25,
+    topMarginPercent: landscapeZones.topMarginPercent,
+    bottomMarginPercent: landscapeZones.bottomMarginPercent,
+    leftMarginPercent: landscapeZones.leftMarginPercent,
+    rightMarginPercent: landscapeZones.rightMarginPercent,
+    subtitleClearancePercent: landscapeZones.subtitleClearancePercent,
   },
   portrait: {
-    topMarginPercent: 14,
-    bottomMarginPercent: 28,
-    leftMarginPercent: 10,
-    rightMarginPercent: 10,
-    subtitleClearancePercent: 30,
+    topMarginPercent: portraitZones.topMarginPercent,
+    bottomMarginPercent: portraitZones.bottomMarginPercent,
+    leftMarginPercent: portraitZones.leftMarginPercent,
+    rightMarginPercent: portraitZones.rightMarginPercent,
+    subtitleClearancePercent: portraitZones.subtitleClearancePercent,
   },
   square: {
-    topMarginPercent: 12,
-    bottomMarginPercent: 24,
-    leftMarginPercent: 8,
-    rightMarginPercent: 8,
-    subtitleClearancePercent: 26,
-  }
+    topMarginPercent: squareZones.topMarginPercent,
+    bottomMarginPercent: squareZones.bottomMarginPercent,
+    leftMarginPercent: squareZones.leftMarginPercent,
+    rightMarginPercent: squareZones.rightMarginPercent,
+    subtitleClearancePercent: squareZones.subtitleClearancePercent,
+  },
 };
 
 export const ALLOWED_TYPOGRAPHY_SCALES = {
-  title: { minPx: 28, maxPx: 64, defaultWeight: 'bold' },
-  heading: { minPx: 20, maxPx: 36, defaultWeight: '600' },
-  body: { minPx: 14, maxPx: 20, defaultWeight: 'normal' },
-  caption: { minPx: 12, maxPx: 16, defaultWeight: '500' },
-  subtitle: { minPx: 18, maxPx: 28, defaultWeight: 'bold' }
+  title: { minPx: defaultFloors.headlineMinPx, maxPx: defaultFloors.headlineMaxPx, defaultWeight: 'bold' },
+  heading: { minPx: defaultFloors.headingMinPx, maxPx: defaultFloors.headingMaxPx, defaultWeight: '600' },
+  body: { minPx: defaultFloors.bodyMinPx, maxPx: defaultFloors.bodyMaxPx, defaultWeight: 'normal' },
+  caption: { minPx: defaultFloors.captionMinPx, maxPx: defaultFloors.bodyMaxPx, defaultWeight: '500' },
+  subtitle: { minPx: defaultFloors.subtitleMinPx, maxPx: defaultFloors.subtitleMaxPx, defaultWeight: 'bold' },
 };
 
 export const ALLOWED_COLOR_PALETTES = {

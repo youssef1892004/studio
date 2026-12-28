@@ -1,5 +1,6 @@
 import { TimelineItem } from '../../../lib/types';
 import { VideoSceneDefinition } from '../../../lib/types';
+import { redistributeDurationSlack } from '../../../lib/creative-brain/pacing-engine';
 
 export interface AudioGapDiagnostic {
   readonly sceneIndex: number;
@@ -177,13 +178,31 @@ export class AudioContinuityValidator {
     }
 
     // If a targetDuration is specified (e.g. 30s) and we tightened below it,
-    // let the final outro card absorb the difference so the project is exactly 30.00s (900 frames at 30 FPS)
+    // redistribute slack proportionally across core scenes (never dumping surplus onto the closing/CTA card)
     if (typeof targetDuration === 'number' && targetDuration > 0 && scenes.length > 0) {
-      const lastScene = scenes[scenes.length - 1];
-      if (runningTime < targetDuration) {
-        const extraTime = Number((targetDuration - runningTime).toFixed(2));
-        lastScene.duration = Number((lastScene.duration + extraTime).toFixed(2));
-        runningTime = targetDuration;
+      if (runningTime < targetDuration - 0.02) {
+        const roles = scenes.map((s, i) =>
+          s.narrativeStage || (i === scenes.length - 1 ? 'cta' : i === 0 ? 'hook' : 'other')
+        );
+        const redistributed = redistributeDurationSlack(
+          scenes.map((s) => s.duration),
+          roles,
+          targetDuration,
+          { hasVoiceover: voiceClips.length > 0 }
+        );
+        let cursor = scenes[0].start;
+        for (let i = 0; i < scenes.length; i++) {
+          const sc = scenes[i];
+          const sId = sc.sceneId || sc.id || '';
+          const voice = sId ? sceneToVoice.get(sId) : undefined;
+          sc.start = Number(cursor.toFixed(2));
+          sc.duration = Number((redistributed[i] ?? sc.duration).toFixed(2));
+          if (voice) {
+            voice.start = Number((sc.start + 0.10).toFixed(2));
+          }
+          cursor += sc.duration;
+        }
+        runningTime = Number(cursor.toFixed(2));
       }
     }
 

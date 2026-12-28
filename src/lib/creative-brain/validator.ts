@@ -11,7 +11,125 @@ import {
   CreativePlanValidationResult,
   CreativeProductionPlan,
   CreativeScenePlan,
+  EXECUTABLE_LAYOUT_ARCHETYPES,
+  EXECUTABLE_TEXT_ENTRY_ANIMATIONS,
+  EXECUTABLE_TEXT_HIERARCHIES,
+  EXECUTABLE_TEXT_PLACEMENTS,
+  VISUAL_EXECUTION_MODES,
 } from './types';
+
+export interface ValidateCreativePlanOptions {
+  strictExecutableArtDirection?: boolean;
+  strictMotionIntensity?: boolean;
+}
+
+export interface CrossSceneRepetitionFinding {
+  field: 'title' | 'headline' | 'spokenScript' | 'visualConcept';
+  sceneA: { sceneId: string; sceneNumber: number };
+  sceneB: { sceneId: string; sceneNumber: number };
+  similarity: number;
+  message: string;
+}
+
+const VISUAL_EXECUTION_MODE_SET = new Set<string>(VISUAL_EXECUTION_MODES);
+const LAYOUT_ARCHETYPE_SET = new Set<string>(EXECUTABLE_LAYOUT_ARCHETYPES);
+const TEXT_HIERARCHY_SET = new Set<string>(EXECUTABLE_TEXT_HIERARCHIES);
+const TEXT_ENTRY_ANIMATION_SET = new Set<string>(EXECUTABLE_TEXT_ENTRY_ANIMATIONS);
+const TEXT_PLACEMENT_SET = new Set<string>(EXECUTABLE_TEXT_PLACEMENTS);
+const SHOT_CONTINUITY_SET = new Set<string>(['continuous', 'new_visual', 'transition']);
+
+export function normalizeMotionPrimitiveIntensity(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0.5;
+  if (raw > 1 && raw <= 10) {
+    return Number(Math.max(0.1, Math.min(1.0, raw / 10)).toFixed(2));
+  }
+  return Number(Math.max(0.1, Math.min(1.0, raw)).toFixed(2));
+}
+
+function tokenizeForSimilarity(text: string): Set<string> {
+  const cleaned = text
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, '') // strip Arabic diacritics
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .trim();
+  if (!cleaned) return new Set();
+  const tokens = cleaned.split(/\s+/).filter((t) => t.length >= 2);
+  return new Set(tokens.length > 0 ? tokens : cleaned.split(/\s+/).filter(Boolean));
+}
+
+function computeNormalizedJaccard(a: string, b: string): number {
+  const normA = a.trim().toLowerCase().replace(/\s+/g, ' ');
+  const normB = b.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!normA || !normB) return 0;
+  if (normA === normB) return 1;
+  const setA = tokenizeForSimilarity(normA);
+  const setB = tokenizeForSimilarity(normB);
+  if (setA.size === 0 || setB.size === 0) return 0;
+  let intersection = 0;
+  for (const tok of setA) {
+    if (setB.has(tok)) intersection++;
+  }
+  const union = setA.size + setB.size - intersection;
+  return union > 0 ? Number((intersection / union).toFixed(3)) : 0;
+}
+
+/**
+ * Detects unintended cross-scene repetition across titles, headlines, narration scripts,
+ * and visual concepts using normalized token Jaccard similarity (default threshold > 0.65).
+ */
+export function detectCrossSceneRepetition(
+  scenes: CreativeScenePlan[],
+  threshold = 0.65
+): CrossSceneRepetitionFinding[] {
+  const findings: CrossSceneRepetitionFinding[] = [];
+  if (!Array.isArray(scenes) || scenes.length < 2) return findings;
+
+  const extractField = (sc: CreativeScenePlan, field: CrossSceneRepetitionFinding['field']): string => {
+    switch (field) {
+      case 'title':
+        return (sc.title || '').trim();
+      case 'headline':
+        return (sc.typography?.headline || sc.textAndTypography?.headline?.text || '').trim();
+      case 'spokenScript':
+        return (sc.audioInstructions?.narration?.spokenScript || '').trim();
+      case 'visualConcept':
+        return (sc.visualConcept || '').trim();
+    }
+  };
+
+  const fields: CrossSceneRepetitionFinding['field'][] = [
+    'title',
+    'headline',
+    'spokenScript',
+    'visualConcept',
+  ];
+
+  for (let i = 0; i < scenes.length; i++) {
+    const a = scenes[i];
+    if (!a) continue;
+    for (let j = i + 1; j < scenes.length; j++) {
+      const b = scenes[j];
+      if (!b) continue;
+      for (const field of fields) {
+        const valA = extractField(a, field);
+        const valB = extractField(b, field);
+        if (!valA || !valB) continue;
+        const sim = computeNormalizedJaccard(valA, valB);
+        if (sim > threshold) {
+          findings.push({
+            field,
+            sceneA: { sceneId: a.sceneId, sceneNumber: a.sceneNumber },
+            sceneB: { sceneId: b.sceneId, sceneNumber: b.sceneNumber },
+            similarity: sim,
+            message: `Cross-scene repetition detected on ${field}: Scene #${a.sceneNumber} (${a.sceneId}) and Scene #${b.sceneNumber} (${b.sceneId}) have Jaccard similarity ${sim.toFixed(2)} (> ${threshold}).`,
+          });
+        }
+      }
+    }
+  }
+
+  return findings;
+}
 
 function isNonEmptyString(val: unknown): val is string {
   return typeof val === 'string' && val.trim().length > 0;
@@ -34,7 +152,8 @@ function validateScene(
   scene: CreativeScenePlan,
   index: number,
   errors: CreativePlanValidationError[],
-  warnings: string[]
+  warnings: string[],
+  options?: ValidateCreativePlanOptions
 ) {
   const prefix = `scenes[${index}]`;
   if (!scene || typeof scene !== 'object') {
@@ -155,6 +274,18 @@ function validateScene(
     scene.animationInstructions.timingBeats.length === 0
   ) {
     pushError(errors, `${prefix}.animationInstructions`, 'animationInstructions must include choreographyConcept and >= 1 timingBeat.');
+  } else if (Array.isArray(scene.animationInstructions.motionPrimitives)) {
+    scene.animationInstructions.motionPrimitives.forEach((mp, mpIdx) => {
+      if (mp && mp.intensity !== undefined) {
+        if (typeof mp.intensity !== 'number' || !Number.isFinite(mp.intensity) || mp.intensity < 0.1 || mp.intensity > 1.0) {
+          if (!options?.strictMotionIntensity) {
+            warnings.push(
+              `${prefix}.animationInstructions.motionPrimitives[${mpIdx}].intensity (${String(mp.intensity)}) is outside [0.1..1.0]; legacy value will be clamped to ${normalizeMotionPrimitiveIntensity(mp.intensity)}.`
+            );
+          }
+        }
+      }
+    });
   }
 
   // Transition
@@ -175,13 +306,197 @@ function validateScene(
   ) {
     pushError(errors, `${prefix}.audioInstructions`, 'audioInstructions must include narration, musicCue, and soundEffects array.');
   }
+
+  validateStage2ExecutableScene(scene, index, errors, options);
+}
+
+/**
+ * Validates compact P1 executable art direction fields (`scenePalette`, `visualExecutionMode`,
+ * `layoutArchetype`, `typography`). Backward-compatible when omitted unless
+ * `strictExecutableArtDirection` is enabled.
+ */
+export function validateStage2ExecutableScene(
+  scene: CreativeScenePlan,
+  index: number,
+  errors: CreativePlanValidationError[],
+  options?: ValidateCreativePlanOptions
+): void {
+  const prefix = `scenes[${index}]`;
+  const strict = Boolean(options?.strictExecutableArtDirection);
+
+  if (scene.scenePalette !== undefined) {
+    const sp = scene.scenePalette;
+    if (!sp || typeof sp !== 'object' || Array.isArray(sp)) {
+      pushError(errors, `${prefix}.scenePalette`, 'scenePalette must be an object.');
+    } else {
+      for (const key of ['background', 'surface', 'primary', 'secondary', 'textPrimary'] as const) {
+        if (!isHexColor(sp[key])) {
+          pushError(errors, `${prefix}.scenePalette.${key}`, `scenePalette.${key} must be a valid #RRGGBB hex color.`);
+        }
+      }
+      if (sp.accent !== undefined && !isHexColor(sp.accent)) {
+        pushError(errors, `${prefix}.scenePalette.accent`, 'scenePalette.accent must be a valid #RRGGBB hex color.');
+      }
+      if (sp.textMuted !== undefined && !isHexColor(sp.textMuted)) {
+        pushError(errors, `${prefix}.scenePalette.textMuted`, 'scenePalette.textMuted must be a valid #RRGGBB hex color.');
+      }
+    }
+  } else if (strict) {
+    pushError(errors, `${prefix}.scenePalette`, 'scenePalette is required in executable art direction mode.');
+  }
+
+  if (scene.visualExecutionMode !== undefined) {
+    if (typeof scene.visualExecutionMode !== 'string' || !VISUAL_EXECUTION_MODE_SET.has(scene.visualExecutionMode)) {
+      pushError(
+        errors,
+        `${prefix}.visualExecutionMode`,
+        `visualExecutionMode must be one of: ${VISUAL_EXECUTION_MODES.join(', ')}.`
+      );
+    }
+  } else if (strict) {
+    pushError(errors, `${prefix}.visualExecutionMode`, 'visualExecutionMode is required.');
+  }
+
+  if (scene.layoutArchetype !== undefined) {
+    if (typeof scene.layoutArchetype !== 'string' || !LAYOUT_ARCHETYPE_SET.has(scene.layoutArchetype)) {
+      pushError(
+        errors,
+        `${prefix}.layoutArchetype`,
+        `layoutArchetype must be one of: ${EXECUTABLE_LAYOUT_ARCHETYPES.join(', ')}.`
+      );
+    }
+  } else if (strict) {
+    pushError(errors, `${prefix}.layoutArchetype`, 'layoutArchetype is required.');
+  }
+
+  if (scene.typography !== undefined) {
+    const ty = scene.typography;
+    if (!ty || typeof ty !== 'object' || Array.isArray(ty)) {
+      pushError(errors, `${prefix}.typography`, 'typography must be an object.');
+    } else {
+      if (ty.headline !== undefined && typeof ty.headline !== 'string') {
+        pushError(errors, `${prefix}.typography.headline`, 'typography.headline must be a string.');
+      }
+      if (ty.supportingCopy !== undefined && typeof ty.supportingCopy !== 'string') {
+        pushError(errors, `${prefix}.typography.supportingCopy`, 'typography.supportingCopy must be a string.');
+      }
+      if (
+        ty.highlightWords !== undefined &&
+        (!Array.isArray(ty.highlightWords) || ty.highlightWords.some((w) => typeof w !== 'string'))
+      ) {
+        pushError(errors, `${prefix}.typography.highlightWords`, 'typography.highlightWords must be a string array.');
+      }
+      if (typeof ty.hierarchy !== 'string' || !TEXT_HIERARCHY_SET.has(ty.hierarchy)) {
+        pushError(
+          errors,
+          `${prefix}.typography.hierarchy`,
+          `typography.hierarchy must be one of: ${EXECUTABLE_TEXT_HIERARCHIES.join(', ')}.`
+        );
+      }
+      if (typeof ty.entryAnimation !== 'string' || !TEXT_ENTRY_ANIMATION_SET.has(ty.entryAnimation)) {
+        pushError(
+          errors,
+          `${prefix}.typography.entryAnimation`,
+          `typography.entryAnimation must be one of: ${EXECUTABLE_TEXT_ENTRY_ANIMATIONS.join(', ')}.`
+        );
+      }
+      if (typeof ty.placement !== 'string' || !TEXT_PLACEMENT_SET.has(ty.placement)) {
+        pushError(
+          errors,
+          `${prefix}.typography.placement`,
+          `typography.placement must be one of: ${EXECUTABLE_TEXT_PLACEMENTS.join(', ')}.`
+        );
+      }
+    }
+  } else if (strict) {
+    pushError(errors, `${prefix}.typography`, 'typography is required.');
+  }
+
+  if (options?.strictMotionIntensity && Array.isArray(scene.animationInstructions?.motionPrimitives)) {
+    scene.animationInstructions.motionPrimitives.forEach((mp, mpIdx) => {
+      if (
+        mp &&
+        mp.intensity !== undefined &&
+        (typeof mp.intensity !== 'number' || !Number.isFinite(mp.intensity) || mp.intensity < 0.1 || mp.intensity > 1.0)
+      ) {
+        pushError(
+          errors,
+          `${prefix}.animationInstructions.motionPrimitives[${mpIdx}].intensity`,
+          `motionPrimitives[${mpIdx}].intensity must be within [0.1, 1.0] (got ${String(mp.intensity)}).`
+        );
+      }
+    });
+  }
+
+  if (scene.continuityBridge !== undefined) {
+    const cb = scene.continuityBridge;
+    if (!cb || typeof cb !== 'object' || Array.isArray(cb)) {
+      pushError(errors, `${prefix}.continuityBridge`, 'continuityBridge must be an object.');
+    } else {
+      if (
+        cb.intensityLevel !== undefined &&
+        (typeof cb.intensityLevel !== 'number' ||
+          !Number.isFinite(cb.intensityLevel) ||
+          cb.intensityLevel < 1 ||
+          cb.intensityLevel > 10)
+      ) {
+        pushError(
+          errors,
+          `${prefix}.continuityBridge.intensityLevel`,
+          'continuityBridge.intensityLevel must be a number between 1 and 10.'
+        );
+      }
+      if (cb.shotContinuity !== undefined && !SHOT_CONTINUITY_SET.has(cb.shotContinuity)) {
+        pushError(
+          errors,
+          `${prefix}.continuityBridge.shotContinuity`,
+          'continuityBridge.shotContinuity must be one of: continuous, new_visual, transition.'
+        );
+      }
+    }
+  }
+
+  if (scene.uiShowcaseCards !== undefined) {
+    if (!Array.isArray(scene.uiShowcaseCards)) {
+      pushError(errors, `${prefix}.uiShowcaseCards`, 'uiShowcaseCards must be an array.');
+    } else {
+      scene.uiShowcaseCards.forEach((card, cIdx) => {
+        if (!card || typeof card !== 'object' || !isNonEmptyString(card.title)) {
+          pushError(
+            errors,
+            `${prefix}.uiShowcaseCards[${cIdx}].title`,
+            'uiShowcaseCards entries must include a non-empty title.'
+          );
+        }
+      });
+    }
+  }
+
+  if (Array.isArray(scene.requiredAssets)) {
+    scene.requiredAssets.forEach((req, rIdx) => {
+      if (req?.assetIntent !== undefined) {
+        if (
+          !req.assetIntent ||
+          typeof req.assetIntent !== 'object' ||
+          !isNonEmptyString(req.assetIntent.coreSubjectAction)
+        ) {
+          pushError(
+            errors,
+            `${prefix}.requiredAssets[${rIdx}].assetIntent.coreSubjectAction`,
+            'assetIntent.coreSubjectAction must be a non-empty string when assetIntent is provided.'
+          );
+        }
+      }
+    });
+  }
 }
 
 /**
  * Validates a CreativeProductionPlan against Schema v1.0.0.
  */
 export function validateCreativeProductionPlan(
-  candidate: unknown
+  candidate: unknown,
+  options?: ValidateCreativePlanOptions
 ): CreativePlanValidationResult {
   const errors: CreativePlanValidationError[] = [];
   const warnings: string[] = [];
@@ -277,7 +592,7 @@ export function validateCreativeProductionPlan(
     let prevEnd = 0;
     let durationSum = 0;
     plan.scenes.forEach((scene, idx) => {
-      validateScene(scene, idx, errors, warnings);
+      validateScene(scene, idx, errors, warnings, options);
       if (typeof scene?.startTimeSec === 'number' && Math.abs(scene.startTimeSec - prevEnd) > 0.25) {
         warnings.push(`scenes[${idx}].startTimeSec (${scene.startTimeSec}) does not align continuously with previous end (${prevEnd}).`);
       }
@@ -291,6 +606,64 @@ export function validateCreativeProductionPlan(
 
     if (isFinitePositive(plan.totalDurationSec) && Math.abs(durationSum - plan.totalDurationSec) > 1.5) {
       warnings.push(`Sum of scene durations (${durationSum.toFixed(2)}s) differs slightly from totalDurationSec (${plan.totalDurationSec}s).`);
+    }
+
+    // Cross-scene repetition audit (warnings preserve legacy plan compatibility)
+    const repetitionFindings = detectCrossSceneRepetition(plan.scenes);
+    for (const finding of repetitionFindings) {
+      warnings.push(finding.message);
+    }
+
+    // Narrative typography anchor check when voiceover is disabled
+    const voiceoverDisabled =
+      plan.audioDirection?.voiceoverStrategy?.required === false ||
+      plan.scenes.every((sc) => !sc?.audioInstructions?.narration?.hasVoiceover);
+
+    if (voiceoverDisabled && plan.scenes.length > 0) {
+      const anchoredCount = plan.scenes.filter((sc) => {
+        const hl = sc?.typography?.headline?.trim() || sc?.textAndTypography?.headline?.text?.trim() || '';
+        const sub =
+          sc?.typography?.supportingCopy?.trim() || sc?.textAndTypography?.subtext?.text?.trim() || '';
+        return Boolean(hl || sub);
+      }).length;
+      const maxBreathing = Math.min(2, Math.max(1, Math.floor(plan.scenes.length / 3)));
+      const silentCount = plan.scenes.length - anchoredCount;
+      const strict = Boolean(options?.strictExecutableArtDirection);
+
+      if (anchoredCount === 0 || (plan.scenes.length >= 3 && silentCount > maxBreathing)) {
+        const msg =
+          `No-voiceover plan has only ${anchoredCount}/${plan.scenes.length} scenes with readable typography ` +
+          `(max ${maxBreathing} breathing pause scene(s) allowed).`;
+        if (strict) {
+          pushError(errors, 'scenes.typography', msg);
+        } else {
+          warnings.push(msg);
+        }
+      }
+
+      if (strict) {
+        plan.scenes.forEach((sc, idx) => {
+          const isBrand =
+            sc?.visualExecutionMode === 'brand_lockup_reveal' ||
+            sc?.layoutArchetype === 'brand_lockup' ||
+            sc?.artDirection?.compositionRole === 'brand_reveal';
+          if (isBrand) {
+            const hasWordmarkText = Boolean(
+              sc?.typography?.headline?.trim() || sc?.textAndTypography?.headline?.text?.trim()
+            );
+            const hasMatchedLogo = (sc?.requiredAssets || []).some(
+              (r) => (r.assetKind === 'brand_logo' || r.role === 'brand_mark') && Boolean(r.matchedUserAssetId)
+            );
+            if (!hasWordmarkText && !hasMatchedLogo) {
+              pushError(
+                errors,
+                `scenes[${idx}].typography.headline`,
+                'Brand reveal scene must include the brand name in typography.headline when no logo asset is matched.'
+              );
+            }
+          }
+        });
+      }
     }
   }
 

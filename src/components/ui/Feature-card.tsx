@@ -2,7 +2,15 @@
 
 import { useState } from "react";
 import Image from "next/image";
-import { FaLayerGroup, FaVolumeUp, FaPalette, FaMagic } from "react-icons/fa";
+import Link from "next/link";
+import {
+  FaVolumeUp,
+  FaClosedCaptioning,
+  FaLayerGroup,
+  FaImage,
+  FaMusic,
+  FaMicrophoneAlt,
+} from "react-icons/fa";
 import type { IconType } from "react-icons";
 import { useLanguage } from "@/contexts/LanguageContext";
 
@@ -12,81 +20,81 @@ type Feature = {
   description: string;
   icon: IconType;
   tags: string[];
-  image?: string;
+  image: string;
+  href: string;
 };
 
 type FeatureCardProps = {
   feature: Feature;
   isActive: boolean;
   isCompact?: boolean;
-  onMouseEnter: () => void;
-  onMouseLeave: () => void;
+  onActivate: () => void;
 };
 
 function FeatureCard({
   feature,
   isActive,
   isCompact = false,
-  onMouseEnter,
-  onMouseLeave,
+  onActivate,
 }: FeatureCardProps) {
   const Icon = feature.icon;
   const { locale } = useLanguage();
+  const isAr = locale === "ar";
 
   return (
     <div
-      onMouseEnter={onMouseEnter}
-      onMouseLeave={onMouseLeave}
-      className={`w-full rounded-[30px] bg-slate-100/20 border border-slate-500 text-left px-4 md:px-6 transition-all duration-300 hover:shadow-[0_25px_70px_rgba(0,0,0,0.22)] hover:-translate-y-2 cursor-default
-                ${isCompact ? "py-4" : "py-6"}
-                ${isActive ? "shadow-[0_20px_60px_rgba(0,0,0,0.18)]" : "shadow-none"}
-                ${locale === "ar" ? "text-right" : "text-left"}`}
+      onMouseEnter={onActivate}
+      onClick={onActivate}
+      className={`w-full rounded-[30px] bg-slate-100/20 border border-slate-500 px-4 md:px-6 transition-all duration-300 hover:shadow-[0_25px_70px_rgba(0,0,0,0.22)] hover:-translate-y-1 cursor-pointer
+        ${isCompact ? "py-5" : "py-6"}
+        ${isActive ? "shadow-[0_20px_60px_rgba(0,0,0,0.22)] border-sky-400/70" : "shadow-none"}
+        ${isAr ? "text-right" : "text-left"}`}
     >
       <div className="flex items-start gap-4">
-        <div className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0b2f4a] text-white">
-          <Icon size={18} />
+        <div className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0b2f4a] text-sky-300">
+          <Icon size={17} />
         </div>
 
-        <div className="flex-1 md:text-lg">
-          <h3
-            className={`font-semibold text-[#E4EBF0] leading-tight mb-4 ${
-              isCompact ? "text-xl" : "text-xl "
-            }`}
-          >
+        <div className="flex-1 min-w-0">
+          <h3 className="font-semibold text-[#E4EBF0] leading-tight mb-3 text-xl">
             {feature.title}
           </h3>
 
           <div
             className={`grid transition-all duration-500 ease-in-out ${
               isActive
-                ? "grid-rows-[1fr] opacity-100 mt-6"
+                ? "grid-rows-[1fr] opacity-100 mt-4"
                 : "grid-rows-[0fr] opacity-0 mt-0"
             }`}
           >
             <div className="overflow-hidden">
-              {feature.image && (
+              <div className="relative w-full aspect-[16/10] rounded-2xl overflow-hidden mb-4 border border-white/15 bg-[#03131F]">
                 <Image
                   src={feature.image}
                   alt={feature.title}
-                  width={600}
-                  height={340}
-                  loading="lazy"
-                  className="w-full h-auto rounded-2xl mb-6 object-cover"
+                  fill
+                  sizes="(max-width: 1024px) 100vw, 380px"
+                  className="object-cover object-top"
                 />
-              )}
-              <p className="max-w-xl text-base md:text-[18px] leading-relaxed text-[#E0E0E0]">
+              </div>
+              <p className="text-sm md:text-base leading-relaxed text-[#E0E0E0] mb-3">
                 {feature.description}
               </p>
+              <Link
+                href={feature.href}
+                onClick={(e) => e.stopPropagation()}
+                className="inline-flex items-center text-xs font-bold text-sky-300 hover:text-white transition-colors"
+              >
+                {isAr ? "افتح الأداة ←" : "Open tool →"}
+              </Link>
             </div>
           </div>
 
-          <div
-            className={`flex flex-wrap gap-3 transition-all duration-500 ${isActive ? "mt-8" : "mt-6"}`}
-          >
+          <div className={`flex flex-wrap gap-2 transition-all duration-500 ${isActive ? "mt-5" : "mt-4"}`}>
             {feature.tags.map((tag) => (
               <span
                 key={tag}
-                className="inline-flex items-center rounded-full bg-slate-100/20 border border-slate-400 px-2 py-1 text-sm md:text-base text-white"
+                className="inline-flex items-center rounded-full bg-slate-100/20 border border-slate-400 px-2.5 py-0.5 text-xs md:text-sm text-white"
               >
                 {tag}
               </span>
@@ -99,100 +107,108 @@ function FeatureCard({
 }
 
 export function Features() {
-  const [activeId, setActiveId] = useState<number>(0);
-  const { t } = useLanguage();
+  const [activeId, setActiveId] = useState<number>(1);
+  const { locale } = useLanguage();
+  const isAr = locale === "ar";
 
   const features: Feature[] = [
     {
       id: 1,
-      title: t.features.items["1"].title,
-      description: t.features.items["1"].description,
-      icon: FaLayerGroup,
-      tags: t.features.items["1"].tags,
-      image: "/feature.png",
+      title: isAr ? "التعليق الصوتي عبر ElevenLabs" : "ElevenLabs AI Voiceover",
+      description: isAr
+        ? "تصفح مكتبة الأصوات العربية والمصرية والإنجليزية، استمع للمعاينة الفورية، واضبط الثبات والتشابه والأسلوب وسرعة الإلقاء."
+        : "Browse Arabic, Egyptian, and English ElevenLabs voices with audio previews and full stability, similarity, style, and speed controls.",
+      icon: FaVolumeUp,
+      tags: isAr ? ["أصوات عربية ومصرية", "معاينة فورية", "ElevenLabs"] : ["Arabic & Egyptian", "Voice Previews", "ElevenLabs"],
+      image: "/assets/landing/tool-voiceover.png",
+      href: `/${locale}/tools/tts-voiceover`,
     },
     {
       id: 2,
-      title: t.features.items["2"].title,
-      description: t.features.items["2"].description,
-      icon: FaVolumeUp,
-      tags: t.features.items["2"].tags,
-      image: "/feature.png",
+      title: isAr ? "قوالب الكابشن التلقائي وSRT" : "Auto Captions & SRT Templates",
+      description: isAr
+        ? "5 قوالب كابشن رسمية مع مزامنة الكلمات من النص المباشر أو عبر تفريغ الصوت، وتصدير ملف SRT جاهز."
+        : "5 official Studio caption templates with word synchronization from script text or uploaded audio, plus instant SRT export.",
+      icon: FaClosedCaptioning,
+      tags: isAr ? ["5 قوالب رسمية", "مزامنة الكلمة", "تصدير SRT"] : ["5 Templates", "Word-Sync", "SRT Export"],
+      image: "/assets/landing/tool-auto-captions.png",
+      href: `/${locale}/tools/auto-captions`,
     },
     {
       id: 3,
-      title: t.features.items["3"].title,
-      description: t.features.items["3"].description,
-      icon: FaPalette,
-      tags: t.features.items["3"].tags,
-      image: "/feature.png",
+      title: isAr ? "مكتبة مشاهد الحركة (32 قالباً)" : "32 Live Motion Scene Templates",
+      description: isAr
+        ? "تصفح 32 قالب موشن جرافيك حياً على محرك Canvas وعدّل العناوين والألوان والأبعاد (16:9 و9:16 و1:1) فورياً."
+        : "Explore 32 live Canvas motion templates and customize headlines, palettes, and 16:9 / 9:16 / 1:1 layouts with timeline scrubbing.",
+      icon: FaLayerGroup,
+      tags: isAr ? ["32 قالباً حياً", "معاينة Canvas", "16:9 / 9:16"] : ["32 Templates", "Live Canvas", "16:9 / 9:16"],
+      image: "/assets/landing/tool-motion-scenes.png",
+      href: `/${locale}/tools/motion-scenes`,
     },
     {
       id: 4,
-      title: t.features.items["4"].title,
-      description: t.features.items["4"].description,
-      icon: FaMagic,
-      tags: t.features.items["4"].tags,
-      image: "/feature.png",
+      title: isAr ? "توليد الصور بالذكاء الاصطناعي" : "AI Image Generator (FLUX.2)",
+      description: isAr
+        ? "ولّد صوراً مخصصة لمشاهدك عبر FLUX.2 Klein 4B مع 6 أنماط فنية و5 نسب أبعاد وحفظ تلقائي في معرض المشروع."
+        : "Create custom visuals with FLUX.2 Klein 4B across 6 artistic styles and 5 aspect ratios, saved straight to your project gallery.",
+      icon: FaImage,
+      tags: isAr ? ["FLUX.2 Klein 4B", "6 أنماط", "5 أبعاد"] : ["FLUX.2 Klein 4B", "6 Styles", "5 Aspect Ratios"],
+      image: "/assets/landing/tool-image-generator.png",
+      href: `/${locale}/tools/ai-image`,
     },
     {
       id: 5,
-      title: t.features.items["5"].title,
-      description: t.features.items["5"].description,
-      icon: FaLayerGroup,
-      tags: t.features.items["5"].tags,
-      image: "/feature.png",
+      title: isAr ? "وسائط Pixabay والمؤثرات الصوتية" : "Pixabay Stock Media & SFX",
+      description: isAr
+        ? "ابحث عن صور وفيديوهات Pixabay المرخصة والمؤثرات الصوتية مع معاينة فورية وحفظ مباشر في حسابك."
+        : "Search licensed Pixabay photos, video clips, and sound effects with instant audio previews and account saving.",
+      icon: FaMusic,
+      tags: isAr ? ["صور وفيديو Pixabay", "مؤثرات صوتية", "مرخصة"] : ["Pixabay Photo/Video", "SFX Search", "Licensed"],
+      image: "/assets/landing/tool-stock-sfx.png",
+      href: `/${locale}/tools/stock-sfx`,
     },
     {
       id: 6,
-      title: t.features.items["6"].title,
-      description: t.features.items["6"].description,
-      icon: FaMagic,
-      tags: t.features.items["6"].tags,
-      image: "/feature.png",
+      title: isAr ? "تفريغ الصوت إلى نص (STT)" : "Audio & Video Transcription (STT)",
+      description: isAr
+        ? "ارفع ملفات MP3 أو WAV أو MP4 لتحصل على نص دقيق بتوقيتات الكلمات جاهز للنسخ والتصدير بصيغتي TXT وSRT."
+        : "Upload MP3, WAV, or MP4 recordings to get accurate timestamped transcripts ready to export as TXT or SRT.",
+      icon: FaMicrophoneAlt,
+      tags: isAr ? ["عربي وإنجليزي", "TXT & SRT", "سجل محفوظ"] : ["Arabic & English", "TXT & SRT", "Saved History"],
+      image: "/assets/landing/tool-transcription.png",
+      href: `/${locale}/tools/stt-transcript`,
     },
   ];
 
-  // Reorder for the single grid so it matches the desktop columns and reads left to right
-  // Column 1: f0, f3
-  // Column 2: f1, f4
-  // Column 3: f2, f5
-  const gridFeatures = [
-    features[0],
-    features[1],
-    features[2],
-    features[3],
-    features[4],
-    features[5],
-  ];
-
   return (
-    <section className="relative overflow-hidden px-8 py-20 md:px-16 lg:px-20">
+    <section
+      id="features"
+      dir={isAr ? "rtl" : "ltr"}
+      className="relative overflow-hidden px-8 py-20 md:px-16 lg:px-20 scroll-mt-24"
+    >
       <div className="relative mx-auto max-w-6xl">
-        <div className="mb-14 text-center">
+        <div className="mb-14 text-center space-y-3">
           <h2 className="text-4xl md:text-5xl font-semibold text-white">
-            {t.features.title}
+            {isAr ? "مزايا وأدوات حقيقية داخل الاستوديو" : "Real Capabilities Built Into Studio"}
           </h2>
+          <p className="text-slate-300 text-sm md:text-base max-w-2xl mx-auto">
+            {isAr
+              ? "اضغط أو مرّر على أي أداة لمشاهدة لقطتها الحقيقية من داخل معجم ستوديو."
+              : "Hover or click any tool below to preview its real Muejam Studio interface."}
+          </p>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 lg:gap-7 items-start pt-10">
-          {gridFeatures.map((feature, index) => {
-            // Make the center-bottom item compact
-            const isCenterBottom = index === 4;
-            // Add specific column spacing or alignment if needed, though grid handles it naturally
-
-            return (
-              <div key={feature.id} className="flex flex-col">
-                <FeatureCard
-                  feature={feature}
-                  isActive={activeId === feature.id}
-                  isCompact={isCenterBottom}
-                  onMouseEnter={() => setActiveId(feature.id)}
-                  onMouseLeave={() => setActiveId(0)}
-                />
-              </div>
-            );
-          })}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 lg:gap-7 items-start pt-4">
+          {features.map((feature, index) => (
+            <div key={feature.id} className="flex flex-col">
+              <FeatureCard
+                feature={feature}
+                isActive={activeId === feature.id}
+                isCompact={index === 4}
+                onActivate={() => setActiveId(feature.id)}
+              />
+            </div>
+          ))}
         </div>
       </div>
     </section>

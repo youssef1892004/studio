@@ -53,6 +53,18 @@ export interface ElevenLabsSharedVoiceRaw {
   featured?: boolean;
 }
 
+export interface ElevenLabsCharacterAlignment {
+  characters: string[];
+  character_start_times_seconds: number[];
+  character_end_times_seconds: number[];
+}
+
+export interface SpeechWithTimestampsResult {
+  audioBuffer: Buffer;
+  alignment: ElevenLabsCharacterAlignment | null;
+  normalizedAlignment: ElevenLabsCharacterAlignment | null;
+}
+
 export interface ElevenLabsSubscriptionInfo {
   tier: string;
   status: string;
@@ -443,5 +455,155 @@ export class ElevenLabsAdapter implements IVoiceProvider {
 
     const arrayBuffer = await res.arrayBuffer();
     return Buffer.from(arrayBuffer);
+  }
+
+  async generateSpeechWithTimestamps(
+    options: VoiceGenerationOptions
+  ): Promise<SpeechWithTimestampsResult> {
+    if (options.signal?.aborted) {
+      const abortErr = new Error("JOB_CANCELLED");
+      abortErr.name = "AbortError";
+      throw abortErr;
+    }
+    this.assertConfigured();
+    const {
+      text,
+      voiceId,
+      modelId = "eleven_multilingual_v2",
+      signal,
+      stability,
+      similarityBoost,
+      style,
+      speed,
+      useSpeakerBoost,
+      languageCode,
+      publicOwnerId,
+      voiceName,
+      allowAutoEnroll = false,
+      explicitSelection = false,
+    } = options;
+
+    const normalized = normalizeNarrationControlsForModel(
+      {
+        stability,
+        similarityBoost,
+        style,
+        speed,
+        useSpeakerBoost,
+        languageCode,
+        modelId,
+      },
+      modelId
+    );
+
+    const callTtsWithTimestamps = async (targetVoiceId: string) => {
+      if (signal?.aborted) {
+        const abortErr = new Error("JOB_CANCELLED");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      }
+      const requestBody: Record<string, any> = {
+        text,
+        model_id: normalized.modelId,
+        voice_settings: normalized.voiceSettings,
+      };
+      if (normalized.languageCode) {
+        requestBody.language_code = normalized.languageCode;
+      }
+
+      return fetch(
+        `${this.baseUrl}/text-to-speech/${encodeURIComponent(targetVoiceId)}/with-timestamps`,
+        {
+          method: "POST",
+          signal,
+          headers: {
+            "xi-api-key": this.apiKey,
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify(requestBody),
+        }
+      );
+    };
+
+    const parsePayload = async (response: Response): Promise<SpeechWithTimestampsResult> => {
+      const payload = await response.json();
+      const b64 = typeof payload?.audio_base64 === "string" ? payload.audio_base64 : "";
+      if (!b64) {
+        throw new Error("ElevenLabs with-timestamps response missing audio_base64.");
+      }
+      const normalizeAlign = (raw: any): ElevenLabsCharacterAlignment | null => {
+        if (
+          raw &&
+          Array.isArray(raw.characters) &&
+          Array.isArray(raw.character_start_times_seconds) &&
+          Array.isArray(raw.character_end_times_seconds)
+        ) {
+          return {
+            characters: raw.characters.map((c: unknown) => String(c ?? "")),
+            character_start_times_seconds: raw.character_start_times_seconds.map((t: unknown) =>
+              Number(t) || 0
+            ),
+            character_end_times_seconds: raw.character_end_times_seconds.map((t: unknown) =>
+              Number(t) || 0
+            ),
+          };
+        }
+        return null;
+      };
+
+      return {
+        audioBuffer: Buffer.from(b64, "base64"),
+        alignment: normalizeAlign(payload?.alignment),
+        normalizedAlignment: normalizeAlign(payload?.normalized_alignment),
+      };
+    };
+
+    let res = await callTtsWithTimestamps(voiceId);
+
+    if (!res.ok) {
+      const errorText = await res.text();
+      const isNotFoundOrRemoved =
+        res.status === 404 ||
+        (res.status === 400 && /voice_not_found|does not exist|not_found/i.test(errorText)) ||
+        /voice_not_found|does not exist|removed/i.test(errorText);
+
+      if (isNotFoundOrRemoved && allowAutoEnroll && publicOwnerId) {
+        const enrolled = await this.addSharedVoice({
+          publicOwnerId,
+          voiceId,
+          newName: voiceName || `EG - ${voiceId.slice(0, 8)}`,
+          signal,
+        });
+        res = await callTtsWithTimestamps(enrolled.voiceId);
+        if (res.ok) {
+          return parsePayload(res);
+        }
+        const retryErr = await res.text();
+        throw new VoiceUnavailableError({
+          code: "VOICE_UNAVAILABLE",
+          voiceId,
+          messageAr: `تعذّر توليد الصوت المختار (${voiceName || voiceId}). يرجى اختيار صوت آخر بدلاً من الاستبدال التلقائي.`,
+          messageEn: `Selected voice "${voiceName || voiceId}" failed after enrollment (${res.status}): ${retryErr.slice(0, 200)}`,
+        });
+      }
+
+      if (isNotFoundOrRemoved || res.status === 403 || res.status === 422) {
+        if (explicitSelection) {
+          throw new VoiceUnavailableError({
+            code: "VOICE_UNAVAILABLE",
+            voiceId,
+            messageAr: `الصوت المختار (${voiceName || voiceId}) لم يعد متاحاً حالياً. يرجى اختيار صوت بديل من مكتبة الأصوات المصرية.`,
+            messageEn: `Selected voice "${voiceName || voiceId}" is no longer available (${res.status}). Please choose an alternative voice instead of silent substitution.`,
+          });
+        }
+      }
+
+      throw new Error(
+        `Speech synthesis with timestamps failed: ${res.status} - ${errorText.slice(0, 280)}`
+      );
+    }
+
+    return parsePayload(res);
   }
 }

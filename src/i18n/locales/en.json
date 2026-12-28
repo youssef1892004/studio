@@ -5,14 +5,14 @@
     "contact": "Contact",
     "myProjects": "My Projects",
     "login": "Login",
-    "signup":"Sign Up",
-    "profile":"Profile"
+    "signup": "Sign Up",
+    "profile": "Profile"
   },
   "auth": {
-    "title":"Studio",
-    "subTitle":"Turn your ideas into motion",
-    "createAccount":"Create your account!",
-    "loginAccount":"Welcome back!",
+    "title": "Studio",
+    "subTitle": "Turn your ideas into motion",
+    "createAccount": "Create your account!",
+    "loginAccount": "Welcome back!",
     "common": {
       "email": "Email",
       "password": "Password",
@@ -95,32 +95,50 @@
         "title": "Multi-Track Timeline",
         "description": "A comprehensive studio for content creation: video editing, audio dubbing, voice cloning, and realistic Arabic text-to-speech. Create professional videos in seconds.",
         "hijriLabel": "Hijri",
-        "tags": ["Split & Trim", "Drag & Drop"]
+        "tags": [
+          "Split & Trim",
+          "Drag & Drop"
+        ]
       },
       "2": {
         "title": "Audio Transitions",
         "description": "Create smooth fades and seamless audio flow between clips with simple, intuitive controls built for fast editing.",
-        "tags": ["Fade In/Out", "Crossfade"]
+        "tags": [
+          "Fade In/Out",
+          "Crossfade"
+        ]
       },
       "3": {
         "title": "Color Grading",
         "description": "Enhance every frame with cinematic color tools that help you give your videos a polished, professional look.",
-        "tags": ["LUT Support", "Tone Control"]
+        "tags": [
+          "LUT Support",
+          "Tone Control"
+        ]
       },
       "4": {
         "title": "AI Effects",
         "description": "Use smart effects and automatic enhancements to speed up your workflow and create better visuals effortlessly.",
-        "tags": ["Smart Filters", "Auto Enhance"]
+        "tags": [
+          "Smart Filters",
+          "Auto Enhance"
+        ]
       },
       "5": {
         "title": "Scene Management",
         "description": "Keep your workflow organized with easy scene arrangement and fast access to all parts of your project.",
-        "tags": ["Fast Access", "Organized Flow"]
+        "tags": [
+          "Fast Access",
+          "Organized Flow"
+        ]
       },
       "6": {
         "title": "Creative Control",
         "description": "Fine-tune every part of your content with flexible controls built for creators who want more freedom.",
-        "tags": ["Flexible Tools", "Precise Editing"]
+        "tags": [
+          "Flexible Tools",
+          "Precise Editing"
+        ]
       }
     }
   },
@@ -128,34 +146,29 @@
     "hLine": "Built for every type of creator",
     "para": "Create, edit, and publish content faster with AI-powered tools.",
     "link": "Explore more",
-
     "items": {
       "1": {
         "title": "For Marketers",
         "description": "Scale your campaigns with AI-generated voiceovers and high-quality localized video content."
       },
-
       "2": {
         "title": "For Content Creators",
         "description": "Streamline your workflow and produce high-quality videos and podcasts faster than ever before."
       },
-
       "3": {
         "title": "Voice Cloning",
         "description": "Create a digital replica of your voice to narrate videos flawlessly in any language."
       },
-
       "4": {
         "title": "Text to Speech",
         "description": "Transform written text into natural-sounding Arabic speech with diverse, high-fidelity AI voices."
       }
     },
-
     "qes": "Ready to create content faster?",
     "ans": "Start building your next project with Muejam Studio today.",
     "btn": "Try for free"
   },
-  "reviews":{
+  "reviews": {
     "title": "What Our Users Say",
     "items": {
       "1": {
@@ -238,7 +251,6 @@
   },
   "footer": {
     "description": "The all-in-one platform for video creators and storytellers.",
-
     "sections": {
       "product": {
         "title": "Product",
@@ -249,7 +261,6 @@
           "voice": "Voice Cloning"
         }
       },
-
       "solutions": {
         "title": "Solutions",
         "links": {
@@ -257,7 +268,6 @@
           "creators": "For Content Creators"
         }
       },
-
       "company": {
         "title": "Company",
         "links": {
@@ -265,7 +275,6 @@
           "contact": "Contact Us"
         }
       },
-
       "legal": {
         "title": "Legal",
         "links": {
@@ -274,14 +283,10 @@
         }
       }
     },
-
     "allRightsReserved": "All rights reserved.",
     "privacyPolicy": "Privacy Policy",
     "termsOfService": "Terms of Service"
   },
-
-  
-
   "profile": {
     "title": "Account Settings",
     "subtitle": "Manage your personal data, privacy, and subscriptions from one unified interface.",
@@ -303,7 +308,7 @@
     "profileTab": {
       "title": "Personal Information",
       "desc": "Update your avatar, name, and contact details.",
-      "cam":"change",
+      "cam": "change",
       "avatarTitle": "Profile Picture",
       "avatarDesc": "Your image represents your identity. Use a square image under 2MB.",
       "browse": "Browse Files",
@@ -353,12 +358,24 @@
     "currencyUSD": "USD",
     "perMonth": "/month",
     "perYear": "/year",
-    "free": { "name": "Free" },
-    "test": { "name": "Test (5 EGP)" },
-    "starter": { "name": "Starter" },
-    "creator": { "name": "Creator" },
-    "pro": { "name": "Pro" },
-    "business": { "name": "Business" },
+    "free": {
+      "name": "Free"
+    },
+    "test": {
+      "name": "Test (5 EGP)"
+    },
+    "starter": {
+      "name": "Starter"
+    },
+    "creator": {
+      "name": "Creator"
+    },
+    "pro": {
+      "name": "Pro"
+    },
+    "business": {
+      "name": "Business"
+    },
     "cta": {
       "free": "Start for Free",
       "test": "Pay 5 EGP Test",
@@ -399,12 +416,10 @@
     "titlePart1": "Get in",
     "titlePart2": "Touch",
     "description": "Whether you have a technical question, suggestion, or business inquiry — we’re here to listen.",
-
     "emailTitle": "Email",
     "emailDesc": "General inquiries & support",
     "phoneTitle": "Phone",
     "phoneDesc": "Direct support contact",
-
     "workingHours": "Working Hours",
     "workingHoursValue": "9 AM – 5 PM",
     "responseTime": "Response Time",
@@ -422,7 +437,7 @@
     "teamFolders": "Team Folders",
     "newFolder": "New Folder",
     "privateFolders": "Private Folders",
-    "privateDesc":"Projects in these folders are only accessible by you.",
+    "privateDesc": "Projects in these folders are only accessible by you.",
     "myProjects": "My Projects",
     "sharedWithMe": "Shared with Me",
     "help": "Help and Resources",
@@ -472,6 +487,139 @@
       "title": "Start creating content in minutes!",
       "desc": "From idea to publishing — everything you need to create better content faster.",
       "button": "Try it for free"
+    }
+  },
+  "toolsShell": {
+    "rail": {
+      "home": "Home",
+      "projects": "Projects",
+      "aiTools": "AI Tools",
+      "accountCredits": "Account Credits",
+      "accountCreditsHint": "Shared balance across all tools and projects",
+      "walletUnavailable": "Wallet unavailable",
+      "devLedger": "DEV LEDGER — NOT REAL CREDITS",
+      "legacyShort": "legacy",
+      "soon": "Soon",
+      "projectContext": "Project:",
+      "creditsUnit": "cr",
+      "brandName": "Muejam Studio",
+      "devTag": "DEV"
+    },
+    "home": {
+      "title": "What do you want to make?",
+      "subtitle": "Start any task right away without creating a project. Credits debit your account, and you can send any output to a project later.",
+      "promptPlaceholder": "Describe what you want to make (e.g. write a short promo script or make a product demo video)...",
+      "promptSubmit": "Start",
+      "promptStartsJobNote": "This starts a job in the matching tool and never silently creates a project.",
+      "promptPickerTitle": "Pick the best tool for your request",
+      "promptPickerClose": "Close",
+      "promptEmptyError": "Enter a brief description of what you want to make first.",
+      "toolsGridTitle": "All tools",
+      "liveBadge": "Live",
+      "soonBadge": "Soon",
+      "legacyRunner": "legacy runner",
+      "estimatedCredits": "Est. {{credits}} cr",
+      "recentJobsTitle": "Recent jobs",
+      "recentJobsEmpty": "No jobs yet. Describe what you want to make above or open any tool.",
+      "recentJobsSignIn": "Sign in to view your recent jobs.",
+      "recentProjectsTitle": "Recent projects",
+      "recentProjectsEmpty": "No projects yet.",
+      "viewAllProjects": "View all projects",
+      "openProject": "Open",
+      "signInForProjects": "Sign in to view and manage your projects.",
+      "signInCta": "Sign in",
+      "statusQueued": "Queued",
+      "statusRunning": "Running",
+      "statusCompleted": "Completed",
+      "statusFailed": "Failed"
+    },
+    "projects": {
+      "title": "Projects",
+      "subtitle": "A project is a destination to organize tool outputs across private and team folders.",
+      "createButton": "New project",
+      "createTitle": "Create a project",
+      "createNameLabel": "Project name",
+      "createNamePlaceholder": "e.g. Product launch campaign",
+      "createSubmit": "Create",
+      "createCancel": "Cancel",
+      "createNameRequired": "Please enter a project name.",
+      "createFailed": "Could not create project. Please try again.",
+      "allProjects": "All projects",
+      "sharedWithMe": "Shared with me",
+      "privateFolders": "Private folders",
+      "teamFolders": "Team folders",
+      "unfiled": "Unfiled",
+      "newFolder": "New folder",
+      "folderNamePlaceholder": "Folder name...",
+      "folderScopePrivate": "Private",
+      "folderScopeTeam": "Team",
+      "folderCreate": "Add folder",
+      "folderCreateFailed": "Could not create folder.",
+      "folderAssignLabel": "Folder",
+      "folderAssignFailed": "Could not update folder.",
+      "noFolder": "No folder",
+      "emptyAll": "No projects yet. Create your first project with just a name.",
+      "emptyShared": "No projects have been shared with you yet.",
+      "emptyFolder": "This folder is currently empty.",
+      "openDetail": "Open project",
+      "openEditor": "Open in editor",
+      "signInPrompt": "Sign in to view your projects and folders.",
+      "signInCta": "Sign in",
+      "loading": "Loading...",
+      "itemsUnit": "items",
+      "quota": {
+        "usage": "Projects: {{used}} / {{cap}}",
+        "unlimited": "{{plan}} plan · Unlimited projects",
+        "reached": "Plan limit reached ({{cap}} projects on {{plan}}). Upgrading to {{nextPlan}} raises it to {{nextCap}}.",
+        "reachedUnlimited": "Plan limit reached ({{cap}} projects on {{plan}}). Upgrading to {{nextPlan}} unlocks unlimited projects.",
+        "upgradeAction": "Upgrade to {{nextPlan}}",
+        "slotsAvailable": "{{remaining}} slot(s) remaining on {{plan}}"
+      },
+      "detail": {
+        "backToProjects": "Back to projects",
+        "openInEditor": "Open in editor",
+        "addedJobsTitle": "Jobs added to this project",
+        "addedJobsEmpty": "No tool outputs added yet. Run any tool and choose Add to current project.",
+        "openSourceJob": "Open source job",
+        "folderLabel": "Folder:",
+        "startToolCta": "Start a tool",
+        "notFound": "Project not found or you do not have access.",
+        "loadError": "Could not load project details."
+      },
+      "open": "Open",
+      "openInEditor": "Open in editor",
+      "cardMenu": "Project options",
+      "moveToFolder": "Move to folder",
+      "firstRunSentence": "A project gathers your tool outputs — scripts, videos, and captures — in one organized place.",
+      "firstRunCta": "Create your first project",
+      "itemCountZero": "No items yet",
+      "itemCountOne": "1 item",
+      "itemCountTwo": "2 items",
+      "itemCountMany": "{{count}} items",
+      "itemCountOther": "{{count}} items",
+      "upgradeSheetTitle": "Upgrade to create more projects",
+      "upgradeSheetClose": "Close",
+      "upgradeSheetPrice": "${{usd}} / month",
+      "upgradeSheetBody": "You reached your current plan limit ({{cap}} projects on {{plan}}). Upgrading to {{nextPlan}} raises it to {{nextCap}} projects for {{price}}.",
+      "upgradeSheetBodyUnlimited": "You reached your current plan limit ({{cap}} projects on {{plan}}). Upgrading to {{nextPlan}} unlocks unlimited projects for {{price}}.",
+      "upgradeSheetUseTools": "Keep using standalone tools",
+      "upgradeSheetCta": "View {{nextPlan}} plan",
+      "noToolsYet": "No tools yet",
+      "moreTools": "+{{count}}"
+    },
+    "banners": {
+      "devLedgerWarning": "WARNING: DEV LEDGER ACTIVE — Local development balances only, NOT real account credits.",
+      "legacyRunnerNotice": "This route wraps VoiceLedDemoWorkspace directly and is not yet on the 4-step job contract.",
+      "toolNotFoundTitle": "Tool not found",
+      "toolNotFoundBody": "Tool ID \"{{toolId}}\" is not registered in TOOLS_REGISTRY."
+    },
+    "plans": {
+      "free": "Free",
+      "test": "Trial",
+      "starter": "Starter",
+      "creator": "Creator",
+      "pro": "Pro",
+      "business": "Business"
     }
   }
 }

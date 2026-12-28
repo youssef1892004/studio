@@ -1,5 +1,6 @@
 import { hasuraPost } from '@/server/hasura-http';
 import { extractTimelineRevision, computeAiMetadataDelta } from '@/lib/timeline-revision';
+import { compactProjectAiMetadataForPersistence } from '@/lib/persistence/creative-metadata-compactor';
 import type { ProjectAIMetadata } from '@/lib/types';
 
 export { extractTimelineRevision, computeAiMetadataDelta };
@@ -25,7 +26,18 @@ export interface SqlTupleResult {
   rows: (string | null)[][];
 }
 
-export type SqlRunnerFn = (sql: string, readOnly?: boolean) => Promise<SqlTupleResult>;
+export interface SqlRunnerOptions {
+  retryTransient5xx?: boolean;
+  maxTransientRetries?: number;
+  baseBackoffMs?: number;
+  maxBackoffMs?: number;
+}
+
+export type SqlRunnerFn = (
+  sql: string,
+  readOnly?: boolean,
+  options?: SqlRunnerOptions
+) => Promise<SqlTupleResult>;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -44,7 +56,8 @@ function getHasuraSqlConfig(): { sqlUrl: string; adminSecret: string } {
 
 export async function defaultHasuraSqlRunner(
   sql: string,
-  readOnly: boolean = false
+  readOnly: boolean = false,
+  options?: SqlRunnerOptions
 ): Promise<SqlTupleResult> {
   const { sqlUrl, adminSecret } = getHasuraSqlConfig();
   const payload = {
@@ -56,11 +69,20 @@ export async function defaultHasuraSqlRunner(
     },
   };
 
+  const retryTransient5xx = readOnly ? true : Boolean(options?.retryTransient5xx);
+
   const res = await hasuraPost(
     sqlUrl,
     payload,
     { 'x-hasura-admin-secret': adminSecret },
-    { connectTimeoutsMs: [5_000, 10_000], requestTimeoutMs: 25_000 }
+    {
+      connectTimeoutsMs: [5_000, 10_000],
+      requestTimeoutMs: 25_000,
+      retryTransient5xx,
+      maxTransientRetries: options?.maxTransientRetries ?? 3,
+      baseBackoffMs: options?.baseBackoffMs ?? 250,
+      maxBackoffMs: options?.maxBackoffMs ?? 2_000,
+    }
   );
 
   if (!res.ok) {
@@ -226,9 +248,24 @@ export async function saveTimelineWithCasAtomic(params: {
   expectedRevision: number;
   timelineBlocks: Record<string, any>;
   aiMetadataDelta?: Partial<ProjectAIMetadata>;
+  /**
+   * When true, omits serializing and returning the full `blocks_json` payload on a successful
+   * CAS save (returning only `{ status: 'saved', revision, blocksJson: {} }`), while STILL
+   * returning the full `latestBlocksJson` on a `409` conflict so client reconciliation works.
+   */
+  omitBlocksOnSave?: boolean;
   sqlRunner?: SqlRunnerFn;
+  sqlOptions?: SqlRunnerOptions;
 }): Promise<SaveTimelineCasResult> {
-  const { projectId, expectedRevision, timelineBlocks, aiMetadataDelta, sqlRunner } = params;
+  const {
+    projectId,
+    expectedRevision,
+    timelineBlocks,
+    aiMetadataDelta,
+    omitBlocksOnSave = false,
+    sqlRunner,
+    sqlOptions,
+  } = params;
 
   if (
     typeof expectedRevision !== 'number' ||
@@ -247,9 +284,16 @@ export async function saveTimelineWithCasAtomic(params: {
   const projUuidExpr = assertValidUuid(projectId);
   const timelineOwned = pickTimelineOwnedPayload(timelineBlocks);
   const timelineJsonExpr = sqlJsonbExpr(timelineOwned);
-  const hasAiDelta = Boolean(aiMetadataDelta && Object.keys(aiMetadataDelta).length > 0);
-  const aiDeltaExpr = sqlJsonbExpr(hasAiDelta ? aiMetadataDelta : {});
-  const mergedMetaSql = buildDeepMergedMetaSqlExpr('c.meta', aiDeltaExpr, true);
+  const compactedAiDelta = aiMetadataDelta
+    ? compactProjectAiMetadataForPersistence(aiMetadataDelta as ProjectAIMetadata)
+    : undefined;
+  const hasAiDelta = Boolean(compactedAiDelta && Object.keys(compactedAiDelta).length > 0);
+  const aiDeltaExpr = sqlJsonbExpr(hasAiDelta ? compactedAiDelta : {});
+  const mergedMetaSql = buildDeepMergedMetaSqlExpr('c.meta', 'c.patch_meta', true);
+
+  const savedBlocksSelectSql = omitBlocksOnSave
+    ? `'{}'::text`
+    : `COALESCE((SELECT u.blocks_json::text FROM upd u LIMIT 1), '{}'::text)`;
 
   const sql = `
     WITH lock_guard AS (
@@ -281,7 +325,9 @@ export async function saveTimelineWithCasAtomic(params: {
           WHEN (cur.blk->'aiMetadata') IS NOT NULL AND jsonb_typeof(cur.blk->'aiMetadata') = 'object'
           THEN cur.blk->'aiMetadata'
           ELSE '{}'::jsonb
-        END AS meta
+        END AS meta,
+        (${timelineJsonExpr}) AS timeline_owned,
+        (${aiDeltaExpr}) AS patch_meta
       FROM cur
     ),
     prepared AS (
@@ -294,12 +340,12 @@ export async function saveTimelineWithCasAtomic(params: {
           CASE
             WHEN ${hasAiDelta ? 'TRUE' : 'FALSE'} OR (c.blk ? 'aiMetadata')
             THEN jsonb_set(
-              ((c.blk - 'scenes' - 'assetSlots' - 'styleTokens' - 'items') || (${timelineJsonExpr})),
+              ((c.blk - 'scenes' - 'assetSlots' - 'styleTokens' - 'items') || c.timeline_owned),
               '{aiMetadata}',
               ${mergedMetaSql},
               true
             )
-            ELSE ((c.blk - 'scenes' - 'assetSlots' - 'styleTokens' - 'items') || (${timelineJsonExpr}))
+            ELSE ((c.blk - 'scenes' - 'assetSlots' - 'styleTokens' - 'items') || c.timeline_owned)
           END,
           '{timelineRevision}',
           to_jsonb(c.current_rev + 1),
@@ -323,14 +369,17 @@ export async function saveTimelineWithCasAtomic(params: {
         (SELECT cn.current_rev FROM cur_norm cn LIMIT 1),
         0
       )::text AS effective_rev,
-      COALESCE(
-        (SELECT u.blocks_json FROM upd u LIMIT 1),
-        (SELECT cn.blk FROM cur_norm cn LIMIT 1),
-        '{}'::jsonb
-      )::text AS effective_blocks;
+      CASE
+        WHEN EXISTS (SELECT 1 FROM upd) THEN ${savedBlocksSelectSql}
+        ELSE COALESCE((SELECT cn.blk::text FROM cur_norm cn LIMIT 1), '{}'::text)
+      END AS effective_blocks;
   `;
 
-  const res = await getRunner(sqlRunner)(sql, false);
+  // CAS-protected update (`c.current_rev = expectedRevision`) is safe to retry on transient 502/503/504
+  const res = await getRunner(sqlRunner)(sql, false, {
+    retryTransient5xx: true,
+    ...sqlOptions,
+  });
   if (res.rows.length === 0) {
     return { status: 'not_found' };
   }
@@ -422,12 +471,18 @@ export async function mergeProjectPartialBlocksAtomic(params: {
   projectId: string;
   patch: ProjectPartialBlocksPatch;
   sqlRunner?: SqlRunnerFn;
+  sqlOptions?: SqlRunnerOptions;
 }): Promise<{ updated: boolean; revision: number; blocksJson: Record<string, any> | null }> {
-  const { projectId, patch, sqlRunner } = params;
+  const { projectId, patch, sqlRunner, sqlOptions } = params;
   const projUuidExpr = assertValidUuid(projectId);
 
+  const compactedPatchMeta =
+    patch.aiMetadata && typeof patch.aiMetadata === 'object'
+      ? compactProjectAiMetadataForPersistence(patch.aiMetadata as ProjectAIMetadata) || {}
+      : {};
+
   const combinedAiPatch: Record<string, any> = {
-    ...(patch.aiMetadata && typeof patch.aiMetadata === 'object' ? patch.aiMetadata : {}),
+    ...compactedPatchMeta,
   };
   if (patch.assetRegistryEntry?.contentHash && patch.assetRegistryEntry.entry) {
     const cleanHash = patch.assetRegistryEntry.contentHash.trim().toLowerCase();
@@ -442,7 +497,7 @@ export async function mergeProjectPartialBlocksAtomic(params: {
 
   const hasAiPatch = Object.keys(combinedAiPatch).length > 0;
   const aiPatchExpr = sqlJsonbExpr(combinedAiPatch);
-  const mergedMetaSql = buildDeepMergedMetaSqlExpr('base_meta.meta', aiPatchExpr, false);
+  const mergedMetaSql = buildDeepMergedMetaSqlExpr('base_meta.meta', 'base_meta.patch_meta', false);
 
   let blkTransformExpr = 'base_meta.blk';
 
@@ -643,7 +698,7 @@ export async function mergeProjectPartialBlocksAtomic(params: {
           WHEN (cur.blk->'aiMetadata') IS NOT NULL AND jsonb_typeof(cur.blk->'aiMetadata') = 'object'
           THEN cur.blk->'aiMetadata'
           ELSE '{}'::jsonb
-        END AS meta
+        END AS meta${hasAiPatch ? `,\n        (${aiPatchExpr}) AS patch_meta` : ''}
       FROM cur
     ),
     next_state AS (
@@ -659,7 +714,16 @@ export async function mergeProjectPartialBlocksAtomic(params: {
     RETURNING p.id::text AS id, p.blocks_json::text AS blocks_json;
   `;
 
-  const res = await getRunner(sqlRunner)(sql, false);
+  // Non-idempotent array appends (`appendArtifact`, `appendUsageEvent`, `appendActivity`)
+  // MUST NOT be retried on post-connect 502/503/504 without external idempotency keys.
+  const hasNonIdempotentAppend = Boolean(
+    patch.appendArtifact || patch.appendUsageEvent || patch.appendActivity
+  );
+
+  const res = await getRunner(sqlRunner)(sql, false, {
+    retryTransient5xx: !hasNonIdempotentAppend,
+    ...sqlOptions,
+  });
   if (res.rows.length === 0) {
     return { updated: false, revision: 0, blocksJson: null };
   }
@@ -689,15 +753,17 @@ export async function materializeServerTimelineAtomic(params: {
   const timelineOwned = pickTimelineOwnedPayload(timelineBlocks);
   const timelineJsonExpr = sqlJsonbExpr(timelineOwned);
 
-  const combinedMetaPatch: Partial<ProjectAIMetadata> = {
+  const rawCombinedMetaPatch: Partial<ProjectAIMetadata> = {
     ...(timelineBlocks.aiMetadata && typeof timelineBlocks.aiMetadata === 'object'
       ? timelineBlocks.aiMetadata
       : {}),
     ...(aiMetadataPatch || {}),
   };
+  const combinedMetaPatch =
+    compactProjectAiMetadataForPersistence(rawCombinedMetaPatch as ProjectAIMetadata) || {};
   const hasMetaPatch = Object.keys(combinedMetaPatch).length > 0;
   const metaPatchExpr = sqlJsonbExpr(combinedMetaPatch);
-  const mergedMetaSql = buildDeepMergedMetaSqlExpr('cn.meta', metaPatchExpr, false);
+  const mergedMetaSql = buildDeepMergedMetaSqlExpr('cn.meta', 'cn.patch_meta', false);
 
   const sql = `
     WITH lock_guard AS (
@@ -729,7 +795,9 @@ export async function materializeServerTimelineAtomic(params: {
           WHEN (cur.blk->'aiMetadata') IS NOT NULL AND jsonb_typeof(cur.blk->'aiMetadata') = 'object'
           THEN cur.blk->'aiMetadata'
           ELSE '{}'::jsonb
-        END AS meta
+        END AS meta,
+        (${timelineJsonExpr}) AS timeline_owned,
+        (${metaPatchExpr}) AS patch_meta
       FROM cur
     ),
     next_state AS (
@@ -739,12 +807,12 @@ export async function materializeServerTimelineAtomic(params: {
           CASE
             WHEN ${hasMetaPatch ? 'TRUE' : 'FALSE'} OR (cn.blk ? 'aiMetadata')
             THEN jsonb_set(
-              ((cn.blk - 'scenes' - 'assetSlots' - 'styleTokens' - 'items') || (${timelineJsonExpr})),
+              ((cn.blk - 'scenes' - 'assetSlots' - 'styleTokens' - 'items') || cn.timeline_owned),
               '{aiMetadata}',
               ${mergedMetaSql},
               true
             )
-            ELSE ((cn.blk - 'scenes' - 'assetSlots' - 'styleTokens' - 'items') || (${timelineJsonExpr}))
+            ELSE ((cn.blk - 'scenes' - 'assetSlots' - 'styleTokens' - 'items') || cn.timeline_owned)
           END,
           '{timelineRevision}',
           to_jsonb(cn.current_rev + 1),
@@ -759,7 +827,8 @@ export async function materializeServerTimelineAtomic(params: {
     RETURNING p.id::text AS id, p.blocks_json::text AS blocks_json;
   `;
 
-  const res = await getRunner(sqlRunner)(sql, false);
+  // Unconditional `current_rev + 1` without `expectedRevision` CAS is non-idempotent: do not retry 5xx
+  const res = await getRunner(sqlRunner)(sql, false, { retryTransient5xx: false });
   if (res.rows.length === 0) {
     return { updated: false, revision: 0, blocksJson: null };
   }

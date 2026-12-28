@@ -1,7 +1,20 @@
 // src/app/api/project/save-editor-blocks/route.ts
+import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { executeGraphQL, UPSERT_PROJECT_BLOCKS } from '@/lib/graphql';
 import { verifyProjectOwnership } from '@/lib/project-auth';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function normalizeBlockUuid(rawId: unknown, projectId: string, fallbackIndex: number): string {
+  const s = typeof rawId === 'string' ? rawId.trim() : '';
+  if (UUID_REGEX.test(s)) return s;
+  const hash = crypto
+    .createHash('sha256')
+    .update(`${projectId}:${s || `idx_${fallbackIndex}`}`)
+    .digest('hex');
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-4${hash.slice(13, 16)}-8${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -45,8 +58,8 @@ export async function POST(request: NextRequest) {
     });
 
     // Prepare blocks for upsert
-    const blocksToUpsert = filteredBlocks.map((block: any) => ({
-      id: block.id,
+    const blocksToUpsert = filteredBlocks.map((block: any, idx: number) => ({
+      id: normalizeBlockUuid(block.id, projectId, idx),
       project_id: projectId,
       block_index: block.block_index,
       // Ensure content is a string since DB column is text

@@ -391,7 +391,7 @@ export default function AIGenerationCenterModal({
                           className="py-1.5 px-2.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs font-semibold text-gray-400 hover:text-white flex items-center gap-1 transition-colors"
                           title="إنشاء تنويع جديد ومستقل بناءً على هذا النص"
                         >
-                          <Wand2 className="w-3.5 h-3.5 text-purple-400" />
+                          <Wand2 className="w-3.5 h-3.5 text-sky-400" />
                           <span>تنويع جديد</span>
                         </button>
                       </div>

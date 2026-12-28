@@ -3,6 +3,7 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { CanonicalLayer, EvaluatedVisualLayer } from '@/lib/composition';
 import { DeterministicMotionGraphicsCanvasRenderer } from '@/lib/motion-graphics/canvas-renderer';
+import { ensureMotionDocumentFontsLoaded } from '@/lib/motion-graphics/font-preflight';
 
 export interface MotionGraphicsLayerRendererProps {
   layer: CanonicalLayer;
@@ -22,6 +23,7 @@ export const MotionGraphicsLayerRenderer: React.FC<MotionGraphicsLayerRendererPr
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const doc = layer.motionGraphics;
   const [imageLoadVersion, setImageLoadVersion] = useState(0);
+  const [fontLoadVersion, setFontLoadVersion] = useState(0);
 
   // Local timeline seconds within the scene clip
   const localTime = evaluated.localTimeSeconds ?? (evaluated.localFrame / 30);
@@ -32,6 +34,20 @@ export const MotionGraphicsLayerRenderer: React.FC<MotionGraphicsLayerRendererPr
       doc,
       () => setImageLoadVersion((v) => v + 1)
     );
+  }, [doc]);
+
+  // Preload referenced fonts (Arabic Cairo/IBM Plex + Latin Inter/Mono) and repaint once ready
+  useEffect(() => {
+    let cancelled = false;
+    if (!doc) return;
+    ensureMotionDocumentFontsLoaded(doc).then(() => {
+      if (!cancelled) {
+        setFontLoadVersion((v) => v + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [doc]);
 
   useEffect(() => {
@@ -45,9 +61,11 @@ export const MotionGraphicsLayerRenderer: React.FC<MotionGraphicsLayerRendererPr
       doc,
       localTime,
       compositionWidth,
-      compositionHeight
+      compositionHeight,
+      undefined,
+      { layerId: layer.id }
     );
-  }, [doc, localTime, compositionWidth, compositionHeight, imageLoadVersion]);
+  }, [doc, layer.id, localTime, compositionWidth, compositionHeight, imageLoadVersion, fontLoadVersion]);
 
   if (!doc) return null;
 

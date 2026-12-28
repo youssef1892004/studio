@@ -111,6 +111,25 @@ export class ExportFramePlanBuilder {
       const durationSeconds = (layer.endFrame - layer.startFrame) / composition.fps;
       if (durationSeconds <= 0) continue;
 
+      const rawType = String((layer as any).type || 'audio').toLowerCase();
+      const streamRole: AudioStreamPlan['streamRole'] =
+        rawType === 'voice'
+          ? 'voice'
+          : rawType === 'music'
+            ? 'music'
+            : rawType === 'sfx'
+              ? 'sfx'
+              : rawType === 'video'
+                ? 'video'
+                : /\bsfx\b|sound_effect/i.test(`${layer.id} ${layer.name || ''}`)
+                  ? 'sfx'
+                  : /\bmusic\b|bgm|music_bed/i.test(`${layer.id} ${layer.name || ''}`)
+                    ? 'music'
+                    : /\bvoice\b|\bvo_/i.test(`${layer.id} ${layer.name || ''}`)
+                      ? 'voice'
+                      : 'audio';
+      const loop = Boolean((layer.audioData as any)?.loop || (layer as any).loop || streamRole === 'music');
+
       audioStreams.push({
         layerId: layer.id,
         sourceUrl,
@@ -123,6 +142,8 @@ export class ExportFramePlanBuilder {
         fadeOutFrames: layer.audioData?.fadeOutFrames ?? 0,
         delayMs,
         durationSeconds,
+        streamRole,
+        loop,
       });
     }
 

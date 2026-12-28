@@ -764,7 +764,7 @@ export const ThumbnailSidebar: React.FC<ThumbnailSidebarProps> = ({
             <div className="space-y-3 bg-[#081220] p-3.5 rounded-xl border border-white/10">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-bold text-gray-200 flex items-center gap-1.5">
-                  <Palette className="w-3.5 h-3.5 text-purple-400" />
+                  <Palette className="w-3.5 h-3.5 text-sky-400" />
                   <span>توليد الخلفية الفنية (بدون نصوص)</span>
                 </label>
                 <span className="text-[10px] text-gray-400">FLUX.2 16:9</span>
@@ -786,7 +786,7 @@ export const ThumbnailSidebar: React.FC<ThumbnailSidebarProps> = ({
                     onClick={() => setSelectedStyle(s.id as ThumbnailStyleCategory)}
                     className={`py-1.5 px-2 rounded-md text-[11px] font-bold transition-all border ${
                       selectedStyle === s.id
-                        ? 'bg-purple-900/40 border-purple-500 text-purple-300'
+                        ? 'bg-sky-900/40 border-sky-500 text-sky-300'
                         : 'bg-white/5 border-white/5 text-gray-400 hover:text-white'
                     }`}
                   >
@@ -807,7 +807,7 @@ export const ThumbnailSidebar: React.FC<ThumbnailSidebarProps> = ({
               <button
                 onClick={handleGenerateArtwork}
                 disabled={isGeneratingArtwork}
-                className="w-full py-2.5 px-3 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-extrabold text-xs rounded-lg transition-all flex items-center justify-center gap-2 shadow-lg disabled:opacity-50"
+                className="w-full py-2.5 px-3 bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white font-extrabold text-xs rounded-lg transition-all flex items-center justify-center gap-2 shadow-lg disabled:opacity-50"
               >
                 {isGeneratingArtwork ? (
                   <>
@@ -1366,7 +1366,7 @@ export const ThumbnailSidebar: React.FC<ThumbnailSidebarProps> = ({
                     onAddLayer(layer);
                     onSelectLayer(layer.id);
                   }}
-                  className="p-2 bg-[#0E1A2C] hover:bg-[#142640] border border-purple-400/30 rounded-lg text-right text-xs font-bold text-purple-300"
+                  className="p-2 bg-[#0E1A2C] hover:bg-[#142640] border border-sky-400/30 rounded-lg text-right text-xs font-bold text-sky-300"
                 >
                   + شعاع ضوئي سينمائي
                 </button>

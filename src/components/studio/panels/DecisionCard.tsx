@@ -68,7 +68,7 @@ export default function DecisionCard({ decision, onApprove, onReject, onSkip, on
             </div>
             <div className="flex flex-wrap gap-2">
               {decision.evidence.map((ev, i) => (
-                <span key={i} className="px-2 py-1 bg-purple-500/10 text-purple-300 rounded text-xs border border-purple-500/20">
+                <span key={i} className="px-2 py-1 bg-sky-500/10 text-sky-300 rounded text-xs border border-sky-500/20">
                   {ev === 'High model confidence' ? 'ثقة عالية من الذكاء الاصطناعي' : ev}
                 </span>
               ))}

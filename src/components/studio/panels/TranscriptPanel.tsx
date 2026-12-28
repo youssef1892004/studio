@@ -1,17 +1,27 @@
-'use client';
+﻿'use client';
 
 import React, { useRef, useState, useCallback, useEffect } from 'react';
 import { executeGraphQL, GET_ASSETS } from '@/lib/graphql';
-import posthog from 'posthog-js';
 import {
   UploadCloud, FileVideo, Loader2, CheckCircle2, XCircle,
   Copy, Clock, HardDrive, FileText, RefreshCw, AlertCircle,
-  ListVideo, Plus, ChevronDown, Zap, Sparkles, Languages, Globe, StopCircle, Cpu, FileAudio, CheckCheck
+  ListVideo, Plus, ChevronDown, Zap, Sparkles, Languages, Globe, StopCircle, Cpu, FileAudio, CheckCheck, Download, Upload
 } from 'lucide-react';
+import {
+  buildSrtContent,
+  buildTranscriptJsonContent,
+  parseImportedTranscript,
+  triggerTextDownload,
+} from '@/lib/transcript/transcript-io';
 import toast from 'react-hot-toast';
 import { useAuth } from '@/contexts/AuthContext';
 import { emitProjectEvent } from '@/lib/project-events';
 import { uploadFileDirectToWasabi } from '@/lib/direct-upload-client';
+import {
+  listLocalMediaByProject,
+  getLocalMediaRecord,
+  LOCAL_MEDIA_UPDATED_EVENT,
+} from '@/lib/local-media-store';
 
 export interface TranscriptWord {
   word: string;
@@ -46,7 +56,7 @@ export interface TranscriptResult {
 }
 
 type UploadStatus = 'idle' | 'uploading' | 'success' | 'error';
-type InputMode = 'upload' | 'library';
+type InputMode = 'upload' | 'library' | 'import';
 type TranscriptionMode = 'pro';
 type LanguageOption = 'ar' | 'en' | 'auto';
 type ProStage = 'idle' | 'preparing' | 'starting_engine' | 'transcribing' | 'finalizing';
@@ -57,6 +67,8 @@ interface ProjectAsset {
   name?: string;
   type?: string;
   size?: number;
+  localMediaId?: string;
+  source?: 'cloud' | 'local' | 'timeline';
 }
 
 interface TranscriptPanelProps {
@@ -80,6 +92,8 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 }) => {
   const { token } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const importFileInputRef = useRef<HTMLInputElement>(null);
+  const [importPasteText, setImportPasteText] = useState('');
   const elapsedRef = useRef<Record<string, number>>({});
   const abortControllerRef = useRef<AbortController | null>(null);
   const proTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -217,22 +231,60 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
         if (cancelled) return;
 
-        const items: ProjectAsset[] = (res.data?.Voice_Studio_Asset || [])
+        const cloudItems: ProjectAsset[] = (res.data?.Voice_Studio_Asset || [])
           .map((a: any) => {
-            let rawUrl = a.video_url;
-            if (Array.isArray(rawUrl)) rawUrl = rawUrl[0];
-            if (!rawUrl || typeof rawUrl !== 'string' || rawUrl.length === 0) return null;
-            const url = rawUrl.startsWith('http') ? rawUrl : `https://s3.eu-south-1.wasabisys.com/voicestudio/${rawUrl}`;
+            let videoRaw = a.video_url;
+            let voiceRaw = a.voice_url;
+            if (Array.isArray(videoRaw)) videoRaw = videoRaw[0];
+            if (Array.isArray(voiceRaw)) voiceRaw = voiceRaw[0];
+
+            const isVideo = typeof videoRaw === 'string' && videoRaw.length > 0;
+            const isAudio = !isVideo && typeof voiceRaw === 'string' && voiceRaw.length > 0;
+            if (!isVideo && !isAudio) return null;
+
+            const rawUrl = isVideo ? videoRaw : voiceRaw;
+            const url = rawUrl.startsWith('http')
+              ? rawUrl
+              : `https://s3.eu-south-1.wasabisys.com/voicestudio/${rawUrl}`;
+            const rawName = decodeURIComponent(rawUrl.split('/').pop()?.split('?')[0] || a.id);
             return {
               id: a.id,
               url,
-              name: rawUrl.split('/').pop() || a.id,
-              type: 'video/mp4',
+              name: rawName,
+              type: isVideo ? 'video/mp4' : 'audio/mpeg',
+              source: 'cloud' as const,
             };
           })
           .filter(Boolean) as ProjectAsset[];
 
-        setFetchedAssets(items);
+        // Also include local-first IndexedDB audio & video files (no need to re-upload!)
+        let localItems: ProjectAsset[] = [];
+        try {
+          const locals = await listLocalMediaByProject(projectId);
+          localItems = locals
+            .filter((m) => {
+              const t = (m.type || '').toLowerCase();
+              return (
+                t.startsWith('video') ||
+                t.startsWith('audio') ||
+                /\.(mp4|mov|webm|mkv|avi|mp3|wav|m4a|aac|ogg|oga|flac|opus|wma)$/i.test(m.name)
+              );
+            })
+            .map((m) => ({
+              id: m.id,
+              url: m.localUrl,
+              name: m.name,
+              type: m.type || (/\.(mp3|wav|m4a|aac|ogg|flac|opus|wma)$/i.test(m.name) ? 'audio/mpeg' : 'video/mp4'),
+              size: m.size,
+              localMediaId: m.id,
+              source: 'local' as const,
+            }));
+        } catch {
+          // ignore IndexedDB errors
+        }
+
+        const merged = [...localItems, ...cloudItems];
+        setFetchedAssets(merged);
       } catch (e) {
         console.warn('[TranscriptPanel] Failed to fetch assets:', e);
       } finally {
@@ -241,14 +293,63 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     };
 
     fetchAssets();
-    return () => { cancelled = true; };
+    const onRefresh = () => fetchAssets();
+    window.addEventListener('project-assets-updated', onRefresh);
+    window.addEventListener(LOCAL_MEDIA_UPDATED_EVENT, onRefresh);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('project-assets-updated', onRefresh);
+      window.removeEventListener(LOCAL_MEDIA_UPDATED_EVENT, onRefresh);
+    };
   }, [projectId]);
 
-  const videoAssets = fetchedAssets.length > 0
-    ? fetchedAssets
-    : projectAssets.filter(a =>
-        a.type?.startsWith('video/') || a.url?.match(/\.(mp4|mov|webm)$/i)
-      );
+  const mediaPattern = /\.(mp4|mov|webm|mkv|avi|mp3|wav|m4a|aac|ogg|oga|flac|opus|wma)(\?|$)/i;
+  const videoAssets = React.useMemo(() => {
+    const timelineMedia: ProjectAsset[] = (videoTrackItems || [])
+      .filter((it: any) => {
+        const isMedia =
+          it.type === 'video' ||
+          it.type === 'audio' ||
+          it.type === 'voice' ||
+          it.type === 'music';
+        const url = it.url || it.audioUrl || '';
+        return isMedia && Boolean(url);
+      })
+      .map((it: any) => {
+        const url = it.url || it.audioUrl || '';
+        const isAudio = it.type !== 'video';
+        return {
+          id: it.id,
+          url,
+          name: it.name || decodeURIComponent(url.split('/').pop()?.split('?')[0] || it.id),
+          type: isAudio ? 'audio/mpeg' : 'video/mp4',
+          localMediaId: it.localMediaId,
+          source: it.localMediaId ? ('local' as const) : ('timeline' as const),
+        };
+      });
+
+    const baseList =
+      fetchedAssets.length > 0
+        ? [...fetchedAssets, ...timelineMedia]
+        : [
+            ...projectAssets.filter(
+              (a) =>
+                a.type?.startsWith('video/') ||
+                a.type?.startsWith('audio/') ||
+                mediaPattern.test(a.url || '') ||
+                mediaPattern.test(a.name || '')
+            ),
+            ...timelineMedia,
+          ];
+
+    const seen = new Set<string>();
+    return baseList.filter((a) => {
+      const k = a.url || a.id;
+      if (!k || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }, [fetchedAssets, projectAssets, videoTrackItems]);
 
   const formatSize = (bytes: number) => {
     if (!bytes) return '—';
@@ -303,7 +404,6 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                   : r
               ));
 
-              posthog.capture("transcript_generated", { upload_id: uploadId, mode });
               toast.success('Transcript ready! ⚠️ Please review for accuracy.', { duration: 6000 });
             } catch (err) {
               setResults(prev => prev.map(r => r.uploadId === uploadId ? { ...r, transcriptStatus: 'error', transcriptError: 'Failed to read result' } : r));
@@ -356,7 +456,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       }
 
       if (userLimits && userLimits.remaining <= 0) {
-        toast.error('لقد استنفذت الحد الأقصى المسموح به للتفريغ الصوتي (3 مرات).');
+        toast.error(`لقد استنفذت الحد الأقصى المسموح به للتفريغ الصوتي (${userLimits.max} مرات).`);
         return;
       }
 
@@ -389,8 +489,21 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
         let fallbackSize = 0;
         let fallbackName = 'media.mp4';
 
-        if (sourceInput.file) {
-          const file = sourceInput.file;
+        if (sourceInput.file || sourceInput.existingAsset?.localMediaId) {
+          let file = sourceInput.file;
+          if (!file && sourceInput.existingAsset?.localMediaId) {
+            const rec = await getLocalMediaRecord(sourceInput.existingAsset.localMediaId);
+            if (!rec?.blob) {
+              throw new Error('لم يتم العثور على الملف المحلي في ذاكرة المتصفح.');
+            }
+            file =
+              rec.blob instanceof File
+                ? rec.blob
+                : new File([rec.blob], rec.name || sourceInput.existingAsset.name || 'media.mp3', {
+                    type: rec.type || sourceInput.existingAsset.type || 'application/octet-stream',
+                  });
+          }
+          if (!file) throw new Error('ملف غير صالح.');
           fallbackSize = file.size;
           fallbackName = file.name;
 
@@ -622,8 +735,31 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
         }
       }
 
-      onAddSubtitles(segmentsToInsert);
-      toast.success('تم إدراج نصوص الكابشن في التايملاين بنجاح!');
+      // Offset captions by the matching audio/video clip's start time on the timeline
+      const matchedClip = (videoTrackItems || []).find((it: any) =>
+        (currentItem.url && (it.url === currentItem.url || it.audioUrl === currentItem.url)) ||
+        (it.transcriptJobId && it.transcriptJobId === currentItem.uploadId)
+      );
+      const timeOffset = typeof matchedClip?.start === 'number' && matchedClip.start > 0 ? matchedClip.start : 0;
+      const alignedSegments = timeOffset > 0
+        ? segmentsToInsert.map((seg) => ({
+            ...seg,
+            start: seg.start + timeOffset,
+            end: seg.end + timeOffset,
+            words: seg.words?.map((w) => ({
+              ...w,
+              start: w.start + timeOffset,
+              end: w.end + timeOffset,
+            })),
+          }))
+        : segmentsToInsert;
+
+      onAddSubtitles(alignedSegments);
+      toast.success(
+        timeOffset > 0
+          ? `تم إدراج الكابشن متزامناً مع توقيت المقطع (+${timeOffset.toFixed(1)}s)!`
+          : 'تم إدراج نصوص الكابشن في التايملاين بنجاح!'
+      );
     }
   };
 
@@ -736,7 +872,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   const isInputDisabled = hasActiveOperation || isLimitReached;
 
   return (
-    <div className="h-full flex flex-col overflow-hidden bg-background text-foreground dir-auto select-none">
+    <div dir="rtl" className="h-full flex flex-col overflow-hidden bg-[#12151c] text-[#e2e8f0] select-none">
 
       {/* Header */}
       <div className="shrink-0 p-4 border-b border-border/30 bg-muted/10">
@@ -761,7 +897,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
       {/* Active Processing Banner */}
       {hasActiveOperation && (
-        <div className="shrink-0 mx-4 mt-3 bg-slate-900/90 border border-amber-500/40 rounded-xl p-3.5 space-y-2.5 shadow-md">
+        <div className="shrink-0 mx-4 mt-3 bg-[#12151c] border border-amber-500/40 rounded-xl p-3.5 space-y-2.5 shadow-md">
           {isUploading ? (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
@@ -782,7 +918,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                 </span>
               </div>
 
-              <div className="w-full bg-slate-950 rounded-full h-1.5 overflow-hidden relative border border-slate-700/60">
+              <div className="w-full bg-[#0b0e14] rounded-full h-1.5 overflow-hidden relative border border-[#1f242d]/60">
                 <div className="h-full bg-gradient-to-r from-amber-500 to-amber-300 rounded-full animate-pulse w-full" />
               </div>
             </div>
@@ -797,7 +933,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                   {formatTime(elapsedRef.current[processingResult.uploadId] ?? 0)}
                 </span>
               </div>
-              <div className="w-full bg-slate-950 rounded-full h-1.5 overflow-hidden border border-slate-700/60">
+              <div className="w-full bg-[#0b0e14] rounded-full h-1.5 overflow-hidden border border-[#1f242d]/60">
                 <div className="h-full bg-amber-400 rounded-full animate-pulse" style={{ width: `${processingResult.progress || 40}%` }} />
               </div>
             </div>
@@ -809,7 +945,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       <div className="flex-1 overflow-y-auto custom-scrollbar p-4 space-y-4">
 
         {/* TRANSCRIPTION ENGINE INFO */}
-        <div className="rounded-xl border border-slate-700/70 bg-slate-900/70 p-3.5 space-y-2.5">
+        <div className="rounded-xl border border-[#1f242d]/70 bg-[#12151c]/70 p-3.5 space-y-2.5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <div className="w-7 h-7 rounded-lg bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-400 shrink-0">
@@ -827,7 +963,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           </div>
 
           {/* User Quota Status Bar */}
-          <div className="flex items-center justify-between pt-1 border-t border-slate-800/80 text-[11px]">
+          <div className="flex items-center justify-between pt-1 border-t border-[#1f242d]/80 text-[11px]">
             <span className="text-slate-400 font-medium">رصيد التفريغ المتاح:</span>
             {userLimits ? (
               <span className={`px-2 py-0.5 rounded-md font-semibold border ${
@@ -848,7 +984,9 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           <div className="p-3 bg-red-950/30 border border-red-500/30 rounded-xl text-xs text-red-200 flex items-start gap-2">
             <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
             <div>
-              <p className="font-bold text-red-300">تم استهلاك الحد الأقصى للتفريغ (3 / 3)</p>
+              <p className="font-bold text-red-300">
+                تم استهلاك الحد الأقصى للتفريغ ({userLimits.used} / {userLimits.max})
+              </p>
               <p className="text-[11px] text-red-300/80 mt-0.5">
                 لقد استخدمت كافة المرات المتاحة لحسابك. يرجى التواصل مع الإدارة لزيادة الرصيد أو الترقية.
               </p>
@@ -863,7 +1001,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
             <span>لغة الصوت (Language)</span>
           </label>
 
-          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/80 p-1">
+          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-[#1f242d] bg-[#12151c] p-1">
             <button
               type="button"
               disabled={hasActiveOperation}
@@ -873,7 +1011,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
               } ${
                 language === 'ar'
                   ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/40 border border-blue-400/40'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+                  : 'text-slate-300 hover:text-white hover:bg-[#181c26]'
               }`}
             >
               العربية
@@ -887,7 +1025,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
               } ${
                 language === 'en'
                   ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/40 border border-blue-400/40'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+                  : 'text-slate-300 hover:text-white hover:bg-[#181c26]'
               }`}
             >
               English
@@ -901,7 +1039,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
               } ${
                 language === 'auto'
                   ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/40 border border-blue-400/40'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+                  : 'text-slate-300 hover:text-white hover:bg-[#181c26]'
               }`}
             >
               <Globe className="w-3.5 h-3.5" />
@@ -912,17 +1050,17 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
         {/* INPUT SOURCE TABS */}
         <div className="space-y-2 pt-1">
-          <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/80 p-1">
+          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-[#1f242d] bg-[#0b0e14] p-1">
             <button
               type="button"
               disabled={hasActiveOperation}
               onClick={() => setInputMode('upload')}
-              className={`py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+              className={`py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-all ${
                 hasActiveOperation ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
               } ${
                 inputMode === 'upload'
-                  ? 'bg-slate-800 text-white font-bold shadow-xs border border-slate-600/60'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+                  ? 'bg-[#181c26] text-white font-bold shadow-xs border border-[#252c3b]'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-[#181c26]/50'
               }`}
             >
               <Plus className="w-3.5 h-3.5" />
@@ -932,16 +1070,31 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
               type="button"
               disabled={hasActiveOperation}
               onClick={() => setInputMode('library')}
-              className={`py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+              className={`py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-all ${
                 hasActiveOperation ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
               } ${
                 inputMode === 'library'
-                  ? 'bg-slate-800 text-white font-bold shadow-xs border border-slate-600/60'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+                  ? 'bg-[#181c26] text-white font-bold shadow-xs border border-[#252c3b]'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-[#181c26]/50'
               }`}
             >
               <ListVideo className="w-3.5 h-3.5" />
               <span>من المكتبة</span>
+            </button>
+            <button
+              type="button"
+              disabled={hasActiveOperation}
+              onClick={() => setInputMode('import')}
+              className={`py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-all ${
+                hasActiveOperation ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+              } ${
+                inputMode === 'import'
+                  ? 'bg-[#181c26] text-white font-bold shadow-xs border border-[#252c3b]'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-[#181c26]/50'
+              }`}
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>استيراد نص</span>
             </button>
           </div>
 
@@ -954,53 +1107,72 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
               onClick={() => !isInputDisabled && fileInputRef.current?.click()}
               className={`
                 border-2 border-dashed rounded-xl p-6 flex flex-col items-center justify-center text-center transition-all
-                ${isInputDisabled ? 'border-slate-800 cursor-not-allowed opacity-50 bg-slate-900/20' : isDragging ? 'border-blue-500 bg-blue-500/10 cursor-pointer' : 'border-slate-700 hover:border-blue-500/70 hover:bg-blue-500/5 bg-slate-900/40 cursor-pointer'}
+                ${isInputDisabled ? 'border-[#1f242d] cursor-not-allowed opacity-50 bg-[#12151c]' : isDragging ? 'border-blue-500 bg-blue-500/10 cursor-pointer' : 'border-[#1f242d] hover:border-blue-500/70 hover:bg-blue-500/5 bg-[#12151c] cursor-pointer'}
               `}
             >
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="video/*,audio/*,.mp4,.mov,.webm,.mkv,.mp3,.wav,.m4a,.flac"
+                accept="video/*,audio/*,.mp4,.mov,.webm,.mkv,.avi,.mp3,.wav,.m4a,.aac,.ogg,.oga,.flac,.opus,.wma"
                 className="hidden"
                 onChange={handleFileSelect}
                 disabled={isInputDisabled}
               />
-              <div className="w-10 h-10 rounded-full bg-blue-500/10 border border-blue-500/25 text-blue-400 flex items-center justify-center mb-2">
+              <div className="w-10 h-10 rounded-full bg-[#2563eb]/15 border border-[#3b82f6]/30 text-[#3b82f6] flex items-center justify-center mb-2">
                 <UploadCloud className="w-5 h-5" />
               </div>
-              <p className="text-xs font-bold text-slate-100">
+              <p className="text-xs font-bold text-white">
                 {isLimitReached ? 'تم استهلاك رصيد التفريغ (3/3)' : isDragging ? 'أسقط الملف هنا' : 'اضغط لاختيار ملف أو اسحبه إلى هنا'}
               </p>
-              <p className="text-[11px] text-slate-400 mt-1">
-                {isLimitReached ? 'لا يمكن رفع ملفات جديدة' : 'يدعم صيغ الفيديو والصوت (MP4, MOV, WebM, MP3, WAV, M4A)'}
+              <p className="text-[11px] text-white/60 mt-1">
+                {isLimitReached ? 'لا يمكن رفع ملفات جديدة' : 'يدعم جميع صيغ الفيديو والصوت (MP4, MOV, WebM, MKV, MP3, WAV, M4A, AAC, OGG, FLAC)'}
               </p>
             </div>
           )}
 
-          {/* Library Picker */}
+          {/* Library Picker (Videos + Audio + Local IndexedDB + Timeline Clips) */}
           {inputMode === 'library' && (
             <div className="space-y-2">
               {loadingAssets ? (
-                <div className="flex items-center justify-center py-6 text-slate-400 gap-2 text-xs">
-                  <Loader2 className="w-4 h-4 animate-spin text-blue-400" /> تحميل عناصر الفيديو...
+                <div className="flex items-center justify-center py-6 text-white/60 gap-2 text-xs">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#3b82f6]" /> تحميل ملفات الفيديو والصوت...
                 </div>
               ) : videoAssets.length === 0 ? (
-                <div className="text-center py-6 text-xs text-slate-400 bg-slate-900/30 rounded-xl border border-slate-800">
-                  <FileVideo className="w-7 h-7 mx-auto mb-1 opacity-40 text-slate-400" />
-                  <p>لا توجد ملفات ميديا في هذا المشروع</p>
+                <div className="text-center py-6 text-xs text-white/55 bg-[#0b0e14] rounded-xl border border-[#1f242d]">
+                  <FileAudio className="w-7 h-7 mx-auto mb-1 opacity-40 text-[#3b82f6]" />
+                  <p>لا توجد ملفات صوت أو فيديو في هذا المشروع</p>
                 </div>
               ) : (
-                <div className="space-y-1.5 max-h-48 overflow-y-auto custom-scrollbar">
-                  {videoAssets.map(asset => (
+                <div className="space-y-1.5 max-h-52 overflow-y-auto custom-scrollbar">
+                  {videoAssets.map(asset => {
+                    const isAudio =
+                      (asset.type || '').startsWith('audio/') ||
+                      /\.(mp3|wav|m4a|aac|ogg|oga|flac|opus|wma)(\?|$)/i.test(asset.name || asset.url || '');
+                    return (
                     <div
-                      key={asset.id}
+                      key={`${asset.source || 'c'}-${asset.id}`}
                       onClick={() => !isInputDisabled && setSelectedAsset(asset)}
-                      className={`flex items-center gap-2.5 p-2.5 rounded-lg border transition-colors text-xs ${isInputDisabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'} ${selectedAsset?.id === asset.id ? 'border-blue-500 bg-blue-500/15' : 'border-slate-800 hover:border-slate-700 bg-slate-900/40'}`}
+                      className={`flex items-center gap-2.5 p-2.5 rounded-lg border transition-colors text-xs ${isInputDisabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'} ${selectedAsset?.id === asset.id ? 'border-[#3b82f6] bg-[#2563eb]/15' : 'border-[#1f242d] hover:border-[#3b82f6]/40 bg-[#0b0e14]'}`}
                     >
-                      <FileVideo className="w-4 h-4 text-blue-400 shrink-0" />
-                      <span className="truncate flex-1 font-medium text-slate-200">{asset.name || 'Video Asset'}</span>
+                      {isAudio ? (
+                        <FileAudio className="w-4 h-4 text-emerald-400 shrink-0" />
+                      ) : (
+                        <FileVideo className="w-4 h-4 text-[#3b82f6] shrink-0" />
+                      )}
+                      <span className="truncate flex-1 font-medium text-white/90">{asset.name || 'Media Asset'}</span>
+                      {asset.source === 'local' && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25 shrink-0">
+                          محلي
+                        </span>
+                      )}
+                      {asset.source === 'timeline' && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/25 shrink-0">
+                          تايم لاين
+                        </span>
+                      )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 
@@ -1009,11 +1181,103 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                   type="button"
                   onClick={handleTranscribeSelectedAsset}
                   disabled={isInputDisabled}
-                  className={`w-full py-2.5 text-white text-xs font-bold rounded-lg transition-all shadow-md ${isInputDisabled ? 'bg-blue-600/40 text-slate-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-500 cursor-pointer'}`}
+                  className={`w-full py-2.5 text-white text-xs font-bold rounded-lg transition-all shadow-md ${isInputDisabled ? 'bg-[#2563eb]/30 text-white/40 cursor-not-allowed' : 'bg-[#2563eb] hover:bg-[#3b82f6] cursor-pointer'}`}
                 >
-                  {isLimitReached ? 'تم استهلاك رصيد التفريغ (3/3)' : 'بدء تفريغ الفيديو المحدد'}
+                  {isLimitReached ? 'تم استهلاك رصيد التفريغ (3/3)' : 'بدء تفريغ الملف المحدد'}
                 </button>
               )}
+            </div>
+          )}
+
+          {/* Import Existing Transcript / Subtitles (.SRT, .VTT, .JSON, .TXT or Paste) */}
+          {inputMode === 'import' && (
+            <div className="space-y-2.5" dir="rtl">
+              <input
+                ref={importFileInputRef}
+                type="file"
+                accept=".srt,.vtt,.json,.txt,text/plain,application/json"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  try {
+                    const text = await file.text();
+                    const parsed = parseImportedTranscript(text, file.name);
+                    const imported: TranscriptResult = {
+                      uploadId: `imported_${Date.now()}`,
+                      url: '',
+                      size: file.size,
+                      duration: parsed.segments.length > 0
+                        ? `${parsed.segments[parsed.segments.length - 1].end.toFixed(1)}s`
+                        : '—',
+                      fileName: file.name,
+                      uploadedAt: new Date().toISOString(),
+                      transcriptStatus: 'done',
+                      transcriptText: parsed.text,
+                      transcriptSegments: parsed.segments,
+                      mode: 'pro',
+                      language: parsed.language || language,
+                    };
+                    setResults((prev) => [imported, ...prev]);
+                    toast.success(`تم استيراد التفريغ (${parsed.segments.length} مقطع) بنجاح!`);
+                  } catch (err: any) {
+                    toast.error(err?.message || 'تعذر قراءة ملف التفريغ');
+                  } finally {
+                    if (importFileInputRef.current) importFileInputRef.current.value = '';
+                  }
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => importFileInputRef.current?.click()}
+                className="w-full border-2 border-dashed border-[#252c3b] hover:border-[#3b82f6]/60 bg-[#0b0e14] hover:bg-[#181c26] rounded-xl p-4 flex flex-col items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Upload className="w-5 h-5 text-[#3b82f6]" />
+                <span className="text-xs font-bold text-white">استيراد ملف تفريغ جاهز</span>
+                <span className="text-[10px] text-white/55">يدعم SRT, VTT, JSON (بتوقيت الكلمات), TXT</span>
+              </button>
+
+              <div className="space-y-1.5">
+                <textarea
+                  value={importPasteText}
+                  onChange={(e) => setImportPasteText(e.target.value)}
+                  rows={3}
+                  placeholder="أو الصق نص التفريغ أو محتوى SRT / JSON هنا مباشرة..."
+                  className="w-full bg-[#0b0e14] border border-[#1f242d] focus:border-[#3b82f6] rounded-lg p-2 text-[11px] text-white placeholder:text-white/40 focus:outline-none resize-y"
+                />
+                <button
+                  type="button"
+                  disabled={!importPasteText.trim()}
+                  onClick={() => {
+                    try {
+                      const parsed = parseImportedTranscript(importPasteText, 'pasted-transcript.txt');
+                      const imported: TranscriptResult = {
+                        uploadId: `imported_${Date.now()}`,
+                        url: '',
+                        size: importPasteText.length,
+                        duration: parsed.segments.length > 0
+                          ? `${parsed.segments[parsed.segments.length - 1].end.toFixed(1)}s`
+                          : '—',
+                        fileName: `تفريغ مستورد (${parsed.segments.length})`,
+                        uploadedAt: new Date().toISOString(),
+                        transcriptStatus: 'done',
+                        transcriptText: parsed.text,
+                        transcriptSegments: parsed.segments,
+                        mode: 'pro',
+                        language: parsed.language || language,
+                      };
+                      setResults((prev) => [imported, ...prev]);
+                      setImportPasteText('');
+                      toast.success(`تم استيراد ${parsed.segments.length} مقطع بنجاح!`);
+                    } catch (err: any) {
+                      toast.error(err?.message || 'تعذر قراءة النص الملصق');
+                    }
+                  }}
+                  className="w-full py-2 rounded-lg bg-[#2563eb] hover:bg-[#3b82f6] disabled:opacity-40 text-white text-xs font-bold transition-colors cursor-pointer"
+                >
+                  استيراد النص وإضافته للنتائج
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -1034,10 +1298,10 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
             </h3>
 
             {results.map((r) => (
-              <div key={r.uploadId} className="bg-muted/15 border border-border/40 rounded-xl overflow-hidden text-xs">
+              <div key={r.uploadId} className="bg-[#12151c] border border-[#1f242d] rounded-xl overflow-hidden text-xs">
 
                 {/* File Header */}
-                <div className="flex items-center justify-between p-3 border-b border-border/20">
+                <div className="flex items-center justify-between p-3 border-b border-[#1f242d]">
                   <div className="flex items-center gap-2 truncate">
                     <FileVideo className="w-4 h-4 text-blue-400 shrink-0" />
                     <span className="font-semibold truncate">{r.fileName}</span>
@@ -1059,18 +1323,75 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                 {/* Transcript Body */}
                 {r.transcriptStatus === 'done' && r.transcriptText && (
                   <div className="p-3 space-y-2">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold text-muted-foreground">النص المستخرج</span>
-                      <button
-                        onClick={() => copyToClipboard(r.transcriptText!, 'تم نسخ النص!')}
-                        className="text-[11px] text-primary hover:underline flex items-center gap-1"
-                      >
-                        <Copy className="w-3 h-3" /> نسخ
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => copyToClipboard(r.transcriptText!, 'تم نسخ النص!')}
+                          className="text-[10px] px-1.5 py-0.5 rounded bg-[#181c26] hover:bg-[#252c3b] border border-[#252c3b] text-white/80 flex items-center gap-1"
+                          title="نسخ النص"
+                        >
+                          <Copy className="w-3 h-3" /> نسخ
+                        </button>
+                        {r.transcriptSegments && r.transcriptSegments.length > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const base = (r.fileName || 'transcript').replace(/\.[^.]+$/, '');
+                                triggerTextDownload(
+                                  buildSrtContent(r.transcriptSegments!),
+                                  `${base}.srt`,
+                                  'text/plain'
+                                );
+                                toast.success('تم تنزيل ملف SRT');
+                              }}
+                              className="text-[10px] px-1.5 py-0.5 rounded bg-[#181c26] hover:bg-[#2563eb]/30 border border-[#252c3b] text-blue-300 flex items-center gap-1"
+                              title="تنزيل كملف ترجمة SRT (يعمل في جميع برامج المونتاج)"
+                            >
+                              <Download className="w-3 h-3" /> SRT
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const base = (r.fileName || 'transcript').replace(/\.[^.]+$/, '');
+                                triggerTextDownload(
+                                  buildTranscriptJsonContent({
+                                    fileName: r.fileName,
+                                    language: r.language,
+                                    text: r.transcriptText || '',
+                                    segments: r.transcriptSegments!,
+                                  }),
+                                  `${base}.muejam.json`,
+                                  'application/json'
+                                );
+                                toast.success('تم تنزيل ملف JSON بتوقيت الكلمات');
+                              }}
+                              className="text-[10px] px-1.5 py-0.5 rounded bg-[#181c26] hover:bg-[#2563eb]/30 border border-[#252c3b] text-emerald-300 flex items-center gap-1"
+                              title="تنزيل ملف JSON كامل بتوقيت الكلمات لمشاركته مع زميل"
+                            >
+                              <Download className="w-3 h-3" /> JSON
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const base = (r.fileName || 'transcript').replace(/\.[^.]+$/, '');
+                            triggerTextDownload(r.transcriptText || '', `${base}.txt`, 'text/plain');
+                            toast.success('تم تنزيل ملف TXT');
+                          }}
+                          className="text-[10px] px-1.5 py-0.5 rounded bg-[#181c26] hover:bg-[#252c3b] border border-[#252c3b] text-white/75 flex items-center gap-1"
+                          title="تنزيل كنص TXT"
+                        >
+                          <Download className="w-3 h-3" /> TXT
+                        </button>
+                      </div>
                     </div>
 
                     <textarea
-                      className="w-full bg-black/30 border border-border/40 text-xs text-foreground leading-relaxed p-2 rounded-lg resize-y min-h-[90px] max-h-48 overflow-y-auto custom-scrollbar focus:ring-1 focus:ring-primary focus:outline-none"
+                      className="w-full bg-[#0b0e14] border border-[#1f242d] text-xs text-foreground leading-relaxed p-2 rounded-lg resize-y min-h-[90px] max-h-48 overflow-y-auto custom-scrollbar focus:ring-1 focus:ring-primary focus:outline-none"
                       value={r.transcriptText}
                       onChange={(e) => {
                         setResults(prev => prev.map(item =>
@@ -1085,7 +1406,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                         <summary className="text-muted-foreground hover:text-foreground cursor-pointer flex items-center gap-1 font-medium">
                           <ChevronDown className="w-3 h-3" /> التوقيتات المقسمة ({r.transcriptSegments.length})
                         </summary>
-                        <div className="mt-1.5 space-y-1 max-h-36 overflow-y-auto custom-scrollbar bg-black/20 p-2 rounded-lg border border-border/20">
+                        <div className="mt-1.5 space-y-1 max-h-36 overflow-y-auto custom-scrollbar bg-[#0b0e14] p-2 rounded-lg border border-[#1f242d]">
                           {r.transcriptSegments.map((seg, i) => (
                             <div key={i} className="flex gap-2 text-[11px] py-1 border-b border-border/10 last:border-0">
                               <span className="text-primary font-mono shrink-0 bg-primary/10 px-1 py-0.5 rounded text-[9px] self-start">
@@ -1105,7 +1426,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                           type="button"
                           onClick={() => handleCorrectTranscript(r)}
                           disabled={correctingUploadId === r.uploadId}
-                          className="w-full py-2 px-3 text-xs bg-slate-900/80 hover:bg-slate-850 text-slate-200 border border-slate-700 rounded-lg transition-all font-semibold flex justify-center items-center gap-1.5 shadow-xs disabled:opacity-50 cursor-pointer"
+                          className="w-full py-2 px-3 text-xs bg-[#12151c] hover:bg-[#1f242d] text-slate-200 border border-[#1f242d] rounded-lg transition-all font-semibold flex justify-center items-center gap-1.5 shadow-xs disabled:opacity-50 cursor-pointer"
                         >
                           {correctingUploadId === r.uploadId ? (
                             <>

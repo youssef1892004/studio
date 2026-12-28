@@ -4,6 +4,12 @@ import { DEFAULT_TRANSFORM } from "../constants";
 import type { StudioController } from "../hooks/useStudioController";
 import { EmptyProjectOverlay } from "./EmptyProjectOverlay";
 import { compileMotionGraphicsDocument } from "@/lib/motion-graphics/compiler";
+import {
+  diffModifiedFields,
+  markAiElementDeleted,
+  stampUserModifiedFields,
+} from "@/lib/creative-brain/user-edit-protection";
+import { canUserRemoveWatermark } from "@/lib/composition/watermark";
 
 interface PreviewAreaProps {
   studio: StudioController;
@@ -47,9 +53,28 @@ export function PreviewArea({ studio }: PreviewAreaProps) {
         prev.map((item) => {
           if (item.id !== layerId || !item.motionGraphics) return item;
           const doc = item.motionGraphics;
+
+          if (newTransform?.deleted === true) {
+            const tombstonedDoc = markAiElementDeleted(doc, elementId);
+            const compiled = compileMotionGraphicsDocument(tombstonedDoc);
+            return {
+              ...item,
+              motionGraphics: {
+                ...tombstonedDoc,
+                compiledHtml: compiled.fullDocument,
+                compiledCss: compiled.css,
+                compiledJs: compiled.js,
+              },
+              metadata: {
+                ...(item.metadata || {}),
+                userDeletedElementIds: tombstonedDoc.metadata?.userDeletedElementIds,
+              },
+            };
+          }
+
           const updatedElements = doc.elements.map((el) => {
             if (el.id !== elementId) return el;
-            return {
+            const nextEl = {
               ...el,
               coordinateSpace: 'px' as const,
               x: newTransform.x !== undefined ? Math.round(newTransform.x) : el.x,
@@ -58,7 +83,23 @@ export function PreviewArea({ studio }: PreviewAreaProps) {
               height: newTransform.height !== undefined ? Math.round(newTransform.height) : el.height,
               scale: newTransform.scale !== undefined ? newTransform.scale : el.scale,
               rotation: newTransform.rotation !== undefined ? Math.round(newTransform.rotation) : el.rotation,
+              ...(newTransform.startTime !== undefined ? { startTime: newTransform.startTime } : {}),
+              ...(newTransform.duration !== undefined ? { duration: newTransform.duration } : {}),
             };
+            const changedFields = diffModifiedFields(el, nextEl);
+            const explicitKeys = Object.keys(newTransform || {}).filter(
+              (k) => newTransform[k] !== undefined && k !== 'deleted',
+            );
+            const fieldsToStamp = Array.from(
+              new Set([
+                ...changedFields,
+                ...explicitKeys,
+                ...(el.coordinateSpace !== 'px' ? ['coordinateSpace'] : []),
+              ]),
+            );
+            return fieldsToStamp.length > 0
+              ? stampUserModifiedFields(nextEl, fieldsToStamp)
+              : nextEl;
           });
           const updatedDoc = { ...doc, elements: updatedElements };
           const compiled = compileMotionGraphicsDocument(updatedDoc);
@@ -76,11 +117,28 @@ export function PreviewArea({ studio }: PreviewAreaProps) {
     );
   };
 
+  const layersMap = new Map((studio.layersState || []).map((l) => [l.id, l]));
+  const layersByOrderMap = new Map((studio.layersState || []).map((l) => [l.order, l]));
+  const effectivePreviewItems = (videoTrackItems || []).map((item) => {
+    const parentLayer =
+      (item.layerId ? layersMap.get(item.layerId) : undefined) ||
+      (typeof item.layerIndex === 'number' ? layersByOrderMap.get(item.layerIndex) : undefined);
+    if (!parentLayer) return item;
+    const isParentHidden = parentLayer.isVisible === false;
+    const isParentMuted = parentLayer.isMuted === true;
+    if (!isParentHidden && !isParentMuted) return item;
+    return {
+      ...item,
+      ...(isParentHidden ? { visible: false, hidden: true } : {}),
+      ...(isParentMuted ? { isMuted: true, volume: 0 } : {}),
+    };
+  });
+
   return (
-    <div className="flex-1 flex flex-col items-center justify-center relative overflow-hidden z-10 p-4">
+    <div className="flex-1 flex flex-col items-center justify-center relative overflow-hidden z-10 p-0 bg-[#07090d] border-b border-[#1f242d]">
       <PreviewPlayer
-        timelineItems={videoTrackItems}
-        layers={videoTrackItems}
+        timelineItems={effectivePreviewItems}
+        layers={effectivePreviewItems}
         globalFilter={globalFilter}
         activeId={activeVideoId}
         activeMedia={activeMedia}
@@ -127,14 +185,17 @@ export function PreviewArea({ studio }: PreviewAreaProps) {
           const targetId = activeVideoId || activeMedia?.id;
           if (targetId) {
             handleVideoTrackUpdate((prev) =>
-              prev.map((item) =>
-                item.id === targetId
-                  ? {
-                      ...item,
-                      transform: { ...(item.transform || {}), ...newTransform },
-                    }
-                  : item,
-              ),
+              prev.map((item) => {
+                if (item.id !== targetId) return item;
+                const nextItem = {
+                  ...item,
+                  transform: { ...(item.transform || {}), ...newTransform },
+                };
+                const changed = diffModifiedFields(item, nextItem);
+                return changed.length > 0
+                  ? stampUserModifiedFields(nextItem, changed)
+                  : stampUserModifiedFields(nextItem, ['transform']);
+              }),
             );
           }
         }}
@@ -148,6 +209,24 @@ export function PreviewArea({ studio }: PreviewAreaProps) {
         onSelectMotionElement={setSelectedMotionElementId}
         onUpdateMotionElement={handleUpdateMotionElement}
       />
+
+      {/* Subtle Live Preview Watermark (matches Export for Free users) */}
+      {!canUserRemoveWatermark({
+        role: (studio as any).user?.role,
+        subscription: studio.subscription,
+      }) && (
+        <div
+          className="pointer-events-none select-none absolute top-4 right-4 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0b0e14]/60 border border-white/15 backdrop-blur-sm opacity-65"
+          dir="ltr"
+        >
+          <span className="w-4 h-4 rounded bg-[#2563eb] flex items-center justify-center text-[9px] text-white font-bold">
+            ▶
+          </span>
+          <span className="text-[11px] font-bold text-white/95 tracking-wide">
+            Muejam Studio
+          </span>
+        </div>
+      )}
 
       {/* Empty Project Overlay */}
       {!hasDismissedEmptyOverlay &&

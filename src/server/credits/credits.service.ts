@@ -3,6 +3,15 @@ import { hasuraPost } from '@/server/hasura-http';
 import { getPlanCreditsConfig } from './credits.config';
 import { CreditWalletStatus, CreditReservationResult, LedgerEntry } from './credits.types';
 
+export class WalletUnavailableError extends Error {
+  readonly code = 'WALLET_UNAVAILABLE' as const;
+
+  constructor(message = 'wallet unavailable') {
+    super(message);
+    this.name = 'WalletUnavailableError';
+  }
+}
+
 export interface CreditSqlTupleResult {
   columns: string[];
   rows: (string | null)[][];
@@ -192,7 +201,23 @@ export async function getUserWalletStatus(userId: string): Promise<CreditWalletS
     return testOverrides.getWalletStatus(userId);
   }
 
-  if (await hasUnlimitedCreditEntitlement(userId)) {
+  const cleanUserId = String(userId || '').trim();
+  if (!UUID_REGEX.test(cleanUserId)) {
+    throw new WalletUnavailableError(
+      'wallet unavailable: a real authenticated account userId (UUID) is required.'
+    );
+  }
+
+  if (
+    !process.env.HASURA_ADMIN_SECRET?.trim() ||
+    !(process.env.HASURA_GRAPHQL_URL || process.env.NEXT_PUBLIC_HASURA_GRAPHQL_URL || '').trim()
+  ) {
+    throw new WalletUnavailableError(
+      'wallet unavailable: account credits backend is not configured.'
+    );
+  }
+
+  if (await hasUnlimitedCreditEntitlement(cleanUserId)) {
     return {
       allowed: true,
       warning: false,
@@ -205,44 +230,61 @@ export async function getUserWalletStatus(userId: string): Promise<CreditWalletS
 
   const period = getCurrentPeriodDateStr();
   const periodBounds = getPeriodBounds();
-  const planConfig = await getUserPlanConfig(userId);
+  const planConfig = await getUserPlanConfig(cleanUserId);
 
+  let walletId: string | undefined;
   let usedCredits = 0;
   let reservedCredits = 0;
   let monthlyCredits = planConfig.monthlyCredits;
 
-  try {
-    const walletQuery = `
-      query GetCreditWallet($userId: uuid!, $period: date!) {
-        Voice_Studio_credit_wallets(
-          where: { user_id: { _eq: $userId }, period: { _eq: $period } },
-          limit: 1
-        ) {
-          monthly_credits
-          used_credits
-          reserved_credits
-        }
+  const walletQuery = `
+    query GetCreditWallet($userId: uuid!, $period: date!) {
+      Voice_Studio_credit_wallets(
+        where: { user_id: { _eq: $userId }, period: { _eq: $period } },
+        limit: 1
+      ) {
+        id
+        monthly_credits
+        used_credits
+        reserved_credits
       }
-    `;
-
-    const res = await executeGraphQL<any>({ query: walletQuery, variables: { userId, period } });
-    const wallet = res.data?.Voice_Studio_credit_wallets?.[0];
-
-    if (wallet) {
-      monthlyCredits = wallet.monthly_credits ?? planConfig.monthlyCredits;
-      usedCredits = wallet.used_credits ?? 0;
-      reservedCredits = wallet.reserved_credits ?? 0;
     }
+  `;
+
+  let res: any;
+  try {
+    res = await executeGraphQL<any>({ query: walletQuery, variables: { userId: cleanUserId, period } });
   } catch (e) {
-    console.error("[CreditsService] Failed to fetch credit wallet:", e);
+    console.error('[CreditsService] Failed to fetch credit wallet:', e);
+    throw new WalletUnavailableError(
+      `wallet unavailable: failed to reach account credits backend (${e instanceof Error ? e.message : String(e)}).`
+    );
+  }
+
+  if (Array.isArray(res?.errors) && res.errors.length > 0) {
+    const errMsg = res.errors.map((err: any) => err?.message || 'GraphQL error').join('; ');
+    console.error('[CreditsService] GraphQL errors fetching credit wallet:', errMsg);
+    throw new WalletUnavailableError(`wallet unavailable: ${errMsg}`);
+  }
+
+  const wallet = res?.data?.Voice_Studio_credit_wallets?.[0];
+
+  if (wallet) {
+    walletId = typeof wallet.id === 'string' ? wallet.id : undefined;
+    monthlyCredits = Number(wallet.monthly_credits ?? planConfig.monthlyCredits);
+    usedCredits = Number(wallet.used_credits ?? 0);
+    reservedCredits = Number(wallet.reserved_credits ?? 0);
+    if (!Number.isFinite(monthlyCredits) || !Number.isFinite(usedCredits) || !Number.isFinite(reservedCredits)) {
+      throw new WalletUnavailableError('wallet unavailable: corrupted wallet row.');
+    }
   }
 
   const effectiveTotal = usedCredits + reservedCredits;
   const remainingCredits = Math.max(0, monthlyCredits - effectiveTotal);
-  const percentageUsed = Math.min(100, Math.round((effectiveTotal / monthlyCredits) * 100));
+  const percentageUsed = monthlyCredits > 0 ? Math.min(100, Math.round((effectiveTotal / monthlyCredits) * 100)) : 0;
 
-  const warning = (effectiveTotal / monthlyCredits) >= planConfig.softLimitThreshold;
-  const allowed = (effectiveTotal / monthlyCredits) < planConfig.hardLimitThreshold;
+  const warning = monthlyCredits > 0 && (effectiveTotal / monthlyCredits) >= planConfig.softLimitThreshold;
+  const allowed = monthlyCredits > 0 && (effectiveTotal / monthlyCredits) < planConfig.hardLimitThreshold;
 
   return {
     allowed,
@@ -253,6 +295,7 @@ export async function getUserWalletStatus(userId: string): Promise<CreditWalletS
       monthlyCredits,
     },
     wallet: {
+      ...(walletId ? { id: walletId } : {}),
       monthlyCredits,
       usedCredits,
       reservedCredits,

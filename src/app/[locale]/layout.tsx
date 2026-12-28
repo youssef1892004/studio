@@ -135,7 +135,7 @@ export default async function RootLayout({
         <link
           id="muejam-studio-fonts"
           rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=Tajawal:wght@400;500;700;800;900&family=Noto+Sans+Arabic:wght@400;600;700;800;900&family=Noto+Kufi+Arabic:wght@400;600;700;800;900&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Almarai:wght@400;700;800&family=Changa:wght@400;600;700;800&family=Reem+Kufi:wght@400;600;700&family=Amiri:wght@400;700&family=Oswald:wght@500;600;700&family=Bebas+Neue&family=Inter:wght@400;600;700;800;900&family=Poppins:wght@600;700;800&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=Tajawal:wght@400;500;700;800;900&family=Noto+Sans+Arabic:wght@400;600;700;800;900&family=Noto+Kufi+Arabic:wght@400;600;700;800;900&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Almarai:wght@400;700;800&family=Changa:wght@400;600;700;800&family=Reem+Kufi:wght@400;600;700&family=Amiri:wght@400;700&family=Oswald:wght@500;600;700&family=Bebas+Neue&family=Inter:wght@400;600;700;800;900&family=Poppins:wght@600;700;800&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@500;700;800&display=swap"
         />
       </head>
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased duration-300 transition-colors bg-background text-foreground`}>
@@ -145,8 +145,6 @@ export default async function RootLayout({
             env={{
               NEXT_PUBLIC_HASURA_GRAPHQL_URL: process.env['NEXT_PUBLIC_HASURA_GRAPHQL_URL'],
               NEXT_PUBLIC_BASE_URL: process.env['NEXT_PUBLIC_BASE_URL'],
-              NEXT_PUBLIC_POSTHOG_KEY: process.env['NEXT_PUBLIC_POSTHOG_KEY'],
-              NEXT_PUBLIC_POSTHOG_HOST: process.env['NEXT_PUBLIC_POSTHOG_HOST'],
               NEXT_PUBLIC_WEBSITE_IS_FREE: process.env['NEXT_PUBLIC_WEBSITE_IS_FREE'],
             }}
           />
@@ -257,6 +255,16 @@ export default async function RootLayout({
                 "description": "AI Video Editor & Voice Studio"
               })
             }}
+          />
+          <Script
+            src="https://analytics.muejam.com/recorder.js"
+            data-website-id="6fdabad3-f9c1-4bac-af45-a706dd7a5053"
+            strategy="afterInteractive"
+          />
+          <Script
+            src="https://analytics.muejam.com/script.js"
+            data-website-id="6fdabad3-f9c1-4bac-af45-a706dd7a5053"
+            strategy="afterInteractive"
           />
         </ThemeProvider>
       </body>

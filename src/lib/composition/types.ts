@@ -212,6 +212,8 @@ export interface CanonicalLayer {
     readonly in?: CanonicalLayer['transition'];
     readonly out?: CanonicalLayer['transition'];
   };
+  /** Optional scene-level 2D/2.5D camera rig applied to base video/image layers for parallax parity */
+  readonly cameraRig?: import('../motion-graphics/evaluator').SceneCameraRig2D;
   /** Motion Graphics Engine document if type === 'scene' */
   readonly motionGraphics?: import('../motion-graphics/types').MotionGraphicsDocument;
   /** Remotion Scene Document if type === 'scene' (Phase 7A PoC) */

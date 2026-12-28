@@ -81,9 +81,11 @@ export function buildInitialJobSteps(
   jobType: CreationProductionJobType,
   context: {
     engine?: CreationAIEngine;
+    pipelineMode?: 'standard' | 'progressive_live';
     hasAttachments?: boolean;
     plan?: CreativeProductionPlan | null;
     classicPlan?: Record<string, any> | null;
+    briefInput?: { durationSec?: number; language?: string; brief?: string } | null;
     includeStockMedia?: boolean;
     includeSfx?: boolean;
     generateVoiceover?: boolean;
@@ -132,6 +134,25 @@ export function buildInitialJobSteps(
     if (needsVoiceover) keys.push('generating_voiceover');
     if (needsSfx) keys.push('generating_sfx');
     if (hasMotionScene) keys.push('motion_and_camera');
+    if (needsVoiceover || needsSfx) keys.push('syncing_audio');
+    keys.push('assembling_video', 'preparing_preview');
+    return keys.map(createPendingStep);
+  }
+
+  if (context.pipelineMode === 'progressive_live' && !context.plan) {
+    const keys: CreationJobStepKey[] = ['understanding_brief'];
+    if (context.hasAttachments) {
+      keys.push('analyzing_attachments');
+    }
+    keys.push('building_creative_vision', 'designing_storyboard');
+    const needsVisualSearch = context.includeStockMedia !== false;
+    const needsVoiceover = context.generateVoiceover !== false;
+    const needsSfx = context.includeSfx !== false;
+    if (needsVisualSearch) keys.push('searching_visual_assets');
+    keys.push('preparing_scenes');
+    if (needsVoiceover) keys.push('generating_voiceover');
+    if (needsSfx) keys.push('generating_sfx');
+    keys.push('motion_and_camera');
     if (needsVoiceover || needsSfx) keys.push('syncing_audio');
     keys.push('assembling_video', 'preparing_preview');
     return keys.map(createPendingStep);

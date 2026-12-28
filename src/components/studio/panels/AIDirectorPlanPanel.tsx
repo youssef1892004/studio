@@ -1125,7 +1125,7 @@ export default function AIDirectorPlanPanel({
         return {
           icon: Volume2,
           label: isRtl ? 'مؤثر صوتي' : 'SFX',
-          color: 'bg-purple-500/15 text-purple-400 border-purple-500/30',
+          color: 'bg-sky-500/15 text-sky-400 border-sky-500/30',
         };
       case 'transition':
         return {
@@ -1548,13 +1548,13 @@ export default function AIDirectorPlanPanel({
                                     type="button"
                                     disabled={generatingAiImageSugId === sug.id}
                                     onClick={() => handleGenerateAiImageForSuggestion(sug)}
-                                    className="px-2 py-0.5 rounded text-[10px] font-medium flex items-center gap-1 transition-colors bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/30 ml-auto"
+                                    className="px-2 py-0.5 rounded text-[10px] font-medium flex items-center gap-1 transition-colors bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 ml-auto"
                                     title="Generate image using DeepInfra FLUX.2 Klein 4B"
                                   >
                                     {generatingAiImageSugId === sug.id ? (
-                                      <Loader2 className="w-3 h-3 animate-spin text-purple-300" />
+                                      <Loader2 className="w-3 h-3 animate-spin text-sky-300" />
                                     ) : (
-                                      <Sparkles className="w-3 h-3 text-purple-400" />
+                                      <Sparkles className="w-3 h-3 text-sky-400" />
                                     )}
                                     <span>{isRtl ? 'توليد بالذكاء الاصطناعي (FLUX.2)' : 'AI Generate (FLUX.2)'}</span>
                                   </button>

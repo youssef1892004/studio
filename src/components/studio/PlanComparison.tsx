@@ -66,7 +66,7 @@ export default function PlanComparison({ currentPlanName = 'free' }: PlanCompari
     <div className="space-y-5">
       <div className="text-right">
         <h3 className="text-base font-bold text-white flex items-center gap-2">
-          <Sparkles className="w-5 h-5 text-[#8B5CF6]" />
+          <Sparkles className="w-5 h-5 text-[#00A6FB]" />
           خطط الباقات والترقية (Subscription Plans)
         </h3>
         <p className="text-xs text-gray-400 mt-1">اختر الباقة المناسبة لاحتياجاتك للحصول على المزيد من الرصيد.</p>
@@ -81,12 +81,12 @@ export default function PlanComparison({ currentPlanName = 'free' }: PlanCompari
               key={p.id}
               className={`bg-[#1A1A1A] border rounded-xl p-5 flex flex-col justify-between relative transition-all ${
                 isCurrent
-                  ? 'border-[#8B5CF6] ring-1 ring-[#8B5CF6]/50 bg-[#1E1A29]'
+                  ? 'border-[#00A6FB] ring-1 ring-[#00A6FB]/50 bg-[#1E1A29]'
                   : 'border-[#2A2A2A] hover:border-[#3A3A3A]'
               }`}
             >
               {p.badge && (
-                <span className="absolute -top-2.5 right-4 bg-[#8B5CF6] text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full shadow-sm">
+                <span className="absolute -top-2.5 right-4 bg-[#00A6FB] text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full shadow-sm">
                   {p.badge}
                 </span>
               )}
@@ -106,7 +106,7 @@ export default function PlanComparison({ currentPlanName = 'free' }: PlanCompari
 
                 <div>
                   <div className="text-xl font-extrabold text-white">{p.price}</div>
-                  <div className="text-xs font-semibold text-[#8B5CF6] mt-0.5">{p.credits}</div>
+                  <div className="text-xs font-semibold text-[#00A6FB] mt-0.5">{p.credits}</div>
                 </div>
 
                 <div className="space-y-2 border-t border-[#2A2A2A] pt-3 text-xs">
@@ -127,7 +127,7 @@ export default function PlanComparison({ currentPlanName = 'free' }: PlanCompari
                       ? 'bg-[#2A2A2A] text-gray-400 border border-[#3A3A3A]'
                       : p.id === 'business'
                       ? 'bg-white text-black hover:bg-gray-200'
-                      : 'bg-[#8B5CF6] hover:bg-[#7C3AED] text-white'
+                      : 'bg-[#00A6FB] hover:bg-[#7C3AED] text-white'
                   }`}
                 >
                   {isCurrent ? 'باقتك الحالية' : p.cta}

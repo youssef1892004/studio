@@ -79,7 +79,7 @@ async function handleExternalStream(fileUrl: string, request: NextRequest) {
 
     const range = request.headers.get('range');
     let forwardRange = range || undefined;
-    const CHUNK_SIZE = 2.5 * 1024 * 1024; // 2.5 MB chunk
+    const CHUNK_SIZE = 12 * 1024 * 1024; // 12 MB chunk (reduces S3/proxy roundtrips ~5x for smooth seeking)
     if (range && range.startsWith('bytes=')) {
         const rangeSpec = range.replace('bytes=', '').trim();
         const [startStr, endStr] = rangeSpec.split('-');
@@ -282,7 +282,7 @@ export async function GET(request: NextRequest) {
         // Smooth Video Streaming Optimization:
         // Limit open-ended or excessively large Range requests to 2.5MB slices.
         // This avoids transferring 30MB+ in a single blocking response, eliminating video stuttering and 8+ second latency.
-        const CHUNK_SIZE = 2.5 * 1024 * 1024; // 2.5 MB chunk
+        const CHUNK_SIZE = 12 * 1024 * 1024; // 12 MB chunk (reduces S3/proxy roundtrips ~5x for smooth seeking)
         if (range && range.startsWith('bytes=')) {
             const rangeSpec = range.replace('bytes=', '').trim();
             const [startStr, endStr] = rangeSpec.split('-');

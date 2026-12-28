@@ -57,21 +57,21 @@ export function EmptyProjectOverlay({ studio }: EmptyProjectOverlayProps) {
         {/* AI Director Trigger */}
         <button
           onClick={handleOpenAiDirector}
-          className="w-full mt-1 p-4 rounded-xl bg-gradient-to-r from-purple-900/60 via-indigo-900/60 to-purple-900/60 hover:from-purple-800/80 hover:via-indigo-800/80 hover:to-purple-800/80 border border-purple-500/40 hover:border-purple-400 transition-all cursor-pointer flex items-center justify-between group shadow-lg shadow-purple-950/20"
+          className="w-full mt-1 p-4 rounded-xl bg-gradient-to-r from-sky-900/60 via-indigo-900/60 to-sky-900/60 hover:from-sky-800/80 hover:via-indigo-800/80 hover:to-sky-800/80 border border-sky-500/40 hover:border-sky-400 transition-all cursor-pointer flex items-center justify-between group shadow-lg shadow-sky-950/20"
         >
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-purple-500/20 border border-purple-400/30 flex items-center justify-center text-purple-300 group-hover:scale-105 transition-transform">
-              <Wand2 className="w-5 h-5 text-purple-300" />
+            <div className="w-10 h-10 rounded-lg bg-sky-500/20 border border-sky-400/30 flex items-center justify-center text-sky-300 group-hover:scale-105 transition-transform">
+              <Wand2 className="w-5 h-5 text-sky-300" />
             </div>
             <div className="text-right">
               <div className="text-sm font-semibold text-white flex items-center gap-2">
                 <span>توليد فيديو كامل بالذكاء الاصطناعي</span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/30 text-purple-200 border border-purple-400/30 font-medium">AI Director</span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/30 text-sky-200 border border-sky-400/30 font-medium">AI Director</span>
               </div>
-              <p className="text-xs text-purple-200/70">حوّل نصك أو فكرتك إلى مشاهد، وسائط، ونصوص جاهزة للتحرير</p>
+              <p className="text-xs text-sky-200/70">حوّل نصك أو فكرتك إلى مشاهد، وسائط، ونصوص جاهزة للتحرير</p>
             </div>
           </div>
-          <span className="text-xs font-medium text-purple-300 bg-purple-950/60 border border-purple-500/30 px-3 py-1.5 rounded-lg group-hover:bg-purple-900/80 transition-colors">
+          <span className="text-xs font-medium text-sky-300 bg-sky-950/60 border border-sky-500/30 px-3 py-1.5 rounded-lg group-hover:bg-sky-900/80 transition-colors">
             ابدأ الآن ←
           </span>
         </button>

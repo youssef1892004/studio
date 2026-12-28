@@ -21,9 +21,12 @@ export interface CanonicalExportSettings {
   readonly videoCodec?: string;
   readonly audioCodec?: string;
   readonly quality?: 'fast' | 'balanced' | 'high' | 'lossless';
+  readonly qualityProfile?: 'fast' | 'balanced' | 'pro';
   readonly crf?: number;
   readonly audioBitrate?: string;
+  readonly globalFilter?: string;
   readonly customFilename?: string;
+  readonly watermark?: import('./watermark').WatermarkConfig;
 }
 
 export type ExportJobStage =
@@ -124,6 +127,8 @@ export interface AudioStreamPlan {
   readonly fadeOutFrames: number;
   readonly delayMs: number;
   readonly durationSeconds: number;
+  readonly streamRole?: 'voice' | 'music' | 'sfx' | 'video' | 'audio';
+  readonly loop?: boolean;
 }
 
 export interface TextOverlayPlan {

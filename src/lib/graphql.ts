@@ -314,45 +314,31 @@ export const getProjectsByUserId = async (userId: string, token: string): Promis
 
 export const getUserUsage = async (userId: string, token: string): Promise<{ charsUsed: number, projectsCount: number }> => {
   const query = `
-    query GetUserUsage($userId: uuid!, $startDate: timestamptz!) {
+    query GetUserUsage($userId: uuid!) {
       Voice_Studio_projects_aggregate(where: {user_id: {_eq: $userId}}) {
         aggregate {
           count
         }
       }
-      usage_logs_aggregate: Voice_Studio_usage_logs_aggregate(where: {user_id: {_eq: $userId}, created_at: {_gte: $startDate}}) {
-        aggregate {
-          sum {
-            chars_used
-          }
-        }
-      }
     }
   `;
 
-  // Calculate start of current month
-  const date = new Date();
-  const firstDay = new Date(date.getFullYear(), date.getMonth(), 1).toISOString();
-
   const response = await executeGraphQL<{
-    Voice_Studio_projects_aggregate: { aggregate: { count: number } },
-    usage_logs_aggregate: { aggregate: { sum: { chars_used: number } } }
+    Voice_Studio_projects_aggregate: { aggregate: { count: number } };
   }>({
     query,
-    variables: { userId, startDate: firstDay },
+    variables: { userId },
     headers: {
       'Authorization': `Bearer ${token}`
     }
   });
 
   if (response.errors) {
-    console.error("Failed to fetch usage:", JSON.stringify(response.errors, null, 2));
-    // Return default values if table/permissions not ready yet
     return { charsUsed: 0, projectsCount: 0 };
   }
 
   return {
-    charsUsed: response.data?.usage_logs_aggregate?.aggregate?.sum?.chars_used || 0,
+    charsUsed: 0,
     projectsCount: response.data?.Voice_Studio_projects_aggregate?.aggregate?.count || 0
   };
 };
@@ -602,24 +588,18 @@ export const updateProject = async (projectId: string, name: string, description
 }
 
 export const deleteProject = async (projectId: string, token: string): Promise<{ id: string }> => {
-  const mutation = `
-        mutation DeleteProject($id: uuid!) {
-  delete_Voice_Studio_projects_by_pk(id: $id) {
-    id
-  }
-}
-`;
-  const variables = { id: projectId };
-  const response = await executeGraphQL<{ delete_Voice_Studio_projects_by_pk: { id: string } }>({
-    query: mutation,
-    variables,
+  const res = await fetch(`/api/projects?projectId=${encodeURIComponent(projectId)}`, {
+    method: 'DELETE',
+    credentials: 'include',
     headers: {
-      'Authorization': `Bearer ${token}`
-    }
+      ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+    },
   });
-  if (response.errors) throw new Error(response.errors[0].message);
-  if (!response.data?.delete_Voice_Studio_projects_by_pk) throw new Error("Project not found or could not be deleted.");
-  return response.data.delete_Voice_Studio_projects_by_pk;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || 'Project not found or could not be deleted.');
+  }
+  return { id: String(data?.id || projectId) };
 };
 
 // --- Block Functions ---

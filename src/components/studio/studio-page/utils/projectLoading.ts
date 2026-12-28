@@ -9,6 +9,7 @@ import type {
 } from "@/lib/types";
 import { flattenTimelineData } from "@/lib/timeline-adapters";
 import { extractTimelineRevision } from "@/lib/timeline-revision";
+import { hydrateProjectAiMetadataFromPersistence } from "@/lib/persistence/creative-metadata-compactor";
 import { normalizeTransform } from "./normalizeTransform";
 
 export interface LoadedTimeline {
@@ -76,7 +77,7 @@ export function parseTimelineFromBlocksJson(blocksJson: any): LoadedTimeline {
     scenes = flattened.scenes;
     assetSlots = flattened.assetSlots;
     styleTokens = flattened.styleTokens;
-    aiMetadata = flattened.aiMetadata;
+    aiMetadata = hydrateProjectAiMetadataFromPersistence(flattened.aiMetadata);
     schemaRevision = flattened.schemaRevision;
   }
   // V1: Legacy Flat Array

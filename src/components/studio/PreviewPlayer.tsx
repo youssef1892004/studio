@@ -62,6 +62,7 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
   onTransformUpdate,
   onEditItem,
   canvasSettings,
+  globalFilter,
   zoomMode,
   onZoomChange,
   onContainerRef,
@@ -185,6 +186,8 @@ export const PreviewPlayer: React.FC<PreviewPlayerProps> = ({
         activePresetId={activePresetId}
         onPresetChange={onPresetChange}
         canvasSettings={canvasSettings}
+        activeSafeZone={canvasSettings?.safeZone}
+        globalFilter={globalFilter}
         activeId={activeId}
         onSelectLayer={(id) => onEditItem?.(id || null, 'media')}
         onTransformUpdate={onTransformUpdate}

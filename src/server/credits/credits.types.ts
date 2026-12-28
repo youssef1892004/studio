@@ -18,6 +18,7 @@ export interface CreditWalletStatus {
     monthlyCredits: number;
   };
   wallet: {
+    id?: string;
     monthlyCredits: number;
     usedCredits: number;
     reservedCredits: number;

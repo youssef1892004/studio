@@ -3,8 +3,8 @@ import os from "os";
 
 export const DEFAULT_MAX_TRANSCRIPT_BODY_BYTES = 64 * 1024; // 64 KB
 export const DEFAULT_MAX_CONCURRENT_SYNC_TRANSCRIPTIONS = 2;
-export const MIN_FREE_DISK_HEADROOM_BYTES = 128 * 1024 * 1024; // 128 MB OS/container safety buffer
-export const MIN_ABSOLUTE_FREE_DISK_BYTES = 200 * 1024 * 1024; // 200 MB absolute floor
+export const MIN_FREE_DISK_HEADROOM_BYTES = 64 * 1024 * 1024; // 64 MB OS/container safety buffer
+export const MIN_ABSOLUTE_FREE_DISK_BYTES = 96 * 1024 * 1024; // 96 MB absolute floor
 
 export type BoundedJsonBodyResult =
   | { ok: true; data: Record<string, any>; bytesRead: number }
@@ -155,12 +155,19 @@ export function getConfiguredMaxConcurrentSyncTranscriptions(): number {
   return DEFAULT_MAX_CONCURRENT_SYNC_TRANSCRIPTIONS;
 }
 
-export function estimateJobTempDiskFootprintBytes(sourceSizeBytes: number): number {
+export function estimateJobTempDiskFootprintBytes(
+  sourceSizeBytes: number,
+  options?: { directStream?: boolean }
+): number {
   const safeSource = Math.max(0, Math.floor(sourceSizeBytes));
   const estimatedExtractedAudio = Math.min(
     50 * 1024 * 1024,
-    Math.max(16 * 1024 * 1024, Math.ceil(safeSource * 0.2))
+    Math.max(12 * 1024 * 1024, Math.ceil(safeSource * 0.12))
   );
+  // Direct HTTP streaming from presigned Wasabi URL writes ONLY the small 64kbps mono MP3 to /tmp
+  if (options?.directStream) {
+    return estimatedExtractedAudio;
+  }
   return safeSource + estimatedExtractedAudio;
 }
 
@@ -197,6 +204,7 @@ export type SyncCapacityLeaseResult =
  */
 export async function acquireSyncTranscriptionCapacity(params: {
   sourceSizeBytes: number;
+  directStream?: boolean;
   tmpDir?: string;
   maxConcurrentOverride?: number;
   headroomBytesOverride?: number;
@@ -223,7 +231,9 @@ export async function acquireSyncTranscriptionCapacity(params: {
     };
   }
 
-  const jobFootprintBytes = estimateJobTempDiskFootprintBytes(params.sourceSizeBytes);
+  const jobFootprintBytes = estimateJobTempDiskFootprintBytes(params.sourceSizeBytes, {
+    directStream: params.directStream,
+  });
   const headroomBytes =
     typeof params.headroomBytesOverride === "number" && params.headroomBytesOverride >= 0
       ? Math.floor(params.headroomBytesOverride)

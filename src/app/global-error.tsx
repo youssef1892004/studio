@@ -12,7 +12,7 @@ export default function GlobalError({
     reset: () => void;
 }) {
     useEffect(() => {
-        // Log the error using PostHog or other analytics if needed
+        // Log the error to console or analytics if needed
         console.error('Global Error caught:', error);
     }, [error]);
 

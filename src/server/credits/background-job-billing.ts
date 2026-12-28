@@ -125,15 +125,19 @@ export function extractJobBillingRecord(
 export function calculateCreationJobRequiredCredits(params: {
   jobType: CreationProductionJobType;
   engine?: CreationAIEngine;
+  pipelineMode?: 'standard' | 'progressive_live';
   plan?: any;
   classicPlan?: any;
+  briefInput?: { durationSec?: number; language?: string; brief?: string } | null;
   directorPrompt?: string;
   directorVoiceId?: string;
   generateVoiceover?: boolean;
   repairSceneIds?: string[];
   resumeCheckpoint?: Record<string, any> | null;
 }): JobCreditCalculationBreakdown {
-  const { jobType, plan, classicPlan, resumeCheckpoint } = params;
+  const { jobType, classicPlan, resumeCheckpoint } = params;
+  const plan = params.plan || resumeCheckpoint?.completedPlan || null;
+  const isProgressiveLive = params.pipelineMode === 'progressive_live';
   const engine: CreationAIEngine =
     params.engine === 'classic_director' ? 'classic_director' : 'creative_brain';
   const generateVoiceover = params.generateVoiceover !== false;
@@ -252,11 +256,38 @@ export function calculateCreationJobRequiredCredits(params: {
     };
   }
 
-  const baseOperationCredits = calculateOperationCredits('video_production');
-  const repairSet =
+  const retryScope = resumeCheckpoint?.retryScope as
+    | {
+        scope?: 'scene' | 'asset' | 'full';
+        type?: 'retry_scene' | 'retry_asset';
+        sceneId?: string;
+        requirementId?: string;
+      }
+    | undefined;
+  const scopedRepairIds =
     Array.isArray(params.repairSceneIds) && params.repairSceneIds.length > 0
-      ? new Set(params.repairSceneIds)
-      : null;
+      ? params.repairSceneIds
+      : retryScope?.sceneId && retryScope?.scope !== 'full'
+        ? [retryScope.sceneId]
+        : [];
+  const repairSet = scopedRepairIds.length > 0 ? new Set(scopedRepairIds) : null;
+
+  const alreadyBilledAnalysis = Boolean(
+    resumeCheckpoint?.progressiveAnalysisBilled ||
+      resumeCheckpoint?.completedPlan ||
+      Number(resumeCheckpoint?.billedDeepseekCalls ?? 0) > 0
+  );
+  const analysisOperationCredits =
+    engine === 'creative_brain' && isProgressiveLive && !plan && !alreadyBilledAnalysis
+      ? calculateOperationCredits('creative_analysis')
+      : 0;
+  const retryTargetsNonVoAsset =
+    (retryScope?.scope === 'asset' || retryScope?.type === 'retry_asset') &&
+    Boolean(retryScope.requirementId) &&
+    retryScope.requirementId !== 'voiceover' &&
+    retryScope.requirementId !== `voiceover_${retryScope.sceneId || ''}`;
+  const baseOperationCredits =
+    analysisOperationCredits + calculateOperationCredits('video_production');
 
   const alreadyResolvedVos = new Set<string>([
     ...Object.keys(resumeCheckpoint?.assetResolutionCheckpoint?.resolvedVoiceovers || {}),
@@ -302,19 +333,26 @@ export function calculateCreationJobRequiredCredits(params: {
   } else {
     const scenes = Array.isArray(plan?.scenes) ? plan.scenes : [];
     sceneCount = scenes.length;
-    if (generateVoiceover) {
-      for (const sc of scenes) {
-        const sid = String(sc?.sceneId || '');
-        if (repairSet && !repairSet.has(sid)) continue;
-        if (sid && alreadyResolvedVos.has(sid)) continue;
-        const narration = sc?.audioInstructions?.narration || sc?.narration;
-        if (narration?.hasVoiceover && narration?.spokenScript) {
-          const norm = normalizeTextForCreditCalculation(String(narration.spokenScript));
-          if (norm) {
-            estimatedVoiceoverChars += norm.length;
-            estimatedVoiceoverCredits += calculateVoiceGenerationCredits(norm);
+    if (generateVoiceover && !retryTargetsNonVoAsset) {
+      if (scenes.length > 0) {
+        for (const sc of scenes) {
+          const sid = String(sc?.sceneId || '');
+          if (repairSet && !repairSet.has(sid)) continue;
+          if (sid && alreadyResolvedVos.has(sid)) continue;
+          const narration = sc?.audioInstructions?.narration || sc?.narration;
+          if (narration?.hasVoiceover && narration?.spokenScript) {
+            const norm = normalizeTextForCreditCalculation(String(narration.spokenScript));
+            if (norm) {
+              estimatedVoiceoverChars += norm.length;
+              estimatedVoiceoverCredits += calculateVoiceGenerationCredits(norm);
+            }
           }
         }
+      } else if (isProgressiveLive && params.briefInput?.language) {
+        const estDurationSec = Math.max(5, Number(params.briefInput.durationSec) || 30);
+        const estVoChars = Math.max(60, Math.round(estDurationSec * 14));
+        estimatedVoiceoverChars = estVoChars;
+        estimatedVoiceoverCredits = calculateVoiceGenerationCredits('a'.repeat(estVoChars));
       }
     }
   }
@@ -789,11 +827,33 @@ export function computeVerifiedCreationJobCredits(
   const deltaVisionCalls = Math.max(0, observedVisionCalls - priorBilledVisionCalls);
   const deltaRegenImages = Math.max(0, observedRegenImages - priorBilledRegenImages);
 
+  const isProgressiveLive = payload.pipelineMode === 'progressive_live';
+  const planCacheHit = Boolean(
+    summary.usedPlanCache ||
+      summary.costAccounting?.deepseek?.planCacheHit ||
+      checkpoint.completedAnalysisCostAccounting?.deepseek?.planCacheHit
+  );
+  const observedDeepseekCalls = Number(
+    summary.costAccounting?.deepseek?.calls ??
+      costAcc?.deepseek?.calls ??
+      checkpoint.completedAnalysisCostAccounting?.deepseek?.calls ??
+      checkpoint.creativeBrainCheckpoint?.acc?.providerCalls ??
+      0
+  );
+  const priorBilledDeepseekCalls = Number(checkpoint.billedDeepseekCalls ?? 0);
+  const deltaDeepseekCalls = Math.max(0, observedDeepseekCalls - priorBilledDeepseekCalls);
+  const alreadyBilledAnalysis = Boolean(checkpoint.progressiveAnalysisBilled);
+  const analysisIncurredCredits =
+    isProgressiveLive && !alreadyBilledAnalysis && !planCacheHit && deltaDeepseekCalls > 0
+      ? calculateOperationCredits('creative_analysis')
+      : 0;
+
   const hasFreshNonVoicePaidWork =
     freshGeneratedImagesCount > 0 || deltaVisionCalls > 0 || deltaRegenImages > 0;
-  const aiOperationIncurredCredits = hasFreshNonVoicePaidWork
+  const videoProdCredits = hasFreshNonVoicePaidWork
     ? calculateOperationCredits('video_production')
     : 0;
+  const aiOperationIncurredCredits = analysisIncurredCredits + videoProdCredits;
 
   const uncapped = aiOperationIncurredCredits + freshVoCredits;
   const totalVerifiedCredits = Math.min(reservedCredits, uncapped);
@@ -804,8 +864,8 @@ export function computeVerifiedCreationJobCredits(
     freshVoiceoverChars: freshVoChars,
     freshGeneratedImagesCount: freshGeneratedImagesCount + deltaRegenImages,
     visionCallsCount: deltaVisionCalls,
-    deepseekCallsCount: 0,
-    planCacheHit: false,
+    deepseekCallsCount: isProgressiveLive ? deltaDeepseekCalls : 0,
+    planCacheHit: isProgressiveLive ? planCacheHit : false,
     uncappedVerifiedCredits: uncapped,
     totalVerifiedCredits,
     nextBilledCheckpointPatch: {
@@ -813,6 +873,14 @@ export function computeVerifiedCreationJobCredits(
       billedVisualKeys: Array.from(nextBilledVisualKeys),
       billedVisionCalls: Math.max(priorBilledVisionCalls, observedVisionCalls),
       billedRegeneratedImages: Math.max(priorBilledRegenImages, observedRegenImages),
+      ...(isProgressiveLive || deltaDeepseekCalls > 0
+        ? {
+            billedDeepseekCalls: Math.max(priorBilledDeepseekCalls, observedDeepseekCalls),
+            ...(alreadyBilledAnalysis || analysisIncurredCredits > 0
+              ? { progressiveAnalysisBilled: true }
+              : {}),
+          }
+        : {}),
     },
   };
 }
@@ -874,8 +942,10 @@ export async function verifyOrRecoverJobReservationBeforeExecution(
     const remainingBreakdown = calculateCreationJobRequiredCredits({
       jobType: job.jobType,
       engine,
-      plan: payload.plan,
+      pipelineMode: payload.pipelineMode,
+      plan: payload.plan || job.checkpoint?.completedPlan,
       classicPlan: payload.classicPlan,
+      briefInput: payload.briefInput,
       directorPrompt: typeof payload.prompt === 'string' ? payload.prompt : undefined,
       directorVoiceId: payload.configuration?.voiceId,
       generateVoiceover:
@@ -1101,8 +1171,10 @@ export async function prepareReservationForCreationJobRetry(
     const remainingBreakdown = calculateCreationJobRequiredCredits({
       jobType: latestJob.jobType,
       engine,
-      plan: payload.plan,
+      pipelineMode: payload.pipelineMode,
+      plan: payload.plan || latestJob.checkpoint?.completedPlan,
       classicPlan: payload.classicPlan,
+      briefInput: payload.briefInput,
       directorPrompt: typeof payload.prompt === 'string' ? payload.prompt : undefined,
       directorVoiceId: payload.configuration?.voiceId,
       generateVoiceover:
@@ -1149,8 +1221,10 @@ export async function prepareReservationForCreationJobRetry(
   const retryBreakdown = calculateCreationJobRequiredCredits({
     jobType: latestJob.jobType,
     engine,
-    plan: payload.plan,
+    pipelineMode: payload.pipelineMode,
+    plan: payload.plan || latestJob.checkpoint?.completedPlan,
     classicPlan: payload.classicPlan,
+    briefInput: payload.briefInput,
     directorPrompt: typeof payload.prompt === 'string' ? payload.prompt : undefined,
     directorVoiceId: payload.configuration?.voiceId,
     generateVoiceover:

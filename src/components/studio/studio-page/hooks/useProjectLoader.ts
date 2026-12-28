@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { getProjectById } from "@/lib/graphql";
 import { notFound } from "next/navigation";
 import { Voice, TimelineLayer } from "@/lib/types";
@@ -7,6 +7,8 @@ import {
   buildCardsFromRecords,
   parseTimelineFromBlocksJson,
 } from "../utils/projectLoading";
+import { compactProjectAiMetadataForPersistence } from "@/lib/persistence/creative-metadata-compactor";
+import { serializeTimelinePersistenceSnapshot } from "@/lib/persistence/timeline-save-controller";
 import { assetIntelligenceManager } from "@/lib/director/asset-intelligence-manager";
 import type { StudioState } from "./useStudioState";
 import type { EditorHistory } from "./useEditorHistory";
@@ -44,11 +46,15 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
     baselineAiMetadataRef,
   } = state;
   const { resetHistory } = history;
+  const loadedProjectIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     const effectiveToken =
       token || (typeof window !== "undefined" ? localStorage.getItem("token") : null);
     if (!effectiveToken) return;
+    // Prevent token refresh from reloading and wiping live timeline/history for the same project.
+    if (loadedProjectIdRef.current === projectId) return;
+    loadedProjectIdRef.current = projectId;
 
     const fetchData = async () => {
       setIsCriticalLoading(true);
@@ -97,6 +103,7 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
         let loadedItems: any[] = [];
         let loadedLayers: TimelineLayer[] = [];
         let layerCount = 1;
+        let loadedActivePresetId: string | undefined = undefined;
         let loadedScenes: any[] = [];
         let loadedAssetSlots: Record<string, any> = {};
         let loadedStyleTokens: any = undefined;
@@ -108,14 +115,15 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
           loadedItems = timeline.items;
           loadedLayers = timeline.layers;
           layerCount = timeline.layerCount;
+          loadedActivePresetId = timeline.activePresetId;
           loadedScenes = timeline.scenes || [];
           loadedAssetSlots = timeline.assetSlots || {};
           loadedStyleTokens = timeline.styleTokens;
           loadedAiMetadata = timeline.aiMetadata;
           loadedSchemaRevision = timeline.schemaRevision || "2.0";
 
-          if (timeline.activePresetId) {
-            setActivePresetId(timeline.activePresetId);
+          if (loadedActivePresetId) {
+            setActivePresetId(loadedActivePresetId);
           }
 
           setVideoTrackItems(loadedItems);
@@ -127,8 +135,9 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
           setAiMetadata(loadedAiMetadata);
           setSchemaRevision(loadedSchemaRevision);
           timelineRevisionRef.current = timeline.timelineRevision ?? 0;
-          baselineAiMetadataRef.current = loadedAiMetadata
-            ? JSON.parse(JSON.stringify(loadedAiMetadata))
+          const compactedLoadedMeta = compactProjectAiMetadataForPersistence(loadedAiMetadata);
+          baselineAiMetadataRef.current = compactedLoadedMeta
+            ? JSON.parse(JSON.stringify(compactedLoadedMeta))
             : undefined;
           assetIntelligenceManager.registerMetadataUpdater(projectId, setAiMetadata);
           if (loadedAiMetadata) {
@@ -136,17 +145,9 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
           }
 
           if (lastSavedTimelineState) {
-            lastSavedTimelineState.current = JSON.stringify({
+            lastSavedTimelineState.current = serializeTimelinePersistenceSnapshot({
               items: loadedItems,
-              layers: (loadedLayers || []).map((l) => ({
-                id: l.id,
-                name: l.name,
-                type: l.type,
-                order: l.order,
-                isLocked: l.isLocked,
-                isVisible: l.isVisible,
-                isMuted: l.isMuted,
-              })),
+              layers: loadedLayers || [],
               scenes: loadedScenes,
               assetSlots: loadedAssetSlots,
               styleTokens: loadedStyleTokens,
@@ -167,7 +168,7 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
           assetIntelligenceManager.registerMetadataUpdater(projectId, setAiMetadata);
 
           if (lastSavedTimelineState) {
-            lastSavedTimelineState.current = JSON.stringify({
+            lastSavedTimelineState.current = serializeTimelinePersistenceSnapshot({
               items: [],
               layers: [],
               scenes: [],
@@ -207,6 +208,10 @@ export function useProjectLoader(state: StudioState, history: EditorHistory) {
           manualLayerCount: Math.max(1, loadedLayers.length),
           scenes: loadedScenes,
           assetSlots: loadedAssetSlots,
+          styleTokens: loadedStyleTokens,
+          activePresetId: loadedActivePresetId,
+          creativePlanContract: loadedAiMetadata?.creativePlanContract,
+          lastCreativeBrainApplication: loadedAiMetadata?.lastCreativeBrainApplication ?? null,
         });
       } catch (err) {
         console.error("Failed to fetch project data:", err);

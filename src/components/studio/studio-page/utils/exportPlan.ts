@@ -46,7 +46,7 @@ export function resolveExportDimensions(
     height = nativeDimensions.height;
   } else {
     // Use Standard Presets
-    const resConfig = RES_MAP[resolution as "480p" | "720p" | "1080p" | "2k"];
+    const resConfig = RES_MAP[resolution as "480p" | "720p" | "1080p" | "2k" | "4k"];
     const baseSize = resConfig?.height || 1080; // Fallback
 
     if (ratio >= 1) {

@@ -230,6 +230,10 @@ export function visionResultToAssetAnalysis(
     imageHeight: result.imageHeight,
     hasTransparency: result.hasTransparency,
     composition: result.composition,
+    ...(result.regions ? { regions: result.regions } : {}),
+    ...(result.primaryRegion ? { primaryRegion: result.primaryRegion } : {}),
+    ...(result.suggestedFocusRegion ? { suggestedFocusRegion: result.suggestedFocusRegion } : {}),
+    ...(result.readability ? { readability: result.readability } : {}),
     confidence: typeof result.confidence === 'number' ? result.confidence : 0.85,
   });
 }

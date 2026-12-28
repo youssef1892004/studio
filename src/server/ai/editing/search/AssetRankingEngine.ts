@@ -1,6 +1,7 @@
 import { RawStockItem } from '../../../providers/stock/IStockMediaProvider';
 import { EditSuggestion, VisualTreatmentType } from '../editing-intelligence.types';
 import { 
+  CandidateScoreBreakdown,
   RankedStockCandidate, 
   RankingWeights, 
   AssetRankingOptions 
@@ -60,12 +61,24 @@ export class AssetRankingEngine {
       ...(options.weights || {}),
     };
 
-    // Deduplicate items by ID and URL before scoring
+    // Build rejected ID lookup (supports raw item.id, providerAssetId, or provider:providerAssetId)
+    const rejectedIds = new Set<string>(
+      (options.rejectedAssetIds || []).map((id) => String(id).trim()).filter(Boolean)
+    );
+
+    // Deduplicate items by ID and URL and exclude explicitly rejected candidates before scoring
     const uniqueItems: RawStockItem[] = [];
     const seenIds = new Set<string>();
     const seenUrls = new Set<string>();
 
     for (const item of items) {
+      if (
+        rejectedIds.has(item.id) ||
+        (item.providerAssetId && rejectedIds.has(String(item.providerAssetId))) ||
+        (item.provider && item.providerAssetId && rejectedIds.has(`${item.provider}:${item.providerAssetId}`))
+      ) {
+        continue;
+      }
       if (seenIds.has(item.id) || (item.downloadUrl && seenUrls.has(item.downloadUrl))) {
         continue;
       }
@@ -77,8 +90,12 @@ export class AssetRankingEngine {
     const scored = uniqueItems.map(item => {
       const matchReasons: string[] = [];
 
-      // 1. Semantic Match Score (0.40)
-      const semanticScore = this.calculateSemanticScore(item, options, matchReasons);
+      // 1. Semantic Match Score (0.40) + explainable coreSubject / framing / aesthetic breakdown
+      const { score: semanticScore, breakdown: scoreBreakdown } = this.calculateSemanticScore(
+        item,
+        options,
+        matchReasons
+      );
 
       // 2. Visual Treatment Fit Score (0.20)
       const treatmentScore = this.calculateTreatmentScore(item, options.visualTreatment, matchReasons);
@@ -137,6 +154,7 @@ export class AssetRankingEngine {
         treatmentScore,
         qualityScore,
         noveltyScore,
+        scoreBreakdown,
       };
     });
 
@@ -152,63 +170,153 @@ export class AssetRankingEngine {
 
   /**
    * 1. Semantic Match Score (0.0 - 1.0)
-   * Compares Phase 1 intent & search queries against candidate title, tags, and provider metadata.
+   * Prioritizes coreSubject token overlap (>= 0.70 weight), demotes single incidental hits
+   * when coreSubject has 2+ distinct tokens, and records explainable framing/aesthetic bonuses.
    */
   private static calculateSemanticScore(
     item: RawStockItem,
     options: AssetRankingOptions,
     reasons: string[]
-  ): number {
+  ): { score: number; breakdown: CandidateScoreBreakdown } {
     const GENERIC_STOCK_STOPWORDS = new Set([
       'video', 'clip', 'footage', 'background', 'motion', 'modern', 'abstract',
-      'digital', 'technology', 'computer', 'screen', 'media', 'design', 'concept',
+      'digital', 'technology', 'computer', 'media', 'design', 'concept',
       'visual', 'image', 'photo', 'animation', 'effect', 'style', 'dark', 'light',
+      'with', 'from', 'into', 'over', 'near', 'that', 'this', 'showing', 'scene',
     ]);
 
+    const tokenize = (raw: string, keepShort = false): string[] =>
+      raw
+        .toLowerCase()
+        .split(/[\s,/_-]+/)
+        .map((w) => w.replace(/[^\w\u0600-\u06FF]/g, ''))
+        .filter((w) => (keepShort ? w.length >= 2 : w.length > 2) && !GENERIC_STOCK_STOPWORDS.has(w));
+
     const itemWords = new Set<string>();
-    item.tags.forEach(t => t.toLowerCase().split(/\s+/).forEach(w => {
-      const clean = w.replace(/[^\w\u0600-\u06FF]/g, '');
-      if (clean.length > 2 && !GENERIC_STOCK_STOPWORDS.has(clean)) itemWords.add(clean);
-    }));
-    item.title.toLowerCase().split(/\s+/).forEach(w => {
-      const clean = w.replace(/[^\w\u0600-\u06FF]/g, '');
-      if (clean.length > 2 && !GENERIC_STOCK_STOPWORDS.has(clean)) itemWords.add(clean);
-    });
+    (item.tags || []).forEach((t) => tokenize(t).forEach((w) => itemWords.add(w)));
+    tokenize(item.title || '').forEach((w) => itemWords.add(w));
+    const itemWordList = Array.from(itemWords);
 
-    const queries = (options.searchQueries || []).map(q => q.toLowerCase());
-    const intentTokens = (options.intent || '')
-      .toLowerCase()
-      .split(/\s+/)
-      .map(t => t.replace(/[^\w\u0600-\u06FF]/g, ''))
-      .filter(t => t.length > 2 && !GENERIC_STOCK_STOPWORDS.has(t));
+    const tokenMatchesItem = (token: string): boolean =>
+      itemWords.has(token) ||
+      itemWordList.some(
+        (w) => w.length >= 4 && token.length >= 4 && (w.startsWith(token) || token.startsWith(w))
+      );
 
-    const queryTokens: string[] = [];
-    queries.forEach(q => q.split(/\s+/).forEach(token => {
-      const clean = token.replace(/[^\w\u0600-\u06FF]/g, '');
-      if (clean.length > 2 && !GENERIC_STOCK_STOPWORDS.has(clean)) queryTokens.push(clean);
-    }));
+    const framingTokens = Array.from(
+      new Set((options.framingHints || []).flatMap((hint) => tokenize(hint)))
+    );
+    const framingHits = framingTokens.filter(tokenMatchesItem).length;
+    const framingBonus =
+      framingTokens.length > 0 ? Number((framingHits / framingTokens.length).toFixed(3)) : 0;
+
+    const aestheticTokens = Array.from(
+      new Set((options.optionalAesthetics || []).flatMap((hint) => tokenize(hint)))
+    );
+    const aestheticHits = aestheticTokens.filter(tokenMatchesItem).length;
+    const aestheticBonus =
+      aestheticTokens.length > 0 ? Number((aestheticHits / aestheticTokens.length).toFixed(3)) : 0;
+
+    // Core-subject-first scoring when decomposed coreSubject is supplied
+    const coreTokens = Array.from(new Set(tokenize(options.coreSubject || '')));
+    if (coreTokens.length > 0) {
+      const matchedCoreTokens = coreTokens.filter(tokenMatchesItem);
+      const matchedCount = matchedCoreTokens.length;
+      const rawCoreRatio = matchedCount / coreTokens.length;
+
+      let coreSubjectMatch = 0;
+      if (matchedCount === 0) {
+        coreSubjectMatch = 0;
+      } else if (coreTokens.length >= 2 && matchedCount === 1) {
+        // Demote single incidental keyword hit when core subject has 2+ distinct tokens
+        coreSubjectMatch = Math.min(0.38, rawCoreRatio * 0.72);
+        reasons.push(
+          `Partial core subject match (1/${coreTokens.length}: "${matchedCoreTokens[0]}") for "${options.coreSubject}"`
+        );
+      } else if (rawCoreRatio >= 0.70) {
+        coreSubjectMatch = Number(Math.min(1.0, 0.86 + (rawCoreRatio - 0.70) * 0.46).toFixed(3));
+        reasons.push(
+          `Strong core subject match (${matchedCount}/${coreTokens.length}) for "${options.coreSubject}"`
+        );
+      } else {
+        coreSubjectMatch = Number((0.45 + rawCoreRatio * 0.45).toFixed(3));
+        reasons.push(
+          `Moderate core subject match (${matchedCount}/${coreTokens.length}) for "${options.coreSubject}"`
+        );
+      }
+
+      if (framingBonus > 0) {
+        reasons.push(`Matches framing cues (${framingHits}/${framingTokens.length})`);
+      }
+      if (aestheticBonus > 0) {
+        reasons.push(`Aligns with optional aesthetic cues (${aestheticHits}/${aestheticTokens.length})`);
+      }
+
+      if (coreSubjectMatch === 0) {
+        return {
+          score: 0,
+          breakdown: {
+            coreSubjectMatch: 0,
+            framingBonus,
+            aestheticBonus,
+            rejected: false,
+          },
+        };
+      }
+
+      const queryTokens = Array.from(
+        new Set((options.searchQueries || []).flatMap((q) => tokenize(q)))
+      );
+      const queryMatchRatio =
+        queryTokens.length > 0
+          ? queryTokens.filter(tokenMatchesItem).length / queryTokens.length
+          : coreSubjectMatch;
+
+      // Core subject carries 0.76 weight (>= 0.70 requirement); framing/aesthetics are soft bonuses
+      const weightedScore = Number(
+        Math.min(
+          1.0,
+          0.76 * coreSubjectMatch +
+            0.10 * framingBonus +
+            0.06 * aestheticBonus +
+            0.08 * queryMatchRatio
+        ).toFixed(3)
+      );
+
+      return {
+        score: weightedScore,
+        breakdown: {
+          coreSubjectMatch,
+          framingBonus,
+          aestheticBonus,
+          rejected: false,
+        },
+      };
+    }
+
+    // Legacy fallback path (when coreSubject is omitted)
+    const queries = (options.searchQueries || []).map((q) => q.toLowerCase());
+    const intentTokens = tokenize(options.intent || '');
+    const queryTokens = queries.flatMap((q) => tokenize(q));
 
     const allReferenceTokens = Array.from(new Set([...intentTokens, ...queryTokens]));
-    if (allReferenceTokens.length === 0) return 0.30;
+    if (allReferenceTokens.length === 0) {
+      return {
+        score: 0.30,
+        breakdown: { coreSubjectMatch: 0.30, framingBonus, aestheticBonus, rejected: false },
+      };
+    }
 
     let matchedTokens = 0;
-    const itemWordList = Array.from(itemWords);
-    allReferenceTokens.forEach(token => {
-      if (
-        itemWords.has(token) ||
-        itemWordList.some(
-          w => w.length >= 4 && token.length >= 4 && (w.startsWith(token) || token.startsWith(w))
-        )
-      ) {
+    allReferenceTokens.forEach((token) => {
+      if (tokenMatchesItem(token)) {
         matchedTokens++;
       }
     });
 
     const matchRatio = matchedTokens / allReferenceTokens.length;
-
-    // Check specific primary intent alignment
     const intentLower = (options.intent || '').toLowerCase();
-    const hasIntentKeyword = itemWordList.some(w => intentLower.includes(w) && w.length > 3);
+    const hasIntentKeyword = itemWordList.some((w) => intentLower.includes(w) && w.length > 3);
 
     let score = 0.0;
     if (matchRatio >= 0.70 || (hasIntentKeyword && matchRatio >= 0.35)) {
@@ -225,7 +333,15 @@ export class AssetRankingEngine {
       score = 0.0;
     }
 
-    return score;
+    return {
+      score,
+      breakdown: {
+        coreSubjectMatch: score,
+        framingBonus,
+        aestheticBonus,
+        rejected: false,
+      },
+    };
   }
 
   /**

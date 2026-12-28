@@ -1,0 +1,39 @@
+{
+  "protect-worktree": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/protect-worktree.js",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "post-edit-check": {
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/post-edit-check.js",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "stop-graphify": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/stop-graphify.js",
+        "timeout": 15
+      }
+    ]
+  }
+}

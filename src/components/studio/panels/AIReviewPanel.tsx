@@ -190,12 +190,12 @@ export default function AIReviewPanel({ project, videoTrackItems = [], onVideoTr
       {/* Header */}
       <div className="bg-[#020617]/90 backdrop-blur-md border-b border-[#1E293B] p-4 shrink-0 z-10">
         <h2 className="text-xl font-bold text-white flex items-center gap-2 mb-4">
-          <Sparkles className="w-5 h-5 text-purple-400" /> مراجعة المخرج الذكي (AI Director Review)
+          <Sparkles className="w-5 h-5 text-sky-400" /> مراجعة المخرج الذكي (AI Director Review)
         </h2>
 
         {/* AI Recommendation Header */}
-        <div className="bg-gradient-to-r from-purple-900/40 to-blue-900/40 border border-purple-500/20 rounded-xl p-4 mb-4">
-          <div className="flex items-center gap-2 text-purple-300 font-bold mb-1">
+        <div className="bg-gradient-to-r from-sky-900/40 to-blue-900/40 border border-sky-500/20 rounded-xl p-4 mb-4">
+          <div className="flex items-center gap-2 text-sky-300 font-bold mb-1">
             <Sparkles className="w-4 h-4" /> {decisions.filter(d => d.status === 'pending' && d.confidence.overall > 90).length} قرارات ذات أولوية عالية
           </div>
           <div className="flex gap-4 text-xs font-medium">
@@ -274,7 +274,7 @@ export default function AIReviewPanel({ project, videoTrackItems = [], onVideoTr
           onClick={handleResolveAssets}
           disabled={isResolvingAssets || summary.approved === 0}
           title={summary.approved === 0 ? "اعتمد قرارًا واحدًا على الأقل لتجهيز أصول الحركة" : "تجهيز أصول الحركة للقرارات المعتمدة"}
-          className="px-4 py-2 bg-gradient-to-r from-purple-600 to-blue-600 text-white rounded-lg text-xs font-bold hover:from-purple-500 hover:to-blue-500 transition-all flex items-center gap-2 shadow-lg disabled:opacity-40 whitespace-nowrap"
+          className="px-4 py-2 bg-gradient-to-r from-sky-600 to-blue-600 text-white rounded-lg text-xs font-bold hover:from-sky-500 hover:to-blue-500 transition-all flex items-center gap-2 shadow-lg disabled:opacity-40 whitespace-nowrap"
         >
           <PackageCheck className="w-4 h-4" />
           {isResolvingAssets ? 'جاري تجهيز الأصول...' : 'تجهيز أصول الحركة (Sprint B1)'}
@@ -289,7 +289,7 @@ export default function AIReviewPanel({ project, videoTrackItems = [], onVideoTr
             <button
               onClick={handleGenerateMotionPlan}
               disabled={isGeneratingPlan}
-              className="px-5 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold rounded-xl text-xs transition-all flex items-center gap-2 mx-auto shadow-lg disabled:opacity-50"
+              className="px-5 py-2.5 bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white font-bold rounded-xl text-xs transition-all flex items-center gap-2 mx-auto shadow-lg disabled:opacity-50"
             >
               <Sparkles className="w-4 h-4" />
               {isGeneratingPlan ? 'جاري إنشاء خطة الحركة...' : 'توليد خطة الحركة (MotionPlanner)'}

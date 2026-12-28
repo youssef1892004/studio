@@ -14,11 +14,51 @@ import {
   CreativeBriefInput,
   CreativeDirectionSpec,
   CreativePlanValidationError,
+  EXECUTABLE_LAYOUT_ARCHETYPES,
+  EXECUTABLE_TEXT_ENTRY_ANIMATIONS,
+  EXECUTABLE_TEXT_HIERARCHIES,
+  EXECUTABLE_TEXT_PLACEMENTS,
   GlobalAudioDirection,
+  SceneFocalAnchor,
+  SceneShotContinuity,
   StoryboardArchitecture,
+  VISUAL_EXECUTION_MODES,
 } from '@/lib/creative-brain/types';
 import { formatValidationErrorsForRepair } from '@/lib/creative-brain/validator';
 import { LLMMessage } from '@/server/providers/llm/ILLMProvider';
+import {
+  ASSET_PRIORITY_RULE,
+  buildDemoProductionDoctrine,
+  VOICEOVER_MASTER_CLOCK_RULE,
+} from '../prompts/demo-production-doctrine';
+
+const INFRASTRUCTURE_BRIEF_RE =
+  /\b(server|servers|rack|racks|cloud|gpu|cpu|pcb|datacenter|data\s*center|liquid\s*cool\w*|kubernetes|cluster|devops|hardware|hosting|infrastructure|telemetry)\b|سيرفر|خوادم|مركز\s*بيانات|سحابي|تبريد/i;
+
+export function isInfrastructureOrHardwareBrief(input: CreativeBriefInput): boolean {
+  const hay = [
+    input.brief,
+    input.targetAudience,
+    input.videoPurpose,
+    input.visualPreferences?.aestheticDirection,
+    input.visualPreferences?.referenceNotes,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  return INFRASTRUCTURE_BRIEF_RE.test(hay);
+}
+
+export interface Stage1BeatPaletteMood {
+  backgroundMood: string;
+  primaryHex?: string;
+  accentHex?: string;
+  contrastMode?: 'dark' | 'light' | 'mixed_dynamic';
+}
+
+export interface Stage1BeatCopyIntent {
+  headlineRole: 'hook' | 'claim' | 'proof' | 'brand' | 'breathing_pause';
+  keyMessage: string;
+}
 
 export interface Stage1SceneBeatSeed {
   sceneNumber: number;
@@ -27,6 +67,22 @@ export interface Stage1SceneBeatSeed {
   objective: string;
   durationSec: number;
   visualSeed: string;
+  durationRationale?: string;
+  intensityLevel?: number; // 1..10
+  paletteMood?: Stage1BeatPaletteMood;
+  compositionRole?:
+    | 'hero_plate'
+    | 'split_editorial'
+    | 'kinetic_statement'
+    | 'product_showcase'
+    | 'data_story'
+    | 'brand_reveal';
+  focalAnchor?: SceneFocalAnchor;
+  shotContinuity?: SceneShotContinuity;
+  incomingBridge?: string;
+  outgoingBridge?: string;
+  copyIntent?: Stage1BeatCopyIntent;
+  assetIntentHint?: string;
 }
 
 export interface Stage1MacroOutput {
@@ -149,17 +205,44 @@ export class CreativeBrainPromptBuilder {
    */
   public static buildMacroPlanningMessages(input: CreativeBriefInput): LLMMessage[] {
     const ctx = buildBriefContextBlocks(input);
+    const hasTranscriptSegments = Boolean(
+      input.voiceoverTranscript?.segments && input.voiceoverTranscript.segments.length > 0
+    );
+    const isVoiceLed = Boolean(input.voiceLed || hasTranscriptSegments);
+    const doctrineBlock = buildDemoProductionDoctrine({
+      width: ctx.resolution.width,
+      height: ctx.resolution.height,
+      aspectRatio: input.aspectRatio,
+      voiceLed: isVoiceLed,
+      includeClassicCardMode: true,
+    });
+    const transcriptBlock = hasTranscriptSegments
+      ? `\nSUPPLIED VOICEOVER TRANSCRIPT SEGMENTS (MASTER CLOCK, total=${input.voiceoverTranscript!.durationSec.toFixed(2)}s):\n` +
+        input.voiceoverTranscript!.segments
+          .map(
+            (seg, idx) =>
+              `${idx + 1}. [${seg.startSec.toFixed(2)}s -> ${seg.endSec.toFixed(2)}s] (${Math.max(0.2, seg.endSec - seg.startSec).toFixed(2)}s): "${seg.text}"`
+          )
+          .join('\n')
+      : '';
 
     const systemPrompt = `You are the Lead Film Director & Creative Strategist at Muejam Studio.
 Formulate the MACRO creative architecture (Creative Direction, Storyboard Beats, and Global Audio Direction) for an original video project.
 
+${doctrineBlock}
+
 NON-NEGOTIABLE RULES:
 1. NOT A TEMPLATE GENERATOR: Do NOT fall back to formulaic arcs ("Hook -> Problem -> Solution -> Closing Logo CTA Card") unless truly justified. Invent an original artistic thesis and narrative progression fit for this exact brief, audience, and medium.
-2. VISUAL DIVERSITY ACROSS BEATS: Every beat in "sceneBeatSeeds[].visualSeed" MUST describe a concrete, visually distinct environment, subject, or visual metaphor (NEVER repeat the same isometric server grid, dark terminal card, or telemetry chart across multiple scenes).
-3. CONTENT-DRIVEN SCENE COUNT: Choose how many scenes this story needs (usually 3 to 8 depending on emotional tempo, platform cadence, and ~${input.durationSec}s budget) and justify that count in storyboard.sceneCountRationale.
-4. HARD DURATION CONSTRAINT: The exact sum of sceneBeatSeeds[].durationSec MUST equal ${input.durationSec}s (strict tolerance ±0.5s). Never inflate to ${input.durationSec + 5}s or exceed ${input.durationSec}s.
-5. ${ctx.languageDirective}
-6. Output compact JSON only (no markdown fences, no pretty indentation).
+2. COHESIVE FILM CONTINUITY & VISUAL DIVERSITY: Every beat in "sceneBeatSeeds" MUST connect seamlessly into the next via "incomingBridge", "outgoingBridge", "shotContinuity", "focalAnchor", "intensityLevel" (1-10), "paletteMood", "compositionRole", "copyIntent", and "assetIntentHint" so the video plays as ONE continuous film — NEVER independent disconnected slides and NEVER repeating identical framing/backdrop across adjacent beats.
+3. DOMAIN-AUTHENTIC COLOR PROGRESSION: Design "colorStrategy.progressionAcrossScenes" and each beat's "paletteMood" around the actual emotional journey, brand colors, and subject matter (warm editorial, sunlit studio, vibrant kinetic, luxury minimal, or dramatic contrast — never force a uniform palette unless justified by the brief or brand).
+4. CONTENT-DRIVEN SCENE COUNT & NON-UNIFORM PACING: Choose how many scenes this story needs (usually 3 to 8 depending on emotional tempo, platform cadence, and ~${input.durationSec}s budget) and justify that count in storyboard.sceneCountRationale. Assign NON-UNIFORM, role-appropriate durations (NEVER split into identical flat slabs like 5s, 5s, 5s, 5s) with a brief "durationRationale" per beat: keep opening hooks crisp, give core demo/proof beats proportional room, and size closing brand/CTA beats to format and duration.
+5. ${
+      isVoiceLed
+        ? VOICEOVER_MASTER_CLOCK_RULE
+        : `HARD DURATION CONSTRAINT: The exact sum of sceneBeatSeeds[].durationSec MUST equal ${input.durationSec}s (strict tolerance ±0.5s). Never inflate to ${input.durationSec + 5}s or exceed ${input.durationSec}s.`
+    }
+6. ${ctx.languageDirective}
+7. Output compact JSON only (no markdown fences, no pretty indentation).
 
 JSON SCHEMA:
 {
@@ -237,16 +320,37 @@ JSON SCHEMA:
       "title": "string",
       "narrativeRole": "string (original dramatic role)",
       "objective": "string",
-      "durationSec": number (> 0),
+      "durationSec": number (> 0, non-uniform role-driven pacing),
+      "durationRationale": "string (concise reason for this beat's duration)",
+      "intensityLevel": integer (1..10 matching editingRhythm.energyCurve),
+      "paletteMood": {
+        "backgroundMood": "string",
+        "primaryHex": "#RRGGBB",
+        "accentHex": "#RRGGBB",
+        "contrastMode": "dark" | "light" | "mixed_dynamic"
+      },
+      "compositionRole": "hero_plate" | "split_editorial" | "kinetic_statement" | "product_showcase" | "data_story" | "brand_reveal",
+      "focalAnchor": "left" | "right" | "center" | "top" | "bottom",
+      "shotContinuity": "continuous" | "new_visual" | "transition",
+      "incomingBridge": "string (how this beat visually inherits from the previous beat, or 'opening_hook' for scene 1)",
+      "outgoingBridge": "string (how this beat hands motion/light/subject into the next beat, or 'brand_hold' for final scene)",
+      "copyIntent": {
+        "headlineRole": "hook" | "claim" | "proof" | "brand" | "breathing_pause",
+        "keyMessage": "string (short audience-facing core message, empty only on breathing_pause)"
+      },
+      "assetIntentHint": "string (core semantic subject/action for visual sourcing, separated from renderer FX)",
       "visualSeed": "string (1 sentence describing the core visual idea)"
     }
   ]
 }`;
 
+    const targetPlatform = (input.targetPlatform || input.platform || 'youtube').trim();
+    const creativeIntent = (input.creativeIntent || input.videoPurpose || '').trim();
+
     const userPrompt = `BRIEF: ${input.brief.trim()}
 AUDIENCE: ${input.targetAudience.trim()}
-PURPOSE: ${input.videoPurpose.trim()}
-PLATFORM & FORMAT: ${input.platform} | ${input.aspectRatio} (${ctx.resolution.width}x${ctx.resolution.height} @ ${ctx.resolution.fps}fps) | ~${input.durationSec}s
+PURPOSE / INTENT: ${creativeIntent}
+PLATFORM & FORMAT: ${targetPlatform} | ${input.aspectRatio} (${ctx.resolution.width}x${ctx.resolution.height} @ ${ctx.resolution.fps}fps) | ~${input.durationSec}s
 
 BRAND IDENTITY:
 ${ctx.brandBlock}
@@ -255,7 +359,7 @@ VISUAL PREFERENCES:
 ${ctx.visualPrefsBlock}
 
 AVAILABLE ASSETS:
-${ctx.assetsBlock}
+${ctx.assetsBlock}${transcriptBlock}
 
 Generate compact valid JSON now.`;
 
@@ -272,6 +376,7 @@ Generate compact valid JSON now.`;
     input: CreativeBriefInput;
     macro: Stage1MacroOutput;
     beatBatch: Array<Stage1SceneBeatSeed & { startTimeSec: number; endTimeSec: number }>;
+    allTimedBeats?: Array<Stage1SceneBeatSeed & { startTimeSec: number; endTimeSec: number }>;
     priorScenesSummary?: Array<{
       sceneNumber: number;
       compositionRole?: string;
@@ -281,23 +386,53 @@ Generate compact valid JSON now.`;
       assetKinds: string[];
     }>;
   }): LLMMessage[] {
-    const { input, macro, beatBatch, priorScenesSummary = [] } = params;
+    const { input, macro, beatBatch, allTimedBeats = [], priorScenesSummary = [] } = params;
     const ctx = buildBriefContextBlocks(input);
+    const allowInfraPrimitives = isInfrastructureOrHardwareBrief(input);
+
+    const primitiveEnumStr = allowInfraPrimitives
+      ? '"server_rack_lights" | "data_streams" | "particle_field" | "energy_storm_transform" | "network_expansion" | "volumetric_light_rays" | "heat_stress_pulse" | "logo_reveal_stage" | "kinetic_underline_sweep"'
+      : '"volumetric_light_rays" | "particle_field" | "kinetic_underline_sweep" | "logo_reveal_stage" | "data_streams" | "network_expansion" | "energy_storm_transform"';
+
+    const primitiveGuidance = allowInfraPrimitives
+      ? 'server_rack_lights, data_streams, energy_storm_transform, network_expansion, volumetric_light_rays, heat_stress_pulse, logo_reveal_stage, kinetic_underline_sweep (reserve particle_field ONLY for restrained ambient dust, never confetti)'
+      : 'volumetric_light_rays (soft atmospheric light beams), kinetic_underline_sweep (crisp accent rule), logo_reveal_stage (radial brand spotlight), data_streams (flowing light ribbons/streaks), network_expansion (constellation/connection lines), energy_storm_transform (swirling energy convergence), and particle_field (ONLY for restrained ambient dust, never confetti)';
+
+    const hasTranscriptSegments = Boolean(
+      input.voiceoverTranscript?.segments && input.voiceoverTranscript.segments.length > 0
+    );
+    const isVoiceLed = Boolean(input.voiceLed || hasTranscriptSegments);
+    const doctrineBlock = buildDemoProductionDoctrine({
+      width: ctx.resolution.width,
+      height: ctx.resolution.height,
+      aspectRatio: input.aspectRatio,
+      voiceLed: isVoiceLed,
+      includeClassicCardMode: true,
+    });
 
     const systemPrompt = `You are the Lead Motion Design Director & Cinematographer at Muejam Studio executing Stage 2 of a Creative Production Plan.
-You must transform the assigned Storyboard Beat Seeds into richly detailed CreativeScenePlan JSON objects matching the locked Creative Direction and Audio Direction.
+You must transform the assigned Storyboard Beat Seeds into compact, executable, domain-authentic CreativeScenePlan JSON objects matching the locked Creative Direction, Brand Identity, Neighbor Continuity Window, and Audio Direction.
+
+${doctrineBlock}
 
 STRICT DESIGN MANDATES:
-1. ORIGINAL ART DIRECTION PER SCENE (NO GENERIC DASHBOARDS OR REPEATED MOTIFS): Give every scene an individual visual identity via "artDirection" (environmentSetting, lightingDesign, visualMetaphor, compositionRole, focalSubject, negativeSpaceZone). Vary compositionRole and negativeSpaceZone across adjacent scenes, NEVER repeat isometric grids, terminal windows, or dark telemetry cards from earlier scenes, and NEVER emit preset enum names ("split_screen", "floating_cards", "cinematic_hero", "timeline_process", "infographic_data", "animated_typography") in "layoutDecisions.compositionApproach".
-2. REAL MOTION & TEXT-FREE VISUALS (NOT STATIC SLIDES OR PARTY EFFECTS): Prefer "video_footage" alongside or instead of static "still_image" whenever dynamic movement (data centers, liquid cooling, server hardware, enterprise architecture) strengthens the scene. When generating "still_image" / "custom_illustration" plates, author rich English "generationPrompt" descriptions with dark graphite/navy engineering polish, tactile studio lighting, depth, and clean open negative space matching negativeSpaceZone. Strictly forbid baked-in text, letters, logos, UI widgets, watermarks, static wireframe clouds, static city-with-triangles, golden bokeh, wedding/party lights, confetti, glitter, fireworks, or decorative laser spots inside generationPrompt.
-3. PURPOSEFUL PER-SCENE MOTION CHOREOGRAPHY & CONTINUOUS TRANSITIONS: Design every scene's initialVisualState, mainSubjectMovement, cameraMovement (including cameraStyle), secondaryMotion, audioSyncNotes, finalVisualState, transitionToNext (visibly connecting each scene's energy or light into the next scene), and 1..2 purposeful "motionPrimitives" (choose from: server_rack_lights, data_streams, energy_storm_transform, network_expansion, volumetric_light_rays, heat_stress_pulse, logo_reveal_stage, kinetic_underline_sweep — reserve particle_field ONLY for restrained micro dust, never confetti) across distinct depth planes so scenes never look like static images with decorative circles.
-4. CLEAN BRAND REVEAL & ADJACENT VARIETY: Keep one cohesive enterprise surface polarity across scenes while varying camera framing and focal subjects. For brand_reveal scenes, keep the official brand logo large, clean, centered, and free of white placeholder boxes with a readable headline/CTA.
-5. BOUNDED GEOMETRY & SAFE MARGINS: Provide 2 to 3 "spatialZones" per scene using clean percentage coordinates inside safe margins (x: 8..92, y: 8..92) respecting RTL/LTR hierarchy. Never duplicate a brand logo in two zones of the same scene.
-6. TIMING & NARRATION WORD BUDGET: Keep each scene's "durationSec", "startTimeSec", and "endTimeSec" EXACTLY equal to its assigned beat timing below. Anchor "timingBeats[].offsetSec" strictly inside [0, durationSec]. Keep "audioInstructions.narration.spokenScript" strictly within each beat's "maxSpokenWords" ceiling (~2.0 words/sec) so narration fits the exact requested video duration without overflowing.
-7. COMPACT JSON DISCIPLINE: Output compact single-line JSON only (no indentation spaces); match asset IDs ONLY from AVAILABLE PROJECT ASSETS if truly relevant.
-8. ${ctx.languageDirective}
+1. EXECUTABLE ART DIRECTION, CONTINUITY & COLOR PROGRESSION PER SCENE: Every scene MUST specify:
+   - "scenePalette": { "background", "surface", "primary", "secondary", "textPrimary" } as valid #RRGGBB colors evolving smoothly from each beat's Stage 1 "paletteMood" and "Color Progression" (with high textPrimary-on-background contrast; never lock every scene to one static hue).
+   - "visualExecutionMode": one of ${VISUAL_EXECUTION_MODES.map((m) => `"${m}"`).join(' | ')}.
+   - "visualMode": optional high-impact display mode ("screen_hero" | "screen_detail" | "kinetic_text" | "footage" | "brand_reveal"). For product/UI screenshots in tight frames, prefer "screen_hero" or "screen_detail" paired with "screenshotPlan": { "assetId", "focusRegion": { "x", "y", "width", "height" }, "readableElement" } and "cameraMove": { "type": "push_in" | "pan_lr" | "pan_rl" | "pull_out" | "hold", "fromScale", "toScale", "motivatedBy" }.
+   - "layoutArchetype": one of ${EXECUTABLE_LAYOUT_ARCHETYPES.map((a) => `"${a}"`).join(' | ')} (vary adjacent scenes).
+   - "artDirection": concise unique environmentSetting, lightingDesign, visualMetaphor, compositionRole, focalSubject, negativeSpaceZone. NEVER repeat earlier framing or emit preset enum names inside "layoutDecisions.compositionApproach".
+   - "continuityBridge": { "incomingBridge", "outgoingBridge", "focalAnchor", "intensityLevel" (1..10), "relationshipToPrevious", "relationshipToNext", "shotContinuity" } honoring each beat's prevBeat/nextBeat neighbor window so adjacent scenes flow as one continuous film.
+2. REAL MOTION, SEMANTIC ASSET INTENT & TEXT-FREE PLATES: ${ASSET_PRIORITY_RULE} Match media to the actual brief ("video_footage", "still_image", "product_visual", "ui_screen", "custom_illustration", or "motion_graphic_primitive"). On visual assets, provide "assetIntent": { "coreSubjectAction", "synthesizableFx", "framingAngle", "optionalAesthetics" } and keep "searchKeywords" focused strictly on 2-4 concrete photographic subject/action words (NEVER put company names or renderer FX words in searchKeywords). Strictly enforce text-free image generationPrompts (no baked-in text, letters, logos, gibberish, or fake widgets). OMIT "generationPrompt" on "sfx", "music_stem", and "texture_overlay" assets.
+3. PURPOSEFUL MOTION CHOREOGRAPHY & NORMALIZED INTENSITY: Design cameraMovement (including cameraStyle), animationInstructions (choreographyConcept, timingBeats, continuousMotionNotes, concise initial/final states), transitionToNext (on the final scene use type="hold_on_brand" with a short motivatedBy), and 1..2 purposeful "motionPrimitives" chosen from: ${primitiveGuidance}. Every "motionPrimitives[].intensity" MUST be a decimal strictly in [0.1, 1.0] (e.g., 0.35 to 0.85 — NEVER 1..10). Use exact enum values for typography.hierarchy, typography.entryAnimation, typography.placement (e.g. "bottom_lower_third", not "lower_third"), visualExecutionMode, and layoutArchetype.
+4. CANONICAL COMPACT TYPOGRAPHY & AUDIENCE-FACING UI CARDS: Emit canonical "typography" ({ headline, supportingCopy, highlightWords, hierarchy, entryAnimation, placement }) — OMIT redundant "textAndTypography" unless you need specific "calloutElements" (downstream automatically mirrors "typography" into "textAndTypography"). For "product_showcase" / "editorial_ui_showcase" / "data_story_cards" scenes, optionally include 2..3 concise audience-facing "uiShowcaseCards": [{ "title", "subtitle", "badge" }] (NEVER internal technical labels). When voiceover is disabled, key narrative beats MUST carry concise, meaningful typography.headline copy; allow at most 1-2 "breathing_pause" scenes across the whole video.
+5. GUARANTEED BRAND REVEAL: For "brand_reveal" / "brand_lockup_reveal" scenes, ALWAYS place the actual project brand name (from BRAND IDENTITY or the brief) in "typography.headline" so a clean typographic wordmark renders even if no logo file is uploaded, and keep any uploaded logo large, centered, and free of placeholder boxes.
+6. BOUNDED VISIBLE ZONES & COMPACT PROSE: Provide 2 to 3 "spatialZones" per scene inside safe margins representing ONLY visible content regions. Treat negativeSpaceZone as a layout constraint — NEVER emit "negative_space", "breathing_room", or "safe_area" as a spatialZones entry, and never duplicate a brand logo across two zones. Keep layoutDecisions prose concise and OMIT redundant "layeringAndDepth" unless essential.
+7. TIMING & NARRATION WORD BUDGET: Keep each scene's "durationSec", "startTimeSec", and "endTimeSec" EXACTLY equal to its assigned beat timing below. Anchor "timingBeats[].offsetSec" strictly inside [0, durationSec] and respect "maxSpokenWords". Never repeat titles, headlines, spokenScripts, or visualConcepts across scenes.
+8. COMPACT JSON DISCIPLINE: Output compact single-line JSON only (no indentation spaces); match asset IDs ONLY from AVAILABLE PROJECT ASSETS if truly relevant.
+9. ${ctx.languageDirective}
 
-OUTPUT JSON CONTRACT:
+OUTPUT JSON CONTRACT (COMPACT):
 {
   "scenes": [
     {
@@ -307,13 +442,55 @@ OUTPUT JSON CONTRACT:
       "narrativeRole": "string",
       "objective": "string",
       "durationSec": number,
+      "durationRationale": "string",
+      "shotContinuity": "continuous" | "new_visual" | "transition",
+      "intensityLevel": integer (1..10),
       "startTimeSec": number,
       "endTimeSec": number,
-      "visualConcept": "string (concrete visual action onscreen)",
+      "visualConcept": "string (1 concise sentence of concrete visual action onscreen)",
+      "visualMode": "screen_hero" | "screen_detail" | "kinetic_text" | "footage" | "brand_reveal",
+      "screenshotPlan": {
+        "assetId": "optional asset id",
+        "focusRegion": { "x": number, "y": number, "width": number, "height": number },
+        "readableElement": "optional concise description of key UI panel"
+      },
+      "cameraMove": {
+        "type": "push_in" | "pan_lr" | "pan_rl" | "pull_out" | "hold",
+        "fromScale": number,
+        "toScale": number,
+        "motivatedBy": "string"
+      },
+      "scenePalette": {
+        "background": "#RRGGBB",
+        "surface": "#RRGGBB",
+        "primary": "#RRGGBB",
+        "secondary": "#RRGGBB",
+        "textPrimary": "#RRGGBB"
+      },
+      "visualExecutionMode": ${VISUAL_EXECUTION_MODES.map((m) => `"${m}"`).join(' | ')},
+      "layoutArchetype": ${EXECUTABLE_LAYOUT_ARCHETYPES.map((a) => `"${a}"`).join(' | ')},
+      "typography": {
+        "headline": "string (meaningful display line or brand name; omit only on breathing_pause)",
+        "supportingCopy": "string (optional concise supporting line)",
+        "highlightWords": ["string"],
+        "hierarchy": ${EXECUTABLE_TEXT_HIERARCHIES.map((h) => `"${h}"`).join(' | ')},
+        "entryAnimation": ${EXECUTABLE_TEXT_ENTRY_ANIMATIONS.map((e) => `"${e}"`).join(' | ')},
+        "placement": ${EXECUTABLE_TEXT_PLACEMENTS.map((p) => `"${p}"`).join(' | ')}
+      },
+      "continuityBridge": {
+        "incomingBridge": "string",
+        "outgoingBridge": "string",
+        "focalAnchor": "left" | "right" | "center" | "top" | "bottom",
+        "intensityLevel": integer (1..10),
+        "relationshipToPrevious": "string",
+        "relationshipToNext": "string",
+        "shotContinuity": "continuous" | "new_visual" | "transition"
+      },
+      "uiShowcaseCards": [{ "title": "string", "subtitle": "optional string", "badge": "optional string" }],
       "artDirection": {
-        "environmentSetting": "string",
-        "lightingDesign": "string (key light, rim glow, contrast, atmosphere)",
-        "visualMetaphor": "string",
+        "environmentSetting": "string (concise)",
+        "lightingDesign": "string (concise)",
+        "visualMetaphor": "string (concise)",
         "colorMoodShift": "string",
         "compositionRole": "hero_plate" | "split_editorial" | "kinetic_statement" | "product_showcase" | "data_story" | "brand_reveal",
         "focalSubject": "string",
@@ -321,7 +498,7 @@ OUTPUT JSON CONTRACT:
         "avoidMotifs": ["string"]
       },
       "layoutDecisions": {
-        "compositionApproach": "string (custom spatial architecture)",
+        "compositionApproach": "string (concise spatial architecture)",
         "focalPoint": "string",
         "visualHierarchy": ["1st read", "2nd read"],
         "spatialZones": [
@@ -342,18 +519,18 @@ OUTPUT JSON CONTRACT:
           "role": "background" | "hero_subject" | "supporting_broll" | "brand_mark" | "data_visual" | "overlay" | "audio",
           "description": "string",
           "visualStyleNotes": "string",
-          "searchKeywords": ["english keyword"],
-          "generationPrompt": "optional english generation prompt",
+          "searchKeywords": ["english core subject keyword"],
+          "assetIntent": {
+            "coreSubjectAction": "string (visual assets only)",
+            "synthesizableFx": ["optional renderer fx"],
+            "framingAngle": "optional framing",
+            "optionalAesthetics": "optional mood"
+          },
+          "generationPrompt": "optional text-free english prompt (visual plates ONLY — omit on sfx/music_stem/texture_overlay)",
           "matchedUserAssetId": "optional asset id",
           "priority": "essential" | "recommended" | "optional"
         }
       ],
-      "layeringAndDepth": {
-        "depthStrategy": "string",
-        "layers": [
-          { "zIndex": integer, "layerName": "string", "layerRole": "string", "treatment": "string", "blendOrOpacityNote": "string" }
-        ]
-      },
       "cameraMovement": {
         "movementType": "string",
         "framing": "string",
@@ -363,37 +540,15 @@ OUTPUT JSON CONTRACT:
         "cameraStyle": "dolly_push" | "dolly_pull" | "tracking_pan" | "orbital_shift" | "crane_aerial" | "handheld_tension" | "controlled_reveal",
         "perspectiveTiltDeg": number
       },
-      "textAndTypography": {
-        "headline": {
-          "text": "string (optional — omit if pure visual silence works better)",
-          "placementNotes": "string",
-          "hierarchyRank": 1,
-          "visualTreatment": "string",
-          "emphasisWords": ["string"]
-        },
-        "subtext": { "text": "string", "placementNotes": "string", "hierarchyRank": 2 },
-        "calloutElements": [{ "label": "string", "purpose": "string", "placementNotes": "string" }],
-        "typographyDirection": {
-          "fontPairingMood": "string",
-          "scaleContrast": "string",
-          "alignmentStrategy": "string",
-          "kineticTextBehavior": "string"
-        }
-      },
       "animationInstructions": {
         "choreographyConcept": "string",
         "initialVisualState": "string",
-        "mainSubjectMovement": "string",
-        "secondaryMotion": "string",
         "finalVisualState": "string",
-        "motionTiming": "string",
-        "easingStrategy": "string",
-        "audioSyncNotes": "string",
         "motionPrimitives": [
           {
-            "primitive": "server_rack_lights" | "data_streams" | "particle_field" | "energy_storm_transform" | "network_expansion" | "volumetric_light_rays" | "heat_stress_pulse" | "logo_reveal_stage" | "kinetic_underline_sweep",
+            "primitive": ${primitiveEnumStr},
             "layerDepth": "background" | "midground" | "foreground" | "overlay",
-            "intensity": number,
+            "intensity": number (0.1..1.0 strictly),
             "direction": "upward" | "inward" | "outward" | "left_to_right" | "right_to_left" | "radial",
             "description": "string"
           }
@@ -415,7 +570,6 @@ OUTPUT JSON CONTRACT:
           "spokenScript": "string",
           "vocalDeliveryTone": "string",
           "pacingWpmTarget": number,
-          "pauseCues": ["string"],
           "syncWithVisualCue": "string"
         },
         "musicCue": {
@@ -435,18 +589,58 @@ OUTPUT JSON CONTRACT:
         ],
         "audioTransitionNote": "string"
       },
-      "creativeRationale": "string"
+      "creativeRationale": "string (1 concise sentence)"
     }
   ]
 }`;
 
-    const wordsPerSec = ctx.language === 'ar' ? 1.9 : 2.1;
-    const beatsWithWordBudget = beatBatch.map((b) => ({
-      ...b,
-      maxSpokenWords: Math.max(4, Math.floor(Math.max(1.5, b.durationSec) * wordsPerSec)),
-    }));
+    const wordsPerSec = ctx.language === 'ar' ? 2.0 : 2.3;
+    const allBeatsByNumber = new Map<number, Stage1SceneBeatSeed & { startTimeSec: number; endTimeSec: number }>();
+    for (const b of allTimedBeats) {
+      allBeatsByNumber.set(b.sceneNumber, b);
+    }
+    for (const b of beatBatch) {
+      if (!allBeatsByNumber.has(b.sceneNumber)) {
+        allBeatsByNumber.set(b.sceneNumber, b);
+      }
+    }
+
+    const beatsWithContext = beatBatch.map((b) => {
+      const prev = allBeatsByNumber.get(b.sceneNumber - 1);
+      const next = allBeatsByNumber.get(b.sceneNumber + 1);
+      return {
+        ...b,
+        maxSpokenWords: Math.max(4, Math.floor(Math.max(1.5, b.durationSec) * wordsPerSec)),
+        prevBeat: prev
+          ? {
+              sceneNumber: prev.sceneNumber,
+              title: prev.title,
+              narrativeRole: prev.narrativeRole,
+              outgoingBridge: prev.outgoingBridge,
+              focalAnchor: prev.focalAnchor,
+              paletteMood: prev.paletteMood,
+            }
+          : null,
+        nextBeat: next
+          ? {
+              sceneNumber: next.sceneNumber,
+              title: next.title,
+              narrativeRole: next.narrativeRole,
+              incomingBridge: next.incomingBridge,
+              visualSeed: next.visualSeed,
+            }
+          : null,
+      };
+    });
+
+    const targetPlatform = (input.targetPlatform || input.platform || macro.platform || 'youtube').trim();
+    const creativeIntent = (input.creativeIntent || input.videoPurpose || '').trim();
 
     const userPrompt = `PROJECT TITLE: "${macro.title}"
+PLATFORM & INTENT: ${targetPlatform} | ${creativeIntent}
+BRAND IDENTITY:
+${ctx.brandBlock}
+
 LOCKED CREATIVE DIRECTION:
 - Overall Concept: ${macro.creativeDirection.overallCreativeConcept}
 - Artistic Direction: ${macro.creativeDirection.artisticDirection}
@@ -461,10 +655,10 @@ AVAILABLE PROJECT ASSETS:
 ${ctx.assetsBlock}
 
 PRIOR EXPANDED SCENES SUMMARY (DO NOT REPEAT THESE COMPOSITIONS OR MOTIFS):
-${priorScenesSummary.length > 0 ? JSON.stringify(priorScenesSummary) : 'None yet (this is the opening batch — establish an unforgettable cinematic hook).'}
+${priorScenesSummary.length > 0 ? JSON.stringify(priorScenesSummary) : 'Use each beat prevBeat/nextBeat neighbor continuity window below to maintain seamless film continuity without repeating adjacent compositions.'}
 
-GENERATE SCENE SPECS FOR THESE EXACT BEATS (respect maxSpokenWords strictly):
-${JSON.stringify(beatsWithWordBudget)}
+GENERATE SCENE SPECS FOR THESE EXACT BEATS (honor prevBeat/nextBeat continuity, paletteMood, focalAnchor, copyIntent, and maxSpokenWords strictly):
+${JSON.stringify(beatsWithContext)}
 
 Return ONLY valid compact JSON { "scenes": [...] } matching all ${beatBatch.length} scene beats in order.`;
 

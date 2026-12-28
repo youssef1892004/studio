@@ -16,7 +16,7 @@ export function StudioLayout({ studio }: StudioLayoutProps) {
   const { isResizing } = studio;
 
   return (
-    <div className="flex h-screen font-sans overflow-hidden flex-row">
+    <div className="flex h-screen font-sans overflow-hidden flex-row bg-[#0b0e14]">
       {/* 1. Sidebar (Full Height, Leftmost) */}
       <StudioNavSidebar studio={studio} />
 

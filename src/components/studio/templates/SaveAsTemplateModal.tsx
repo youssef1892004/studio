@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import React, { useState, useMemo } from 'react';
 import {
@@ -321,7 +321,7 @@ export default function SaveAsTemplateModal({
         {/* Header */}
         <div className="px-6 py-4 border-b border-[#1E3A5F] flex items-center justify-between bg-[#0B1E32]/70">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-[#00A6FB]/20 to-purple-500/20 border border-[#00A6FB]/40 flex items-center justify-center text-[#00A6FB]">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-[#00A6FB]/20 to-sky-500/20 border border-[#00A6FB]/40 flex items-center justify-center text-[#00A6FB]">
               <LayoutTemplate className="w-5 h-5" />
             </div>
             <div>
@@ -521,7 +521,7 @@ export default function SaveAsTemplateModal({
                       key={clip.id}
                       className={`p-3 rounded-xl border transition-all flex items-center gap-3 ${
                         sel.enabled
-                          ? 'bg-[#0A2540]/60 border-[#00A6FB]/40'
+                          ? 'bg-[#181c26]/60 border-[#00A6FB]/40'
                           : 'bg-[#030D16]/50 border-[#1E3A5F]/40 opacity-75'
                       }`}
                     >

@@ -39,13 +39,7 @@ export function DynamicToolPanel({
   } = studio;
 
   return (
-    <div
-      className={
-        isFullHeight
-          ? "flex-1 min-h-0 h-full flex flex-col overflow-hidden"
-          : "p-0"
-      }
-    >
+    <div className="flex-1 min-h-0 h-full flex flex-col overflow-hidden">
       <DynamicPanel
         voices={voices}
         activeTool={currentDynamicToolName}
@@ -66,7 +60,7 @@ export function DynamicToolPanel({
         onAddVoice={handleAddVoice}
         onAddAudio={handleAddAudio}
         videoTrackItems={videoTrackItems}
-        onVideoTrackUpdate={setVideoTrackItems}
+        onVideoTrackUpdate={studio.handleVideoTrackUpdate}
         onInsertAIStockClip={handleInsertAIStockClip}
         onRemoveAIClip={handleRemoveAIClip}
         onApplyCaptionDesignPlan={studio.handleApplyCaptionDesignPlan}

@@ -71,18 +71,27 @@ export function extractAssetRequirements(
 export function buildSceneCompilerContract(
   plan: CreativeProductionPlan
 ): CreativeSceneCompilerTarget {
+  const palette = plan.creativeDirection?.colorStrategy?.palette || {
+    primary: plan.brandIdentity?.primaryColor || '#7C5CFF',
+    secondary: '#00D9D9',
+    accent: plan.brandIdentity?.accentColor || '#FF6B3D',
+    background: '#0A0A12',
+    surface: '#151522',
+    textPrimary: '#F5F3FF',
+    textMuted: '#A8A3B8',
+  };
   return {
     planId: plan.planId,
-    schemaVersion: plan.schemaVersion,
-    resolution: { ...plan.resolution },
-    textDirection: plan.textDirection,
-    globalPalette: { ...plan.creativeDirection.colorStrategy.palette },
-    sceneSpecs: plan.scenes.map((scene) => ({
+    schemaVersion: plan.schemaVersion || '1.0.0',
+    resolution: { ...(plan.resolution || { width: 1920, height: 1080, fps: 30 }) },
+    textDirection: plan.textDirection || 'ltr',
+    globalPalette: { ...palette },
+    sceneSpecs: (plan.scenes || []).map((scene) => ({
       sceneId: scene.sceneId,
       sceneNumber: scene.sceneNumber,
       durationSec: scene.durationSec,
-      compositionApproach: scene.layoutDecisions.compositionApproach,
-      spatialZones: scene.layoutDecisions.spatialZones,
+      compositionApproach: scene.layoutDecisions?.compositionApproach || scene.layoutArchetype || 'hero_center',
+      spatialZones: scene.layoutDecisions?.spatialZones || [],
       layering: scene.layeringAndDepth,
       camera: scene.cameraMovement,
       typography: scene.textAndTypography,

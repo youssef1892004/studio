@@ -9,7 +9,7 @@ const distDir = process.env.NEXT_DIST_DIR || '.next';
 const nextConfig = {
   distDir,
   output: 'standalone',
-  serverExternalPackages: ['sharp'],
+  serverExternalPackages: ['sharp', 'ffmpeg-static'],
   reactStrictMode: true,
   // Ensure client chunks resolve from the correct origin/port in dev
   // Use NEXT_PUBLIC_BASE_URL to avoid hardcoded localhost:3000 when dev server chooses another port
@@ -74,10 +74,10 @@ const nextConfig = {
           {
             key: 'Content-Security-Policy',
             value: [
-              "script-src 'self' 'unsafe-eval' 'unsafe-inline' blob:",
+              "script-src 'self' 'unsafe-eval' 'unsafe-inline' blob: https://analytics.muejam.com",
               "worker-src 'self' blob:",
               "media-src 'self' blob: data: https://voicestudio.s3.eu-south-1.wasabisys.com https://*.wasabisys.com https://*.amazonaws.com https://sfxmint.com https://*.sfxmint.com",
-              "connect-src 'self' blob: https://graphql.muejam.com https://*.muejam.com https://*.wasabisys.com https://*.amazonaws.com https://www.googleapis.com https://youtube.googleapis.com wss: ws: https://*.hasura.io https://*.ghaymah.systems https://cloud.umami.is https://us.i.posthog.com https://sfxmint.com https://*.sfxmint.com",
+              "connect-src 'self' blob: https://graphql.muejam.com https://*.muejam.com https://*.wasabisys.com https://*.amazonaws.com https://www.googleapis.com https://youtube.googleapis.com wss: ws: https://*.hasura.io https://*.ghaymah.systems https://cloud.umami.is https://sfxmint.com https://*.sfxmint.com",
               "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
               "font-src 'self' https://fonts.gstatic.com data:",
             ].join('; '),
@@ -112,7 +112,7 @@ const nextConfig = {
           patterns: [
             {
               from: ffmpegStaticPath,
-              to: path.join(__dirname, distDir, 'server/vendor-chunks/'),
+              to: path.join(__dirname, distDir, 'server/bin/'),
             },
           ],
         })

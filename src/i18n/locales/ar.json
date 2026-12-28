@@ -1,18 +1,18 @@
 {
-"nav": {
+  "nav": {
     "projects": "المشاريع",
     "pricing": "الأسعار",
     "contact": "تواصل معنا",
     "myProjects": "مشاريعي",
     "login": "تسجيل الدخول",
-    "signup":"انشاء حساب",
-    "profile":"الصفحة الشخصية"
+    "signup": "انشاء حساب",
+    "profile": "الصفحة الشخصية"
   },
   "auth": {
-    "title":"استوديو معجم",
-    "subTitle":"تحويل أفكارك إلى محتوى حقيقي",
-    "createAccount":"أنشئ حسابك الخاص !",
-    "loginAccount":"مرحبا بعودتك ! ",
+    "title": "استوديو معجم",
+    "subTitle": "تحويل أفكارك إلى محتوى حقيقي",
+    "createAccount": "أنشئ حسابك الخاص !",
+    "loginAccount": "مرحبا بعودتك ! ",
     "common": {
       "email": "البريد الإلكتروني",
       "password": "كلمة المرور",
@@ -97,32 +97,50 @@
         "title": "تايم لاين متعدد المسارات",
         "description": "استوديو شامل لصناعة المحتوى: مونتاج فيديو، دبلجة صوتية، استنساخ أصوات، وتحويل النص إلى كلام بلهجات عربية واقعية. اصنع فيديوهات احترافية في ثوانٍ.",
         "hijriLabel": "هـ",
-        "tags": ["قص وتقسيم", "سحب وإفلات"]
+        "tags": [
+          "قص وتقسيم",
+          "سحب وإفلات"
+        ]
       },
       "2": {
         "title": "انتقالات صوتية",
         "description": "اعمل انتقالات سلسة بين المقاطع الصوتية بسهولة باستخدام أدوات بسيطة وسريعة للتعديل.",
-        "tags": ["تلاشي صوت", "Crossfade"]
+        "tags": [
+          "تلاشي صوت",
+          "Crossfade"
+        ]
       },
       "3": {
         "title": "تدرج الألوان",
         "description": "حسّن كل لقطة بأدوات ألوان سينمائية تعطي فيديوهاتك شكل احترافي ومميز.",
-        "tags": ["LUT Support", "التحكم في النغمة"]
+        "tags": [
+          "LUT Support",
+          "التحكم في النغمة"
+        ]
       },
       "4": {
         "title": "تأثيرات الذكاء الاصطناعي",
         "description": "استخدم تأثيرات ذكية وتحسينات تلقائية لتسريع عملك وإنشاء محتوى بصري أفضل بسهولة.",
-        "tags": ["فلاتر ذكية", "تحسين تلقائي"]
+        "tags": [
+          "فلاتر ذكية",
+          "تحسين تلقائي"
+        ]
       },
       "5": {
         "title": "إدارة المشاهد",
         "description": "نظم شغلك بسهولة مع ترتيب المشاهد والوصول السريع لكل أجزاء مشروعك.",
-        "tags": ["وصول سريع", "تنظيم المحتوى"]
+        "tags": [
+          "وصول سريع",
+          "تنظيم المحتوى"
+        ]
       },
       "6": {
         "title": "تحكم إبداعي",
         "description": "تحكم في كل جزء من المحتوى بأدوات مرنة مصممة للمبدعين اللي عايزين حرية أكتر.",
-        "tags": ["أدوات مرنة", "تعديل دقيق"]
+        "tags": [
+          "أدوات مرنة",
+          "تعديل دقيق"
+        ]
       }
     }
   },
@@ -229,7 +247,6 @@
   },
   "footer": {
     "description": "المنصة المتكاملة لصنّاع الفيديو ورواة القصص.",
-
     "sections": {
       "product": {
         "title": "المنتج",
@@ -240,7 +257,6 @@
           "voice": "استنساخ الصوت"
         }
       },
-
       "solutions": {
         "title": "الحلول",
         "links": {
@@ -248,7 +264,6 @@
           "creators": "لصناع المحتوى"
         }
       },
-
       "company": {
         "title": "الشركة",
         "links": {
@@ -256,7 +271,6 @@
           "contact": "تواصل معنا"
         }
       },
-
       "legal": {
         "title": "القوانين",
         "links": {
@@ -265,14 +279,10 @@
         }
       }
     },
-
     "allRightsReserved": "جميع الحقوق محفوظة.",
     "privacyPolicy": "سياسة الخصوصية",
     "termsOfService": "شروط الاستخدام"
-  },  
-  
-  
-  
+  },
   "profile": {
     "title": "إعدادات حسابك",
     "subtitle": "تحكم في بياناتك الشخصية، الخصوصية، واشتراكاتك من واجهة واحدة متكاملة.",
@@ -294,7 +304,7 @@
     "profileTab": {
       "title": "المعلومات الشخصية",
       "desc": "قم بتحديث صورتك، اسمك، وطرق التواصل الخاصة بك.",
-      "cam":"تغيير",
+      "cam": "تغيير",
       "avatarTitle": "الصورة الشخصية",
       "avatarDesc": "تعبر صورتك عن هويتك في مساحة العمل. يُفضل استخدام صورة مربعة (أقل من 2MB).",
       "browse": "تصفح الملفات",
@@ -344,12 +354,24 @@
     "currencyUSD": "$",
     "perMonth": "/شهر",
     "perYear": "/سنة",
-    "free": { "name": "مجاني" },
-    "test": { "name": "تجربة (5 ج.م)" },
-    "starter": { "name": "Starter" },
-    "creator": { "name": "Creator" },
-    "pro": { "name": "Pro" },
-    "business": { "name": "Business" },
+    "free": {
+      "name": "مجاني"
+    },
+    "test": {
+      "name": "تجربة (5 ج.م)"
+    },
+    "starter": {
+      "name": "Starter"
+    },
+    "creator": {
+      "name": "Creator"
+    },
+    "pro": {
+      "name": "Pro"
+    },
+    "business": {
+      "name": "Business"
+    },
     "cta": {
       "free": "ابدأ مجاناً",
       "test": "ادفع 5 ج.م للتجربة",
@@ -385,17 +407,15 @@
       "whiteLabel": "خيار White Label"
     }
   },
-  "contact" : {
+  "contact": {
     "backHome": "العودة إلى الرئيسية",
     "titlePart1": "تواصل مع",
     "titlePart2": "فريقنا",
     "description": "سواء كان لديك سؤال تقني، اقتراح، أو رغبة في شراكة — نحن هنا للاستماع إليك.",
-
     "emailTitle": "البريد الإلكتروني",
     "emailDesc": "للاستفسارات والدعم الفني",
     "phoneTitle": "الهاتف",
     "phoneDesc": "تواصل مباشر مع الدعم",
-
     "workingHours": "ساعات العمل",
     "workingHoursValue": "9 ص – 5 م",
     "responseTime": "وقت الرد",
@@ -413,7 +433,7 @@
     "teamFolders": "مجلدات الفريق",
     "newFolder": "مجلد جديد",
     "privateFolders": "مجلداتي الخاصة",
-    "privateDesc":"المشاريع في هذه المجلدات متاحة لك فقط.",
+    "privateDesc": "المشاريع في هذه المجلدات متاحة لك فقط.",
     "myProjects": "مشاريعي",
     "sharedWithMe": "مشترك معي",
     "help": "المساعدة والموارد",
@@ -429,11 +449,10 @@
     "searchPlaceholder": "بحث",
     "noProjects": "لا توجد مشاريع",
     "startFirstProject": "ابدأ أول مشروع لك",
-
     "loading": "جاري تحميل المشاريع...",
     "upgrade": "ترقية"
-},
-"creators": {
+  },
+  "creators": {
     "hero": {
       "title": "صانع فيديوهات لمنشئي المحتوى"
     },
@@ -465,5 +484,138 @@
       "desc": "من الفكرة وحتى النشر — كل ما تحتاجه لإنشاء محتوى أفضل بشكل أسرع.",
       "button": "جرّبه مجاناً"
     }
-}
+  },
+  "toolsShell": {
+    "rail": {
+      "home": "الرئيسية",
+      "projects": "المشاريع",
+      "aiTools": "أدوات الذكاء الاصطناعي",
+      "accountCredits": "رصيد الحساب",
+      "accountCreditsHint": "رصيد موحّد لكل الأدوات والمشاريع",
+      "walletUnavailable": "المحفظة غير متاحة",
+      "devLedger": "دفتر تطوير — ليس رصيداً حقيقياً",
+      "legacyShort": "قديم",
+      "soon": "قريباً",
+      "projectContext": "المشروع الحالي:",
+      "creditsUnit": "رصيد",
+      "brandName": "معجم ستوديو",
+      "devTag": "تطوير"
+    },
+    "home": {
+      "title": "ماذا تريد أن تصنع اليوم؟",
+      "subtitle": "ابدأ أي مهمة فوراً بدون الحاجة لإنشاء مشروع. الرصيد يُخصم من حسابك، ويمكنك حفظ أي نتيجة داخل أي مشروع لاحقاً.",
+      "promptPlaceholder": "صف ما تريد إنشاءه (مثال: اكتب سكربت إعلاني قصير أو اصنع فيديو ديمو لمنصتي)...",
+      "promptSubmit": "ابدأ",
+      "promptStartsJobNote": "يبدأ هذا الإجراء وظيفة مباشرة في الأداة المناسبة ولا ينشئ مشروعاً بصمت.",
+      "promptPickerTitle": "اختر الأداة المناسبة لطلبك",
+      "promptPickerClose": "إغلاق",
+      "promptEmptyError": "اكتب وصفاً مختصراً لما تريد إنشاءه أولاً.",
+      "toolsGridTitle": "كل الأدوات",
+      "liveBadge": "جاهزة",
+      "soonBadge": "قريباً",
+      "legacyRunner": "مشغّل قديم",
+      "estimatedCredits": "تقديراً: {{credits}} رصيد",
+      "recentJobsTitle": "آخر المهام",
+      "recentJobsEmpty": "لا توجد مهام بعد. ابدأ بكتابة فكرتك بالأعلى أو اختر أي أداة.",
+      "recentJobsSignIn": "سجّل الدخول لعرض سجل مهامك الأخيرة.",
+      "recentProjectsTitle": "المشاريع الأخيرة",
+      "recentProjectsEmpty": "لا توجد مشاريع بعد.",
+      "viewAllProjects": "عرض كل المشاريع",
+      "openProject": "فتح",
+      "signInForProjects": "سجّل الدخول لعرض مشاريعك وإدارتها.",
+      "signInCta": "تسجيل الدخول",
+      "statusQueued": "قيد الانتظار",
+      "statusRunning": "جارٍ التنفيذ",
+      "statusCompleted": "مكتملة",
+      "statusFailed": "فشلت"
+    },
+    "projects": {
+      "title": "المشاريع",
+      "subtitle": "المشروع هو وجهة لتنظيم نتائج الأدوات داخل مجلدات خاصة أو مجلدات فريق.",
+      "createButton": "مشروع جديد",
+      "createTitle": "إنشاء مشروع جديد",
+      "createNameLabel": "اسم المشروع",
+      "createNamePlaceholder": "مثال: حملة إطلاق المنتج",
+      "createSubmit": "إنشاء",
+      "createCancel": "إلغاء",
+      "createNameRequired": "يرجى إدخال اسم المشروع.",
+      "createFailed": "تعذّر إنشاء المشروع. حاول مرة أخرى.",
+      "allProjects": "كل المشاريع",
+      "sharedWithMe": "مشارَكة معي",
+      "privateFolders": "مجلدات خاصة",
+      "teamFolders": "مجلدات الفريق",
+      "unfiled": "بدون مجلد",
+      "newFolder": "مجلد جديد",
+      "folderNamePlaceholder": "اسم المجلد...",
+      "folderScopePrivate": "خاص",
+      "folderScopeTeam": "فريق",
+      "folderCreate": "إضافة مجلد",
+      "folderCreateFailed": "تعذّر إنشاء المجلد.",
+      "folderAssignLabel": "المجلد",
+      "folderAssignFailed": "تعذّر تحديث المجلد.",
+      "noFolder": "بدون مجلد",
+      "emptyAll": "لا توجد مشاريع بعد. أنشئ أول مشروع باسمه فقط.",
+      "emptyShared": "لا توجد مشاريع مشارَكة معك حالياً.",
+      "emptyFolder": "هذا المجلد فارغ حالياً.",
+      "openDetail": "فتح المشروع",
+      "openEditor": "فتح في المحرر",
+      "signInPrompt": "سجّل الدخول لعرض مشاريعك ومجلداتك.",
+      "signInCta": "تسجيل الدخول",
+      "loading": "جارٍ التحميل...",
+      "itemsUnit": "عنصر",
+      "quota": {
+        "usage": "المشاريع: {{used}} / {{cap}}",
+        "unlimited": "خطة {{plan}} · مشاريع غير محدودة",
+        "reached": "وصلت إلى حد الخطة الحالية ({{cap}} مشاريع على باقة {{plan}}). الترقية إلى باقة {{nextPlan}} ترفع الحد إلى {{nextCap}}.",
+        "reachedUnlimited": "وصلت إلى حد الخطة الحالية ({{cap}} مشاريع على باقة {{plan}}). الترقية إلى باقة {{nextPlan}} تمنحك مشاريع غير محدودة.",
+        "upgradeAction": "الترقية إلى {{nextPlan}}",
+        "slotsAvailable": "متاح {{remaining}} مشروع على باقة {{plan}}"
+      },
+      "detail": {
+        "backToProjects": "العودة للمشاريع",
+        "openInEditor": "فتح في المحرر",
+        "addedJobsTitle": "النتائج المضافة من الأدوات",
+        "addedJobsEmpty": "لم تُضف نتائج لهذا المشروع بعد. شغّل أي أداة ثم اختر «إضافة إلى المشروع الحالي».",
+        "openSourceJob": "فتح الوظيفة المصدر",
+        "folderLabel": "المجلد:",
+        "startToolCta": "بدء أداة جديدة",
+        "notFound": "المشروع غير موجود أو لا تملك صلاحية الوصول إليه.",
+        "loadError": "تعذّر تحميل بيانات المشروع."
+      },
+      "open": "فتح",
+      "openInEditor": "فتح في المحرر",
+      "cardMenu": "خيارات المشروع",
+      "moveToFolder": "نقل إلى مجلد",
+      "firstRunSentence": "المشروع يجمع نتائج الأدوات من سكربتات وفيديوهات ولقطات في مكان واحد منظم.",
+      "firstRunCta": "إنشاء أول مشروع",
+      "itemCountZero": "لا عناصر بعد",
+      "itemCountOne": "عنصر واحد",
+      "itemCountTwo": "عنصران",
+      "itemCountMany": "{{count}} عناصر",
+      "itemCountOther": "{{count}} عنصراً",
+      "upgradeSheetTitle": "ترقية الخطة لإضافة مشاريع جديدة",
+      "upgradeSheetClose": "إغلاق",
+      "upgradeSheetPrice": "{{egp}} ج.م / شهرياً",
+      "upgradeSheetBody": "وصلت إلى حد الخطة الحالية ({{cap}} مشاريع على الباقة {{plan}}). الترقية إلى باقة {{nextPlan}} ترفع الحد إلى {{nextCap}} مشروعاً بتكلفة {{price}}.",
+      "upgradeSheetBodyUnlimited": "وصلت إلى حد الخطة الحالية ({{cap}} مشاريع على الباقة {{plan}}). الترقية إلى باقة {{nextPlan}} تمنحك مشاريع غير محدودة بتكلفة {{price}}.",
+      "upgradeSheetUseTools": "متابعة استخدام الأدوات مباشرةً",
+      "upgradeSheetCta": "عرض خطة {{nextPlan}}",
+      "noToolsYet": "بدون أدوات بعد",
+      "moreTools": "+{{count}}"
+    },
+    "banners": {
+      "devLedgerWarning": "تحذير: وضع دفتر التطوير مفعّل — الأرصدة هنا محلية للتطوير فقط وليست رصيد الحساب الحقيقي.",
+      "legacyRunnerNotice": "هذه الصفحة تعيد تغليف مساحة VoiceLedDemoWorkspace مباشرة وليست مربوطة بعقد الوظائف رباعي الخطوات بعد.",
+      "toolNotFoundTitle": "أداة غير موجودة",
+      "toolNotFoundBody": "المعرّف \"{{toolId}}\" غير مسجّل في قائمة الأدوات."
+    },
+    "plans": {
+      "free": "المجانية",
+      "test": "التجريبية",
+      "starter": "المبتدئ",
+      "creator": "صنّاع المحتوى",
+      "pro": "الاحترافية",
+      "business": "الأعمال"
+    }
+  }
 }

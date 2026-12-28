@@ -202,7 +202,20 @@ export async function POST(req: NextRequest) {
         imageHeight: analysis.imageHeight,
         hasTransparency: analysis.hasTransparency,
         composition: analysis.composition,
+        regions: analysis.regions,
+        primaryRegion: analysis.primaryRegion,
+        suggestedFocusRegion: analysis.suggestedFocusRegion,
+        readability: analysis.readability,
         confidence: analysis.confidence,
+      };
+
+      const usageTelemetry = {
+        provider: 'deepinfra' as const,
+        model: analysis.modelUsed || 'google/gemma-4-31B-it',
+        promptTokens: stats.promptTokens,
+        completionTokens: stats.completionTokens,
+        totalTokens: stats.totalTokens,
+        costUsd: calculateVisionCostUsd(stats.promptTokens, stats.completionTokens),
       };
 
       if (cleanProjectId) {
@@ -220,6 +233,7 @@ export async function POST(req: NextRequest) {
         cached: false,
         analysis,
         assetVisionAnalysis,
+        usage: usageTelemetry,
       };
     };
 

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useMemo, useState } from 'react';
 import { CanonicalLayer, EvaluatedVisualLayer, DEFAULT_PLAYBACK_SYNC_OPTIONS } from '@/lib/composition';
 import { getBufferedAssetUrl } from '@/components/studio/hooks/useAssetBuffer';
 import { isActualMediaUrl } from '@/lib/media-streaming';
+import { applyMediaGainBoost } from '@/lib/audio/media-gain-boost';
 
 export interface VideoLayerRendererProps {
   readonly layer: CanonicalLayer;
@@ -129,7 +130,7 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
     layer.durationFrames,
   ]);
 
-  const volume = Math.max(0, Math.min(1, baseVolume * fadeMultiplier));
+  const volume = Math.max(0, Math.min(3, baseVolume * fadeMultiplier));
 
   const filterStyle = useMemo(() => {
     const parts: string[] = [];
@@ -260,13 +261,11 @@ export const VideoLayerRenderer: React.FC<VideoLayerRendererProps> = ({
       video.style.objectFit = objectFitValue as string;
     }
 
-    // Sync Audio Volume & Mute State
+    // Sync Audio Volume (supports up to 300% Web Audio boost) & Mute State
     if (video.muted !== isMuted) {
       video.muted = isMuted;
     }
-    if (Math.abs(video.volume - volume) > 0.01) {
-      video.volume = volume;
-    }
+    applyMediaGainBoost(video, isMuted ? 0 : volume);
 
     const applySeek = () => {
       if (seekGenRef.current !== currentGen) return;

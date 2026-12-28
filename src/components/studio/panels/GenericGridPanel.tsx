@@ -28,6 +28,10 @@ import {
   isUuidLikeFilename,
 } from "./MediaPreviewModal";
 import { resolvePlayableMediaUrl } from "@/components/studio/preview/VideoLayerRenderer";
+import {
+  listLocalMediaByProject,
+  LOCAL_MEDIA_UPDATED_EVENT,
+} from "@/lib/local-media-store";
 import type { TimelineItem, StudioBlock } from "@/lib/types";
 import { useProjectAssetIntelligence } from "@/lib/director/asset-intelligence-manager";
 
@@ -46,6 +50,8 @@ export interface GridAssetItem {
   voiceName?: string;
   generationId?: string;
   isLegacyBlock?: boolean;
+  localMediaId?: string;
+  storageMode?: "local" | "cloud";
 }
 
 interface GenericGridPanelProps {
@@ -67,6 +73,8 @@ interface GenericGridPanelProps {
     type: string;
     assetId?: string;
     generationId?: string;
+    localMediaId?: string;
+    storageMode?: "local" | "cloud";
   }) => void;
   onAddVoice?: (assetData: {
     assetId: string;
@@ -129,6 +137,8 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({
 }) => {
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
   const [dbItems, setDbItems] = useState<GridAssetItem[]>([]);
+  const [localItems, setLocalItems] = useState<GridAssetItem[]>([]);
+  const [isLoadingAssets, setIsLoadingAssets] = useState(false);
   const [s3Base, setS3Base] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState("");
   const [previewAsset, setPreviewAsset] = useState<GridAssetItem | null>(null);
@@ -160,8 +170,41 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({
     [s3Base],
   );
 
+  const fetchLocalAssets = useCallback(async () => {
+    const pid = effectiveProjectId || "temp";
+    try {
+      const items = await listLocalMediaByProject(pid);
+      const mapped: GridAssetItem[] = items.map((item) => {
+        const mime = (item.type || "").toLowerCase();
+        const type: GridAssetItem["type"] = mime.startsWith("video")
+          ? "video"
+          : mime.startsWith("audio")
+            ? "audio"
+            : "image";
+        return {
+          id: item.id,
+          name: item.name,
+          type,
+          url: item.localUrl,
+          localUrl: item.localUrl,
+          rawKey: item.localUrl,
+          size: item.size,
+          width: item.width,
+          height: item.height,
+          duration: item.duration,
+          localMediaId: item.id,
+          storageMode: "local",
+        };
+      });
+      setLocalItems(mapped);
+    } catch (e) {
+      console.error("Failed to fetch local assets in GenericGridPanel", e);
+    }
+  }, [effectiveProjectId]);
+
   const fetchAssets = useCallback(async () => {
     if (!effectiveProjectId) return;
+    setIsLoadingAssets(true);
     try {
       const { executeGraphQL: execGql, GET_ASSETS } = await import(
         "../../../lib/graphql"
@@ -216,6 +259,7 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({
               width: remembered?.width,
               height: remembered?.height,
               duration: remembered?.duration,
+              storageMode: "cloud" as const,
             };
           },
         ).filter((item: GridAssetItem) => Boolean(item.url));
@@ -223,17 +267,26 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({
       }
     } catch (e) {
       console.error("Failed to fetch assets in GenericGridPanel", e);
+    } finally {
+      setIsLoadingAssets(false);
     }
   }, [effectiveProjectId, resolveFullUrl]);
 
   useEffect(() => {
     fetchAssets();
-    const handleRefresh = () => fetchAssets();
+    fetchLocalAssets();
+    const handleRefresh = () => {
+      fetchAssets();
+      fetchLocalAssets();
+    };
+    const handleLocalRefresh = () => fetchLocalAssets();
     window.addEventListener("project-assets-updated", handleRefresh);
+    window.addEventListener(LOCAL_MEDIA_UPDATED_EVENT, handleLocalRefresh);
     return () => {
       window.removeEventListener("project-assets-updated", handleRefresh);
+      window.removeEventListener(LOCAL_MEDIA_UPDATED_EVENT, handleLocalRefresh);
     };
-  }, [fetchAssets]);
+  }, [fetchAssets, fetchLocalAssets]);
 
   // Also include fallback project.image_url items if not already in dbItems
   const fallbackProjectItems = useMemo<GridAssetItem[]>(() => {
@@ -307,9 +360,9 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({
     return results;
   }, [cards, project?.blocks, resolveFullUrl]);
 
-  // Merge deduplicated standard assets
+  // Merge deduplicated standard assets (local IndexedDB + DB + fallback + initial)
   const allStandardAssets = useMemo<GridAssetItem[]>(() => {
-    const combined = [...initialItems, ...dbItems, ...fallbackProjectItems];
+    const combined = [...localItems, ...initialItems, ...dbItems, ...fallbackProjectItems];
     const uniqueByUrl = new Map<string, GridAssetItem>();
     for (const item of combined) {
       const key = item.url || item.id;
@@ -319,7 +372,7 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({
       }
     }
     return Array.from(uniqueByUrl.values());
-  }, [initialItems, dbItems, fallbackProjectItems]);
+  }, [localItems, initialItems, dbItems, fallbackProjectItems]);
 
   // Automatic Vision Intelligence Backfill for Project Images in Assets Library
   useEffect(() => {
@@ -527,7 +580,7 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({
     if (type === "video") return "text-blue-400";
     if (type === "image") return "text-emerald-400";
     if (type === "audio") return "text-amber-400";
-    return "text-purple-400";
+    return "text-sky-400";
   };
 
   const acceptByActiveFolder =
@@ -667,6 +720,14 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({
           </div>
 
           {displayedAssets.length === 0 ? (
+            isLoadingAssets ? (
+              <div className="flex flex-col items-center justify-center py-14 text-white/55 text-center border border-white/[0.06] rounded-2xl p-6">
+                <Loader2 className="w-7 h-7 mb-2.5 animate-spin text-[#00B4D8]" />
+                <p className="text-xs font-medium text-white/70">
+                  جاري تحميل الأصول...
+                </p>
+              </div>
+            ) : (
             <div className="flex flex-col items-center justify-center py-14 text-white/35 text-center border border-dashed border-white/[0.07] rounded-2xl p-6">
               <Folder className="w-11 h-11 mb-3 opacity-25" />
               <p className="text-sm font-medium text-white/60">
@@ -684,6 +745,7 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({
                 </button>
               )}
             </div>
+            )
           ) : (
             <div className="grid grid-cols-2 gap-3.5 pb-16">
               {displayedAssets.map((item, i) => {
@@ -743,9 +805,9 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({
                     ) : item.type === "video" && item.url ? (
                       <GridVideoThumbnail url={item.url} name={item.name} />
                     ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center p-3 text-center gap-2 bg-gradient-to-br from-purple-500/10 via-studio-bg to-blue-500/10">
+                      <div className="w-full h-full flex flex-col items-center justify-center p-3 text-center gap-2 bg-gradient-to-br from-sky-500/10 via-studio-bg to-blue-500/10">
                         {item.type === "voice" ? (
-                          <Mic className="w-8 h-8 text-purple-400/80" />
+                          <Mic className="w-8 h-8 text-sky-400/80" />
                         ) : (
                           <Music className="w-8 h-8 text-amber-400/80" />
                         )}
@@ -753,7 +815,7 @@ const GenericGridPanel: React.FC<GenericGridPanelProps> = ({
                           {item.text || item.name}
                         </span>
                         {item.duration && item.duration > 0 && (
-                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-black/40 text-purple-300">
+                          <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-black/40 text-sky-300">
                             {Math.round(item.duration * 10) / 10}s
                           </span>
                         )}

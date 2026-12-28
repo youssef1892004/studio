@@ -43,7 +43,17 @@ export type EasingType =
   | 'easeOutCubic'
   | 'easeInOutCubic'
   | 'easeOutBack'
-  | 'easeOutElastic';
+  | 'easeOutElastic'
+  | 'easeOutExpo'
+  | 'easeInOutExpo'
+  | 'easeOutQuint'
+  | 'spring';
+
+export interface SpringConfig {
+  stiffness: number;
+  damping: number;
+  mass?: number;
+}
 
 /**
  * Explicit coordinate space contract for Motion Graphics geometry:
@@ -102,7 +112,53 @@ export type MotionAnimationPreset =
   | 'text_highlight_sweep'
   | 'pan_zoom_in'
   | 'pan_zoom_out'
-  | 'pan_left_to_right';
+  | 'pan_left_to_right'
+  // Creative Brain Phase 4 Motion Director Presets
+  | 'typewriter_reveal'
+  | 'glitch_out'
+  | 'glitch_jitter'
+  | 'strobe_flash'
+  | 'scanline_sweep'
+  | 'breathing_glow'
+  | 'glow_expand'
+  | 'pop_out'
+  | 'zoom_out'
+  | 'wipe_out';
+
+export type SupportedProceduralFxKind =
+  | 'server_rack_lights'
+  | 'data_streams'
+  | 'particle_field'
+  | 'energy_storm_transform'
+  | 'network_expansion'
+  | 'volumetric_light_rays'
+  | 'heat_stress_pulse'
+  | 'logo_reveal_stage'
+  | 'kinetic_underline_sweep';
+
+export interface MotionCompatibilityWarning {
+  code:
+    | 'UNSUPPORTED_PROCEDURAL_FX'
+    | 'UNSUPPORTED_ANIMATION_PRESET'
+    | 'UNSUPPORTED_ELEMENT_TYPE';
+  elementId: string;
+  detail: string;
+  message: string;
+}
+
+export interface EvaluatedCameraLayerTransform {
+  scale: number;
+  txPx: number;
+  tyPx: number;
+  rotateDeg: number;
+  rotateXDeg: number;
+  rotateYDeg: number;
+  perspectivePx: number;
+  originX: number;
+  originY: number;
+  depthWeight: number;
+  effectiveDepth: number;
+}
 
 export type TransitionPatternId =
   | 'cross_dissolve'
@@ -252,6 +308,8 @@ export interface MotionAnimation {
     targetWidth?: number;
     targetHeight?: number;
     highlightWords?: string[];
+    initialOpacity?: number;
+    springConfig?: SpringConfig;
   };
 }
 
@@ -268,12 +326,39 @@ export interface MotionKeyframe {
     scale?: number;
     scaleX?: number;
     scaleY?: number;
+    scaleMultiplier?: number;
     rotation?: number;
     opacity?: number;
+    opacityMultiplier?: number;
     borderRadius?: number;
   };
   easing?: EasingType;
   timeSpace?: 'scene' | 'local';
+  composeMode?: 'override' | 'delta';
+}
+
+export type EditOwnership = 'ai_draft' | 'hybrid' | 'user';
+
+export interface PendingAiFieldSuggestion {
+  value: unknown;
+  aiSourceRevision: number;
+  updatedAt: string;
+  reason?: string;
+}
+
+export interface UserEditProtectionMetadata {
+  ownership?: EditOwnership;
+  generationSessionId?: string;
+  aiSourceRevision?: number;
+  userModifiedFields?: string[];
+  pendingAiSuggestions?: Record<string, PendingAiFieldSuggestion>;
+}
+
+export interface MotionGraphicsDocumentMetadata {
+  generationSessionId?: string;
+  aiSourceRevision?: number;
+  userDeletedElementIds?: string[];
+  [key: string]: any;
 }
 
 export interface MotionElement {
@@ -282,6 +367,14 @@ export interface MotionElement {
   type: MotionElementType;
   groupId?: 'background' | 'media' | 'typography' | 'diagram' | 'transitions' | string;
   groupName?: string;
+  parentId?: string;
+  motionGroup?: {
+    id: string;
+    staggerIndex?: number;
+    staggerDelaySec?: number;
+    inheritTransform?: boolean;
+  };
+  springConfig?: SpringConfig;
   x: number; // Position in design pixels (0..width) or percentage [0-100] per coordinateSpace
   y: number; // Position in design pixels (0..height) or percentage [0-100] per coordinateSpace
   width: number; // Size in design pixels or percentage [0-100] per coordinateSpace
@@ -351,6 +444,9 @@ export interface MotionElement {
   counterSuffix?: string;
   counterDecimals?: number;
   progressPercent?: number;
+  progressDelaySec?: number;
+  progressDurationSec?: number;
+  progressEasing?: EasingType;
 
   // Media / Replaceable Slot
   mediaUrl?: string;
@@ -404,6 +500,13 @@ export interface MotionElement {
       [key: string]: any;
     };
   };
+
+  // User-edit protection & live AI streaming ownership tracking
+  ownership?: EditOwnership;
+  generationSessionId?: string;
+  aiSourceRevision?: number;
+  userModifiedFields?: string[];
+  pendingAiSuggestions?: Record<string, PendingAiFieldSuggestion>;
 }
 
 export interface MotionStyleTokens {
@@ -452,7 +555,7 @@ export interface MotionGraphicsBaseline {
   backgroundColor?: string;
   backgroundGradient?: string;
   backgroundMediaUrl?: string;
-  backgroundType?: 'solid' | 'gradient' | 'image';
+  backgroundType?: 'solid' | 'gradient' | 'image' | 'transparent';
   backgroundAnimation?: 'none' | 'subtle-zoom' | 'pan-left' | 'pan-right' | 'pulse';
   backgroundMediaFit?: 'cover' | 'contain';
   duration?: number;
@@ -473,7 +576,7 @@ export interface MotionGraphicsDocument {
   backgroundMediaUrl?: string;
   backgroundMediaFit?: 'cover' | 'contain';
   backgroundAnimation?: 'none' | 'subtle-zoom' | 'pan-left' | 'pan-right' | 'pulse';
-  backgroundType?: 'solid' | 'gradient' | 'image';
+  backgroundType?: 'solid' | 'gradient' | 'image' | 'transparent';
   styleTokens?: MotionStyleTokens;
   artDirection?: MotionArtDirection;
   layoutId?: CompositionLayoutId;
@@ -484,7 +587,7 @@ export interface MotionGraphicsDocument {
   compiledHtml?: string;
   compiledCss?: string;
   compiledJs?: string;
-  metadata?: Record<string, any>;
+  metadata?: MotionGraphicsDocumentMetadata;
   baseline?: MotionGraphicsBaseline;
 }
 
@@ -497,17 +600,28 @@ export interface EvaluatedElementState {
   height: number;
   borderRadius?: number;
   scale: number;
+  scaleX?: number;
+  scaleY?: number;
   rotation: number;
   opacity: number;
   displayValue: string | number;
   progress: number;
+  localTime?: number;
+  elementDuration?: number;
+  showTypewriterCursor?: boolean;
   clipRect?: { x: number; y: number; width: number; height: number };
   highlightProgress?: number;
   panZoomScale?: number;
   panZoomOffsetX?: number;
   panZoomOffsetY?: number;
   wipeProgress?: number;
-  wipeDirection?: 'left' | 'right' | 'up' | 'down';
+  wipeDirection?: 'left' | 'right' | 'up' | 'down' | 'center_x' | 'wipe_out_left';
+  wordRevealProgress?: number;
+  lineMaskProgress?: number;
+  activeWordIndex?: number;
+  parentId?: string;
+  cameraTransform?: EvaluatedCameraLayerTransform;
+  compatibilityWarnings?: MotionCompatibilityWarning[];
   isLocked?: boolean;
   hidden?: boolean;
 }

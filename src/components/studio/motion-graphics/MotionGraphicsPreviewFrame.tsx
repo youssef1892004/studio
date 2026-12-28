@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MotionGraphicsDocument } from '@/lib/motion-graphics/types';
 import { DeterministicMotionGraphicsCanvasRenderer } from '@/lib/motion-graphics/canvas-renderer';
+import { ensureMotionDocumentFontsLoaded } from '@/lib/motion-graphics/font-preflight';
 
 export interface MotionGraphicsPreviewFrameProps {
   document: MotionGraphicsDocument;
@@ -36,6 +37,7 @@ export const MotionGraphicsPreviewFrame: React.FC<MotionGraphicsPreviewFrameProp
     h: height || 0,
   });
   const [imageLoadVersion, setImageLoadVersion] = useState<number>(0);
+  const [fontLoadVersion, setFontLoadVersion] = useState<number>(0);
 
   // Preload scene images into domImageCache so paused previews repaint immediately on decode
   useEffect(() => {
@@ -43,6 +45,20 @@ export const MotionGraphicsPreviewFrame: React.FC<MotionGraphicsPreviewFrameProp
       doc,
       () => setImageLoadVersion((v) => v + 1)
     );
+  }, [doc]);
+
+  // Preload referenced fonts and trigger a clean redraw once loaded
+  useEffect(() => {
+    let cancelled = false;
+    if (!doc) return;
+    ensureMotionDocumentFontsLoaded(doc).then(() => {
+      if (!cancelled) {
+        setFontLoadVersion((v) => v + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [doc]);
 
   // Observe container size when width/height are not explicitly provided
@@ -123,7 +139,7 @@ export const MotionGraphicsPreviewFrame: React.FC<MotionGraphicsPreviewFrameProp
 
     animId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(animId);
-  }, [doc, currentTime, isPlaying, externalClock, playbackRate, targetW, targetH, imageLoadVersion]);
+  }, [doc, currentTime, isPlaying, externalClock, playbackRate, targetW, targetH, imageLoadVersion, fontLoadVersion]);
 
   if (!doc) return null;
 

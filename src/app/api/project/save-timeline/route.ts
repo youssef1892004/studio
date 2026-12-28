@@ -39,6 +39,7 @@ export async function POST(request: NextRequest) {
             expectedRevision: parsedExpectedRevision,
             timelineBlocks: blocksJson,
             aiMetadataDelta: safeAiDelta,
+            omitBlocksOnSave: true,
         });
 
         if (result.status === 'not_found') {
@@ -66,7 +67,6 @@ export async function POST(request: NextRequest) {
                 message: 'Timeline saved successfully',
                 projectId,
                 revision: result.revision,
-                aiMetadata: result.blocksJson?.aiMetadata,
             },
             { status: 200 }
         );

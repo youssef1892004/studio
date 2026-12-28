@@ -27,6 +27,7 @@ export interface DeterministicPreviewRendererProps {
     readonly padding?: string;
     readonly safeZone?: string;
   };
+  readonly globalFilter?: string;
   readonly activeId?: string | null;
   readonly onSelectLayer?: (layerId: string) => void;
   readonly onTransformUpdate?: (newTransform: any) => void;
@@ -60,6 +61,7 @@ export const DeterministicPreviewRenderer: React.FC<DeterministicPreviewRenderer
   onPresetChange,
   aspectRatio = 16 / 9,
   canvasSettings,
+  globalFilter,
   activeId,
   onSelectLayer,
   onTransformUpdate,
@@ -76,8 +78,13 @@ export const DeterministicPreviewRenderer: React.FC<DeterministicPreviewRenderer
   onUpdateMotionElement,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  // Safe zone — prefer lifted prop, fall back to canvasSettings
+  // Safe zone — prefer lifted prop, sync with canvasSettings.safeZone updates
   const [internalSafeZone, setInternalSafeZone] = useState<string>(canvasSettings?.safeZone || 'none');
+  useEffect(() => {
+    if (canvasSettings?.safeZone !== undefined) {
+      setInternalSafeZone(canvasSettings.safeZone || 'none');
+    }
+  }, [canvasSettings?.safeZone]);
   const activeSafeZone = activeSafeZoneProp ?? internalSafeZone;
   const setActiveSafeZone = onSafeZoneChangeProp ?? setInternalSafeZone;
 
@@ -167,7 +174,7 @@ export const DeterministicPreviewRenderer: React.FC<DeterministicPreviewRenderer
   return (
     <div
       ref={containerRef}
-      className="relative w-full h-full flex flex-col items-center justify-center bg-[#03131F] overflow-hidden select-none"
+      className="relative w-full h-full flex flex-col items-center justify-center bg-[#07090d] overflow-hidden select-none"
       onClick={() => onSelectLayer?.('')}
     >
       {/* Media Buffering Feedback Indicator */}
@@ -194,6 +201,7 @@ export const DeterministicPreviewRenderer: React.FC<DeterministicPreviewRenderer
           onTransformCommit={onTransformUpdate}
           onTransformChange={onTransformUpdate}
           activeSafeZone={activeSafeZone}
+          globalFilter={globalFilter}
           selectedMotionElementId={selectedMotionElementId}
           onSelectMotionElement={onSelectMotionElement}
           onUpdateMotionElement={onUpdateMotionElement}

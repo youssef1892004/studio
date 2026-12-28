@@ -16,6 +16,11 @@ import type {
   CreationProductionJobType,
   ProjectAIMetadata,
 } from '@/lib/types';
+import {
+  appendSessionEventBuffered,
+  type CreationSessionEvent,
+  type CreationSessionEventInput,
+} from '@/lib/creation-chat/session-events';
 import { structureTimelineData } from '@/lib/timeline-adapters';
 import { hasuraPost } from '@/server/hasura-http';
 import {
@@ -85,7 +90,7 @@ export async function runSql(sql: string, readOnly = false): Promise<{ columns: 
     throw new Error('HASURA_ADMIN_SECRET is missing on server; PostgreSQL job persistence unavailable.');
   }
 
-  const res = await hasuraPost(
+  let res = await hasuraPost(
     queryUrl,
     {
       type: 'run_sql',
@@ -100,6 +105,25 @@ export async function runSql(sql: string, readOnly = false): Promise<{ columns: 
     },
     { connectTimeoutsMs: [2000, 3500, 6000], requestTimeoutMs: 20_000 }
   );
+
+  if (!res.ok && res.status >= 502 && res.status <= 504) {
+    await new Promise((r) => setTimeout(r, 600));
+    res = await hasuraPost(
+      queryUrl,
+      {
+        type: 'run_sql',
+        args: {
+          source: 'default',
+          sql,
+          read_only: readOnly,
+        },
+      },
+      {
+        'x-hasura-admin-secret': adminSecret,
+      },
+      { connectTimeoutsMs: [2000, 3500, 6000], requestTimeoutMs: 20_000 }
+    );
+  }
 
   if (!res.ok) {
     throw new Error(`Hasura SQL failed (${res.status}): ${res.text.slice(0, 400)}`);
@@ -302,8 +326,17 @@ export async function listCreationJobsForProject(
     ORDER BY created_at DESC
     LIMIT ${safeLimit};
   `;
-  const res = await runSql(sql, true);
-  return res.rows.map((r) => mapRowToJobRecord(res.columns, r));
+  try {
+    const res = await runSql(sql, true);
+    return res.rows.map((r) => mapRowToJobRecord(res.columns, r));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('unexpected NULL detoast result')) {
+      // OrioleDB/CuminDB can throw a transient detoast error on JSONB predicates over historical rows.
+      return [];
+    }
+    throw err;
+  }
 }
 
 export async function listStudioDirectorJobsForProject(
@@ -319,8 +352,17 @@ export async function listStudioDirectorJobsForProject(
     ORDER BY created_at DESC
     LIMIT ${safeLimit};
   `;
-  const res = await runSql(sql, true);
-  return res.rows.map((r) => mapRowToJobRecord(res.columns, r));
+  try {
+    const res = await runSql(sql, true);
+    return res.rows.map((r) => mapRowToJobRecord(res.columns, r));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('unexpected NULL detoast result')) {
+      // OrioleDB/CuminDB can throw a transient detoast error on JSONB predicates over historical rows.
+      return [];
+    }
+    throw err;
+  }
 }
 
 /**
@@ -431,12 +473,15 @@ export async function claimNextCreationJob(
     WITH candidate AS (
       SELECT id, status
       FROM "Voice_Studio"."creation_production_jobs"
-      WHERE status = 'queued'
-         OR (
-           status = 'running'
-           AND (worker_lease IS NULL OR worker_lease < NOW())
-           AND retry_count < ${MAX_AUTO_CRASH_RECOVERIES}
-         )
+      WHERE COALESCE(checkpoint_json->>'sessionState', 'active') <> 'paused'
+        AND (
+          status = 'queued'
+          OR (
+            status = 'running'
+            AND (worker_lease IS NULL OR worker_lease < NOW())
+            AND retry_count < ${MAX_AUTO_CRASH_RECOVERIES}
+          )
+        )
       ORDER BY created_at ASC
       FOR UPDATE SKIP LOCKED
       LIMIT 1
@@ -508,6 +553,7 @@ export async function claimSpecificCreationJob(
            started_at = COALESCE(started_at, NOW()),
            updated_at = NOW()
      WHERE id = ${sqlUuidExpr(jobId)}
+       AND COALESCE(checkpoint_json->>'sessionState', 'active') <> 'paused'
        AND (
          status = 'queued'
          OR (
@@ -576,7 +622,11 @@ export async function updateCreationJobProgress(
     setClauses.push(`steps_json = ${sqlJsonbExpr(patch.steps)}`);
   }
   if (patch.checkpoint !== undefined) {
-    setClauses.push(`checkpoint_json = ${sqlJsonbExpr(patch.checkpoint)}`);
+    if (patch.checkpoint && !creationJobsSqlOverride) {
+      setClauses.push(`checkpoint_json = COALESCE(checkpoint_json, '{}'::jsonb) || ${sqlJsonbExpr(patch.checkpoint)}`);
+    } else {
+      setClauses.push(`checkpoint_json = ${sqlJsonbExpr(patch.checkpoint)}`);
+    }
   }
   if (patch.resultSummary !== undefined) {
     setClauses.push(`result_summary = ${sqlJsonbExpr(patch.resultSummary)}`);
@@ -728,8 +778,17 @@ export async function listCreationJobsNeedingBillingReconciliation(
     ORDER BY updated_at ASC
     LIMIT ${safeLimit};
   `;
-  const res = await runSql(sql, true);
-  return res.rows.map((r) => mapRowToJobRecord(res.columns, r));
+  try {
+    const res = await runSql(sql, true);
+    return res.rows.map((r) => mapRowToJobRecord(res.columns, r));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('unexpected NULL detoast result')) {
+      // OrioleDB/CuminDB can throw a transient detoast error on JSONB predicates over historical rows.
+      return [];
+    }
+    throw err;
+  }
 }
 
 export async function requestCreationJobCancellation(jobId: string): Promise<CreationProductionJobRecord | null> {
@@ -792,6 +851,414 @@ export async function isCreationJobCancellationRequested(jobId: string): Promise
   if (res.rows.length === 0) return false;
   const status = String(res.rows[0][0] || '');
   return status === 'cancel_requested' || status === 'cancelled';
+}
+
+export async function isCreationJobPauseRequested(jobId: string): Promise<boolean> {
+  const job = await getCreationJobById(jobId);
+  if (!job) return false;
+  const s = job.checkpoint?.sessionState;
+  return s === 'pause_requested' || s === 'paused' || Boolean(job.checkpoint?.pauseRequested);
+}
+
+// Per-job in-process mutex serializing session event appends & checkpoint state transitions
+const jobCheckpointSerialQueues = new Map<string, Promise<unknown>>();
+
+function runSerializedForJob<T>(jobId: string, op: () => Promise<T>): Promise<T> {
+  const prev = jobCheckpointSerialQueues.get(jobId) || Promise.resolve();
+  const next = prev.then(op, op);
+  const tail = next.then(
+    () => undefined,
+    () => undefined
+  );
+  jobCheckpointSerialQueues.set(jobId, tail);
+  tail.finally(() => {
+    if (jobCheckpointSerialQueues.get(jobId) === tail) {
+      jobCheckpointSerialQueues.delete(jobId);
+    }
+  });
+  return next;
+}
+
+async function applyCheckpointMergePatch(params: {
+  jobId: string;
+  patch: Record<string, any>;
+  extraSetClauses?: string[];
+  whereClauses?: string[];
+}): Promise<CreationProductionJobRecord | null> {
+  const setClauses = ['updated_at = NOW()', ...(params.extraSetClauses || [])];
+  if (!creationJobsSqlOverride) {
+    setClauses.push(
+      `checkpoint_json = COALESCE(checkpoint_json, '{}'::jsonb) || ${sqlJsonbExpr(params.patch)}`
+    );
+    const where = [`id = ${sqlUuidExpr(params.jobId)}`, ...(params.whereClauses || [])];
+    const sql = `
+      UPDATE "Voice_Studio"."creation_production_jobs"
+         SET ${setClauses.join(', ')}
+       WHERE ${where.join(' AND ')}
+      RETURNING ${JOB_SELECT_COLUMNS};
+    `;
+    const res = await runSql(sql, false);
+    if (res.rows.length === 0) return null;
+    return mapRowToJobRecord(res.columns, res.rows[0]);
+  }
+
+  // Test mock compatibility: read-merge-write under serialized per-job queue using standard checkpoint_json = expr
+  const current = await getCreationJobById(params.jobId);
+  if (!current) return null;
+  const mergedCp = { ...(current.checkpoint || {}), ...params.patch };
+  const setWithCp = ['updated_at = NOW()', ...(params.extraSetClauses || []), `checkpoint_json = ${sqlJsonbExpr(mergedCp)}`];
+  const where = [`id = ${sqlUuidExpr(params.jobId)}`, ...(params.whereClauses || [])];
+  const sql = `
+    UPDATE "Voice_Studio"."creation_production_jobs"
+       SET ${setWithCp.join(', ')}
+     WHERE ${where.join(' AND ')}
+    RETURNING ${JOB_SELECT_COLUMNS};
+  `;
+  const res = await runSql(sql, false);
+  if (res.rows.length === 0) return null;
+  return mapRowToJobRecord(res.columns, res.rows[0]);
+}
+
+/**
+ * Atomically appends aCreationSessionEvent with strictly monotonic `seq` inside `checkpoint_json`,
+ * preserving all unrelated peer checkpoint keys and guarding against concurrent emitters.
+ */
+export async function appendCreationJobSessionEventAtomic(
+  jobId: string,
+  eventWithoutSeq: CreationSessionEventInput,
+  expectedWorkerId?: string,
+  extraCheckpointPatch?: Record<string, any>
+): Promise<{
+  job: CreationProductionJobRecord;
+  event: CreationSessionEvent;
+  oldestRetainedSeq: number;
+  latestSeq: number;
+} | null> {
+  return runSerializedForJob(jobId, async () => {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const current = await getCreationJobById(jobId);
+      if (!current) return null;
+      if (expectedWorkerId && current.workerId !== expectedWorkerId) {
+        return null;
+      }
+
+      const cp = (current.checkpoint || {}) as Record<string, any>;
+      const prevLatestSeq = Number(cp.latestEventSeq || 0);
+      const buffered = appendSessionEventBuffered(
+        {
+          events: Array.isArray(cp.sessionEvents) ? cp.sessionEvents : [],
+          oldestRetainedSeq: Number(cp.oldestRetainedSeq || 0),
+          latestSeq: prevLatestSeq,
+        },
+        eventWithoutSeq
+      );
+
+      const patch: Record<string, any> = {
+        ...(extraCheckpointPatch || {}),
+        generationSessionId: buffered.event.generationSessionId,
+        sessionEvents: buffered.nextState.events,
+        oldestRetainedSeq: buffered.oldestRetainedSeq,
+        latestEventSeq: buffered.latestSeq,
+      };
+
+      const whereClauses: string[] = [];
+      if (expectedWorkerId) {
+        whereClauses.push(`worker_id = ${sqlTextExpr(expectedWorkerId)}`);
+      }
+      if (!creationJobsSqlOverride) {
+        whereClauses.push(`COALESCE((checkpoint_json->>'latestEventSeq')::int, 0) = ${prevLatestSeq}`);
+      }
+
+      const updated = await applyCheckpointMergePatch({
+        jobId,
+        patch,
+        whereClauses,
+      });
+      if (updated) {
+        return {
+          job: updated,
+          event: buffered.event,
+          oldestRetainedSeq: buffered.oldestRetainedSeq,
+          latestSeq: buffered.latestSeq,
+        };
+      }
+    }
+    return null;
+  });
+}
+
+/**
+ * Cooperatively requests pause on an active job (`queued` -> paused immediately; `running` -> `pause_requested`).
+ */
+export async function requestCreationJobPause(jobId: string): Promise<CreationProductionJobRecord | null> {
+  return runSerializedForJob(jobId, async () => {
+    const current = await getCreationJobById(jobId);
+    if (!current) return null;
+    if (current.status === 'completed' || current.status === 'failed' || current.status === 'cancelled') {
+      return current;
+    }
+
+    const cp = (current.checkpoint || {}) as Record<string, any>;
+    const sessionId = String(cp.generationSessionId || current.inputPayload?.generationSessionId || current.id);
+    const ts = new Date().toISOString();
+
+    if (current.status === 'queued') {
+      if (cp.sessionState === 'paused') return current;
+      const buffered = appendSessionEventBuffered(
+        {
+          events: Array.isArray(cp.sessionEvents) ? cp.sessionEvents : [],
+          oldestRetainedSeq: Number(cp.oldestRetainedSeq || 0),
+          latestSeq: Number(cp.latestEventSeq || 0),
+        },
+        {
+          generationSessionId: sessionId,
+          jobId: current.id,
+          projectId: current.projectId,
+          type: 'generation_paused',
+          payload: { pausedAt: ts, immediate: true },
+        }
+      );
+      return applyCheckpointMergePatch({
+        jobId,
+        extraSetClauses: [`status = 'queued'`, `worker_id = NULL`, `worker_lease = NULL`],
+        patch: {
+          sessionState: 'paused',
+          pauseRequested: false,
+          pausedAt: ts,
+          generationSessionId: sessionId,
+          sessionEvents: buffered.nextState.events,
+          oldestRetainedSeq: buffered.oldestRetainedSeq,
+          latestEventSeq: buffered.latestSeq,
+        },
+      });
+    }
+
+    // status is 'running' or 'cancel_requested': mark cooperative pause_requested
+    return applyCheckpointMergePatch({
+      jobId,
+      patch: {
+        sessionState: 'pause_requested',
+        pauseRequested: true,
+        pauseRequestedAt: ts,
+      },
+    });
+  });
+}
+
+/**
+ * Transitions a paused running job cleanly back to `status = 'queued'` with `worker_id = NULL`
+ * and `checkpoint.sessionState = 'paused'`, preserving all checkpoints & session events.
+ */
+export async function finalizePausedCreationJob(
+  jobId: string,
+  expectedWorkerId?: string,
+  extraCheckpointPatch?: Record<string, any>
+): Promise<CreationProductionJobRecord | null> {
+  return runSerializedForJob(jobId, async () => {
+    const current = await getCreationJobById(jobId);
+    if (!current) return null;
+    if (expectedWorkerId && current.workerId && current.workerId !== expectedWorkerId) {
+      return null;
+    }
+
+    const cp = (current.checkpoint || {}) as Record<string, any>;
+    const sessionId = String(cp.generationSessionId || current.inputPayload?.generationSessionId || current.id);
+    const ts = new Date().toISOString();
+    const buffered = appendSessionEventBuffered(
+      {
+        events: Array.isArray(cp.sessionEvents) ? cp.sessionEvents : [],
+        oldestRetainedSeq: Number(cp.oldestRetainedSeq || 0),
+        latestSeq: Number(cp.latestEventSeq || 0),
+      },
+      {
+        generationSessionId: sessionId,
+        jobId: current.id,
+        projectId: current.projectId,
+        type: 'generation_paused',
+        payload: { pausedAt: ts, immediate: false },
+      }
+    );
+
+    const whereClauses: string[] = [];
+    if (expectedWorkerId) {
+      whereClauses.push(`worker_id = ${sqlTextExpr(expectedWorkerId)}`);
+    }
+
+    return applyCheckpointMergePatch({
+      jobId,
+      extraSetClauses: [`status = 'queued'`, `worker_id = NULL`, `worker_lease = NULL`],
+      whereClauses,
+      patch: {
+        ...(extraCheckpointPatch || {}),
+        sessionState: 'paused',
+        pauseRequested: false,
+        pausedAt: ts,
+        generationSessionId: sessionId,
+        sessionEvents: buffered.nextState.events,
+        oldestRetainedSeq: buffered.oldestRetainedSeq,
+        latestEventSeq: buffered.latestSeq,
+      },
+    });
+  });
+}
+
+/**
+ * Resumes a paused job (`sessionState = 'paused' | 'pause_requested'`), restores `'active'` state,
+ * appends `'generation_resumed'`, and kicks CreationJobRunner cleanly when live.
+ */
+export async function resumePausedCreationJob(
+  jobId: string,
+  options?: { skipKick?: boolean }
+): Promise<CreationProductionJobRecord | null> {
+  const resumed = await runSerializedForJob(jobId, async () => {
+    const current = await getCreationJobById(jobId);
+    if (!current) return null;
+    if (current.status === 'completed' || current.status === 'failed' || current.status === 'cancelled') {
+      return current;
+    }
+
+    const cp = (current.checkpoint || {}) as Record<string, any>;
+    const sessionId = String(cp.generationSessionId || current.inputPayload?.generationSessionId || current.id);
+    const ts = new Date().toISOString();
+    const buffered = appendSessionEventBuffered(
+      {
+        events: Array.isArray(cp.sessionEvents) ? cp.sessionEvents : [],
+        oldestRetainedSeq: Number(cp.oldestRetainedSeq || 0),
+        latestSeq: Number(cp.latestEventSeq || 0),
+      },
+      {
+        generationSessionId: sessionId,
+        jobId: current.id,
+        projectId: current.projectId,
+        type: 'generation_resumed',
+        payload: { resumedAt: ts },
+      }
+    );
+
+    const extraSetClauses =
+      current.status === 'queued'
+        ? [`status = 'queued'`, `worker_id = NULL`, `worker_lease = NULL`]
+        : [];
+
+    return applyCheckpointMergePatch({
+      jobId,
+      extraSetClauses,
+      patch: {
+        sessionState: 'active',
+        pauseRequested: false,
+        resumedAt: ts,
+        generationSessionId: sessionId,
+        sessionEvents: buffered.nextState.events,
+        oldestRetainedSeq: buffered.oldestRetainedSeq,
+        latestEventSeq: buffered.latestSeq,
+      },
+    });
+  });
+
+  if (resumed && !options?.skipKick && !creationJobsSqlOverride) {
+    try {
+      const { CreationJobRunner } = require('./CreationJobRunner') as {
+        CreationJobRunner: { kickJob: (id: string) => void };
+      };
+      CreationJobRunner.kickJob(resumed.id);
+    } catch {
+      // Safe no-op if called in isolated unit tests
+    }
+  }
+
+  return resumed;
+}
+
+/**
+ * Prepares a scoped retry (`scene` | `asset` | `full`) while preserving `completedPlan`,
+ * `assetResolutionCheckpoint`, and session event history without double-charging credits.
+ */
+export async function prepareScopedRetryCreationJob(params: {
+  jobId: string;
+  scope: 'scene' | 'asset' | 'full';
+  sceneId?: string;
+  requirementId?: string;
+  expectedSessionId?: string;
+  resetSteps?: CreationJobStep[];
+}): Promise<CreationProductionJobRecord | null> {
+  return runSerializedForJob(params.jobId, async () => {
+    const current = await getCreationJobById(params.jobId);
+    if (!current) return null;
+
+    const cp = (current.checkpoint || {}) as Record<string, any>;
+    const currentSessionId = String(
+      cp.generationSessionId || current.inputPayload?.generationSessionId || current.id
+    );
+    if (params.expectedSessionId && params.expectedSessionId !== currentSessionId) {
+      return null;
+    }
+
+    // Do not hijack a non-paused actively running job
+    const isPaused = cp.sessionState === 'paused' || cp.sessionState === 'pause_requested';
+    if (current.status === 'running' && !isPaused) {
+      return null;
+    }
+
+    const ts = new Date().toISOString();
+    const retryScope = {
+      scope: params.scope,
+      ...(params.sceneId ? { sceneId: params.sceneId } : {}),
+      ...(params.requirementId ? { requirementId: params.requirementId } : {}),
+      alreadyBilled: current.inputPayload?.billing?.billingStatus === 'settled',
+      requestedAt: ts,
+    };
+
+    const nextSceneStatuses =
+      cp.sceneStatuses && typeof cp.sceneStatuses === 'object'
+        ? { ...cp.sceneStatuses }
+        : {};
+    if (params.sceneId) {
+      nextSceneStatuses[params.sceneId] = 'ASSET_PENDING';
+    }
+
+    const buffered = appendSessionEventBuffered(
+      {
+        events: Array.isArray(cp.sessionEvents) ? cp.sessionEvents : [],
+        oldestRetainedSeq: Number(cp.oldestRetainedSeq || 0),
+        latestSeq: Number(cp.latestEventSeq || 0),
+      },
+      {
+        generationSessionId: currentSessionId,
+        jobId: current.id,
+        projectId: current.projectId,
+        type: 'generation_resumed',
+        ...(params.sceneId ? { sceneId: params.sceneId } : {}),
+        ...(params.requirementId ? { requirementId: params.requirementId } : {}),
+        payload: { retryScope, resumedAt: ts },
+      }
+    );
+
+    const extraSetClauses = [
+      `status = 'queued'`,
+      `worker_id = NULL`,
+      `worker_lease = NULL`,
+      `error_code = NULL`,
+      `error_message = NULL`,
+      `completed_at = NULL`,
+      `retry_count = retry_count + 1`,
+      ...(params.resetSteps ? [`steps_json = ${sqlJsonbExpr(params.resetSteps)}`] : []),
+    ];
+
+    return applyCheckpointMergePatch({
+      jobId: params.jobId,
+      extraSetClauses,
+      patch: {
+        sessionState: 'active',
+        pauseRequested: false,
+        retryScope,
+        sceneStatuses: nextSceneStatuses,
+        generationSessionId: currentSessionId,
+        sessionEvents: buffered.nextState.events,
+        oldestRetainedSeq: buffered.oldestRetainedSeq,
+        latestEventSeq: buffered.latestSeq,
+      },
+    });
+  });
 }
 
 export async function readProjectBlocksRawSql(projectId: string): Promise<Record<string, any> | null> {

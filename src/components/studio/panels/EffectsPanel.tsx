@@ -4,7 +4,6 @@ import {
     X, Sparkles, Volume2, GripVertical, Check, Filter,
     Layers, RefreshCw
 } from 'lucide-react';
-import { executeGraphQL, GET_EFFECTS, INSERT_EFFECTS_MUTATION } from '../../../lib/graphql';
 import { uploadFileDirectToWasabi } from '@/lib/direct-upload-client';
 import toast from 'react-hot-toast';
 
@@ -48,6 +47,7 @@ const CATEGORIES = [
 export default function EffectsPanel({ onAddToTimeline }: EffectsPanelProps) {
     const [effects, setEffects] = useState<EffectAsset[]>(() => cachedEffects || []);
     const [loading, setLoading] = useState<boolean>(!cachedEffects);
+    const [loadError, setLoadError] = useState<string | null>(null);
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedCategory, setSelectedCategory] = useState<string>('all');
     const [activeTab, setActiveTab] = useState<'ALL' | 'SOUND EFFECTS' | 'MUSIC'>('ALL');
@@ -68,9 +68,19 @@ export default function EffectsPanel({ onAddToTimeline }: EffectsPanelProps) {
         }
 
         try {
+            setLoadError(null);
             if (!cachedEffects) setLoading(true);
-            const data = await executeGraphQL<any>({ query: GET_EFFECTS });
-            const rawList: EffectAsset[] = data.data?.Voice_Studio_effects || [];
+            const storedToken =
+                typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+            const res = await fetch('/api/effects', {
+                credentials: 'include',
+                headers: storedToken ? { Authorization: `Bearer ${storedToken}` } : undefined,
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data?.error || `HTTP ${res.status}`);
+            }
+            const rawList: EffectAsset[] = Array.isArray(data?.effects) ? data.effects : [];
 
             // Strict client-side deduplication by normalized name
             const seen = new Set<string>();
@@ -91,9 +101,10 @@ export default function EffectsPanel({ onAddToTimeline }: EffectsPanelProps) {
                     sessionStorage.setItem('studo_cached_effects', JSON.stringify(uniqueList));
                 } catch {}
             }
-        } catch (e) {
+        } catch (e: any) {
             console.error("Failed to fetch effects", e);
-            toast.error("فشل تحميل المؤثرات الصوتية");
+            setLoadError(e?.message || "فشل تحميل المؤثرات الصوتية");
+            toast.error("تعذر الاتصال بالمكتبة الصوتية، جرب التحديث");
         } finally {
             setLoading(false);
         }
@@ -225,10 +236,21 @@ export default function EffectsPanel({ onAddToTimeline }: EffectsPanelProps) {
                     created_by: 'user'
                 };
 
-                await executeGraphQL({
-                    query: INSERT_EFFECTS_MUTATION,
-                    variables
+                const storedToken =
+                    typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+                const saveRes = await fetch('/api/effects', {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        ...(storedToken ? { Authorization: `Bearer ${storedToken}` } : {}),
+                    },
+                    body: JSON.stringify(variables),
                 });
+                if (!saveRes.ok) {
+                    const errJson = await saveRes.json().catch(() => ({}));
+                    throw new Error(errJson?.error || 'Failed to save effect');
+                }
             }
 
             toast.success('تم رفع الأصوات بنجاح!', { id: toastId });
@@ -393,7 +415,7 @@ export default function EffectsPanel({ onAddToTimeline }: EffectsPanelProps) {
                 </div>
 
                 {/* Category Pills */}
-                <div className="flex gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+                <div className="flex flex-wrap gap-1.5 py-0.5">
                     {CATEGORIES.map(cat => (
                         <button
                             key={cat.id}
@@ -434,8 +456,20 @@ export default function EffectsPanel({ onAddToTimeline }: EffectsPanelProps) {
                 ) : displayedEffects.length === 0 ? (
                     <div className="h-48 flex flex-col items-center justify-center gap-2 text-studio-text-muted text-center p-4">
                         <Volume2 className="w-8 h-8 opacity-40 text-[#00A6FB]" />
-                        <p className="text-xs text-studio-text font-bold">لا توجد مؤثرات مطابقة للبحث</p>
-                        <p className="text-[11px] text-studio-text-muted">جرب البحث بكلمة أخرى أو اختر تصنيف "الكل"</p>
+                        <p className="text-xs text-studio-text font-bold">
+                            {loadError ? 'تعذر تحميل المكتبة الصوتية مؤقتاً' : 'لا توجد مؤثرات مطابقة للبحث'}
+                        </p>
+                        <p className="text-[11px] text-studio-text-muted">
+                            {loadError ? 'حدث خطأ مؤقت في الخادم، يمكنك إعادة المحاولة الآن.' : 'جرب البحث بكلمة أخرى أو اختر تصنيف "الكل"'}
+                        </p>
+                        {loadError && (
+                            <button
+                                onClick={() => fetchEffects(true)}
+                                className="mt-2 px-3 py-1.5 bg-[#00A6FB] hover:bg-[#00B4D8] text-slate-950 font-bold rounded-lg text-xs transition-colors"
+                            >
+                                إعادة المحاولة
+                            </button>
+                        )}
                         {searchQuery && (
                             <button
                                 onClick={() => setSearchQuery('')}

@@ -47,13 +47,13 @@ export default function PricingClient() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#020617] text-white selection:bg-blue-500 selection:text-white">
+    <div className="min-h-screen bg-[#03131F] text-[#E4EBF0] selection:bg-[#0A2D47] selection:text-white">
       {/* Hero */}
       <div className="relative pt-20 pb-16 overflow-hidden">
         {/* Ambient Glows */}
         <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-0 right-1/4 w-[600px] h-[600px] bg-blue-600/10 blur-[140px] rounded-full" />
-          <div className="absolute top-1/3 left-1/4 w-[500px] h-[500px] bg-purple-600/10 blur-[140px] rounded-full" />
+          <div className="absolute top-0 right-1/4 w-[600px] h-[600px] bg-[#0A2D47]/40 blur-[140px] rounded-full" />
+          <div className="absolute top-1/3 left-1/4 w-[500px] h-[500px] bg-[#082D47]/30 blur-[140px] rounded-full" />
         </div>
 
         <div className="max-w-7xl mx-auto px-6 relative z-10">
@@ -63,8 +63,8 @@ export default function PricingClient() {
           </Link>
 
           <div className="text-center mb-16 max-w-3xl mx-auto">
-            <div className="inline-flex items-center gap-2 bg-blue-500/10 border border-blue-500/20 px-4 py-1.5 rounded-full text-blue-400 text-xs font-bold mb-6 backdrop-blur-md">
-              <Zap className="w-3.5 h-3.5 fill-blue-400" />
+            <div className="inline-flex items-center gap-2 bg-[#0A1C29] border border-[#0A2D47] px-4 py-1.5 rounded-full text-slate-200 text-xs font-bold mb-6">
+              <Zap className="w-3.5 h-3.5 text-sky-400" />
               {isAr ? 'نظام رصيد موحد لكل الميزات' : 'One Credit System for All Features'}
             </div>
             <h1 className="text-4xl md:text-6xl font-black tracking-tight mb-6 leading-tight">
@@ -79,19 +79,19 @@ export default function PricingClient() {
 
           {/* Billing Cycle Toggle */}
           <div className="flex justify-center mb-16">
-            <div className="flex items-center gap-2 bg-slate-900/90 p-1.5 rounded-full border border-slate-800 backdrop-blur-md shadow-xl">
+            <div className="flex items-center gap-2 bg-[#0A1C29] p-1.5 rounded-full border border-[#0A2D47] shadow-xl">
               <button 
                 onClick={() => setIsYearly(false)}
-                className={`px-6 py-2 rounded-full text-xs font-bold transition-all ${!isYearly ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30' : 'text-slate-400 hover:text-white'}`}
+                className={`px-6 py-2 rounded-full text-xs font-bold transition-all ${!isYearly ? 'bg-[#0A2D47] border border-[#1B537B] text-white' : 'text-slate-400 hover:text-white'}`}
               >
                 {isAr ? 'اشتراك شهري' : 'Monthly Billing'}
               </button>
               <button 
                 onClick={() => setIsYearly(true)}
-                className={`px-6 py-2 rounded-full text-xs font-bold transition-all flex items-center gap-2 ${isYearly ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30' : 'text-slate-400 hover:text-white'}`}
+                className={`px-6 py-2 rounded-full text-xs font-bold transition-all flex items-center gap-2 ${isYearly ? 'bg-[#0A2D47] border border-[#1B537B] text-white' : 'text-slate-400 hover:text-white'}`}
               >
                 {isAr ? 'اشتراك سنوي' : 'Yearly Billing'}
-                <span className="bg-yellow-500/20 text-yellow-400 text-[10px] px-2 py-0.5 rounded-full font-extrabold border border-yellow-500/30">
+                <span className="bg-[#0582CA]/20 text-sky-300 text-[10px] px-2 py-0.5 rounded-full font-extrabold border border-sky-400/25">
                   {isAr ? 'توفير 20%' : 'Save 20%'}
                 </span>
               </button>

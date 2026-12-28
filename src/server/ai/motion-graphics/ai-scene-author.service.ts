@@ -13,6 +13,11 @@ import {
   CodeAuthoredCapability,
 } from '../../../lib/motion-graphics/code-authored/types';
 import { CodeAuthoredSceneValidator } from '../../../lib/motion-graphics/code-authored/validator';
+import {
+  buildDemoProductionDoctrine,
+  computeAspectSafeZones,
+  computeReadableTypeFloors,
+} from '../prompts/demo-production-doctrine';
 
 export interface AIAuthorSceneRequest {
   prompt: string;
@@ -230,7 +235,7 @@ export class AISceneAuthorService {
    */
   public async authorScene(request: AIAuthorSceneRequest): Promise<AIAuthorSceneResponse> {
     const isArabic = request.language === 'ar' || (!request.language && /[\u0600-\u06FF]/.test(request.prompt));
-    const duration = Math.min(30, Math.max(2, request.duration || 10.0));
+    const duration = Math.min(90, Math.max(2, request.duration || 10.0));
     const aspectRatio = request.aspectRatio || '16:9';
     const width = aspectRatio === '9:16' ? 1080 : aspectRatio === '1:1' ? 1080 : 1920;
     const height = aspectRatio === '9:16' ? 1920 : aspectRatio === '1:1' ? 1080 : 1080;
@@ -439,7 +444,7 @@ export class AISceneAuthorService {
     };
 
     const validation = CodeAuthoredSceneValidator.validate(sourceBundle, duration, elements.length, {
-      maxDuration: 30,
+      maxDuration: 90,
       maxElements: 80,
     });
 
@@ -653,9 +658,19 @@ export class AISceneAuthorService {
     const assetsList = assets && assets.length > 0
       ? assets.map((a) => `- ${a.name || 'User Asset'}: ${a.url}`).join('\n')
       : 'No explicit media assets provided. Use code-authored shapes, cards, diagrams, badges, and counters.';
+    const safe = computeAspectSafeZones(w, h);
+    const floors = computeReadableTypeFloors(w, h);
+    const sharedDoctrine = buildDemoProductionDoctrine({
+      width: w,
+      height: h,
+      aspectRatio: safe.aspectRatio,
+      includeClassicCardMode: true,
+    });
 
     return `You are Muejam Studio's AI Motion Design Director and Code Author.
 Your mission is to establish a GENUINE, SCENE-SPECIFIC visual art direction and motion graphics specification in JSON format based on the user's creative brief.
+
+${sharedDoctrine}
 
 CORE ART DIRECTION MANDATE:
 - Do NOT use the same generic dark blue palette. Every scene must have an intentional visual identity.
@@ -671,7 +686,7 @@ CORE ART DIRECTION MANDATE:
   * Lighting & Atmosphere: ${artDir.lightingAtmosphere}
 
 STRICT INVARIANTS:
-1. Coordinates are design-space pixels: 0..${w} on X, 0..${h} on Y. Total duration: ${dur} seconds.
+1. Coordinates are design-space pixels: 0..${w} on X, 0..${h} on Y (keep headlines >= ${floors.headlineMinPx}px and labels >= ${floors.labelMinPx}px inside safe margins ${safe.leftMarginPercent}..${100 - safe.rightMarginPercent}%). Total duration: ${dur} seconds.
 2. Every element must have a unique stable "id".
 3. Typography for ${isArabic ? 'Arabic must have direction: "rtl", textAlign: "right" (or "center")' : 'English must have direction: "ltr"'}.
 4. Use keyword highlighting ("highlightWords": ["word1", "word2"], "highlightColor": "${artDir.palette.highlight}") on core concepts.
