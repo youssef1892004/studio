@@ -562,7 +562,7 @@ export const PromptFirstPanel: React.FC<PromptFirstPanelProps> = ({
         {errorMsg && (
           <div
             data-testid="prompt-first-error"
-            className="rounded-lg border border-rose-500/45 bg-rose-500/15 px-3 py-2 text-xs text-rose-200"
+            className="rounded-xl border border-rose-500/40 bg-rose-950/60 px-4 py-2.5 text-xs text-rose-100 leading-relaxed"
           >
             {errorMsg}
           </div>

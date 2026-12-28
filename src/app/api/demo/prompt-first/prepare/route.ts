@@ -220,15 +220,24 @@ export async function POST(req: NextRequest) {
       `[prompt-first/prepare] Resolved productProfile: name="${productProfile.name || 'none'}" source=${productProfile.source} plans=${productProfile.plans.length} features=${productProfile.features.length}`
     );
     if (productProfile.source === 'none') {
-      return NextResponse.json(
-        {
-          success: false,
-          code: 'NO_PRODUCT_FACTS',
-          error:
-            'no product facts found — state explicit product details in the brief, upload readable product screenshots, or register a product profile.',
-          productProfile,
-        },
-        { status: 422 }
+      const explicitProductDemand =
+        /(?:سعر|أسعار|اسعار|باقة|باقات|اشتراك|تسعير|لوحة تحكم|pricing|price|plans?|subscription|checkout|saas|api docs|dashboard|product demo)/i.test(
+          brief
+        );
+      if (explicitProductDemand) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'NO_PRODUCT_FACTS',
+            error:
+              'no product facts found — state explicit product details in the brief, upload readable product screenshots, or register a product profile.',
+            productProfile,
+          },
+          { status: 422 }
+        );
+      }
+      console.log(
+        '[prompt-first/prepare] productProfile=none — continuing in general_topic mode grounded in brief + uploaded images.'
       );
     }
 

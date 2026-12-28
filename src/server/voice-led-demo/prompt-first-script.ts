@@ -42,7 +42,7 @@ export function buildPromptFirstScriptMessages(params: {
   const productFactsBlock =
     params.productProfile && params.productProfile.source !== 'none'
       ? `\n\n${formatProductProfileFacts(params.productProfile)}`
-      : '';
+      : `\n\nMODE: general_topic (no specific product profile detected — write a grounded general/awareness/educational script based ONLY on the user's brief and what is visibly described in the uploaded images. Do NOT invent any company, product name, price, plan, or UI button.)`;
   const systemPrompt = isZeroScreenshot
     ? `You are a grounded Commercial Video Scriptwriter inside Muejam Studio.
 Your job is to write a crisp, engaging spoken voiceover script for a ${params.targetDurationSec}-second animated motion-graphics video directly from the user's creative brief.
