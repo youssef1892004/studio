@@ -346,16 +346,16 @@ export default function ExportModal({
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.96, y: 12 }}
           transition={{ duration: 0.2, ease: 'easeOut' }}
-          className="bg-zinc-950 border border-zinc-800/90 rounded-2xl shadow-2xl w-full max-w-2xl relative z-10 overflow-hidden flex flex-col max-h-[92vh] text-zinc-100 font-sans"
+          className="bg-[#0d1016] border border-white/10 rounded-2xl shadow-[0_32px_80px_rgba(0,0,0,0.75)] w-full max-w-3xl relative z-10 overflow-hidden flex flex-col max-h-[92vh] text-zinc-100 font-sans"
         >
           {/* Header */}
-          <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-800/80 bg-zinc-900/60">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-primary/15 border border-primary/25 flex items-center justify-center text-primary shadow-sm shrink-0">
+          <div className="flex items-center justify-between px-6 py-4 border-b border-white/8 bg-[#12161f]">
+            <div className="flex items-center gap-3.5">
+              <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-sky-400 shadow-inner shrink-0">
                 <Video className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="text-base sm:text-lg font-bold text-zinc-100 flex items-center gap-2">
+                <h2 className="text-base sm:text-lg font-bold text-white flex items-center gap-2 leading-tight">
                   {exportStage === 'exporting'
                     ? 'جارٍ تصدير الفيديو'
                     : exportStage === 'completed'
@@ -364,12 +364,12 @@ export default function ExportModal({
                     ? 'تعذر تصدير الفيديو'
                     : 'تصدير الفيديو النهائي'}
                 </h2>
-                <p className="text-xs text-zinc-400">
+                <p className="text-xs text-zinc-400 mt-0.5">
                   {exportStage === 'exporting' ? (
                     <>
                       <span>{projectName}</span>
-                      <span className="mx-1.5">•</span>
-                      <span dir="ltr" className="font-mono inline-block">
+                      <span className="mx-1.5 text-zinc-600">•</span>
+                      <span dir="ltr" className="font-mono inline-block text-zinc-300">
                         {activeDimensions.width} × {activeDimensions.height} px • {selectedFps} FPS
                       </span>
                     </>
@@ -377,7 +377,7 @@ export default function ExportModal({
                     ? `${projectName} • جاهز للتحميل والمشاركة`
                     : exportStage === 'failed'
                     ? 'حدث خطأ أثناء معالجة المشروع، يرجى إعادة المحاولة'
-                    : 'سيتم معالجة وتصدير المشروع بجودة عالية إلى ملف فيديو جاهز للنشر'}
+                    : 'اختر الدقة ومعدل الإطارات والجودة لتصدير ملف MP4 جاهز للنشر'}
                 </p>
               </div>
             </div>
@@ -404,40 +404,43 @@ export default function ExportModal({
           {exportStage === 'config' && (
             <>
               <div className="p-6 space-y-5 overflow-y-auto flex-1 custom-scrollbar">
-                {/* 1. Resolution Selection (Exactly 720p, 1080p, 2K) */}
+                {/* 1. Resolution Selection (Spacious 2x2 Grid — Zero Overlap) */}
                 <div className="space-y-2.5">
-                  <div className="flex items-center justify-between text-xs text-zinc-400 font-medium">
-                    <span className="font-semibold text-zinc-300">أبعاد الدقة (Resolution)</span>
-                    <span className="text-primary font-mono text-[11px] font-semibold">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-zinc-200">أبعاد الدقة (Resolution)</span>
+                    <span
+                      dir="ltr"
+                      className="text-sky-400 font-mono text-[11px] font-semibold bg-sky-500/10 border border-sky-400/20 px-2 py-0.5 rounded-md"
+                    >
                       {activeDimensions.width} × {activeDimensions.height} px
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {(
                       [
                         {
                           id: '720p',
                           name: '720p HD',
-                          desc: 'ملف أصغر وتصدير أسرع',
+                          desc: 'ملف خفيف وأسرع تصدير للمشاركة السريعة',
                           isDefault: false,
                         },
                         {
                           id: '1080p',
                           name: '1080p Full HD',
-                          desc: 'الخيار الافتراضي الموصى به',
+                          desc: 'الخيار المثالي والمتوازن ليوتيوب والسوشيال',
                           isDefault: true,
                         },
                         {
                           id: '2k',
                           name: '2K QHD',
-                          desc: 'وضوح عالي للشاشات الكبيرة',
+                          desc: 'وضوح عالي جداً للشاشات الكبيرة',
                           isDefault: false,
                         },
                         {
                           id: '4k',
                           name: '4K UHD',
-                          desc: 'أقصى دقة احترافية (GPU قوي)',
+                          desc: 'أقصى دقة احترافية (يُنصح بكارت شاشة قوي)',
                           isDefault: false,
                         },
                       ] as const
@@ -449,39 +452,45 @@ export default function ExportModal({
                           key={card.id}
                           type="button"
                           onClick={() => setResolutionTier(card.id)}
-                          className={`p-3.5 rounded-xl border text-right transition-all flex flex-col justify-between relative group ${
+                          className={`p-3.5 rounded-xl border text-right transition-all flex items-start justify-between gap-3 group ${
                             isSelected
-                              ? 'border-primary bg-primary/10 text-primary shadow-sm shadow-primary/10 ring-1 ring-primary/40'
-                              : 'border-zinc-800/90 bg-zinc-900/50 hover:bg-zinc-900 text-zinc-300 hover:border-zinc-700'
+                              ? 'border-sky-400/80 bg-sky-500/10 shadow-[0_0_0_1px_rgba(56,189,248,0.35)]'
+                              : 'border-white/8 bg-[#131720] hover:bg-[#171c27] hover:border-white/15'
                           }`}
                         >
-                          <div className="flex items-center justify-between w-full mb-1">
-                            <span className="font-bold text-xs text-zinc-100 flex items-center gap-1.5">
-                              {card.name}
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center gap-2 flex-nowrap">
+                              <span dir="ltr" className="font-bold text-sm text-white whitespace-nowrap">
+                                {card.name}
+                              </span>
                               {card.isDefault && (
-                                <span className="text-[10px] px-1.5 py-0.2 rounded bg-primary/20 text-primary border border-primary/30 font-medium">
+                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-400/30 font-semibold whitespace-nowrap shrink-0">
                                   موصى به
                                 </span>
                               )}
-                            </span>
-                            <div
-                              className={`w-4 h-4 rounded-full border flex items-center justify-center transition-colors ${
-                                isSelected
-                                  ? 'border-primary bg-primary text-primary-foreground'
-                                  : 'border-zinc-700 bg-zinc-800/60'
+                            </div>
+                            <span
+                              dir="ltr"
+                              className={`text-xs font-mono font-medium inline-block ${
+                                isSelected ? 'text-sky-300' : 'text-zinc-400'
                               }`}
                             >
-                              {isSelected && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                            </div>
+                              {dims.width} × {dims.height} px
+                            </span>
+                            <p className="text-[11px] text-zinc-400 leading-snug">
+                              {card.desc}
+                            </p>
                           </div>
 
-                          <span className="text-[11px] font-mono text-primary/90 font-medium my-0.5">
-                            {dims.width} × {dims.height}
-                          </span>
-
-                          <span className="text-[10px] text-zinc-400 mt-1 line-clamp-2">
-                            {card.desc}
-                          </span>
+                          <div
+                            className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 mt-0.5 transition-colors ${
+                              isSelected
+                                ? 'border-sky-400 bg-sky-400 text-[#07131e]'
+                                : 'border-zinc-600 bg-zinc-900/70'
+                            }`}
+                          >
+                            {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                          </div>
                         </button>
                       );
                     })}
@@ -490,11 +499,13 @@ export default function ExportModal({
 
                 {/* 2. Frame Rate (FPS) Selector */}
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs text-zinc-400 font-medium">
-                    <span className="font-semibold text-zinc-300">معدل الإطارات (Frame Rate)</span>
-                    <span className="text-zinc-400 font-mono text-[11px]">{selectedFps} FPS</span>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-zinc-200">معدل الإطارات (Frame Rate)</span>
+                    <span dir="ltr" className="text-zinc-300 font-mono text-[11px] font-medium">
+                      {selectedFps} FPS
+                    </span>
                   </div>
-                  <div className="grid grid-cols-5 gap-2">
+                  <div className="grid grid-cols-5 gap-1.5 p-1 rounded-xl bg-[#131720] border border-white/8">
                     {([24, 25, 30, 50, 60] as const).map((fps) => {
                       const isSelected = selectedFps === fps;
                       return (
@@ -502,13 +513,15 @@ export default function ExportModal({
                           key={fps}
                           type="button"
                           onClick={() => setSelectedFps(fps)}
-                          className={`py-2 px-2.5 rounded-xl border text-center transition-all ${
+                          className={`py-2 px-2 rounded-lg text-center transition-all ${
                             isSelected
-                              ? 'border-primary bg-primary/15 text-primary font-bold shadow-sm ring-1 ring-primary/40'
-                              : 'border-zinc-800/90 bg-zinc-900/50 hover:bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+                              ? 'bg-sky-500/20 text-sky-300 border border-sky-400/50 font-bold shadow-sm'
+                              : 'border border-transparent text-zinc-400 hover:text-white hover:bg-white/5'
                           }`}
                         >
-                          <span className="text-xs block font-mono font-medium">{fps} FPS</span>
+                          <span dir="ltr" className="text-xs inline-block font-mono">
+                            {fps} FPS
+                          </span>
                         </button>
                       );
                     })}
@@ -517,11 +530,13 @@ export default function ExportModal({
 
                 {/* 3. Quality Profile */}
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs text-zinc-400 font-medium">
-                    <span className="font-semibold text-zinc-300">جودة الترميز (Quality Profile)</span>
-                    <span className="text-zinc-500 font-mono text-[11px]">CRF {qualityDetails.crf}</span>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-zinc-200">جودة الترميز (Quality Profile)</span>
+                    <span dir="ltr" className="text-zinc-400 font-mono text-[11px]">
+                      CRF {qualityDetails.crf}
+                    </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     {(
                       [
                         { id: 'fast', title: 'سريع', icon: Zap, sub: 'معاينة سريعة' },
@@ -536,16 +551,24 @@ export default function ExportModal({
                           key={q.id}
                           type="button"
                           onClick={() => setQualityProfile(q.id)}
-                          className={`p-3 rounded-xl border text-right transition-all flex items-start gap-2.5 ${
+                          className={`p-3 rounded-xl border text-right transition-all flex items-center gap-3 ${
                             isSelected
-                              ? 'border-primary bg-primary/10 text-primary shadow-sm ring-1 ring-primary/40'
-                              : 'border-zinc-800/90 bg-zinc-900/50 hover:bg-zinc-900 text-zinc-400 hover:border-zinc-700'
+                              ? 'border-sky-400/80 bg-sky-500/10 shadow-[0_0_0_1px_rgba(56,189,248,0.3)]'
+                              : 'border-white/8 bg-[#131720] hover:bg-[#171c27] hover:border-white/15'
                           }`}
                         >
-                          <Icon className={`w-4 h-4 mt-0.5 shrink-0 ${isSelected ? 'text-primary' : 'text-zinc-500'}`} />
+                          <div
+                            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                              isSelected
+                                ? 'bg-sky-500/20 text-sky-300 border border-sky-400/30'
+                                : 'bg-white/5 text-zinc-400 border border-white/5'
+                            }`}
+                          >
+                            <Icon className="w-4 h-4" />
+                          </div>
                           <div>
-                            <span className="font-bold text-xs text-zinc-100 block">{q.title}</span>
-                            <span className="text-[10px] text-zinc-400 block mt-0.5">{q.sub}</span>
+                            <span className="font-bold text-xs text-white block">{q.title}</span>
+                            <span className="text-[11px] text-zinc-400 block mt-0.5">{q.sub}</span>
                           </div>
                         </button>
                       );
@@ -554,54 +577,52 @@ export default function ExportModal({
                   <p className="text-[11px] text-zinc-400 px-1">{qualityDetails.description}</p>
                 </div>
 
-                {/* 4. Publishing Platforms Section ("منصات النشر") */}
-                <div className="space-y-2 pt-1">
-                  <div className="flex items-center justify-between text-xs text-zinc-400 font-medium">
-                    <span className="font-semibold text-zinc-300">منصات النشر</span>
-                    <span className="text-[11px] text-zinc-500">إعدادات مسبقة للمنصات</span>
+                {/* 4. Publishing Platforms Section */}
+                <div className="space-y-2 pt-0.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-zinc-200">منصات النشر</span>
+                    <span className="text-[11px] text-zinc-500">إعدادات مسبقة جاهزة</span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {/* YouTube Destination Card */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <button
                       type="button"
                       onClick={() => handlePlatformClick('YouTube')}
-                      className="p-3 rounded-xl border border-zinc-800/90 bg-zinc-900/40 hover:bg-zinc-900 hover:border-red-500/40 text-right transition-all flex items-start gap-3 group"
+                      className="p-3.5 rounded-xl border border-white/8 bg-[#131720] hover:bg-[#171c27] hover:border-red-500/40 text-right transition-all flex items-center gap-3 group"
                     >
-                      <div className="w-8 h-8 rounded-lg bg-red-500/10 border border-red-500/20 text-red-500 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                      <div className="w-9 h-9 rounded-lg bg-red-500/15 border border-red-500/25 text-red-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
                         <YouTubeIcon className="w-4 h-4" />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-xs text-zinc-100">تصدير لليوتيوب</span>
-                          <span className="text-[9px] px-1.5 py-0.2 rounded bg-red-600/20 text-red-400 border border-red-500/30 font-medium">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-xs text-white">تصدير لليوتيوب</span>
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500/15 text-red-300 border border-red-500/30 font-medium whitespace-nowrap">
                             متاح للنشر
                           </span>
                         </div>
-                        <p className="text-[10px] text-zinc-400 mt-0.5 line-clamp-1">
-                          إعدادات مخصصة وجودة فيديو مُثلى لمنصة YouTube
+                        <p className="text-[11px] text-zinc-400 mt-0.5">
+                          إعدادات مخصصة وجودة مثلى لمنصة YouTube
                         </p>
                       </div>
                     </button>
 
-                    {/* TikTok Destination Card */}
                     <button
                       type="button"
                       onClick={() => handlePlatformClick('TikTok')}
-                      className="p-3 rounded-xl border border-zinc-800/90 bg-zinc-900/40 hover:bg-zinc-900 hover:border-cyan-500/40 text-right transition-all flex items-start gap-3 group"
+                      className="p-3.5 rounded-xl border border-white/8 bg-[#131720] hover:bg-[#171c27] hover:border-cyan-500/40 text-right transition-all flex items-center gap-3 group"
                     >
-                      <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                      <div className="w-9 h-9 rounded-lg bg-cyan-500/15 border border-cyan-500/25 text-cyan-300 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
                         <TikTokIcon className="w-4 h-4" />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-xs text-zinc-100">تصدير لتيك توك</span>
-                          <span className="text-[9px] px-1.5 py-0.2 rounded bg-zinc-800 text-zinc-400 border border-zinc-700/50">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-xs text-white">تصدير لتيك توك</span>
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 border border-zinc-700 font-medium whitespace-nowrap">
                             قريبًا
                           </span>
                         </div>
-                        <p className="text-[10px] text-zinc-400 mt-0.5 line-clamp-1">
-                          تنسيق رأسي 9:16 محسّن للمقاطع القصيرة وReels
+                        <p className="text-[11px] text-zinc-400 mt-0.5">
+                          تنسيق رأسي 9:16 للمقاطع القصيرة وReels
                         </p>
                       </div>
                     </button>
@@ -609,27 +630,27 @@ export default function ExportModal({
                 </div>
 
                 {/* 5. Advanced Options Accordion */}
-                <div className="border border-zinc-800/80 rounded-xl overflow-hidden bg-zinc-900/30">
+                <div className="border border-white/8 rounded-xl overflow-hidden bg-[#131720]">
                   <button
                     type="button"
                     onClick={() => setShowAdvanced(!showAdvanced)}
-                    className="w-full flex items-center justify-between px-4 py-2.5 text-xs text-zinc-400 hover:text-zinc-200 transition-colors"
+                    className="w-full flex items-center justify-between px-4 py-3 text-xs text-zinc-300 hover:text-white transition-colors"
                   >
                     <div className="flex items-center gap-2">
-                      <Sliders className="w-3.5 h-3.5" />
-                      <span>إعدادات متقدمة (Advanced Codec & Audio)</span>
+                      <Sliders className="w-3.5 h-3.5 text-sky-400" />
+                      <span>إعدادات متقدمة (الترميز والصوت)</span>
                     </div>
-                    {showAdvanced ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                    {showAdvanced ? <ChevronUp className="w-4 h-4 text-zinc-400" /> : <ChevronDown className="w-4 h-4 text-zinc-400" />}
                   </button>
 
                   {showAdvanced && (
-                    <div className="p-4 border-t border-zinc-800/60 grid grid-cols-1 sm:grid-cols-2 gap-4 bg-zinc-950/40 text-xs">
+                    <div className="p-4 border-t border-white/8 grid grid-cols-1 sm:grid-cols-2 gap-4 bg-[#0b0e14] text-xs">
                       <div>
-                        <label className="text-zinc-400 block mb-1.5 text-[11px]">ترميز الفيديو (Video Codec)</label>
+                        <label className="text-zinc-300 block mb-1.5 text-[11px] font-medium">ترميز الفيديو (Video Codec)</label>
                         <select
                           value={videoCodec}
                           onChange={(e) => setVideoCodec(e.target.value)}
-                          className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-200 text-xs focus:outline-none focus:border-primary"
+                          className="w-full bg-[#151a24] border border-white/10 rounded-lg px-3 py-2 text-zinc-100 text-xs focus:outline-none focus:border-sky-400"
                         >
                           <option value="libx264">H.264 / AVC (التوافق القياسي الشامل)</option>
                           <option value="hevc">H.265 / HEVC (حجم أصغر ~38% — Fallback تلقائي لـ H.264)</option>
@@ -637,11 +658,11 @@ export default function ExportModal({
                         </select>
                       </div>
                       <div>
-                        <label className="text-zinc-400 block mb-1.5 text-[11px]">معدل نقل الصوت (Audio Bitrate)</label>
+                        <label className="text-zinc-300 block mb-1.5 text-[11px] font-medium">معدل نقل الصوت (Audio Bitrate)</label>
                         <select
                           value={audioBitrate}
                           onChange={(e) => setAudioBitrate(e.target.value)}
-                          className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-200 text-xs focus:outline-none focus:border-primary"
+                          className="w-full bg-[#151a24] border border-white/10 rounded-lg px-3 py-2 text-zinc-100 text-xs focus:outline-none focus:border-sky-400"
                         >
                           <option value="128k">128 kbps (قياسي)</option>
                           <option value="160k">160 kbps (جودة صوت عالية)</option>
@@ -652,49 +673,55 @@ export default function ExportModal({
                   )}
                 </div>
 
-                {/* 6. Export Summary Card */}
-                <div className="bg-zinc-900/70 border border-zinc-800/80 rounded-xl p-3.5 grid grid-cols-4 gap-2 text-center text-xs">
+                {/* 6. Export Summary Strip */}
+                <div className="bg-[#131720] border border-white/8 rounded-xl p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center divide-x divide-x-reverse divide-white/8">
                   <div className="space-y-1">
-                    <span className="text-[10px] text-zinc-500 block">الأبعاد</span>
-                    <span className="font-mono font-medium text-zinc-200 text-xs">
-                      {activeDimensions.width}×{activeDimensions.height}
+                    <span className="text-[11px] text-zinc-400 block">الأبعاد</span>
+                    <span dir="ltr" className="font-mono font-bold text-white text-xs inline-block">
+                      {activeDimensions.width} × {activeDimensions.height}
                     </span>
                   </div>
                   <div className="space-y-1">
-                    <span className="text-[10px] text-zinc-500 block">الإطارات</span>
-                    <span className="font-mono font-medium text-zinc-200 text-xs">{selectedFps} FPS</span>
+                    <span className="text-[11px] text-zinc-400 block">الإطارات</span>
+                    <span dir="ltr" className="font-mono font-bold text-white text-xs inline-block">
+                      {selectedFps} FPS
+                    </span>
                   </div>
                   <div className="space-y-1">
-                    <span className="text-[10px] text-zinc-500 block">المدة</span>
-                    <span className="font-mono font-medium text-zinc-200 text-xs">{formattedDuration}</span>
+                    <span className="text-[11px] text-zinc-400 block">المدة</span>
+                    <span dir="ltr" className="font-mono font-bold text-white text-xs inline-block">
+                      {formattedDuration}
+                    </span>
                   </div>
                   <div className="space-y-1">
-                    <span className="text-[10px] text-zinc-500 block">الحجم التقديري</span>
-                    <span className="font-mono font-medium text-primary text-xs">{estimatedSizeMb}</span>
+                    <span className="text-[11px] text-zinc-400 block">الحجم التقديري</span>
+                    <span dir="ltr" className="font-mono font-bold text-sky-400 text-xs inline-block">
+                      {estimatedSizeMb}
+                    </span>
                   </div>
                 </div>
 
                 {/* Pre-Flight Health Alert */}
                 {hasMissingAssets ? (
-                  <div className="flex items-center gap-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs">
+                  <div className="flex items-center gap-2.5 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs">
                     <AlertTriangle className="w-4 h-4 shrink-0" />
                     <span>تحذير: يحتوي المشروع على وسائط مفقودة أو غير مكتملة، يرجى مراجعتها قبل التصدير.</span>
                   </div>
                 ) : (
-                  <div className="flex items-center gap-2 px-1 text-[11px] text-emerald-400/90">
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <div className="flex items-center gap-2 px-1 text-xs text-emerald-400">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
                     <span>تم التحقق من كافة المسارات والوسائط وجاهزة للتصدير النهائي.</span>
                   </div>
                 )}
               </div>
 
               {/* Footer */}
-              <div className="p-4 sm:p-5 border-t border-zinc-800/80 bg-zinc-900/60 flex items-center justify-between gap-3">
+              <div className="px-6 py-4 border-t border-white/8 bg-[#12161f] flex items-center justify-between gap-3">
                 <button
                   type="button"
                   onClick={handleModalClose}
                   disabled={isExporting}
-                  className="px-5 py-2.5 rounded-xl border border-zinc-800 hover:bg-zinc-800 text-zinc-300 text-xs font-medium transition-colors"
+                  className="px-5 py-2.5 rounded-xl border border-white/10 hover:bg-white/5 text-zinc-300 hover:text-white text-xs font-medium transition-colors"
                 >
                   إلغاء
                 </button>
@@ -703,10 +730,10 @@ export default function ExportModal({
                   type="button"
                   onClick={handleExportClick}
                   disabled={isExporting || hasMissingAssets}
-                  className={`px-7 py-2.5 rounded-xl text-xs font-bold transition-all shadow-lg flex items-center gap-2 ${
+                  className={`px-8 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
                     isExporting || hasMissingAssets
                       ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed'
-                      : 'bg-primary hover:bg-primary/90 text-primary-foreground shadow-primary/20 hover:scale-[1.01]'
+                      : 'bg-gradient-to-l from-sky-500 to-cyan-500 hover:from-sky-400 hover:to-cyan-400 text-[#04121d] shadow-lg shadow-sky-500/25 hover:scale-[1.015]'
                   }`}
                 >
                   <Sparkles className="w-4 h-4" />
@@ -903,7 +930,7 @@ export default function ExportModal({
                   <button
                     type="button"
                     onClick={handleDownloadCompleted}
-                    className="flex-1 py-3 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-xs shadow-lg shadow-primary/20 transition-all flex items-center justify-center gap-2 hover:scale-[1.01]"
+                    className="flex-1 py-3 rounded-xl bg-gradient-to-l from-sky-500 to-cyan-500 hover:from-sky-400 hover:to-cyan-400 text-[#04121d] font-bold text-xs shadow-lg shadow-sky-500/25 transition-all flex items-center justify-center gap-2 hover:scale-[1.01]"
                   >
                     <Download className="w-4 h-4" />
                     تحميل الفيديو
@@ -961,7 +988,7 @@ export default function ExportModal({
                   onClick={() => {
                     if (onResetState) onResetState();
                   }}
-                  className="flex-1 py-3 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground font-bold text-xs shadow-lg shadow-primary/20 transition-all flex items-center justify-center gap-2"
+                  className="flex-1 py-3 rounded-xl bg-gradient-to-l from-sky-500 to-cyan-500 hover:from-sky-400 hover:to-cyan-400 text-[#04121d] font-bold text-xs shadow-lg shadow-sky-500/25 transition-all flex items-center justify-center gap-2"
                 >
                   <RotateCcw className="w-4 h-4" />
                   إعادة المحاولة
