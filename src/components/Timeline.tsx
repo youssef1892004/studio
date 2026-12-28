@@ -29,6 +29,7 @@ import { BUILTIN_MOTION_TEMPLATES } from '@/lib/motion-graphics/templates';
 import toast from 'react-hot-toast';
 import Button from '@/components/ui/Button';
 import { usePerformance } from '@/contexts/PerformanceContext';
+import { formatReadableMediaName } from '@/lib/media/media-label';
 import { AudioCurveEngine, type DuckingWindow } from '@/lib/composition/audio-curves';
 import { applyMediaGainBoost } from '@/lib/audio/media-gain-boost';
 
@@ -4701,7 +4702,9 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                                                         className="text-[11px] font-medium text-white/95 truncate drop-shadow-sm"
                                                                                         title={rawClipTitle}
                                                                                     >
-                                                                                        {rawClipTitle}
+                                                                                        {formatReadableMediaName(rawClipTitle, {
+                                                                                            kind: isImageClip ? 'image' : 'video',
+                                                                                        })}
                                                                                     </span>
                                                                                 </div>
                                                                                 <span className="text-[9px] font-mono px-1 py-0.2 rounded bg-black/60 text-white/90 shrink-0 mr-4">
@@ -4722,7 +4725,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                                 <div
                                                                     className="absolute left-0 top-0 bottom-0 z-20 flex items-center px-1.5 bg-gradient-to-r from-emerald-500/45 via-emerald-500/15 to-transparent border-l-2 border-emerald-400 cursor-pointer group/anim hover:brightness-125 transition-all select-none"
                                                                     style={{
-                                                                        width: `${Math.min(Math.max((item.animation.in.duration || 0.5) * zoomLevel, 24), Math.max(item.duration * zoomLevel * 0.45, 24))}px`,
+                                                                        width: `${Math.min(Math.max((item.animation.in.duration || 0.5) * zoomLevel, 16), Math.max(item.duration * zoomLevel * 0.4, 16))}px`,
                                                                     }}
                                                                     onClick={(e) => {
                                                                         e.stopPropagation();
@@ -4730,10 +4733,12 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                                     }}
                                                                     title={`حركة الدخول: ${item.animation.in.type} (${item.animation.in.duration}s${item.animation.in.direction ? ` - ${item.animation.in.direction}` : ''})`}
                                                                 >
-                                                                    <span className="text-[9px] font-bold text-emerald-200 flex items-center gap-0.5 drop-shadow-sm font-mono truncate pointer-events-none">
-                                                                        <span>IN:</span>
-                                                                        <span className="capitalize">{item.animation.in.type}</span>
-                                                                    </span>
+                                                                    {item.duration * zoomLevel >= 120 && (
+                                                                        <span className="text-[9px] font-bold text-emerald-200 flex items-center gap-0.5 drop-shadow-sm font-mono truncate pointer-events-none">
+                                                                            <span>IN:</span>
+                                                                            <span className="capitalize">{item.animation.in.type}</span>
+                                                                        </span>
+                                                                    )}
                                                                 </div>
                                                             )}
 
@@ -4742,7 +4747,7 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                                 <div
                                                                     className="absolute right-0 top-0 bottom-0 z-20 flex items-center justify-end px-1.5 bg-gradient-to-l from-amber-500/45 via-amber-500/15 to-transparent border-r-2 border-amber-400 cursor-pointer group/anim hover:brightness-125 transition-all select-none"
                                                                     style={{
-                                                                        width: `${Math.min(Math.max((item.animation.out.duration || 0.5) * zoomLevel, 24), Math.max(item.duration * zoomLevel * 0.45, 24))}px`,
+                                                                        width: `${Math.min(Math.max((item.animation.out.duration || 0.5) * zoomLevel, 16), Math.max(item.duration * zoomLevel * 0.4, 16))}px`,
                                                                     }}
                                                                     onClick={(e) => {
                                                                         e.stopPropagation();
@@ -4750,10 +4755,12 @@ const Timeline = React.forwardRef<TimelineHandle, TimelineProps>(({
                                                                     }}
                                                                     title={`حركة الخروج: ${item.animation.out.type} (${item.animation.out.duration}s${item.animation.out.direction ? ` - ${item.animation.out.direction}` : ''})`}
                                                                 >
-                                                                    <span className="text-[9px] font-bold text-amber-200 flex items-center gap-0.5 drop-shadow-sm font-mono truncate pointer-events-none">
-                                                                        <span className="capitalize">{item.animation.out.type}</span>
-                                                                        <span>:OUT</span>
-                                                                    </span>
+                                                                    {item.duration * zoomLevel >= 120 && (
+                                                                        <span className="text-[9px] font-bold text-amber-200 flex items-center gap-0.5 drop-shadow-sm font-mono truncate pointer-events-none">
+                                                                            <span className="capitalize">{item.animation.out.type}</span>
+                                                                            <span>:OUT</span>
+                                                                        </span>
+                                                                    )}
                                                                 </div>
                                                             )}
 

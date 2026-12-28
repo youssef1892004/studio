@@ -22,6 +22,10 @@ import {
   getLocalMediaRecord,
   LOCAL_MEDIA_UPDATED_EVENT,
 } from '@/lib/local-media-store';
+import {
+  formatReadableMediaName,
+  formatShortTimestamp,
+} from '@/lib/media/media-label';
 
 export interface TranscriptWord {
   word: string;
@@ -315,13 +319,21 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
         const url = it.url || it.audioUrl || '';
         return isMedia && Boolean(url);
       })
-      .map((it: any) => {
+      .map((it: any, idx: number) => {
         const url = it.url || it.audioUrl || '';
         const isAudio = it.type !== 'video';
+        const rawLabel = it.name || decodeURIComponent(url.split('/').pop()?.split('?')[0] || it.id);
+        const startSec = Number(it.start) || 0;
+        const durSec = Number(it.duration) || 0;
+        const readableBase = formatReadableMediaName(rawLabel, {
+          kind: isAudio ? 'audio' : 'video',
+          index: idx,
+        });
+        const rangeLabel = durSec > 0 ? ` (${formatShortTimestamp(startSec)}→${formatShortTimestamp(startSec + durSec)})` : '';
         return {
           id: it.id,
           url,
-          name: it.name || decodeURIComponent(url.split('/').pop()?.split('?')[0] || it.id),
+          name: `${readableBase}${rangeLabel}`,
           type: isAudio ? 'audio/mpeg' : 'video/mp4',
           localMediaId: it.localMediaId,
           source: it.localMediaId ? ('local' as const) : ('timeline' as const),
@@ -672,6 +684,145 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   const handleTranscribeSelectedAsset = async () => {
     if (!selectedAsset?.id || !selectedAsset?.url || status === 'uploading') return;
     await handleStartTranscription({ existingAsset: selectedAsset });
+  };
+
+  // Batch-transcribe ALL visible non-muted audio/video clips on the timeline in order
+  // and merge into ONE unified result aligned with exact timeline timestamps.
+  const [batchProgress, setBatchProgress] = useState<string | null>(null);
+  const timelineBatchClips = React.useMemo(() => {
+    return (videoTrackItems || [])
+      .filter((it: any) => {
+        const isMedia =
+          it.type === 'video' ||
+          it.type === 'audio' ||
+          it.type === 'voice' ||
+          it.type === 'music';
+        const url = it.url || it.audioUrl || '';
+        return isMedia && Boolean(url) && it.visible !== false && !it.isMuted && (it.duration || 0) > 0.2;
+      })
+      .sort((a: any, b: any) => (Number(a.start) || 0) - (Number(b.start) || 0));
+  }, [videoTrackItems]);
+
+  const handleTranscribeFullTimeline = async () => {
+    if (timelineBatchClips.length === 0 || isInputDisabled || batchProgress) return;
+    const mergedSegments: Array<{ start: number; end: number; text: string }> = [];
+    const mergedTexts: string[] = [];
+    const seenSource = new Set<string>();
+    let processed = 0;
+
+    try {
+      for (let i = 0; i < timelineBatchClips.length; i++) {
+        const clip: any = timelineBatchClips[i];
+        const rawUrl: string = clip.url || clip.audioUrl || '';
+        const sourceKey = `${rawUrl}|${clip.mediaStartOffset || 0}|${clip.duration || 0}`;
+        if (!rawUrl || seenSource.has(sourceKey)) continue;
+        seenSource.add(sourceKey);
+
+        const label = formatReadableMediaName(clip.name || rawUrl, {
+          kind: clip.type === 'video' ? 'video' : 'audio',
+          index: i,
+        });
+        setBatchProgress(`جارٍ تفريغ ${i + 1} من ${timelineBatchClips.length}: ${label}...`);
+
+        const formData = new FormData();
+        formData.append('mode', 'pro');
+        formData.append('language', language);
+        if (projectId) formData.append('projectId', projectId);
+
+        if (clip.localMediaId) {
+          const rec = await getLocalMediaRecord(clip.localMediaId);
+          if (!rec) continue;
+          const fileObj = rec.blob instanceof File ? rec.blob : new File([rec.blob], rec.name || `${label}.mp4`, { type: rec.type || 'video/mp4' });
+          formData.append('file', fileObj);
+        } else {
+          formData.append('videoUrl', rawUrl);
+        }
+
+        const headers: Record<string, string> = {};
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        const res = await fetch('/api/transcript', { method: 'POST', headers, body: formData });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) continue;
+
+        let segs: Array<{ start: number; end: number; text: string }> = [];
+        let txt = '';
+
+        if (data.status === 'completed' || data.transcriptText) {
+          txt = String(data.transcriptText || data.text || '').trim();
+          segs = Array.isArray(data.segments) ? data.segments : [];
+        } else if (data.jobId) {
+          // Poll until finished (max 3 min per clip)
+          const startPoll = Date.now();
+          while (Date.now() - startPoll < 180_000) {
+            await new Promise((r) => setTimeout(r, 2500));
+            const sRes = await fetch(`/api/transcript/status/${data.jobId}`, { headers });
+            const sData = await sRes.json().catch(() => ({}));
+            if (sData.status === 'COMPLETED' || sData.status === 'completed') {
+              const rRes = await fetch(`/api/transcript/result/${data.jobId}`, { headers });
+              const rData = await rRes.json().catch(() => ({}));
+              txt = String(rData.transcriptText || rData.text || '').trim();
+              segs = Array.isArray(rData.segments) ? rData.segments : [];
+              break;
+            }
+            if (sData.status === 'FAILED' || sData.status === 'failed') break;
+          }
+        }
+
+        const clipStart = Number(clip.start) || 0;
+        const clipOffset = Number(clip.mediaStartOffset) || 0;
+        const clipDur = Number(clip.duration) || 0;
+        const clipEnd = clipStart + clipDur;
+
+        if (segs.length > 0) {
+          for (const s of segs) {
+            const shiftedStart = Math.max(clipStart, s.start - clipOffset + clipStart);
+            const shiftedEnd = Math.min(clipEnd > clipStart ? clipEnd : Infinity, s.end - clipOffset + clipStart);
+            if (shiftedEnd > shiftedStart && s.text?.trim()) {
+              mergedSegments.push({
+                ...s,
+                start: Number(shiftedStart.toFixed(3)),
+                end: Number(shiftedEnd.toFixed(3)),
+              });
+            }
+          }
+        } else if (txt) {
+          mergedSegments.push({
+            start: Number(clipStart.toFixed(3)),
+            end: Number(clipEnd.toFixed(3)),
+            text: txt,
+          });
+        }
+        if (txt) mergedTexts.push(txt);
+        processed++;
+      }
+
+      if (mergedSegments.length === 0) {
+        toast.error('تعذر استخراج أي نصوص من مقاطع التايم لاين');
+        return;
+      }
+
+      mergedSegments.sort((a, b) => a.start - b.start);
+      const totalDur = mergedSegments[mergedSegments.length - 1]?.end || 0;
+      const unified: TranscriptResult = {
+        uploadId: `timeline_merged_${Date.now()}`,
+        url: '',
+        size: 0,
+        duration: `${totalDur.toFixed(1)}s`,
+        fileName: `تفريغ_التايم_لاين_كامل (${processed} مقطع)`,
+        uploadedAt: new Date().toISOString(),
+        transcriptStatus: 'done',
+        transcriptText: mergedTexts.join('\n'),
+        transcriptSegments: mergedSegments,
+        mode: 'pro',
+        language,
+      };
+      setResults((prev) => [unified, ...prev]);
+      toast.success(`تم تفريغ ودمج ${processed} مقطع من التايم لاين بنجاح!`);
+    } catch (err: any) {
+      toast.error(err?.message || 'حدث خطأ أثناء تفريغ التايم لاين');
+    } finally {
+      setBatchProgress(null);
+    }
   };
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1133,6 +1284,26 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           {/* Library Picker (Videos + Audio + Local IndexedDB + Timeline Clips) */}
           {inputMode === 'library' && (
             <div className="space-y-2">
+              {timelineBatchClips.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleTranscribeFullTimeline}
+                  disabled={isInputDisabled || Boolean(batchProgress)}
+                  className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-l from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-md transition-all"
+                >
+                  {batchProgress ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      <span className="truncate">{batchProgress}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                      <span>تفريغ التايم لاين بالكامل ({timelineBatchClips.length} مقطع)</span>
+                    </>
+                  )}
+                </button>
+              )}
               {loadingAssets ? (
                 <div className="flex items-center justify-center py-6 text-white/60 gap-2 text-xs">
                   <Loader2 className="w-4 h-4 animate-spin text-[#3b82f6]" /> تحميل ملفات الفيديو والصوت...
@@ -1144,14 +1315,19 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                 </div>
               ) : (
                 <div className="space-y-1.5 max-h-52 overflow-y-auto custom-scrollbar">
-                  {videoAssets.map(asset => {
+                  {videoAssets.map((asset, idx) => {
                     const isAudio =
                       (asset.type || '').startsWith('audio/') ||
                       /\.(mp3|wav|m4a|aac|ogg|oga|flac|opus|wma)(\?|$)/i.test(asset.name || asset.url || '');
+                    const displayLabel = formatReadableMediaName(asset.name, {
+                      kind: isAudio ? 'audio' : 'video',
+                      index: idx,
+                    });
                     return (
                     <div
                       key={`${asset.source || 'c'}-${asset.id}`}
                       onClick={() => !isInputDisabled && setSelectedAsset(asset)}
+                      title={asset.name || displayLabel}
                       className={`flex items-center gap-2.5 p-2.5 rounded-lg border transition-colors text-xs ${isInputDisabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'} ${selectedAsset?.id === asset.id ? 'border-[#3b82f6] bg-[#2563eb]/15' : 'border-[#1f242d] hover:border-[#3b82f6]/40 bg-[#0b0e14]'}`}
                     >
                       {isAudio ? (
@@ -1159,7 +1335,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                       ) : (
                         <FileVideo className="w-4 h-4 text-[#3b82f6] shrink-0" />
                       )}
-                      <span className="truncate flex-1 font-medium text-white/90">{asset.name || 'Media Asset'}</span>
+                      <span className="truncate flex-1 font-medium text-white/90">{displayLabel}</span>
                       {asset.source === 'local' && (
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25 shrink-0">
                           محلي
@@ -1391,7 +1567,7 @@ const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                     </div>
 
                     <textarea
-                      className="w-full bg-[#0b0e14] border border-[#1f242d] text-xs text-foreground leading-relaxed p-2 rounded-lg resize-y min-h-[90px] max-h-48 overflow-y-auto custom-scrollbar focus:ring-1 focus:ring-primary focus:outline-none"
+                      className="w-full select-text bg-[#0b0e14] border border-[#1f242d] text-xs text-foreground leading-relaxed p-2.5 rounded-lg resize-y min-h-[100px] max-h-56 overflow-y-auto custom-scrollbar focus:ring-1 focus:ring-primary focus:outline-none"
                       value={r.transcriptText}
                       onChange={(e) => {
                         setResults(prev => prev.map(item =>
